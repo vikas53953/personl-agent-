@@ -1,6 +1,6 @@
 # Personal agent
 
-A private assistant you text on Telegram. It runs on your own PC, uses your own Claude plan as its brain, and answers only you. It chats, looks things up on the web, remembers what you tell it, reminds you on time, sends a morning brief, and can read (never send) your Gmail and Google Calendar.
+A private assistant you text on Telegram. It runs on your own PC, uses your own Claude plan as its brain, and answers only you. It chats, looks things up on the web, remembers what you tell it, reminds you on time, sends a morning brief, and can read your Gmail and Google Calendar. Since Sprint 2 it can also send a mail or add a calendar event, but only after you tap Approve on a card, and you can talk to it on WhatsApp too.
 
 ## What works today
 
@@ -15,6 +15,19 @@ Sprint 1 is in progress. "Built" means the code is written and the machine check
 | Reminders in plain words, repeating reminders, quiet hours | yes | Real-AI round 1 reported passing on an older version. Not yet re-run. |
 | Morning brief | part: reminders due today, plus today's meetings and unread mail count once Google is connected. No weather, and it does not pick out which mail needs you. | Not yet |
 | Gmail and Calendar, read-only | yes | Not yet. Needs your Google setup first. |
+
+### Sprint 2: built, being proven
+
+The code is written and the machine checks pass. Real-AI runs and your own test ([docs/TEST-SPRINT2.md](docs/TEST-SPRINT2.md)) have not passed yet.
+
+| Feature | Status |
+|---------|--------|
+| Approval cards: a mail, an event, or a reminder read from a page, photo or mail waits for your tap on Approve. Works once, expires after 15 minutes. | built, being proven |
+| Send a mail from your Gmail, by approval card | built, being proven. Needs the Sprint 2 step in [docs/SETUP-GOOGLE.md](docs/SETUP-GOOGLE.md). |
+| Add an event to your own Google Calendar, by approval card, no guests | built, being proven. Same Google step. |
+| Photos, PDFs and text files on Telegram: ask about a bill, get a summary, a reminder card for its due date | built, being proven. Reading PDFs is still being tried on your PC. |
+| WhatsApp through a spare number: same agent, memory and reminders; cards approved by typing ok and a code | built, being proven. Photos on WhatsApp are not built yet. See [docs/SETUP-WHATSAPP.md](docs/SETUP-WHATSAPP.md). |
+| Always on, on a small Linux server, with `/status` and a warning before the brain's sign-in ends | built, being proven. Never yet run on a real server. See [docs/SETUP-SERVER.md](docs/SETUP-SERVER.md). |
 
 ## Start it on your PC
 
@@ -55,10 +68,15 @@ You can also just talk to it in plain words, for example "remind me at 6 pm to c
 | `/brief` | Shows when the morning brief comes, and shows today's brief now. |
 | `/brief 07:30` | Sets the brief time (between 07:00 and 11:59). |
 | `/brief off` | Turns the morning brief off. |
-| `/connect google` | Links your Gmail and Calendar, read-only. See [docs/SETUP-GOOGLE.md](docs/SETUP-GOOGLE.md) first. |
+| `/connect google` | Links your Gmail and Calendar: reading, plus sending a mail or adding an event when you tap Approve. See [docs/SETUP-GOOGLE.md](docs/SETUP-GOOGLE.md) first. |
 | `/disconnect google` | Unlinks Google and deletes the sign-in from your PC. |
 | `/log` | Shows its last 10 actions. |
 | `/status` | Where it runs (your own name for the machine), since when, and whether its brain, Google and WhatsApp are connected. |
+| `/pending` | Lists the cards waiting for your tap, with when each expires. |
+| `/link whatsapp` | Gives a code to type on the spare phone, to link the spare number. See [docs/SETUP-WHATSAPP.md](docs/SETUP-WHATSAPP.md). |
+| `/pair whatsapp` | Gives a 6-digit code to send from your own WhatsApp, so it knows which WhatsApp is yours. |
+| `/here` | Reminders and the morning brief come to the app you send it from (Telegram or WhatsApp). |
+| `/disconnect whatsapp` | Logs the spare number out and deletes its login from your PC. Send it on Telegram. |
 
 ## Settings in `.env`
 
@@ -75,6 +93,7 @@ One per line. Lines starting with `#` are switched off.
 - `AGENT_DEADMAN_URL`: optional, off when empty. An `https://` address from an uptime check service you signed up for. The agent opens it every 5 minutes, so the service can warn you when the whole machine is down.
 - `AGENT_TZ`: your time zone, for reminders, quiet hours and the daily cap, for example `Asia/Kolkata`. Default: the PC's own zone.
 - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: your own Google sign-in client, for mail and calendar. See [docs/SETUP-GOOGLE.md](docs/SETUP-GOOGLE.md).
+- `WHATSAPP_ENABLED` and `WHATSAPP_NUMBER`: `1` and the spare number with its country code, digits only, to turn WhatsApp on. Off when missing. See [docs/SETUP-WHATSAPP.md](docs/SETUP-WHATSAPP.md).
 
 Quiet hours are fixed at 10 pm to 7 am. Repeating reminders and the morning brief wait until 7 am. A one-off reminder you set yourself comes on time, even at night. The daily cap starts at $2.
 
@@ -88,7 +107,7 @@ Quiet hours are fixed at 10 pm to 7 am. Repeating reminders and the morning brie
 
 1. Talk to anyone but you. Strangers get no reply, and their messages cost nothing.
 2. Open a door to the internet. It only dials out (to Telegram, Claude and Google). Nothing can dial in.
-3. Send, delete or change your mail or calendar. Google is connected read-only, and the code refuses any request other than reading.
+3. Send a mail or add an event without your tap on Approve, on a card that shows exactly what goes out. Typed words like "yes" never count. It never deletes or changes a mail or an event, and the code refuses any other kind of Google request.
 4. Obey a web page or a mail. Text from the web or your inbox is treated as untrusted. A reply written after reading it cannot set reminders, change memory, search again or read more mail.
 5. Put your keys or Google sign-in into a prompt, the chat or the log. Keys stay in `.env` on your PC, which git ignores, so it never goes into the repository.
 6. Keep calling Claude past your daily cap. Once the cap is reached it goes quiet until tomorrow or until you raise it, but reminders still arrive.
@@ -109,6 +128,8 @@ On a Linux server it runs as a service that starts at boot and comes back within
 ## More
 
 - Your test of Sprint 1: [docs/TEST-SPRINT1.md](docs/TEST-SPRINT1.md)
+- Your test of Sprint 2: [docs/TEST-SPRINT2.md](docs/TEST-SPRINT2.md)
+- WhatsApp setup: [docs/SETUP-WHATSAPP.md](docs/SETUP-WHATSAPP.md)
 - Google setup: [docs/SETUP-GOOGLE.md](docs/SETUP-GOOGLE.md)
 - Moving it to a server: [docs/SETUP-SERVER.md](docs/SETUP-SERVER.md)
 - Plan, status and decisions: [PIPELINE.md](PIPELINE.md)

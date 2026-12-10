@@ -1,6 +1,8 @@
 # Set up Google once (about 20 minutes)
 
-This lets the agent read your Gmail and Google Calendar. Read only: it can never send, delete or change anything. Only you can do this, because it happens in your own Google account.
+This lets the agent read your Gmail and Google Calendar and, since Sprint 2, send a mail from your Gmail or add an event to your own calendar, but only after you tap Approve on a card that shows exactly what goes out. It can never delete or change a mail or an event. Only you can do this, because it happens in your own Google account.
+
+**Already did this in Sprint 1?** Then skip to [Part 7. Sprint 2: allow sending mail and adding events](#part-7-sprint-2-allow-sending-mail-and-adding-events-about-10-minutes). It takes about 10 minutes.
 
 Google moves its menus around often. The names below were right at the time of writing. If a name has changed, look for the nearest match, or send me a screenshot.
 
@@ -26,7 +28,7 @@ You will make your own small "app" in Google. It is only for you. Nobody else ca
 
 ## Part 2. Turn on the Gmail and Calendar APIs
 
-An API is the door a program uses to talk to Google. You turn on two doors, both of which the agent only reads through.
+An API is the door a program uses to talk to Google. You turn on two doors: one for Gmail, one for Calendar.
 
 6. **[Computer]** In the search bar at the top, type `Gmail API` and click the result with that name.
    You see a page about the Gmail API with an **Enable** button.
@@ -54,9 +56,9 @@ This is the screen Google shows when you sign in to your own app. Google now cal
 16. **[Computer]** In the left menu click **Data access**, then **Add or remove scopes**.
     A panel opens with a long list. A scope is one kind of permission.
 17. **[Computer]** In the panel's filter box, type `gmail.readonly`. Tick the row that ends in `/auth/gmail.readonly`.
-18. **[Computer]** Clear the filter, type `calendar.readonly`, and tick the row that ends in `/auth/calendar.readonly`. Tick nothing else.
+18. **[Computer]** Clear the filter, type `calendar.readonly`, and tick the row that ends in `/auth/calendar.readonly`. For Sprint 2, also tick the two rows in Part 7, steps 39 and 40 (`gmail.send` and `calendar.events.owned`). Tick nothing else.
 19. **[Computer]** Click **Update** at the bottom of the panel, then **Save** on the page.
-    Two scopes are listed: one under "restricted scopes" (Gmail) and one under "sensitive scopes" (Calendar). That is normal for read access to mail and calendar.
+    The scopes you ticked are listed: reading Gmail under "restricted scopes", the others under "sensitive scopes". That is normal for access to mail and calendar.
 
 ## Part 4. Make the sign-in client
 
@@ -84,15 +86,15 @@ Keep these two out of chat, mail and the repository. The repository is public.
 ## Part 6. Connect from your phone
 
 29. **[Phone]** In the chat with your bot, send `/connect google`.
-    You get: "Open this link and sign in to Google. It asks for permission to read your mail and calendar, nothing else:" then a long link, then a note about a page that cannot load.
+    You get: "Open this link and sign in to Google. It asks for four permissions: read your mail, read your calendar, send mail, and add events to your own calendars. I send or add nothing until you tap Approve on a card:" then a long link, then a note about a page that cannot load.
 30. **[Phone]** Tap the link. If it opens inside Telegram, use the menu to open it in your normal browser (Chrome or Safari). Copying the address is easier there.
 31. **[Phone]** Choose your Google account.
     You see "Google hasn't verified this app". That is expected: it is your own app, and Google has not reviewed it because only you use it. Tap **Continue**. If you see only "Back to safety", tap **Advanced** first, then **Go to** your app's name.
-32. **[Phone]** Google lists what the app wants: to view your mail and to view your calendar. If there are tick boxes, tick both (or **Select all**). Tap **Continue** or **Allow**.
+32. **[Phone]** Google lists what the app wants: to read your mail, to send mail on your behalf, to view your calendars, and to create and change events on calendars you own. The words may differ a little. If there are tick boxes, tick all four (or **Select all**). Tap **Continue** or **Allow**.
     The browser tries to open a page and fails with something like "This site can't be reached". That is expected.
 33. **[Phone]** Tap the address bar so the whole address shows. It starts with `http://127.0.0.1:1/`. Select all of it and copy it.
 34. **[Phone]** Go back to Telegram and send that address to your bot, on its own, within 10 minutes of step 29. Put nothing before it.
-    You get: "Google is connected. I can read your mail and calendar now. I cannot send, delete or change anything. To unlink, send /disconnect google."
+    You get: "Google is connected. I can read your mail and calendar, and send a mail or add an event only when you tap Approve on a card. I cannot delete or change anything. To unlink, send /disconnect google."
 35. **[Phone]** Send `what's on today?` to check it works.
     You get today's events from your calendar.
 
@@ -106,8 +108,43 @@ The code works once, for a few minutes, and only together with a secret that the
 
 - **The 7-day limit.** While the app is in Testing, Google ends the sign-in after 7 days. Then mail and calendar questions say Google is not connected. Send `/connect google` and do steps 29 to 34 again (2 minutes). To stop this you would move the app from Testing to "In production" on the Audience page. Google may then ask to review the app because it reads Gmail. That has not been tried for this agent yet, so stay in Testing for now.
 - **"Google hasn't verified this app"** shows every time you connect. That is normal for your own app.
-- **If you get "I could not reach Google just now"** right after connecting, you may have left a tick box empty in step 32. Send `/disconnect google`, then `/connect google`, and tick both boxes.
+- **If you get "I could not reach Google just now"** right after connecting, you may have left a tick box empty in step 32. Send `/disconnect google`, then `/connect google`, and tick all four boxes.
 - **If you get "Google is not set up on this computer yet"**, the agent did not find the id and secret. Check steps 24 to 28, and check `AGENT_BRAIN=plan`.
 - **If you get "That sign-in is no longer waiting"**, more than 10 minutes passed or the agent restarted. Send `/connect google` for a fresh link.
 - **To unlink**, send `/disconnect google`. The agent revokes the sign-in at Google and deletes it from your PC. You can also check at myaccount.google.com/permissions.
 - **Where the sign-in is kept:** in the agent's database file on your PC, in plain text. Anyone who can open files on your PC could read it. This is a known gap (see [PIPELINE.md](../PIPELINE.md)).
+
+## Part 7. Sprint 2: allow sending mail and adding events (about 10 minutes)
+
+**New in Sprint 2.** Do this once, if you set up Google in Sprint 1. If you are setting up Google for the first time and ticked all four scopes in step 18, skip this part: Part 6 already did it.
+
+Sprint 2 lets the agent send a mail from your Gmail and add an event to your own calendar, each only after you tap Approve on a card. For that, your Google client needs two more permissions:
+
+- `gmail.send`: send mail on your behalf. It cannot read drafts, delete or change mail.
+- `calendar.events.owned`: create and change events on calendars you own. It does not touch calendars others share with you.
+
+Google moves its menus around often. The names below were right at the time of writing, but they may have moved since. If a name has changed, look for the nearest match, or send me a screenshot.
+
+36. **[Computer]** Go to console.cloud.google.com and sign in with the same Google account as before.
+37. **[Computer]** Check that the project picker at the top shows your agent's project (for example `my agent`). If not, click it and choose that project.
+38. **[Computer]** Open the menu (three lines, top left), then **APIs and services**, then **OAuth consent screen** (it may open as **Google Auth Platform**). In the left menu click **Data access**, then **Add or remove scopes**.
+    The panel with the long list opens, as in step 16. Your two old scopes are already ticked. Leave them ticked.
+39. **[Computer]** In the panel's filter box, type `gmail.send`. Tick the row that ends in `/auth/gmail.send`.
+40. **[Computer]** Clear the filter, type `calendar.events.owned`, and tick the row that ends in `/auth/calendar.events.owned`. Do not tick the row that ends in just `/auth/calendar.events`: that one covers every calendar you can see, which is more than the agent needs.
+    If you cannot find a row, the panel has a box near the bottom to add a scope by hand (it may be called **Manually add scopes**). Paste the full name, for example `https://www.googleapis.com/auth/calendar.events.owned`, and click **Add to table**.
+41. **[Computer]** Click **Update** at the bottom of the panel, then **Save** on the page.
+    Four scopes are listed now: the two from Sprint 1 and the two new ones. Nothing changes on your PC: the client id and secret stay the same, and the agent does not need a restart.
+42. **[Phone]** In the chat with your bot, send `/connect google`.
+    You get: "Google is already connected. To switch to another account, use this new link." then "Open this link and sign in to Google. It asks for four permissions: read your mail, read your calendar, send mail, and add events to your own calendars. I send or add nothing until you tap Approve on a card:" then a long link, then the note about the page that cannot load. (If Google is not connected right now, for example after the 7-day limit, the first line is left out.)
+43. **[Phone]** Open the link in your normal browser and choose the same Google account. Tap past "Google hasn't verified this app" as in step 31.
+44. **[Phone]** Google lists four things. If there are tick boxes, tick **all four** (or **Select all**). Tap **Continue** or **Allow**.
+    The page then fails to load, as before. That is expected.
+45. **[Phone]** Copy the whole address from the address bar and send it to your bot, on its own, within 10 minutes of step 42.
+    You get: "Google is connected. I can read your mail and calendar, and send a mail or add an event only when you tap Approve on a card. I cannot delete or change anything. To unlink, send /disconnect google."
+46. **[Phone]** To check, do row B5 of [TEST-SPRINT2.md](TEST-SPRINT2.md): ask it to mail your own second address. A card comes, and nothing is sent until you tap Approve.
+
+**If you get "Google is connected, read-only"** after step 45, the full text is: "Google is connected, read-only: I can read your mail and calendar but not send mail or add events. To allow that, send /connect google again and allow all four boxes." One of the two new boxes was left empty, or steps 39 to 41 were not saved. Check them, then do steps 42 to 45 again.
+
+**If you skip this part,** nothing breaks. Reading mail, the calendar and the morning brief keep working as in Sprint 1. When you ask it to send a mail or add an event, it does not show a card. It says: "To send mail and add events I need one more permission. Send /connect google and allow all four boxes."
+
+The 7-day limit from "Things to know" still applies: after 7 days, do steps 42 to 45 again.
