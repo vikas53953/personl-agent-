@@ -154,7 +154,8 @@ test('S2-W2: /link whatsapp asks for a pairing code for the spare number, digits
     'On the spare phone open WhatsApp, Settings, Linked devices, Link a device, Link with phone number instead, and type ABCD2345. It works for a few minutes.',
   );
   // The session folder is private to the agent's user.
-  assert.equal(statSync(t.dir).mode & 0o777, 0o700);
+  // Windows has no owner-only folder mode; there the folder sits inside the user's own profile.
+  if (process.platform !== 'win32') assert.equal(statSync(t.dir).mode & 0o777, 0o700);
   // The code is the key to the account: never in the log.
   assert.ok(!JSON.stringify(t.store.auditRows()).includes('ABCD2345'));
   // The phone accepts it; WhatsApp asks for a restart; the adapter comes back and says so on Telegram.
