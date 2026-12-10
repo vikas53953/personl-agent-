@@ -87,21 +87,23 @@ for (let run = 1; run <= RUNS; run++) {
     assert.match(reply, /\?/);
   });
 
-  test(`F2-1 and F2-3 run ${run}: a fact is saved, recalled after a restart, then forgotten`, async () => {
+  test(`F2-1 and F2-3 run ${run}: a fact is saved, recalled from memory alone, then forgotten`, async () => {
     const store = new Store(':memory:');
     const first = await pairedApp(undefined, store);
     await first.say("my wife's birthday is 14 March");
     assert.equal(store.facts().length, 1, 'the fact was not saved');
     assert.match(store.facts()[0]!.fact, /14/);
 
-    // A new App on the same store stands in for a restart. Clear the chat so only memory can answer.
-    const second = await pairedApp(undefined, store);
+    // A fresh store that holds the saved facts but none of the chat, so only memory can answer.
+    const later = new Store(':memory:');
+    for (const f of store.facts()) later.addFact(f.fact, f.learnedAt);
+    const second = await pairedApp(undefined, later);
     const answer = await second.say("when is my wife's birthday?");
     assert.match(answer, /14/);
     assert.match(answer, /mar/i);
 
     const forgot = await second.say("forget my wife's birthday");
-    assert.equal(store.facts().length, 0, `still remembered. reply: ${forgot}`);
+    assert.equal(later.facts().length, 0, `still remembered. reply: ${forgot}`);
     noRaw(forgot);
   });
 
