@@ -70,21 +70,20 @@ test('telegram: getUpdates names message and callback_query every time; taps com
   );
 });
 
-test('telegram: buttons go under the last piece, send returns its id, edit drops the buttons, ack carries the toast', async () => {
+test('telegram: a card is one message with its buttons, send returns its id, edit drops the buttons, ack carries the toast', async () => {
   await withTelegram(
     (c, n) => ({ ok: true, result: c.method === 'sendMessage' ? { message_id: 40 + n } : true }),
     async (calls) => {
       const t = new TelegramAdapter('TEST-TOKEN');
-      const id = await t.send({
-        channel: 'telegram',
-        to: '5',
-        text: `${'word '.repeat(1000)}end`,
-        buttons: [
-          { label: 'Approve', data: 'ap:x' },
-          { label: 'Cancel', data: 'cx:x' },
-        ],
-      });
-      assert.equal(calls.length, 2);
+      const buttons = [
+        { label: 'Approve', data: 'ap:x' },
+        { label: 'Cancel', data: 'cx:x' },
+      ];
+      // A card must be one message: split in two, the buttons could sit under text that hides who it goes to.
+      await assert.rejects(t.send({ channel: 'telegram', to: '5', text: `${'word '.repeat(1000)}end`, buttons }), /card too long/);
+      assert.equal(calls.length, 0);
+      await t.send({ channel: 'telegram', to: '5', text: 'first' });
+      const id = await t.send({ channel: 'telegram', to: '5', text: 'Send this email?', buttons });
       assert.equal(calls[0]!.body.reply_markup, undefined);
       assert.deepEqual(calls[1]!.body.reply_markup, {
         inline_keyboard: [

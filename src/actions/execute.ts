@@ -24,7 +24,7 @@ export type ExecResult =
   /** It went out. `at` is when, for the done text. */
   | { ok: true; at: Date }
   /** Refused or failed; nothing went out. `google` gives the failure text, `not-connected` the reconnect text. */
-  | { ok: false; why: 'google' | 'not-connected' | 'cap' };
+  | { ok: false; why: 'google' | 'not-connected' | 'cap' | 'unknown' };
 
 export interface Executor {
   readonly kind: ProposalKind;
@@ -62,19 +62,20 @@ abstract class GoogleWrite implements Executor {
     const req = payload && typeof payload === 'object' ? this.request(payload as Record<string, unknown>, now) : undefined;
     if (!req) return { ok: false, why: 'google' };
     if (capReached(this.store, this.kind, now, this.tz)) return { ok: false, why: 'cap' };
-    countSend(this.store, this.kind, now, this.tz, 1);
     let res: { ok: boolean; status: number };
     try {
       res = await this.google.write(req.url, req.body, p.id);
     } catch (e) {
       const why = errText(e);
       this.store.audit('error', `${this.kind} ${p.id}: ${why}`);
-      if (/google (is not connected|sign-in expired)/.test(why)) {
-        countSend(this.store, this.kind, now, this.tz, -1); // nothing left
-        return { ok: false, why: 'not-connected' };
-      }
-      return { ok: false, why: 'google' }; // no answer: it may have gone, so it stays counted
+      // The sign-in was refused before the request left: nothing went out and nothing is counted.
+      if (/google (is not connected|sign-in expired)/.test(why)) return { ok: false, why: 'not-connected' };
+      // No answer: it may have gone. It is counted, and he is told to check before asking again,
+      // so a second card cannot quietly send the same mail twice.
+      countSend(this.store, this.kind, now, this.tz, 1);
+      return { ok: false, why: 'unknown' };
     }
+    countSend(this.store, this.kind, now, this.tz, 1);
     if (!res.ok) {
       countSend(this.store, this.kind, now, this.tz, -1);
       this.store.audit('error', `${this.kind} ${p.id}: google said ${res.status}`);

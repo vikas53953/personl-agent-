@@ -77,7 +77,15 @@ export class Approvals {
    * Every card from one reply: at most one mail or event card (S2-M), then reminder cards.
    * A mail or event card is made in any turn, tainted or not (S2 law 5).
    */
-  async proposeTurn(channel: Channel, to: string, requests: ReminderRequest[], write: WriteRequest | undefined, tainted: boolean): Promise<void> {
+  async proposeTurn(
+    channel: Channel,
+    to: string,
+    requests: ReminderRequest[],
+    write: WriteRequest | undefined,
+    tainted: boolean,
+    /** False once /stop has come: then no further card is made. */
+    live: () => boolean = () => true,
+  ): Promise<void> {
     if (requests.length === 0 && !write) return;
     const turn = newProposalId();
     const replaced = this.replaceOlder(turn);
@@ -88,6 +96,7 @@ export class Approvals {
       await this.propose(channel, to, 'event', write.payload, turn, tainted, (expires) => eventCard(write.payload, expires, this.tz, tainted), writeShown(write));
     }
     for (const r of requests) {
+      if (!live()) break;
       const payload: ReminderPayload = { at: r.at.toISOString(), repeat: r.repeat, text: r.text, urgent: r.urgent };
       await this.propose(channel, to, 'reminder', payload, turn, tainted, (expires) => reminderCard(payload, expires, this.tz, tainted), reminderShown(payload, this.tz));
     }
@@ -128,6 +137,12 @@ export class Approvals {
       return;
     }
     if (messageId) this.store.setProposalMessage(id, messageId);
+    // /stop or a newer card may have ended this one while it was on its way. Then its buttons go.
+    const nowP = this.store.getProposal(id);
+    if (nowP && nowP.status !== 'pending') {
+      await this.editCard(nowP, nowP.status === 'replaced' ? CARD.replaced : CARD.stopped).catch(() => undefined);
+      return;
+    }
     this.store.audit('approval', `card ${kind} ${id}${tainted ? ' tainted' : ''}`);
     this.store.audit('send', `${channel} card ${id}`);
     this.store.addMessage(channel, { role: 'assistant', text: shown, ...(tainted ? { tainted: true } : {}) }, this.now());
@@ -211,6 +226,10 @@ export class Approvals {
     } catch (e) {
       this.store.audit('error', `${p.kind} ${p.id}: ${errText(e)}`);
       res = { ok: false as const, why: 'google' as const };
+    }
+    if (!res.ok && res.why === 'unknown') {
+      this.store.moveProposal(p.id, 'executing', 'unknown');
+      return this.finish(p, 'unknown', p.kind === 'mail' ? CARD.unknownMail : p.kind === 'event' ? CARD.unknownEvent : CARD.unknownReminder);
     }
     if (!res.ok) {
       this.store.moveProposal(p.id, 'executing', 'failed');

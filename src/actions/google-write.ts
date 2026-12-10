@@ -15,7 +15,8 @@ export const DAILY_EVENT_CAP = 20;
 const MAX_TO = 5;
 const MAX_ADDRESS = 254;
 const MAX_SUBJECT = 150;
-const MAX_BODY = 5000;
+/** Kept well under one chat message, so the whole mail and its real To line sit in the same message as the buttons. */
+const MAX_BODY = 2500;
 const MAX_TITLE = 150;
 const MAX_WHERE = 200;
 const MAX_EVENT_MS = 14 * 86_400_000;

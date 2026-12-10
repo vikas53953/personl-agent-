@@ -279,6 +279,7 @@ export class App {
   private noticed: { m: InboundMessage | undefined; texts: Set<string> } = { m: undefined, texts: new Set() };
   /** S2-P8: the last photos or files, in memory only, given to the model once more within 10 minutes. */
   private lastMedia: { at: number; media: Attachment[] } | undefined;
+  private mediaTimer: NodeJS.Timeout | undefined;
   private voiceIn: VoiceIn | undefined;
   private voiceOut: VoiceOut | undefined;
   private imessage: IMessageAdapter | undefined;
@@ -336,6 +337,7 @@ export class App {
       this.epoch++;
       this.inFlight?.abort();
       this.lastMedia = undefined;
+      clearTimeout(this.mediaTimer);
       this.briefWriter?.stop(); // a brief being written, by the scheduler too, falls back to the plain one
       this.store.audit('stop', 'owner sent /stop');
       // Every open card is cancelled first, so nothing can be approved after the owner said stop.
@@ -486,6 +488,7 @@ export class App {
   ): Promise<{ media: Attachment[]; again: boolean } | 'done' | undefined> {
     const last = this.lastMedia;
     this.lastMedia = undefined;
+    clearTimeout(this.mediaTimer);
     if (files.length === 0) {
       return last && this.now().getTime() - last.at <= FOLLOW_UP_MS ? { media: last.media, again: true } : undefined;
     }
@@ -514,11 +517,11 @@ export class App {
    */
   private async mediaTurn(m: InboundMessage, epoch: number, media: Attachment[], again: boolean): Promise<void> {
     if (!again) {
-      const kept = { at: this.now().getTime(), media };
-      this.lastMedia = kept;
-      setTimeout(() => {
-        if (this.lastMedia === kept) this.lastMedia = undefined;
-      }, FOLLOW_UP_MS + 1000).unref();
+      // The timer holds no reference to the bytes: when it is cleared or fires, they can be freed (law 12).
+      this.lastMedia = { at: this.now().getTime(), media };
+      clearTimeout(this.mediaTimer);
+      this.mediaTimer = setTimeout(() => (this.lastMedia = undefined), FOLLOW_UP_MS + 1000);
+      this.mediaTimer.unref();
     }
     const reply = await this.ask(m, epoch, mediaNote(media, m.text, again, CARD_RULE), false, media);
     if (!reply || epoch !== this.epoch) return;
@@ -555,7 +558,7 @@ export class App {
     const out = wrap(answer);
     if (out) await this.say(m, out, fromUntrusted);
     if (epoch !== this.epoch) return; // /stop came while the answer went out: no new card after it
-    await this.approvals.proposeTurn(m.channel, m.senderId, cards, w.write, true);
+    await this.approvals.proposeTurn(m.channel, m.senderId, cards, w.write, true, () => epoch === this.epoch);
   }
 
   /** S2 law 4: the chat the model saw holds text the owner did not type. Used for the card's warning line. */

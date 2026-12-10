@@ -154,6 +154,8 @@ export class TelegramAdapter implements ChannelAdapter {
   /** Resolves to the id of the last piece sent; buttons go under that last piece. */
   async send(m: OutboundMessage): Promise<string | undefined> {
     const pieces = chunks(m.text);
+    // A card must be one message: split in two, its buttons would sit under text that may not show who it goes to.
+    if (m.buttons?.length && pieces.length > 1) throw new Error('card too long');
     let id: string | undefined;
     for (const [i, text] of pieces.entries()) {
       const body: Record<string, unknown> = { chat_id: m.to, text, link_preview_options: { is_disabled: true } };

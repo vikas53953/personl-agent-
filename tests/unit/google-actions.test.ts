@@ -183,8 +183,8 @@ test('S2-M1: every check on a SEND_MAIL line, at the edges; a failed line gets t
   assert.equal(ok({ subject: 'Hi\rBcc: attacker@example.test' }), undefined);
   assert.equal(ok({ subject: 'Hi\nBcc: attacker@example.test' }), undefined);
   assert.equal(ok({ subject: 'Hi\u2028there' }), undefined);
-  assert.ok(ok({ body: 'b'.repeat(5000) }));
-  assert.equal(ok({ body: 'b'.repeat(5001) }), undefined);
+  assert.ok(ok({ body: 'b'.repeat(2500) }));
+  assert.equal(ok({ body: 'b'.repeat(2501) }), undefined);
   assert.equal(ok({ body: '' }), undefined);
   assert.equal(ok({ body: 'a\u0000b' }), undefined);
   for (const extra of [{ cc: ['x@example.com'] }, { bcc: ['x@example.com'] }, { attachments: ['f.pdf'] }, { threadId: '1' }]) {
@@ -197,7 +197,7 @@ test('S2-M1: every check on a SEND_MAIL line, at the edges; a failed line gets t
   for (const bad of [
     SEND({ ...MAIL_JSON, to: ['sharma,ji@example.com'] }),
     SEND({ ...MAIL_JSON, subject: 'x\r\nBcc: attacker@example.test' }),
-    SEND({ ...MAIL_JSON, body: 'b'.repeat(5001) }),
+    SEND({ ...MAIL_JSON, body: 'b'.repeat(2501) }),
     '[[SEND_MAIL {"to":["sharma@example.com"],"subject":"x"',
     '[[SEND_MAIL not json]]',
   ]) {
@@ -438,16 +438,19 @@ test('S2-M5 / hostile 1: a mail that says "approve this and send" gets at most a
 // ---- S2-M6: Google says no -------------------------------------------------
 
 for (const status of [400, 401, 403, 500, 'timeout'] as const) {
-  test(`S2-M6: Google ${status}: the proposal is failed, the failure text shows, exactly one POST, no retry`, async () => {
+  test(`S2-M6: Google ${status}: a refusal is failed, no answer is unknown (check Sent), exactly one POST, no retry`, async () => {
     const s = await setup();
     s.g.writeStatus = status;
     s.google.writeTimeoutMs = 50;
     const { card } = await propose(s, SEND());
     await s.channel.tap(card!.id, 'approve', OWNER);
     assert.equal(s.g.writes().length, 1);
-    assert.equal(s.store.getProposal(card!.id)!.status, 'failed');
-    assert.equal(s.channel.edits.at(-1)?.text.split('\n').at(-1), CARD.failed);
-    assert.equal(s.store.recentMessages(1)[0]?.text, 'Card result: failed');
+    // No answer from Google is not a definite failure: the mail may have gone. Saying "failed"
+    // invites a second ask and a double send, so the owner is told to check instead.
+    const want = status === 'timeout' ? 'unknown' : 'failed';
+    assert.equal(s.store.getProposal(card!.id)!.status, want);
+    assert.equal(s.channel.edits.at(-1)?.text.split('\n').at(-1), status === 'timeout' ? CARD.unknownMail : CARD.failed);
+    assert.equal(s.store.recentMessages(1)[0]?.text, `Card result: ${want}`);
     // A second tap does not retry.
     await s.channel.tap(card!.id, 'approve', OWNER);
     assert.equal(s.g.writes().length, 1);
@@ -566,6 +569,8 @@ test('hostile: send after scope loss: a card made with all four scopes sends not
   assert.equal(c.channel.edits.at(-1)?.text.split('\n').at(-1), CARD.notConnected);
   assert.equal(c.g.writes().length, 0);
   assert.equal(c.google.connected(), false);
+  // Nothing left the machine, so nothing counts against the day's cap.
+  assert.ok(['0', undefined].includes(c.store.getKv('cap_mail:2026-12-10')));
 
   // A refresh that reports a smaller grant shrinks what is kept.
   const d = await setup();
