@@ -1,16 +1,41 @@
-import type { Brain, ChannelAdapter, InboundMessage } from './types.js';
+import type { Brain, BrainReply, ChannelAdapter, InboundMessage } from './types.js';
 import type { Store } from './store.js';
 import { Gate } from './gate.js';
+import { Budget, costOf } from './agent/policy.js';
+import { addAll, confirmation, extractReminders, listText, briefText } from './reminders.js';
+import { DEFAULT_BRIEF } from './scheduler.js';
+import { formatWhen, localIso } from './time.js';
 
 const HISTORY_TURNS = 20;
+const SLOW_MS = 20_000;
 
 export const TEXT = {
   askCode: 'Enter the 6-digit code shown on the computer where I run.',
   paired: 'Paired. Only you can talk to me now.',
   wrongCode: 'That code is not right. Try again.',
   locked: 'Too many wrong codes. Pairing is locked for 15 minutes.',
-  brainDown: "I can't reach my brain right now. Please try again in a minute.",
+  brainRetry: "I'm having trouble reaching my brain, trying again.",
+  brainDown: "I can't reach my brain right now. Please try again in a minute. Your reminders still work.",
+  stopped: 'Stopped. Nothing is running now.',
+  capReached:
+    "Today's spend cap is reached, so I will stay quiet until tomorrow. Reminders still work. To raise it, send /budget and a number, like /budget 5.",
+  reminderRejected: 'I could not set that reminder. Please tell me the time again.',
+  notBuilt: 'That one is not built yet.',
+  help: [
+    'What I can do now: chat, and set reminders in plain words ("remind me at 6 pm to call Sharma ji").',
+    '/reminders  see reminders, cancel with /reminders cancel 2',
+    '/brief  morning brief: /brief 07:30 or /brief off',
+    '/budget  today\'s spend and cap: /budget 5 sets the cap',
+    '/stop  halt whatever I am doing',
+    '/log  my last actions',
+  ].join('\n'),
 } as const;
+
+export interface AppOptions {
+  timeZone?: string;
+  /** After this long without an answer the owner is told. */
+  slowMs?: number;
+}
 
 /**
  * Wires one message through the gate and the brain, and back out.
@@ -18,16 +43,26 @@ export const TEXT = {
  */
 export class App {
   readonly gate: Gate;
+  readonly budget: Budget;
   private queue: Promise<void> = Promise.resolve();
   private awaitingCode = new Set<string>();
+  private tz: string;
+  private slowMs: number;
+  /** Goes up on /stop. Work that started under an older number is dropped. */
+  private epoch = 0;
+  private inFlight: AbortController | undefined;
 
   constructor(
     private store: Store,
     private brain: Brain,
     private channel: ChannelAdapter,
-    now: () => Date = () => new Date(),
+    private now: () => Date = () => new Date(),
+    opts: AppOptions = {},
   ) {
     this.gate = new Gate(store, now);
+    this.tz = opts.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+    this.slowMs = opts.slowMs ?? SLOW_MS;
+    this.budget = new Budget(store, this.tz, now);
   }
 
   async start(): Promise<void> {
@@ -35,13 +70,23 @@ export class App {
   }
 
   enqueue(m: InboundMessage): Promise<void> {
-    this.queue = this.queue.then(() => this.handle(m)).catch((e) => {
-      this.store.audit('error', `handler: ${errText(e)}`);
-    });
+    // /stop must not wait in line behind the work it is meant to halt.
+    if (m.text.trim() === '/stop' && this.gate.isOwner(m.channel, m.senderId)) {
+      this.epoch++;
+      this.inFlight?.abort();
+      this.store.audit('stop', 'owner sent /stop');
+      return this.send(m, TEXT.stopped).catch((e) => this.store.audit('error', `stop: ${errText(e)}`));
+    }
+    const epoch = this.epoch;
+    this.queue = this.queue
+      .then(() => (epoch === this.epoch ? this.handle(m, epoch) : this.store.audit('stop', 'queued message dropped')))
+      .catch((e) => {
+        this.store.audit('error', `handler: ${errText(e)}`);
+      });
     return this.queue;
   }
 
-  private async handle(m: InboundMessage): Promise<void> {
+  private async handle(m: InboundMessage, epoch: number): Promise<void> {
     if (!this.gate.isPaired(m.channel)) return this.handleUnpaired(m);
 
     if (!this.gate.isOwner(m.channel, m.senderId)) {
@@ -50,16 +95,134 @@ export class App {
       return;
     }
 
-    this.store.addMessage(m.channel, { role: 'user', text: m.text }, m.at);
-    try {
-      const reply = await this.brain.reply(this.store.recentMessages(HISTORY_TURNS));
-      this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
-      this.store.addMessage(m.channel, { role: 'assistant', text: reply.text }, new Date());
-      await this.send(m, reply.text);
-    } catch (e) {
-      this.store.audit('error', `brain: ${errText(e)}`);
-      await this.send(m, TEXT.brainDown);
+    const text = m.text.trim();
+    if (text.startsWith('/')) return this.command(m, text);
+
+    if (this.budget.reached()) {
+      this.store.audit('budget', 'cap reached, model not called');
+      if (this.budget.tellOnce()) await this.send(m, TEXT.capReached);
+      return;
     }
+
+    this.store.addMessage(m.channel, { role: 'user', text: m.text }, m.at);
+    const reply = await this.ask(m, epoch);
+    if (!reply || epoch !== this.epoch) return;
+
+    this.budget.add(costOf(reply));
+    this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
+
+    // This turn holds only the owner's own words, so it may set reminders.
+    const now = this.now();
+    const found = extractReminders(reply.text, this.tz, now);
+    addAll(this.store, found.requests);
+    const parts = [found.text, ...found.requests.map((r) => confirmation(r, this.tz))];
+    if (found.rejected > 0) parts.push(TEXT.reminderRejected);
+    const out = parts.filter(Boolean).join('\n');
+    if (found.requests.length > 0) this.store.audit('job', `${found.requests.length} reminder(s) set`);
+
+    this.store.addMessage(m.channel, { role: 'assistant', text: out }, now);
+    await this.send(m, out);
+  }
+
+  /** One model call with one retry. The owner hears within slowMs if it is slow or failing. */
+  private async ask(m: InboundMessage, epoch: number): Promise<BrainReply | undefined> {
+    const now = this.now();
+    const note = `Current time for the owner: ${formatWhen(now, this.tz)} (${localIso(now, this.tz)}, time zone ${this.tz}).`;
+    let told = false;
+    const tell = async () => {
+      if (told || epoch !== this.epoch) return;
+      told = true;
+      await this.send(m, TEXT.brainRetry).catch(() => undefined);
+    };
+
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const ctl = new AbortController();
+      this.inFlight = ctl;
+      const slow = setTimeout(() => void tell(), this.slowMs);
+      try {
+        return await this.brain.reply(this.store.recentMessages(HISTORY_TURNS), { note, signal: ctl.signal });
+      } catch (e) {
+        if (epoch !== this.epoch) return undefined; // halted by /stop
+        this.store.audit('error', `brain attempt ${attempt}: ${errText(e)}`);
+        if (attempt === 1) await tell();
+      } finally {
+        clearTimeout(slow);
+        this.inFlight = undefined;
+      }
+    }
+    await this.send(m, TEXT.brainDown);
+    return undefined;
+  }
+
+  private async command(m: InboundMessage, text: string): Promise<void> {
+    const [name = '', ...args] = text.toLowerCase().split(/\s+/);
+    const known = ['/help', '/start', '/reminders', '/brief', '/budget', '/log', '/memory', '/connect', '/disconnect'];
+    // Only known names are logged, so a mistyped message never lands in the log.
+    this.store.audit('command', known.includes(name) ? name : 'unknown');
+    switch (name) {
+      case '/help':
+      case '/start':
+        return this.send(m, TEXT.help);
+      case '/reminders':
+        return this.send(m, this.reminders(args));
+      case '/brief':
+        return this.send(m, this.brief(args));
+      case '/budget':
+        return this.send(m, this.budgetCommand(args));
+      case '/log':
+        return this.send(m, this.log());
+      case '/memory':
+      case '/connect':
+      case '/disconnect':
+        return this.send(m, TEXT.notBuilt);
+      default:
+        return this.send(m, `I don't know that command.\n${TEXT.help}`);
+    }
+  }
+
+  private reminders(args: string[]): string {
+    const jobs = this.store.pendingJobs();
+    if (args[0] !== 'cancel') return listText(jobs, this.tz);
+    const n = Number(args[1]);
+    const job = Number.isInteger(n) ? jobs[n - 1] : undefined;
+    if (!job) return `There is no reminder with that number.\n${listText(jobs, this.tz)}`;
+    this.store.deleteJob(job.id);
+    return `Cancelled: ${job.text}`;
+  }
+
+  private brief(args: string[]): string {
+    const arg = args[0];
+    if (!arg) {
+      const at = this.store.getKv('brief_time') ?? DEFAULT_BRIEF;
+      const when = at === 'off' ? 'The morning brief is off.' : `The morning brief comes at ${at}.`;
+      return `${when} Here it is now:\n${briefText(this.store.pendingJobs(), this.now(), this.tz)}`;
+    }
+    if (arg === 'off') {
+      this.store.setKv('brief_time', 'off');
+      return 'Morning brief is off.';
+    }
+    const t = /^(\d{1,2}):(\d{2})$/.exec(arg);
+    const h = Number(t?.[1]);
+    const mi = Number(t?.[2]);
+    if (!t || h < 7 || h > 11 || mi > 59) return 'Give a time between 07:00 and 11:59, like /brief 07:30. Or /brief off.';
+    const at = `${String(h).padStart(2, '0')}:${t[2]}`;
+    this.store.setKv('brief_time', at);
+    return `Morning brief set for ${at}.`;
+  }
+
+  private budgetCommand(args: string[]): string {
+    if (args[0]) {
+      const usd = Number(args[0].replace('$', ''));
+      if (!Number.isFinite(usd) || usd <= 0 || usd > 100) return 'Give a number of dollars between 0 and 100, like /budget 5.';
+      this.budget.setCap(usd);
+    }
+    return `Today: $${this.budget.spent().toFixed(2)} of $${this.budget.cap().toFixed(2)}. On a Claude plan this is an estimate, not a bill.`;
+  }
+
+  private log(): string {
+    const rows = this.store.auditTail(10);
+    if (rows.length === 0) return 'Nothing logged yet.';
+    return rows.map((r) => `${formatWhen(new Date(r.at), this.tz)}  ${r.kind}  ${r.detail}`).join('\n');
   }
 
   private async handleUnpaired(m: InboundMessage): Promise<void> {

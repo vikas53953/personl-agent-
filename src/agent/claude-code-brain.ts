@@ -2,13 +2,14 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Brain, BrainReply, ChatTurn } from '../types.js';
+import type { Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 
 const TIMEOUT_MS = 90_000;
 
 interface CliResult {
   is_error?: boolean;
+  total_cost_usd?: number;
   result?: string;
   usage?: { input_tokens?: number; output_tokens?: number };
   modelUsage?: Record<string, unknown>;
@@ -29,7 +30,7 @@ export class ClaudeCodeBrain implements Brain {
     private bin: string = process.env.CLAUDE_BIN || (process.platform === 'win32' ? 'claude.exe' : 'claude'),
   ) {}
 
-  args(): string[] {
+  args(note?: string): string[] {
     const a = [
       '-p',
       '--tools', '',
@@ -40,15 +41,15 @@ export class ClaudeCodeBrain implements Brain {
       '--permission-prompts', 'none',
       '--max-turns', '1',
       '--effort', this.effort,
-      '--system-prompt', SYSTEM_PROMPT,
+      '--system-prompt', note ? `${SYSTEM_PROMPT}\n\n${note}` : SYSTEM_PROMPT,
       '--output-format', 'json',
     ];
     if (this.model) a.push('--model', this.model);
     return a;
   }
 
-  async reply(history: ChatTurn[]): Promise<BrainReply> {
-    const out = await this.run(renderConversation(history));
+  async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
+    const out = await this.run(renderConversation(history), opts);
     let parsed: CliResult;
     try {
       parsed = JSON.parse(out) as CliResult;
@@ -62,13 +63,20 @@ export class ClaudeCodeBrain implements Brain {
       model: Object.keys(parsed.modelUsage ?? {})[0] ?? this.model ?? 'claude-code-default',
       inputTokens: parsed.usage?.input_tokens ?? 0,
       outputTokens: parsed.usage?.output_tokens ?? 0,
+      costUsd: typeof parsed.total_cost_usd === 'number' ? parsed.total_cost_usd : undefined,
     };
   }
 
-  private run(stdin: string): Promise<string> {
+  private run(stdin: string, opts: BrainOptions): Promise<string> {
     return new Promise((resolve, reject) => {
       // No shell: arguments are passed as-is, so chat text can never become a command.
-      const child = spawn(this.bin, this.args(), { cwd: this.cwd, shell: false, windowsHide: true });
+      const child = spawn(this.bin, this.args(opts.note), { cwd: this.cwd, shell: false, windowsHide: true });
+      const onAbort = () => {
+        child.kill();
+        reject(new Error('stopped'));
+      };
+      if (opts.signal?.aborted) onAbort();
+      opts.signal?.addEventListener('abort', onAbort, { once: true });
       let stdout = '';
       const timer = setTimeout(() => {
         child.kill();

@@ -104,8 +104,13 @@ test('F1-4: when the model fails, the owner is told. Never silence.', async () =
   const { app, channel, brain, store } = setup();
   await pair(app);
   brain.fail = true;
+  const before = channel.sent.length;
   await app.enqueue(msg(OWNER, 'hi'));
-  assert.equal(channel.sent.at(-1)?.text, TEXT.brainDown);
+  assert.deepEqual(
+    channel.sent.slice(before).map((m) => m.text),
+    [TEXT.brainRetry, TEXT.brainDown],
+  );
+  assert.equal(brain.calls.length, 2, 'exactly one retry');
   assert.ok(store.auditRows().some((r) => r.kind === 'error'));
 });
 

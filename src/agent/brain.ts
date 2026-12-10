@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import type { Brain, BrainReply, ChatTurn } from '../types.js';
+import type { Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 
 type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -15,17 +15,20 @@ export class ClaudeBrain implements Brain {
     this.client = new Anthropic({ timeout: 60_000, maxRetries: 1 });
   }
 
-  async reply(history: ChatTurn[]): Promise<BrainReply> {
-    const response = await this.client.beta.messages.create({
+  async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
+    const response = await this.client.beta.messages.create(
+      {
       model: this.model,
       max_tokens: 16000,
-      system: SYSTEM_PROMPT,
+      system: opts.note ? `${SYSTEM_PROMPT}\n\n${opts.note}` : SYSTEM_PROMPT,
       output_config: { effort: this.effort },
       // If a safety classifier declines, the API re-runs the request on a fallback model.
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
       messages: history.map((t) => ({ role: t.role, content: t.text })),
-    });
+      },
+      { signal: opts.signal },
+    );
 
     if (response.stop_reason === 'refusal') {
       return this.result(response, "I can't help with that one.");

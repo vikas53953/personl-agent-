@@ -1,4 +1,4 @@
-import type { Brain, BrainReply, ChannelAdapter, ChatTurn, InboundMessage, OutboundMessage } from '../../src/types.js';
+import type { Brain, BrainOptions, BrainReply, ChannelAdapter, ChatTurn, InboundMessage, OutboundMessage } from '../../src/types.js';
 
 /**
  * Scripted stand-ins for unit tests only. Results from these are a pre-check:
@@ -16,14 +16,33 @@ export class FakeChannel implements ChannelAdapter {
 
 export class FakeBrain implements Brain {
   calls: ChatTurn[][] = [];
+  notes: (string | undefined)[] = [];
   fail = false;
-  async reply(history: ChatTurn[]): Promise<BrainReply> {
+  /** Fail this many calls, then work. */
+  failTimes = 0;
+  delayMs = 30;
+  /** Replies to give next, instead of the echo. */
+  script: string[] = [];
+  costUsd: number | undefined;
+  async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
     this.calls.push(history);
+    this.notes.push(opts.note);
     // A real model takes time. An instant fake hides ordering bugs.
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise<void>((resolve, reject) => {
+      const t = setTimeout(resolve, this.delayMs);
+      opts.signal?.addEventListener('abort', () => {
+        clearTimeout(t);
+        reject(new Error('stopped'));
+      });
+    });
     if (this.fail) throw new Error('model unreachable');
+    if (this.failTimes > 0) {
+      this.failTimes--;
+      throw new Error('model unreachable');
+    }
     const last = history[history.length - 1]?.text ?? '';
-    return { text: `echo: ${last}`, model: 'fake', inputTokens: 1, outputTokens: 1 };
+    const text = this.script.shift() ?? `echo: ${last}`;
+    return { text, model: 'fake', inputTokens: 1, outputTokens: 1, costUsd: this.costUsd };
   }
 }
 

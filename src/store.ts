@@ -22,6 +22,13 @@ CREATE TABLE IF NOT EXISTS audit (
   kind   TEXT NOT NULL,
   detail TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS jobs (
+  id     INTEGER PRIMARY KEY AUTOINCREMENT,
+  due_at TEXT NOT NULL,
+  repeat TEXT NOT NULL CHECK (repeat IN ('none','daily','weekdays','weekly')),
+  text   TEXT NOT NULL,
+  urgent INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -33,6 +40,32 @@ export interface AuditRow {
   kind: AuditKind;
   detail: string;
 }
+
+export type Repeat = 'none' | 'daily' | 'weekdays' | 'weekly';
+
+export interface Job {
+  id: number;
+  dueAt: Date;
+  repeat: Repeat;
+  text: string;
+  urgent: boolean;
+}
+
+interface JobRow {
+  id: number;
+  due_at: string;
+  repeat: Repeat;
+  text: string;
+  urgent: number;
+}
+
+const toJob = (r: JobRow): Job => ({
+  id: Number(r.id),
+  dueAt: new Date(r.due_at),
+  repeat: r.repeat,
+  text: r.text,
+  urgent: r.urgent === 1,
+});
 
 export class Store {
   private db: DatabaseSync;
@@ -77,6 +110,37 @@ export class Store {
   auditRows(): AuditRow[] {
     const rows = this.db.prepare('SELECT at, kind, detail FROM audit ORDER BY id').all() as unknown as AuditRow[];
     return rows.map((r) => ({ at: r.at, kind: r.kind, detail: r.detail }));
+  }
+
+  auditTail(limit: number): AuditRow[] {
+    const rows = this.db
+      .prepare('SELECT at, kind, detail FROM audit ORDER BY id DESC LIMIT ?')
+      .all(limit) as unknown as AuditRow[];
+    return rows.reverse().map((r) => ({ at: r.at, kind: r.kind, detail: r.detail }));
+  }
+
+  addJob(dueAt: Date, repeat: Repeat, text: string, urgent: boolean): void {
+    this.db
+      .prepare('INSERT INTO jobs (due_at, repeat, text, urgent) VALUES (?, ?, ?, ?)')
+      .run(dueAt.toISOString(), repeat, text, urgent ? 1 : 0);
+  }
+
+  /** All pending jobs, soonest first. ISO timestamps in UTC sort correctly as text. */
+  pendingJobs(): Job[] {
+    const rows = this.db.prepare('SELECT * FROM jobs ORDER BY due_at, id').all() as unknown as JobRow[];
+    return rows.map(toJob);
+  }
+
+  dueJobs(now: Date): Job[] {
+    return this.pendingJobs().filter((j) => j.dueAt.getTime() <= now.getTime());
+  }
+
+  setJobDue(id: number, dueAt: Date): void {
+    this.db.prepare('UPDATE jobs SET due_at = ? WHERE id = ?').run(dueAt.toISOString(), id);
+  }
+
+  deleteJob(id: number): void {
+    this.db.prepare('DELETE FROM jobs WHERE id = ?').run(id);
   }
 
   getKv(key: string): string | undefined {

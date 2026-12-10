@@ -7,6 +7,8 @@ export interface Config {
   model: string | undefined;
   effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   dbPath: string;
+  /** The owner's time zone, for reminders, quiet hours and the daily cap. */
+  timeZone: string;
 }
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -27,5 +29,15 @@ export function loadConfig(): Config {
     model: process.env.AGENT_MODEL?.trim() || undefined,
     effort,
     dbPath: process.env.AGENT_DB?.trim() || './data/agent.sqlite',
+    timeZone: checkZone(process.env.AGENT_TZ?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone),
   };
+}
+
+function checkZone(tz: string): string {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return tz;
+  } catch {
+    throw new Error(`AGENT_TZ is not a time zone name this computer knows: ${tz}. Example: Asia/Kolkata`);
+  }
 }

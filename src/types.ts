@@ -31,11 +31,20 @@ export interface BrainReply {
   model: string;
   inputTokens: number;
   outputTokens: number;
+  /** What the run cost, when the brain reports it. */
+  costUsd?: number;
+}
+
+export interface BrainOptions {
+  /** Extra system text for this turn only, such as the current time. */
+  note?: string;
+  /** Aborting it must stop the model call. */
+  signal?: AbortSignal;
 }
 
 /** The model behind the agent. The real one calls Claude. */
 export interface Brain {
-  reply(history: ChatTurn[]): Promise<BrainReply>;
+  reply(history: ChatTurn[], opts?: BrainOptions): Promise<BrainReply>;
 }
 
-export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error';
+export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'budget' | 'job' | 'command';

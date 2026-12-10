@@ -19,8 +19,10 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 | Item | Unit pre-check | Real AI (3 runs) | Owner test |
 |------|----------------|------------------|------------|
 | Day one: walking skeleton (S-1, S-2, S-3, F1-1, F1-3, F1-4) | green | UNVERIFIED (runs on owner's PC with his plan; CI job needs an API key) | pending |
-| F1 Chat on Telegram (web search, /stop, spend cap) | | | |
-| F3 Reminders + morning brief | | | |
+| F1 rest: retry notice (F1-4), `/stop` (F1-5), daily cap + `/budget` (F1-6), `/help`, `/log` | green | UNVERIFIED | pending |
+| F1 web search with sources (F1-2, F1-7) | not built | | |
+| F3 Reminders (F3-1 to F3-4, F3-6, F3-7), `/reminders`, quiet hours | green | UNVERIFIED | pending |
+| F3 Morning brief (F3-5) | part: reminders only. Meetings and mail need F4, weather needs web search | UNVERIFIED | pending |
 | F2 Memory | | | |
 | F4 Gmail + Calendar read-only | | | |
 
@@ -45,9 +47,11 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 1. From Sprint 2 the agent moves to an always-on server. Claude Code with a plan sign-in there, or an API key? (Max plans include monthly API credits.)
 2. iMessage route (asked again when Sprint 3 starts).
 3. Name and personality of the agent.
+4. Daily spend cap. Built with a placeholder of $2 a day (he can change it any time with `/budget`). He has not picked the number yet.
+5. A reminder he sets for a time inside quiet hours (10 pm to 7 am) is held until 7 am unless he says "urgent", as spec row F3-6 reads. The agent tells him this when he sets one. Confirm this is what he wants.
 
 ## Owner setup items (only he can do these)
 
-- **Now, for the day-one test:** Telegram bot token from @BotFather; Claude API key with a monthly spend limit. Both go in `.env` on his PC.
+- **Now, for the day-one test:** Telegram bot token from @BotFather, which goes in `.env` on his PC. The brain uses his Claude plan through Claude Code on that PC (D-10), so no API key is needed.
 - **Now, for real-AI proof in CI:** add the same Claude key as the repository secret `ANTHROPIC_API_KEY` (GitHub: Settings, Secrets and variables, Actions).
 - **Before F4:** Google OAuth client (read-only Gmail and Calendar).

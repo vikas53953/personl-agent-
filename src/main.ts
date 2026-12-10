@@ -3,6 +3,7 @@ import { Store } from './store.js';
 import { App } from './app.js';
 import { ClaudeBrain } from './agent/brain.js';
 import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
+import { Scheduler } from './scheduler.js';
 import { TelegramAdapter } from './channels/telegram.js';
 
 async function main(): Promise<void> {
@@ -13,7 +14,8 @@ async function main(): Promise<void> {
     config.brain === 'api'
       ? new ClaudeBrain(config.model, config.effort)
       : new ClaudeCodeBrain(config.model, config.effort);
-  const app = new App(store, brain, telegram);
+  const app = new App(store, brain, telegram, () => new Date(), { timeZone: config.timeZone });
+  const scheduler = new Scheduler(store, telegram, config.timeZone);
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();
@@ -24,9 +26,11 @@ async function main(): Promise<void> {
   }
 
   await app.start();
+  scheduler.start();
   console.log('Agent is running. Press Ctrl+C to stop.');
 
   const shutdown = () => {
+    scheduler.stop();
     telegram.stop();
     store.close();
     process.exit(0);

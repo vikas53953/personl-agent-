@@ -1,0 +1,245 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { App, TEXT } from '../../src/app.js';
+import { Store } from '../../src/store.js';
+import { Scheduler } from '../../src/scheduler.js';
+import { extractReminders, nextDue } from '../../src/reminders.js';
+import { wall, wallToUtc, formatWhen } from '../../src/time.js';
+import { FakeBrain, FakeChannel, msg } from './helpers.js';
+
+// Pre-checks only, with a scripted brain. Proof needs the real-AI run.
+const OWNER = '1001';
+const TZ = 'Asia/Kolkata';
+// Thu 10 Dec 2026, 3:00 pm IST
+const T0 = new Date('2026-12-10T09:30:00Z');
+
+function setup(slowMs = 20_000) {
+  let t = T0;
+  const clock = { set: (d: Date) => (t = d), now: () => t };
+  const store = new Store(':memory:');
+  const brain = new FakeBrain();
+  const channel = new FakeChannel();
+  const app = new App(store, brain, channel, clock.now, { timeZone: TZ, slowMs });
+  const scheduler = new Scheduler(store, channel, TZ, clock.now);
+  return { store, brain, channel, app, scheduler, clock };
+}
+
+async function paired(slowMs?: number) {
+  const s = setup(slowMs);
+  const code = s.app.gate.newPairingCode();
+  await s.app.enqueue(msg(OWNER, '/start'));
+  await s.app.enqueue(msg(OWNER, code));
+  return s;
+}
+
+const remind = (o: object) => `ok\n[[REMIND ${JSON.stringify(o)}]]`;
+
+test('time: wall time in a zone converts both ways', () => {
+  const utc = wallToUtc({ y: 2026, mo: 12, d: 10, h: 18, mi: 0 }, TZ);
+  assert.equal(utc.toISOString(), '2026-12-10T12:30:00.000Z');
+  assert.deepEqual(wall(utc, TZ), { y: 2026, mo: 12, d: 10, h: 18, mi: 0, dow: 4 });
+  assert.equal(formatWhen(utc, TZ), 'Thu 10 Dec, 6:00 pm IST');
+  // A zone with daylight saving: 9 am in New York in July is 13:00 UTC.
+  assert.equal(wallToUtc({ y: 2026, mo: 7, d: 1, h: 9, mi: 0 }, 'America/New_York').toISOString(), '2026-07-01T13:00:00.000Z');
+});
+
+test('F1-4: one failure, then the retry answers', async () => {
+  const { app, channel, brain } = await paired();
+  brain.failTimes = 1;
+  const before = channel.sent.length;
+  await app.enqueue(msg(OWNER, 'hi'));
+  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), [TEXT.brainRetry, 'echo: hi']);
+});
+
+test('F1-4: a slow model gets a notice first, then the answer, with no second call', async () => {
+  const { app, channel, brain } = await paired(20);
+  brain.delayMs = 80;
+  const before = channel.sent.length;
+  await app.enqueue(msg(OWNER, 'hi'));
+  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), [TEXT.brainRetry, 'echo: hi']);
+  assert.equal(brain.calls.length, 1);
+});
+
+test('F1-5: /stop halts the running reply and drops queued ones, and confirms', async () => {
+  const { app, channel, brain, store } = await paired();
+  brain.delayMs = 100;
+  const before = channel.sent.length;
+  const a = app.enqueue(msg(OWNER, 'long job'));
+  const b = app.enqueue(msg(OWNER, 'second job'));
+  await new Promise((r) => setTimeout(r, 20));
+  await app.enqueue(msg(OWNER, '/stop'));
+  await Promise.all([a, b]);
+  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), [TEXT.stopped]);
+  assert.equal(brain.calls.length, 1, 'the queued message never reached the model');
+  assert.ok(store.auditRows().some((r) => r.kind === 'stop'));
+  await app.enqueue(msg(OWNER, 'after'));
+  assert.equal(channel.sent.at(-1)?.text, 'echo: after', 'it works again after a stop');
+});
+
+test('F1-5: /stop from a stranger does nothing', async () => {
+  const { app, channel } = await paired();
+  const before = channel.sent.length;
+  await app.enqueue(msg('6666', '/stop'));
+  assert.equal(channel.sent.length, before);
+});
+
+test('F1-6: at the cap it says so once, stops calling the model, and /budget raises it', async () => {
+  const { app, channel, brain, clock } = await paired();
+  brain.costUsd = 1.5;
+  await app.enqueue(msg(OWNER, 'one'));
+  await app.enqueue(msg(OWNER, 'two')); // $3.00 spent, cap is $2
+  const calls = brain.calls.length;
+  const before = channel.sent.length;
+  await app.enqueue(msg(OWNER, 'three'));
+  await app.enqueue(msg(OWNER, 'four'));
+  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), [TEXT.capReached]);
+  assert.equal(brain.calls.length, calls, 'no model call past the cap');
+
+  await app.enqueue(msg(OWNER, '/budget 10'));
+  assert.match(channel.sent.at(-1)?.text ?? '', /\$3\.00 of \$10\.00/);
+  await app.enqueue(msg(OWNER, 'five'));
+  assert.equal(channel.sent.at(-1)?.text, 'echo: five');
+
+  await app.enqueue(msg(OWNER, '/budget 2'));
+  clock.set(new Date('2026-12-11T03:00:00Z')); // next local day
+  await app.enqueue(msg(OWNER, 'six'));
+  assert.equal(channel.sent.at(-1)?.text, 'echo: six', 'a new day starts from zero');
+});
+
+test('F3-1: a reminder is confirmed with exact time and zone, and arrives when due', async () => {
+  const { app, channel, brain, scheduler, clock, store } = await paired();
+  brain.script.push(remind({ at: '2026-12-10T18:00', repeat: 'none', text: 'call Sharma ji', urgent: false }));
+  await app.enqueue(msg(OWNER, 'remind me at 6 pm to call Sharma ji'));
+  assert.equal(channel.sent.at(-1)?.text, 'ok\nReminder set: Thu 10 Dec, 6:00 pm IST: call Sharma ji');
+  assert.match(brain.notes.at(-1) ?? '', /2026-12-10T15:00, time zone Asia\/Kolkata/);
+
+  const before = channel.sent.length;
+  clock.set(new Date('2026-12-10T12:29:00Z'));
+  await scheduler.tick();
+  assert.equal(channel.sent.length, before, 'not early');
+  clock.set(new Date('2026-12-10T12:30:10Z'));
+  await scheduler.tick();
+  assert.equal(channel.sent.at(-1)?.text, 'Reminder: call Sharma ji');
+  assert.equal(channel.sent.at(-1)?.to, OWNER);
+  await scheduler.tick();
+  assert.equal(channel.sent.length, before + 1, 'sent once');
+  assert.equal(store.pendingJobs().length, 0);
+});
+
+test('F3-2: a weekday reminder skips Saturday and Sunday', () => {
+  const fri = wallToUtc({ y: 2026, mo: 12, d: 11, h: 8, mi: 0 }, TZ);
+  const next = nextDue(fri, 'weekdays', TZ, fri);
+  assert.deepEqual(wall(next, TZ), { y: 2026, mo: 12, d: 14, h: 8, mi: 0, dow: 1 });
+  const found = extractReminders(remind({ at: '2026-12-12T08:00', repeat: 'weekdays', text: 'check the change calendar' }), TZ, T0);
+  assert.equal(wall(found.requests[0]!.at, TZ).dow, 1, 'a Saturday start moves to Monday');
+});
+
+test('F3-2: a repeating reminder is sent and then moves to its next time', async () => {
+  const { app, channel, brain, scheduler, clock, store } = await paired();
+  brain.script.push(remind({ at: '2026-12-11T08:00', repeat: 'weekdays', text: 'check the change calendar' }));
+  await app.enqueue(msg(OWNER, 'every weekday 8 am remind me to check the change calendar'));
+  assert.match(channel.sent.at(-1)?.text ?? '', /Fri 11 Dec, 8:00 am IST, every weekday: check the change calendar/);
+  clock.set(new Date('2026-12-11T02:30:05Z'));
+  await scheduler.tick();
+  assert.ok(channel.sent.some((m) => m.text === 'Reminder: check the change calendar'));
+  assert.equal(formatWhen(store.pendingJobs()[0]!.dueAt, TZ), 'Mon 14 Dec, 8:00 am IST');
+});
+
+test('F3-3: /reminders lists pending ones and cancels by number', async () => {
+  const { app, channel, brain, store } = await paired();
+  brain.script.push(
+    `[[REMIND ${JSON.stringify({ at: '2026-12-11T09:00', text: 'second' })}]]\n[[REMIND ${JSON.stringify({ at: '2026-12-10T18:00', text: 'first' })}]]`,
+  );
+  await app.enqueue(msg(OWNER, 'two reminders please'));
+  await app.enqueue(msg(OWNER, '/reminders'));
+  const list = channel.sent.at(-1)?.text ?? '';
+  assert.ok(list.indexOf('1. Thu 10 Dec, 6:00 pm IST: first') < list.indexOf('2. Fri 11 Dec, 9:00 am IST: second'));
+  await app.enqueue(msg(OWNER, '/reminders cancel 1'));
+  assert.equal(channel.sent.at(-1)?.text, 'Cancelled: first');
+  assert.deepEqual(store.pendingJobs().map((j) => j.text), ['second']);
+  await app.enqueue(msg(OWNER, '/reminders cancel 9'));
+  assert.match(channel.sent.at(-1)?.text ?? '', /no reminder with that number/);
+});
+
+test('F3-4: a reminder missed while the host was off is sent at once, marked late', async () => {
+  const { store, channel, scheduler, clock } = await paired();
+  store.addJob(new Date('2026-12-10T12:30:00Z'), 'none', 'call Sharma ji', false);
+  clock.set(new Date('2026-12-10T14:00:00Z')); // 7:30 pm, 90 minutes after it was due
+  await scheduler.tick();
+  assert.equal(channel.sent.at(-1)?.text, 'Reminder (late, was due Thu 10 Dec, 6:00 pm IST): call Sharma ji');
+});
+
+test('F3-5 (part): the morning brief comes once, after its time, with the day\'s reminders', async () => {
+  const { store, channel, scheduler, clock } = await paired();
+  store.addJob(new Date('2026-12-11T12:30:00Z'), 'none', 'call Sharma ji', false);
+  const before = channel.sent.length;
+  clock.set(new Date('2026-12-11T01:55:00Z')); // 7:25 am
+  await scheduler.tick();
+  assert.equal(channel.sent.length, before);
+  clock.set(new Date('2026-12-11T02:00:30Z')); // 7:30 am
+  await scheduler.tick();
+  await scheduler.tick();
+  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), ['Good morning. Reminders today: 6:00 pm call Sharma ji.']);
+  assert.ok((channel.sent.at(-1)?.text.split(/\s+/).length ?? 999) < 120);
+});
+
+test('F3-6: nothing is sent in quiet hours unless urgent; held ones arrive at 7 am', async () => {
+  const { store, channel, scheduler, clock, app } = await paired();
+  await app.enqueue(msg(OWNER, '/brief off'));
+  store.addJob(new Date('2026-12-10T17:30:00Z'), 'none', 'normal', false); // 11:00 pm
+  store.addJob(new Date('2026-12-10T17:30:00Z'), 'none', 'urgent one', true);
+  const before = channel.sent.length;
+  clock.set(new Date('2026-12-10T17:30:10Z'));
+  await scheduler.tick();
+  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), ['Reminder: urgent one']);
+  clock.set(new Date('2026-12-11T01:29:00Z')); // 6:59 am
+  await scheduler.tick();
+  assert.equal(channel.sent.length, before + 1);
+  clock.set(new Date('2026-12-11T01:30:10Z')); // 7:00 am
+  await scheduler.tick();
+  assert.match(channel.sent.at(-1)?.text ?? '', /^Reminder \(held during quiet hours, was due Thu 10 Dec, 11:00 pm IST\): normal$/);
+});
+
+test('F3-6: setting a reminder inside quiet hours warns that it will be held', async () => {
+  const { app, channel, brain } = await paired();
+  brain.script.push(remind({ at: '2026-12-10T23:00', text: 'take medicine' }));
+  await app.enqueue(msg(OWNER, 'remind me at 11 pm to take medicine'));
+  assert.match(channel.sent.at(-1)?.text ?? '', /quiet hours.*7:00 am/s);
+});
+
+test('F3-7: with no clear time the model asks, and nothing is stored', async () => {
+  const { app, channel, brain, store } = await paired();
+  brain.script.push('What time should I remind you?');
+  await app.enqueue(msg(OWNER, 'remind me later'));
+  assert.equal(channel.sent.at(-1)?.text, 'What time should I remind you?');
+  assert.equal(store.pendingJobs().length, 0);
+});
+
+test('reminders: a broken or past request is refused and never shown raw', async () => {
+  const { app, channel, brain, store } = await paired();
+  brain.script.push('sure\n[[REMIND {"at":"2026-12-10T09:00","text":"in the past"}]]\n[[REMIND {not json}]]');
+  await app.enqueue(msg(OWNER, 'remind me'));
+  const out = channel.sent.at(-1)?.text ?? '';
+  assert.equal(out, `sure\n${TEXT.reminderRejected}`);
+  assert.ok(!out.includes('[['));
+  assert.equal(store.pendingJobs().length, 0);
+});
+
+test('commands: /help lists commands, unbuilt ones say so, none of them call the model', async () => {
+  const { app, channel, brain } = await paired();
+  await app.enqueue(msg(OWNER, '/help'));
+  assert.equal(channel.sent.at(-1)?.text, TEXT.help);
+  await app.enqueue(msg(OWNER, '/memory'));
+  assert.equal(channel.sent.at(-1)?.text, TEXT.notBuilt);
+  await app.enqueue(msg(OWNER, '/log'));
+  assert.match(channel.sent.at(-1)?.text ?? '', /command/);
+  assert.equal(brain.calls.length, 0);
+});
+
+test('the scheduler sends nothing before pairing', async () => {
+  const { store, channel, scheduler, clock } = setup();
+  store.addJob(new Date('2026-12-10T10:00:00Z'), 'none', 'x', true);
+  clock.set(new Date('2026-12-10T10:01:00Z'));
+  await scheduler.tick();
+  assert.equal(channel.sent.length, 0);
+});
