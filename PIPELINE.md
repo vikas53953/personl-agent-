@@ -22,11 +22,18 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 | F1 rest: retry notice (F1-4), `/stop` (F1-5), daily cap + `/budget` (F1-6), `/help`, `/log` | green | UNVERIFIED | pending |
 | F1 web search with sources (F1-2, F1-7), through a separate reader that gets only the search words | green | UNVERIFIED | pending |
 | F3 Reminders (F3-1 to F3-4, F3-6, F3-7), `/reminders`, quiet hours | green | UNVERIFIED | pending |
-| F3 Morning brief (F3-5) | part: reminders only. Meetings and mail need F4, weather needs web search | UNVERIFIED | pending |
+| F3 Morning brief (F3-5) | part: reminders, today's meetings and unread count. No weather and no "mail that needs him" judgement, because the scheduler never calls the model | UNVERIFIED | pending |
+| Independent break-it checks (3 checker runs, 10 Dec) | 1 high, 6 medium and several low defects found; all fixed with regression tests except the two listed under Known gaps | n/a | n/a |
 | F2 Memory (F2-1 to F2-4), `/memory`, forget, correct | green | UNVERIFIED | pending |
 | F2-5 attack (web text must not write memory or set reminders) | green for web text; mail comes with F4 | UNVERIFIED | pending |
-| F4 Gmail + Calendar read-only | | | |
+| F4 Gmail + Calendar read-only (F4-1 to F4-6), sign-in by pasted address so no port is opened | green | UNVERIFIED | pending, needs his Google sign-in client |
 
+
+## Known gaps (open, low)
+
+- A repeating reminder set for a clock time that a daylight-saving change skips shifts by an hour and stays shifted. Cannot happen in India (no daylight saving).
+- Before pairing, three wrong codes from anyone lock pairing for 15 minutes, the owner included. Pairing is a one-time step at the PC.
+- Google tokens are kept in plain text in the local database file on his PC.
 
 ## Decisions
 
@@ -49,6 +56,7 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 2. iMessage route (asked again when Sprint 3 starts).
 3. Name and personality of the agent.
 4. Daily spend cap. Built with a placeholder of $2 a day (he can change it any time with `/budget`). He has not picked the number yet.
+6. Google sign-in works by pasting the browser's final address into the chat, because the agent must never open a port (law 2). The pasted code is single-use and useless without a secret that stays on his PC. Confirm he is fine with this.
 5. A reminder he sets for a time inside quiet hours (10 pm to 7 am) is held until 7 am unless he says "urgent", as spec row F3-6 reads. The agent tells him this when he sets one. Confirm this is what he wants.
 
 ## Owner setup items (only he can do these)

@@ -57,4 +57,4 @@ export interface WebReader {
   search(query: string, signal?: AbortSignal): Promise<WebResult>;
 }
 
-export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'budget' | 'job' | 'command' | 'memory' | 'web';
+export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'budget' | 'job' | 'command' | 'memory' | 'web' | 'mail';

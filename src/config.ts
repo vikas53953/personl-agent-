@@ -9,6 +9,9 @@ export interface Config {
   dbPath: string;
   /** The owner's time zone, for reminders, quiet hours and the daily cap. */
   timeZone: string;
+  /** A Google "Desktop app" OAuth client, for read-only mail and calendar. Without both, Google stays off. */
+  googleClientId: string | undefined;
+  googleClientSecret: string | undefined;
 }
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -30,6 +33,8 @@ export function loadConfig(): Config {
     effort,
     dbPath: process.env.AGENT_DB?.trim() || './data/agent.sqlite',
     timeZone: checkZone(process.env.AGENT_TZ?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone),
+    googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || undefined,
+    googleClientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() || undefined,
   };
 }
 

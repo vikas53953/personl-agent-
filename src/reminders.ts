@@ -111,14 +111,28 @@ export function listText(jobs: Job[], tz: string): string {
   return `${lines.join('\n')}\nTo cancel one, send: /reminders cancel 2`;
 }
 
-export function briefText(jobs: Job[], now: Date, tz: string): string {
+const BRIEF_WORDS = 119;
+const words = (s: string) => s.split(/\s+/).filter(Boolean).length;
+
+/**
+ * The morning brief. `extra` is the mail and calendar part, when there is one.
+ * The whole thing stays under 120 words: if it runs long, later reminders are counted, not listed.
+ */
+export function briefText(jobs: Job[], now: Date, tz: string, extra = ''): string {
   const today = wall(now, tz);
   const due = jobs.filter((j) => {
     const w = wall(j.dueAt, tz);
     return w.y === today.y && w.mo === today.mo && w.d === today.d;
   });
-  if (due.length === 0) return 'Good morning. No reminders today.';
-  return `Good morning. Reminders today: ${due.map((j) => `${formatTime(j.dueAt, tz)} ${j.text}`).join('; ')}.`;
+  const tail = extra ? ` ${extra}` : '';
+  if (due.length === 0) return `Good morning. No reminders today.${tail}`;
+  const items = due.map((j) => `${formatTime(j.dueAt, tz)} ${j.text}`);
+  for (let shown = items.length; ; shown--) {
+    const more = items.length - shown;
+    const list = [...items.slice(0, shown), ...(more > 0 ? [`and ${more} more, see /reminders`] : [])].join('; ');
+    const text = `Good morning. Reminders today: ${list}.${tail}`;
+    if (words(text) <= BRIEF_WORDS || shown === 0) return text;
+  }
 }
 
 export function addAll(store: Store, requests: ReminderRequest[]): void {

@@ -94,6 +94,8 @@ export class ClaudeCodeBrain implements Brain {
         clearTimeout(timer);
         resolve(stdout);
       });
+      // If Claude Code exits before reading its input, the write fails. That must reject this call, not crash the agent.
+      child.stdin.on('error', () => undefined);
       child.stdin.end(stdin);
     });
   }
@@ -109,10 +111,14 @@ export function renderConversation(history: ChatTurn[], note?: string): string {
   return `${context}This is your text conversation with your owner so far, oldest first.\n\n${lines.join('\n')}\n\nWrite your next text message to the owner. Reply with the message only.`;
 }
 
-/** Stops chat or web text from closing its own block or opening a forged one. Also drops control characters. */
+/**
+ * Stops chat, web, mail or calendar text from closing its own block or opening a forged one.
+ * Also drops control characters. keepWeb is for the app's own note, which holds the real
+ * web, mail and calendar tags; the outside text in it was already escaped.
+ */
 export function escapeTags(text: string, keepWeb = false): string {
-  const names = keepWeb ? 'owner|you|context' : 'owner|you|context|web';
+  const names = keepWeb ? 'owner|you|context' : 'owner|you|context|web|mail|calendar';
   return text
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u00ad\u200b-\u200f\u2060\ufeff]/g, '')
     .replace(new RegExp(`<(\\s*/?\\s*(?:${names})\\b)`, 'gi'), '‹$1');
 }

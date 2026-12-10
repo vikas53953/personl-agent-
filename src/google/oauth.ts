@@ -1,0 +1,233 @@
+import { createHash, randomBytes } from 'node:crypto';
+import type { Store } from '../store.js';
+
+/** Read-only, and only these two. Nothing here can send, delete or change anything. */
+export const SCOPES = [
+  'https://www.googleapis.com/auth/gmail.readonly',
+  'https://www.googleapis.com/auth/calendar.readonly',
+] as const;
+/**
+ * Nothing listens at this address, on purpose: the agent never opens a port.
+ * After sign-in the browser lands on a page that cannot load, and the owner
+ * copies the address, which holds the one-time code, into the chat.
+ */
+export const REDIRECT = 'http://127.0.0.1:1/';
+
+const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
+const TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
+/** The only addresses a signed request may go to: list and read, in Gmail and in the main calendar. */
+const READ_ONLY =
+  /^https:\/\/(gmail\.googleapis\.com\/gmail\/v1\/users\/me\/messages|www\.googleapis\.com\/calendar\/v3\/calendars\/primary\/events)([/?]|$)/;
+const PENDING_MS = 10 * 60_000;
+const TIMEOUT_MS = 20_000;
+const EARLY_MS = 60_000;
+const KEYS = ['google_refresh', 'google_access', 'google_expiry'] as const;
+
+/** The small part of fetch this uses, so a test can pass a fake. */
+export type FetchLike = (
+  url: string,
+  init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
+) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
+
+export type SignIn = 'connected' | 'expired' | 'state' | 'denied' | 'failed';
+
+/** True for the address the browser ends on after sign-in, with or without the http part. */
+export function isRedirect(text: string): boolean {
+  return /^(http:\/\/)?127\.0\.0\.1:1\//i.test(text);
+}
+
+/** What a bare sign-in code from Google looks like, if the owner copies only that. */
+export function isBareCode(text: string): boolean {
+  return /^4\/[\w.%-]{10,}$/.test(text);
+}
+
+/**
+ * The Google sign-in and every signed request. Tokens stay in the local store
+ * and in this class: they never go to the model, the chat or the log. Errors
+ * thrown here are fixed phrases, so nothing Google sent back can reach the log.
+ */
+export class GoogleAuth {
+  /** Lives in memory only. A restart or ten minutes ends a half-done sign-in. */
+  private waiting: { verifier: string; state: string; until: number } | undefined;
+
+  constructor(
+    private store: Store,
+    private clientId: string | undefined,
+    private clientSecret: string | undefined,
+    private fetchFn: FetchLike = (url, init) => globalThis.fetch(url, init),
+    private now: () => Date = () => new Date(),
+  ) {}
+
+  /** False until the owner has put a Google client id and secret in .env. */
+  configured(): boolean {
+    return Boolean(this.clientId && this.clientSecret);
+  }
+
+  connected(): boolean {
+    return this.configured() && Boolean(this.store.getKv('google_refresh'));
+  }
+
+  pending(): boolean {
+    return this.waiting !== undefined && this.waiting.until > this.now().getTime();
+  }
+
+  /** Starts a sign-in and returns the link for the owner to open. */
+  begin(): string {
+    const verifier = randomBytes(48).toString('base64url');
+    const state = randomBytes(16).toString('base64url');
+    this.waiting = { verifier, state, until: this.now().getTime() + PENDING_MS };
+    const q = new URLSearchParams({
+      client_id: this.clientId ?? '',
+      redirect_uri: REDIRECT,
+      response_type: 'code',
+      scope: SCOPES.join(' '),
+      state,
+      // PKCE: only the program that made this link can turn the code into a token.
+      code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+      code_challenge_method: 'S256',
+      access_type: 'offline',
+      prompt: 'consent',
+    });
+    return `${AUTH_URL}?${q.toString()}`;
+  }
+
+  /** Takes the pasted address (or bare code) and finishes the sign-in. */
+  async finish(pasted: string, signal?: AbortSignal): Promise<SignIn> {
+    const w = this.waiting;
+    if (!w || !this.pending()) {
+      this.waiting = undefined;
+      return 'expired';
+    }
+    let code = pasted;
+    if (isRedirect(pasted)) {
+      let q: URLSearchParams;
+      try {
+        q = new URL(pasted.startsWith('http') ? pasted : `http://${pasted}`).searchParams;
+      } catch {
+        return 'failed';
+      }
+      // The state proves this answer belongs to the link this program made.
+      if (q.get('state') !== w.state) return 'state';
+      if (q.get('error')) {
+        this.waiting = undefined;
+        return 'denied';
+      }
+      code = q.get('code') ?? '';
+    }
+    if (!code) return 'failed';
+    this.waiting = undefined; // a code works once
+    const res = await this.post(
+      TOKEN_URL,
+      {
+        grant_type: 'authorization_code',
+        code,
+        code_verifier: w.verifier,
+        client_id: this.clientId ?? '',
+        client_secret: this.clientSecret ?? '',
+        redirect_uri: REDIRECT,
+      },
+      signal,
+    );
+    if (!res.ok) return 'failed';
+    const t = (await res.json()) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown };
+    if (typeof t.refresh_token !== 'string' || !t.refresh_token) return 'failed';
+    this.store.setKv('google_refresh', t.refresh_token);
+    this.keepAccess(t);
+    return 'connected';
+  }
+
+  /** Revokes the sign-in at Google, then deletes it here whatever Google said. True when Google confirmed. */
+  async disconnect(signal?: AbortSignal): Promise<boolean> {
+    const refresh = this.store.getKv('google_refresh');
+    try {
+      if (!refresh) return false;
+      return (await this.post(REVOKE_URL, { token: refresh }, signal)).ok;
+    } catch {
+      return false;
+    } finally {
+      this.forget();
+    }
+  }
+
+  /** One signed, read-only GET. Anything outside the read-only list is refused before it leaves. */
+  async get(url: string, signal?: AbortSignal): Promise<unknown> {
+    if (!READ_ONLY.test(url)) throw new Error('google request failed');
+    for (let attempt = 1; ; attempt++) {
+      const token = await this.token(signal);
+      const res = await this.fetchFn(url, {
+        method: 'GET',
+        headers: { authorization: `Bearer ${token}` },
+        signal: limit(signal),
+      });
+      if (res.status === 401 && attempt === 1) {
+        this.store.deleteKv('google_access'); // stale early; get a new one and try once more
+        continue;
+      }
+      if (!res.ok) throw new Error('google request failed');
+      return res.json();
+    }
+  }
+
+  /** A working access token, renewed when it has run out. */
+  private async token(signal?: AbortSignal): Promise<string> {
+    const refresh = this.store.getKv('google_refresh');
+    if (!this.configured() || !refresh) throw new Error('google is not connected');
+    const access = this.store.getKv('google_access');
+    const expiry = Number(this.store.getKv('google_expiry') ?? 0);
+    if (access && expiry - EARLY_MS > this.now().getTime()) return access;
+    const res = await this.post(
+      TOKEN_URL,
+      {
+        grant_type: 'refresh_token',
+        refresh_token: refresh,
+        client_id: this.clientId ?? '',
+        client_secret: this.clientSecret ?? '',
+      },
+      signal,
+    );
+    if (res.status === 400 || res.status === 401) {
+      // Google no longer accepts the sign-in (removed, or expired). Keeping it would fail forever.
+      this.forget();
+      throw new Error('google sign-in expired');
+    }
+    if (!res.ok) throw new Error('google request failed');
+    const fresh = this.keepAccess((await res.json()) as { access_token?: unknown; expires_in?: unknown });
+    if (!fresh) throw new Error('google request failed');
+    return fresh;
+  }
+
+  private keepAccess(t: { access_token?: unknown; expires_in?: unknown }): string | undefined {
+    if (typeof t.access_token !== 'string' || !t.access_token) return undefined;
+    const seconds = typeof t.expires_in === 'number' && t.expires_in > 0 ? t.expires_in : 0;
+    this.store.setKv('google_access', t.access_token);
+    this.store.setKv('google_expiry', String(this.now().getTime() + seconds * 1000));
+    return t.access_token;
+  }
+
+  private forget(): void {
+    for (const k of KEYS) this.store.deleteKv(k);
+    this.waiting = undefined;
+  }
+
+  private post(url: string, form: Record<string, string>, signal?: AbortSignal) {
+    return this.fetchFn(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(form).toString(),
+      signal: limit(signal),
+    });
+  }
+}
+
+/** /stop or a slow Google, whichever comes first, ends the request. */
+function limit(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+/** One line of text from Google, safe to put in a list: no line breaks, no control characters, not too long. */
+export function oneLine(value: unknown, max: number): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}

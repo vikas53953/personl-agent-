@@ -23,7 +23,7 @@ Fill in `.env` first. The first start prints a 6-digit pairing code.
 ## Safety rules the code keeps
 
 1. Owner only. Strangers get no reply and cause no model call.
-2. No open port. The agent dials out to Telegram and Claude; nothing dials in.
+2. No open port. The agent dials out to Telegram, Claude and, once you connect it, Google (read-only mail and calendar); nothing dials in.
 3. Keys live in `.env` on your machine, which git ignores. They never go into a prompt or the audit log.
 4. Every model call, send and dropped message is written to the audit log.
 

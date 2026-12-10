@@ -247,7 +247,7 @@ test('commands: /help lists commands, unbuilt ones say so, none of them call the
   await app.enqueue(msg(OWNER, '/help'));
   assert.equal(channel.sent.at(-1)?.text, TEXT.help);
   await app.enqueue(msg(OWNER, '/connect google'));
-  assert.equal(channel.sent.at(-1)?.text, TEXT.notBuilt);
+  assert.equal(channel.sent.at(-1)?.text, TEXT.googleNotSetUp);
   await app.enqueue(msg(OWNER, '/log'));
   assert.match(channel.sent.at(-1)?.text ?? '', /command/);
   assert.equal(brain.calls.length, 0);

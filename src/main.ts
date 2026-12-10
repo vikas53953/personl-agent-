@@ -6,6 +6,7 @@ import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
 import { ClaudeCodeReader } from './agent/reader.js';
 import { Scheduler } from './scheduler.js';
 import { TelegramAdapter } from './channels/telegram.js';
+import { GoogleAuth } from './google/oauth.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -15,12 +16,16 @@ async function main(): Promise<void> {
     config.brain === 'api'
       ? new ClaudeBrain(config.model, config.effort)
       : new ClaudeCodeBrain(config.model, config.effort);
+  // Mail and calendar are read-only, and on only with the plan brain, like web search:
+  // that brain is the one that fences outside text off from the owner's words.
+  const google = config.brain === 'plan' ? new GoogleAuth(store, config.googleClientId, config.googleClientSecret) : undefined;
   const app = new App(store, brain, telegram, () => new Date(), {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.
     reader: config.brain === 'plan' ? new ClaudeCodeReader(config.model) : undefined,
+    google,
   });
-  const scheduler = new Scheduler(store, telegram, config.timeZone);
+  const scheduler = new Scheduler(store, telegram, config.timeZone, () => new Date(), google);
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();

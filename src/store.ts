@@ -183,6 +183,10 @@ export class Store {
       .run(key, value);
   }
 
+  deleteKv(key: string): void {
+    this.db.prepare('DELETE FROM kv WHERE key = ?').run(key);
+  }
+
   close(): void {
     this.db.close();
   }

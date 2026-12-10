@@ -73,6 +73,8 @@ export class ClaudeCodeReader implements WebReader {
           reject(new Error('web reader returned something that is not JSON'));
         }
       });
+      // If Claude Code exits before reading its input, the write fails. That must reject this call, not crash the agent.
+      child.stdin.on('error', () => undefined);
       child.stdin.end(`Search request: ${query}`);
     });
   }

@@ -45,7 +45,8 @@ export class Budget {
   }
 
   add(usd: number): void {
-    const safe = typeof usd === 'number' && Number.isFinite(usd) && usd > 0 ? usd : 0;
+    // One run can never count for more than this, so a wild figure cannot overflow the total.
+    const safe = typeof usd === 'number' && Number.isFinite(usd) && usd > 0 ? Math.min(usd, 1000) : 0;
     this.store.setKv(`spend:${this.day()}`, String(this.spent() + safe));
   }
 

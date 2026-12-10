@@ -2,6 +2,8 @@ import type { ChannelAdapter } from './types.js';
 import type { Store } from './store.js';
 import { briefText, nextDue } from './reminders.js';
 import { dayKey, formatWhen, inQuietHours, wall } from './time.js';
+import type { GoogleAuth } from './google/oauth.js';
+import { googleBrief, type GoogleBrief } from './google/brief.js';
 
 const TICK_MS = 20_000;
 const LATE_MS = 120_000;
@@ -15,12 +17,15 @@ export const DEFAULT_BRIEF = '07:30';
 export class Scheduler {
   private timer: NodeJS.Timeout | undefined;
   private running = false;
+  private lastFailureAt = -Infinity;
 
   constructor(
     private store: Store,
     private channel: ChannelAdapter,
     private tz: string,
     private now: () => Date = () => new Date(),
+    /** When Google is connected the brief adds today's meetings and unread mail. */
+    private google?: GoogleAuth,
   ) {}
 
   start(): void {
@@ -57,10 +62,10 @@ export class Scheduler {
           await this.send(owner, text);
         } catch (e) {
           // It stays pending and is tried again next tick. Other jobs still go out.
-          this.store.audit('error', `scheduler: reminder not sent (${e instanceof Error ? e.name : 'error'})`);
+          this.noteFailure(e);
           continue;
         }
-        if (held) this.store.setKv(heldKey, '');
+        if (held) this.store.deleteKv(heldKey);
         if (job.repeat === 'none') this.store.deleteJob(job.id);
         else this.store.setJobDue(job.id, nextDue(job.dueAt, job.repeat, this.tz, now));
       }
@@ -73,6 +78,14 @@ export class Scheduler {
     }
   }
 
+  /** At most one log line every ten minutes, so a long outage cannot flood the log. */
+  private noteFailure(e: unknown): void {
+    const t = this.now().getTime();
+    if (t - this.lastFailureAt < 600_000) return;
+    this.lastFailureAt = t;
+    this.store.audit('error', `scheduler: reminder not sent (${e instanceof Error ? e.name : 'error'}), trying again each tick`);
+  }
+
   private async maybeBrief(owner: string, now: Date, quiet: boolean): Promise<void> {
     const at = this.store.getKv('brief_time') ?? DEFAULT_BRIEF;
     if (at === 'off' || quiet) return;
@@ -81,13 +94,24 @@ export class Scheduler {
     const [h, mi] = at.split(':').map(Number) as [number, number];
     const w = wall(now, this.tz);
     if (w.h * 60 + w.mi < h * 60 + mi || w.h >= BRIEF_LATEST_H) return;
-    await this.send(owner, briefText(this.store.pendingJobs(), now, this.tz));
+    let extra: GoogleBrief | undefined;
+    if (this.google?.connected()) {
+      try {
+        extra = await googleBrief(this.google, now, this.tz);
+      } catch (e) {
+        // Google being down must not cost the owner his reminders.
+        this.store.audit('error', `scheduler: google not read, brief sent without it (${e instanceof Error ? e.name : 'error'})`);
+      }
+    }
+    const jobs = this.store.pendingJobs();
+    await this.send(owner, briefText(jobs, now, this.tz, extra?.text), briefText(jobs, now, this.tz, extra?.kept));
     this.store.setKv('brief_last', today); // only after it really went out
   }
 
-  private async send(owner: string, text: string): Promise<void> {
+  /** `kept` is what goes in the chat history when it must differ from what was sent. */
+  private async send(owner: string, text: string, kept = text): Promise<void> {
     await this.channel.send({ channel: this.channel.channel, to: owner, text });
-    this.store.addMessage(this.channel.channel, { role: 'assistant', text }, this.now());
+    this.store.addMessage(this.channel.channel, { role: 'assistant', text: kept }, this.now());
     this.store.audit('job', `${this.channel.channel} ${text.length} chars`);
   }
 }
