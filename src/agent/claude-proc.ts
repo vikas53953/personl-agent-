@@ -19,9 +19,9 @@ export interface ClaudeResult {
   modelUsage?: Record<string, unknown>;
 }
 
-/** The one input line a process gets. */
-export function userLine(text: string): string {
-  return `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })}\n`;
+/** The one input line a process gets. Photos and files go as extra content blocks after the text (S2, section P). */
+export function userLine(text: string, blocks: object[] = []): string {
+  return `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }, ...blocks] } })}\n`;
 }
 
 /** The final result line from the output, or undefined when there is none. */
@@ -105,7 +105,7 @@ export class ClaudeProc {
     force.unref();
   }
 
-  run(input: string, signal: AbortSignal | undefined, timeoutMs: number): Promise<string> {
+  run(input: string, signal: AbortSignal | undefined, timeoutMs: number, blocks: object[] = []): Promise<string> {
     if (this.closed) return Promise.reject(new Error('stopped'));
     if (signal?.aborted) return Promise.reject(new Error('stopped')); // no process is spent on a cancelled request
     let r = this.spare;
@@ -137,7 +137,7 @@ export class ClaudeProc {
       signal?.addEventListener('abort', onAbort, { once: true });
       if (running.ended) return settle();
       running.onEnd = settle;
-      running.child.stdin.end(userLine(input));
+      running.child.stdin.end(userLine(input, blocks));
     });
   }
 

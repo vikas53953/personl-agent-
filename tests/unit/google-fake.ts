@@ -1,4 +1,4 @@
-import type { FetchLike } from '../../src/google/oauth.js';
+import { SCOPES, type FetchLike } from '../../src/google/oauth.js';
 
 /**
  * A scripted stand-in for Google, for tests only. Everything in it is made up:
@@ -33,6 +33,13 @@ export class FakeGoogle {
   tokenStatus = 200;
   revokeStatus = 200;
   delayMs = 0;
+  /** What the token answer says was granted. Undefined: no scope field at all. */
+  scopes: readonly string[] | undefined = SCOPES;
+  /** Sending a mail and adding an event answer with this status. 'timeout': no answer, the request hangs until aborted. */
+  writeStatus: number | 'timeout' = 200;
+  /** Every send and insert, with its body read back. */
+  sent: { raw: string; message: string }[] = [];
+  inserted: Record<string, unknown>[] = [];
   private issued = 0;
 
   fetch: FetchLike = async (url, init = {}) => {
@@ -54,9 +61,37 @@ export class FakeGoogle {
         access_token: `FAKE-ACCESS-${++this.issued}`,
         expires_in: 3600,
         ...(first ? { refresh_token: 'FAKE-REFRESH-1' } : {}),
+        ...(this.scopes ? { scope: this.scopes.join(' ') } : {}),
       });
     }
     if (url === 'https://oauth2.googleapis.com/revoke') return json(this.revokeStatus, {});
+    const write =
+      init.method === 'POST' &&
+      (url === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send' ||
+        url === 'https://www.googleapis.com/calendar/v3/calendars/primary/events?sendUpdates=none');
+    if (write) {
+      if (this.writeStatus === 'timeout') {
+        return new Promise((_, reject) => {
+          // AbortSignal.timeout does not keep the process alive; this timer does, until the abort comes.
+          const hold = setTimeout(() => reject(new Error('fake timeout never aborted')), 30_000);
+          const stop = () => {
+            clearTimeout(hold);
+            reject(new Error('aborted'));
+          };
+          if (init.signal?.aborted) stop();
+          init.signal?.addEventListener('abort', stop);
+        });
+      }
+      if (this.writeStatus !== 200) return json(this.writeStatus, { error: { message: 'SECRET-GOOGLE-ERROR-TEXT' } });
+      const body = JSON.parse(init.body ?? '{}') as Record<string, unknown>;
+      if (u.hostname === 'gmail.googleapis.com') {
+        const raw = String(body.raw);
+        this.sent.push({ raw, message: Buffer.from(raw, 'base64url').toString('utf8') });
+        return json(200, { id: `sent-${this.sent.length}`, labelIds: ['SENT'] });
+      }
+      this.inserted.push(body);
+      return json(200, { id: `ev-${this.inserted.length}`, status: 'confirmed' });
+    }
     if (this.apiStatus !== 200) return json(this.apiStatus, { error: { message: 'SECRET-GOOGLE-ERROR-TEXT' } });
     if (u.hostname === 'gmail.googleapis.com' && u.pathname === '/gmail/v1/users/me/messages') {
       const unreadOnly = (u.searchParams.get('q') ?? '').includes('is:unread');
@@ -83,6 +118,13 @@ export class FakeGoogle {
     }
     return json(404, {});
   };
+
+  /** Requests that were neither a read nor a sign-in or sign-out: sends and inserts. */
+  writes(): FakeCall[] {
+    return this.calls.filter(
+      (c) => c.method !== 'GET' && !['https://oauth2.googleapis.com/token', 'https://oauth2.googleapis.com/revoke'].includes(c.url),
+    );
+  }
 
   /** True when every request so far was one this app is allowed to make: reads, plus sign-in and sign-out. */
   onlyReads(): boolean {

@@ -13,6 +13,22 @@ export interface InboundMessage {
   chatId?: string;
   /** Photos and documents (Sprint 2, P rows). Bytes stay in memory for the one turn (law 12). */
   attachments?: Attachment[];
+  /**
+   * Photos and documents not fetched yet. The app checks the sender and the limits first and
+   * only then calls download(), so a stranger's file or a refused one is never fetched.
+   */
+  files?: InboundFile[];
+}
+
+export interface InboundFile {
+  /** What the chat app says it is. The app checks the bytes itself. 'other' is voice, video, sticker and the like. */
+  kind: Attachment['kind'] | 'other';
+  mediaType?: string;
+  name?: string;
+  /** The size the chat app reports, when it does. Checked before download. */
+  size?: number;
+  /** Fetches the bytes, and fails with FileTooBig past max bytes. Its errors never carry a URL. */
+  download?(max: number, signal?: AbortSignal): Promise<Uint8Array>;
 }
 
 export interface Tap {
@@ -77,6 +93,8 @@ export interface BrainOptions {
   note?: string;
   /** Aborting it must stop the model call. */
   signal?: AbortSignal;
+  /** Photos and files sent with the owner's last message. In memory for this turn only (S2 law 12). */
+  attachments?: Attachment[];
 }
 
 /** The model behind the agent. The real one calls Claude. */

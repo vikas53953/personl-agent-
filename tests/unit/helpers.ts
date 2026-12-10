@@ -1,4 +1,4 @@
-import type { Brain, BrainOptions, BrainReply, ChannelAdapter, ChatTurn, InboundMessage, OutboundMessage } from '../../src/types.js';
+import type { Attachment, Brain, BrainOptions, BrainReply, ChannelAdapter, ChatTurn, InboundMessage, OutboundMessage } from '../../src/types.js';
 import type { Store } from '../../src/store.js';
 
 /**
@@ -54,6 +54,8 @@ export function tapMsg(proposalId: string, choice: 'approve' | 'cancel', fromId:
 export class FakeBrain implements Brain {
   calls: ChatTurn[][] = [];
   notes: (string | undefined)[] = [];
+  /** The photos and files each call was given (S2, section P). */
+  attachments: (Attachment[] | undefined)[] = [];
   fail = false;
   /** Fail this many calls, then work. */
   failTimes = 0;
@@ -64,6 +66,7 @@ export class FakeBrain implements Brain {
   async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
     this.calls.push(history);
     this.notes.push(opts.note);
+    this.attachments.push(opts.attachments);
     // A real model takes time. An instant fake hides ordering bugs.
     await new Promise<void>((resolve, reject) => {
       const t = setTimeout(resolve, this.delayMs);

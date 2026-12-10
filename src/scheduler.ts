@@ -5,6 +5,7 @@ import { dayKey, formatWhen, inQuietHours, wall } from './time.js';
 import type { GoogleAuth } from './google/oauth.js';
 import { googleBrief, type GoogleBrief } from './google/brief.js';
 import type { Brief, BriefWriter } from './brief.js';
+import { deliveryChannel } from './channels/whatsapp/service.js';
 
 const TICK_MS = 20_000;
 const LATE_MS = 120_000;
@@ -162,14 +163,33 @@ export class Scheduler {
     }
   }
 
-  /** `kept` is what goes in the chat history when it must differ from what was sent. */
+  /**
+   * `kept` is what goes in the chat history when it must differ from what was sent.
+   * It goes where /here points (S2-W11, Telegram by default). When WhatsApp is down it
+   * falls back to the main channel, so a reminder never waits on WhatsApp.
+   */
   private async send(owner: string, text: string, kept = text): Promise<void> {
-    await this.channel.send({ channel: this.channel.channel, to: owner, text });
+    let channel = this.channel.channel;
+    let to = owner;
+    const here = deliveryChannel(this.store);
+    const hereOwner = here === channel ? undefined : this.store.getOwner(here);
+    let sent = false;
+    if (hereOwner) {
+      try {
+        await this.channel.send({ channel: here, to: hereOwner, text });
+        channel = here;
+        to = hereOwner;
+        sent = true;
+      } catch (e) {
+        this.noteFailure(e, `${here} delivery`);
+      }
+    }
+    if (!sent) await this.channel.send({ channel, to, text });
     try {
-      this.store.addMessage(this.channel.channel, { role: 'assistant', text: kept }, this.now());
+      this.store.addMessage(channel, { role: 'assistant', text: kept }, this.now());
     } catch {
       // It went out. A store that is busy must not make it go out a second time.
     }
-    this.store.audit('job', `${this.channel.channel} ${text.length} chars`);
+    this.store.audit('job', `${channel} ${text.length} chars`);
   }
 }

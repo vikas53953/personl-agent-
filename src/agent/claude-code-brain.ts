@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
 import { ClaudeProc, STREAM_ARGS, resultOf } from './claude-proc.js';
-import type { Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
+import type { Attachment, Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 
 const TIMEOUT_MS = 90_000;
@@ -49,7 +49,7 @@ export class ClaudeCodeBrain implements Brain {
   }
 
   async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
-    const out = await this.proc.run(renderConversation(history, opts.note), opts.signal, TIMEOUT_MS);
+    const out = await this.proc.run(renderConversation(history, opts.note), opts.signal, TIMEOUT_MS, mediaBlocks(opts.attachments));
     const parsed = resultOf(out);
     if (!parsed) throw new Error('claude -p returned something that is not JSON');
     const text = (parsed.result ?? '').trim();
@@ -84,12 +84,27 @@ export function renderConversation(history: ChatTurn[], note?: string): string {
 }
 
 /**
+ * Photos and files as content blocks for the one stream-json user line, exactly as the spec
+ * shows: base64 image and PDF document blocks, and a text file as an escaped <document> text block.
+ * Built in memory for this call only; nothing is written to disk (S2 law 12).
+ */
+export function mediaBlocks(attachments: Attachment[] = []): object[] {
+  const b64 = (a: Attachment) => Buffer.from(a.bytes.buffer, a.bytes.byteOffset, a.bytes.byteLength).toString('base64');
+  return attachments.map((a) => {
+    if (a.kind === 'image') return { type: 'image', source: { type: 'base64', media_type: a.mediaType, data: b64(a) } };
+    if (a.kind === 'pdf') return { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64(a) } };
+    const name = escapeTags(a.name ?? 'file').replace(/["<>&]/g, '').slice(0, 60);
+    return { type: 'text', text: `<document name="${name}">\n${escapeTags(new TextDecoder().decode(a.bytes))}\n</document>` };
+  });
+}
+
+/**
  * Stops chat, web, mail or calendar text from closing its own block or opening a forged one.
  * Also drops control characters. keepWeb is for the app's own note, which holds the real
  * web, mail and calendar tags; the outside text in it was already escaped.
  */
 export function escapeTags(text: string, keepWeb = false): string {
-  const names = keepWeb ? 'owner|you|context' : 'owner|you|context|web|mail|calendar';
+  const names = keepWeb ? 'owner|you|context|document' : 'owner|you|context|web|mail|calendar|document';
   return text
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u00ad\u200b-\u200f\u2060\ufeff]/g, '')
     .replace(new RegExp(`<(\\s*/?\\s*(?:${names})\\b)`, 'gi'), '‹$1');

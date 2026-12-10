@@ -48,9 +48,9 @@ Started 11 Dec on the owner's overnight instruction, after round 3 was clean. Th
 |------|----------------|---------|------------|
 | Approval engine: cards with Approve and Cancel, bound to the exact content, once only, 15-minute life, `/pending` (S2-A1 to A12) | green | UNVERIFIED (`tests/real-ai/approval.test.ts`) | pending |
 | Always-on Linux host: `AGENT_DATA_DIR`, install script, systemd unit, `/status`, sign-in check (S2-H1 to H9) | green; the install script has never run on a real server | n/a | pending, needs his server |
-| Send mail and create events with approval (S2-M) | not built yet | | |
-| Photos and documents in (S2-P) | not built yet | | |
-| WhatsApp adapter (S2-W) | not built yet | | |
+| Send mail and create events with approval (S2-M1 to M9): always a card, four Google scopes, a Sprint 1 sign-in stays read-only until he reconnects | green | UNVERIFIED (`tests/real-ai/google-actions.test.ts`) | pending, needs two more permissions on his Google client |
+| Photos, PDFs and text files in on Telegram (S2-P1 to P8): kept in memory for the turn only, a turn with a file can only propose cards | green | UNVERIFIED (`tests/real-ai/media.test.ts`); whether Claude Code accepts image and PDF blocks is being tried on his PC | pending |
+| WhatsApp adapter (S2-W1 to W11, W9 media not yet): off unless `WHATSAPP_ENABLED=1`, library `baileys` 7.2.0 as an optional install | green against a stand-in; never connected to the real WhatsApp | n/a until linked | pending, needs his spare number |
 
 Decision taken without him, to confirm: the draft's law 4 said that after any web page or mail is read, the next 20 messages cannot look anything up or save memory. That would refuse a second weather question right after the first, so it is built but switched off (`carryTaint`). Sending mail and making events need an approval card either way.
 

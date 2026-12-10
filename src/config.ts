@@ -19,6 +19,10 @@ export interface Config {
   hostLabel: string | undefined;
   /** AGENT_DEADMAN_URL: an https address pinged every 5 minutes. Off when empty. */
   deadmanUrl: string | undefined;
+  /** WHATSAPP_ENABLED=1: load the WhatsApp library and run the adapter (S2 section W). Off otherwise. */
+  whatsappEnabled: boolean;
+  /** WHATSAPP_NUMBER: the spare number, as written in .env. Checked by /link whatsapp. */
+  whatsappNumber: string | undefined;
 }
 
 export interface DataPaths {
@@ -68,6 +72,8 @@ export function loadConfig(): Config {
     dataDir: dataPaths().dataDir,
     hostLabel: hostLabel(process.env.AGENT_HOST_LABEL),
     deadmanUrl: deadmanUrl(process.env.AGENT_DEADMAN_URL),
+    whatsappEnabled: process.env.WHATSAPP_ENABLED?.trim() === '1',
+    whatsappNumber: process.env.WHATSAPP_NUMBER?.trim() || undefined,
   };
 }
 

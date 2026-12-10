@@ -1,8 +1,24 @@
-import type { ChannelAdapter, InboundMessage, OutboundMessage, Tap } from '../types.js';
+import type { ChannelAdapter, InboundFile, InboundMessage, OutboundMessage, Tap } from '../types.js';
+import { FileTooBig, LIMITS, declaredKind } from '../media.js';
 
 const API = 'https://api.telegram.org';
 const POLL_SECONDS = 30;
 const MAX_MESSAGE = 4096;
+/** Telegram bots download files up to 20 MB [unverified]; a bigger one is refused before download. */
+export const TELEGRAM_FILE_MAX = 20 * 1024 * 1024;
+const DOWNLOAD_MS = 60_000;
+
+interface TgPhotoSize {
+  file_id?: string;
+  file_size?: number;
+}
+
+interface TgDocument {
+  file_id?: string;
+  file_name?: string;
+  mime_type?: string;
+  file_size?: number;
+}
 
 interface TgUpdate {
   update_id: number;
@@ -12,6 +28,16 @@ interface TgUpdate {
     caption?: string;
     chat: { id: number; type: string };
     from?: { id: number };
+    /** Photos sent together as an album come as one message each with the same group id. */
+    media_group_id?: string;
+    photo?: TgPhotoSize[];
+    document?: TgDocument;
+    voice?: unknown;
+    audio?: unknown;
+    video?: unknown;
+    video_note?: unknown;
+    sticker?: unknown;
+    animation?: unknown;
   };
   callback_query?: {
     id: string;
@@ -75,10 +101,15 @@ export class TelegramAdapter implements ChannelAdapter {
   private abort = new AbortController();
   private retryAfter = 1;
 
+  private log: (line: string) => void;
+
   constructor(
     private token: string,
-    private log: (line: string) => void = () => {},
-  ) {}
+    log: (line: string) => void = () => {},
+  ) {
+    // The token is part of every Telegram URL. Whatever an error carries, it never reaches the log.
+    this.log = (line) => log(token ? line.split(token).join('<token>') : line);
+  }
 
   async start(onMessage: (m: InboundMessage) => Promise<void>): Promise<void> {
     // A bad token fails at once. A network that is not up yet (PC just started) is waited for.
@@ -158,10 +189,17 @@ export class TelegramAdapter implements ChannelAdapter {
           // Telegram keeps the last list when this is left out, so it names both every time.
           allowed_updates: ['message', 'callback_query'],
         })) as TgUpdate[];
+        // An album is one message per photo; photos of one album in this batch are passed on as one message.
+        let album: { group: string; m: InboundMessage } | undefined;
+        const flush = () => {
+          if (album) onMessage(album.m).catch(() => this.log('a message could not be handled'));
+          album = undefined;
+        };
         for (const u of updates) {
           this.offset = u.update_id + 1;
           const q = u.callback_query;
           if (q?.from) {
+            flush();
             // The app checks the sender and the chat against the owner and logs a drop, before anything else.
             const tap: InboundMessage = {
               channel: 'telegram',
@@ -176,19 +214,31 @@ export class TelegramAdapter implements ChannelAdapter {
           }
           const msg = u.message;
           if (!msg?.from || msg.chat.type !== 'private') continue;
-          // A photo with a caption is read as its caption. Anything else without text is passed on
-          // marked as such, so the owner is told instead of met with silence.
+          // A caption is read as the text. Photos and documents are passed on undownloaded: the app
+          // fetches them only after it has checked the sender and the limits. Anything else
+          // without text is passed on marked as such, so the owner is told instead of met with silence.
           const text = msg.text ?? msg.caption ?? '';
+          const files = this.filesOf(msg);
+          const sender = String(msg.from.id);
+          if (album && msg.media_group_id === album.group && album.m.senderId === sender) {
+            album.m.files = [...(album.m.files ?? []), ...files];
+            if (!album.m.text) album.m.text = text;
+            continue;
+          }
+          flush();
           const m: InboundMessage = {
             channel: 'telegram',
-            senderId: String(msg.from.id),
+            senderId: sender,
             text,
             at: new Date(msg.date * 1000),
             chatId: String(msg.chat.id),
           };
-          if (!text) m.unsupported = true;
-          onMessage(m).catch(() => this.log('a message could not be handled'));
+          if (files.length > 0) m.files = files;
+          else if (!text) m.unsupported = true;
+          if (msg.media_group_id && files.length > 0) album = { group: msg.media_group_id, m };
+          else onMessage(m).catch(() => this.log('a message could not be handled'));
         }
+        flush();
       } catch (e) {
         if (!this.running) return;
         if (e instanceof TelegramError && e.code === 409) {
@@ -199,6 +249,80 @@ export class TelegramAdapter implements ChannelAdapter {
         this.log(`telegram poll failed, retrying in 5 s: ${e instanceof Error ? e.message : String(e)}`);
         await sleep(5000);
       }
+    }
+  }
+
+  /** The photo, document or other media of a message, not downloaded. */
+  private filesOf(msg: NonNullable<TgUpdate['message']>): InboundFile[] {
+    // An animation also carries a document field; it is not a document to read.
+    if (msg.voice || msg.audio || msg.video || msg.video_note || msg.sticker || msg.animation) return [{ kind: 'other' }];
+    const out: InboundFile[] = [];
+    const sizes = (msg.photo ?? []).filter((p) => typeof p.file_id === 'string' && p.file_id);
+    if (sizes.length > 0) {
+      // Telegram lists the sizes small to large. The largest that fits the limit is taken.
+      const p = sizes.filter((s) => (s.file_size ?? 0) <= LIMITS.image).at(-1) ?? sizes.at(-1)!;
+      const f: InboundFile = { kind: 'image', mediaType: 'image/jpeg', download: (max, signal) => this.download(p.file_id!, max, signal) };
+      if (typeof p.file_size === 'number') f.size = p.file_size;
+      out.push(f);
+    }
+    const d = msg.document;
+    if (d && typeof d.file_id === 'string' && d.file_id) {
+      const f: InboundFile = { kind: declaredKind(d.mime_type, d.file_name), download: (max, signal) => this.download(d.file_id!, max, signal) };
+      if (d.mime_type) f.mediaType = d.mime_type;
+      if (d.file_name) f.name = d.file_name;
+      if (typeof d.file_size === 'number') f.size = d.file_size;
+      out.push(f);
+    }
+    return out;
+  }
+
+  /**
+   * Fetches a file into memory, never past max bytes. The download address holds the bot
+   * token, so no error from here carries it: every failure is one fixed phrase.
+   */
+  private async download(fileId: string, max: number, signal?: AbortSignal): Promise<Uint8Array> {
+    const limit = Math.min(max, TELEGRAM_FILE_MAX);
+    const failed = () => new Error('telegram file download failed');
+    let info: { file_path?: unknown; file_size?: unknown };
+    try {
+      info = (await this.call('getFile', { file_id: fileId })) as typeof info;
+    } catch {
+      throw failed();
+    }
+    if (typeof info?.file_size === 'number' && info.file_size > limit) throw new FileTooBig();
+    const path = typeof info?.file_path === 'string' ? info.file_path : '';
+    if (!/^[\w\-./]{1,256}$/.test(path) || path.includes('..')) throw failed();
+    const signals = [this.abort.signal, AbortSignal.timeout(DOWNLOAD_MS), ...(signal ? [signal] : [])];
+    try {
+      const res = await fetch(`${API}/file/bot${this.token}/${path}`, { signal: AbortSignal.any(signals) });
+      if (!res.ok || !res.body) throw failed();
+      if (Number(res.headers.get('content-length') ?? 0) > limit) {
+        await res.body.cancel().catch(() => undefined);
+        throw new FileTooBig();
+      }
+      const parts: Uint8Array[] = [];
+      let total = 0;
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > limit) {
+          await reader.cancel().catch(() => undefined);
+          throw new FileTooBig();
+        }
+        parts.push(value);
+      }
+      const out = new Uint8Array(total);
+      let at = 0;
+      for (const p of parts) {
+        out.set(p, at);
+        at += p.byteLength;
+      }
+      return out;
+    } catch (e) {
+      if (e instanceof FileTooBig) throw e;
+      throw failed();
     }
   }
 

@@ -56,6 +56,8 @@ export const CARD = {
   failed: 'Google did not accept it, so nothing was sent. Try again in a minute.',
   notConnected: 'Google is not connected, so nothing was sent. Send /connect google.',
   changed: 'This card changed after I showed it, so nothing was sent.',
+  /** S2-M8. The cap is the same number for mails and events (open choice 6). */
+  capReached: (n: number) => `That is ${n} today, my limit. It resets tomorrow.`,
   toastDone: 'Already done.',
   toastExpired: 'This has expired.',
   typedApproval: 'Tap Approve on the card above.',

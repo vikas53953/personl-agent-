@@ -11,6 +11,10 @@ import { BriefWriter } from './brief.js';
 import { takeLock } from './lock.js';
 import { findClaude } from './agent/find-claude.js';
 import { DeadMan, HostWatch, runAuthStatus } from './host.js';
+import { ChannelRouter } from './channels/router.js';
+import { WhatsAppAdapter } from './channels/whatsapp/adapter.js';
+import { WhatsAppService, spareNumber } from './channels/whatsapp/service.js';
+import { baileysBackend } from './channels/whatsapp/baileys-socket.js';
 
 async function main(): Promise<void> {
   const upSince = new Date();
@@ -35,6 +39,22 @@ async function main(): Promise<void> {
   // Mail and calendar are read-only, and on only with the plan brain, like web search:
   // that brain is the one that fences outside text off from the owner's words.
   const google = config.brain === 'plan' ? new GoogleAuth(store, config.googleClientId, config.googleClientSecret) : undefined;
+  // WhatsApp (S2 section W) only with WHATSAPP_ENABLED=1. The library loads on its first use, not here.
+  const tellOwner = async (text: string) => {
+    const owner = store.getOwner('telegram');
+    if (!owner) return;
+    await telegram.send({ channel: 'telegram', to: owner, text });
+    store.audit('send', `telegram ${text.length} chars`);
+  };
+  const whatsapp = config.whatsappEnabled
+    ? new WhatsAppService(
+        new WhatsAppAdapter({ backend: baileysBackend, dir: dataPaths().whatsappDir, store, notify: tellOwner, log: (l) => console.error(l) }),
+        store,
+        spareNumber(config.whatsappNumber),
+        tellOwner,
+      )
+    : undefined;
+  const channels = new ChannelRouter(telegram, whatsapp ? [whatsapp.adapter] : [], (l) => console.error(l));
   const reader = new ClaudeCodeReader(config.model, undefined, config.brain === 'plan');
   // The model-written brief reads mail, calendar and the web, so it is on only with the plan
   // brain too. With the API brain the brief stays plain code: reminders and counts.
@@ -42,7 +62,7 @@ async function main(): Promise<void> {
     config.brain === 'plan'
       ? new BriefWriter(store, brain, config.timeZone, () => new Date(), { reader, google })
       : undefined;
-  const app = new App(store, brain, telegram, () => new Date(), {
+  const app = new App(store, brain, channels, () => new Date(), {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.
     reader: config.brain === 'plan' ? reader : undefined,
@@ -52,14 +72,16 @@ async function main(): Promise<void> {
       label: config.hostLabel,
       upSince,
       brainSignedIn: () => (config.brain === 'api' ? 'api' : watch?.signedIn()),
+      whatsappLinked: () => whatsapp?.linked() ?? false,
     },
+    whatsapp,
   });
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,
     authStatus: config.brain === 'plan' ? () => runAuthStatus(findClaude()) : undefined,
   });
   const deadman = new DeadMan(config.deadmanUrl);
-  const scheduler = new Scheduler(store, telegram, config.timeZone, () => new Date(), google, brief);
+  const scheduler = new Scheduler(store, channels, config.timeZone, () => new Date(), google, brief);
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();
@@ -83,7 +105,7 @@ async function main(): Promise<void> {
   const shutdown = () => {
     if (stopping) process.exit(0); // a second Ctrl+C does not wait
     stopping = true;
-    telegram.stop(); // take no new messages
+    channels.stop(); // take no new messages, on Telegram or WhatsApp
     scheduler.stop();
     watch?.stop();
     deadman.stop();

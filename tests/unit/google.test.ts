@@ -72,15 +72,19 @@ test('F4-1: without a Google client in .env, /connect google says it is not set 
   assert.equal(s.g.calls.length, 0);
 });
 
-test('F4-1: the sign-in link asks for read-only mail and read-only calendar only, with PKCE and a state', async () => {
+// Sprint 2 (S2-M7, law 6): the link asks for exactly four scopes, the two reads plus gmail.send and calendar.events.owned.
+test('F4-1 / S2-M7: the sign-in link asks for read mail, read calendar, send mail and own-calendar events only, with PKCE and a state', async () => {
   const s = await paired();
   const calls = s.brain.calls.length;
   const u = await link(s);
   const q = u.searchParams;
   assert.deepEqual(q.get('scope')?.split(' ').sort(), [
+    'https://www.googleapis.com/auth/calendar.events.owned',
     'https://www.googleapis.com/auth/calendar.readonly',
     'https://www.googleapis.com/auth/gmail.readonly',
+    'https://www.googleapis.com/auth/gmail.send',
   ]);
+  assert.equal(q.get('include_granted_scopes'), null);
   assert.deepEqual([...SCOPES].sort(), q.get('scope')?.split(' ').sort());
   assert.equal(q.get('code_challenge_method'), 'S256');
   assert.match(q.get('code_challenge') ?? '', /^[\w-]{43}$/);
@@ -216,13 +220,19 @@ test('F4-3: mail is listed with sender, subject, date and preview line, and no m
   assert.ok(s.store.auditRows().some((r) => r.kind === 'mail' && r.detail.startsWith('mail read, 2 message(s)')));
 });
 
-test('F4-4: every turn the model is told it can only read: no sending, deleting or changing, offer a draft', async () => {
+// Sprint 2 changes F4-4 (spec M, owner's item 7): "cannot send yet" becomes a card. The model is no longer told it
+// is read-only; it is told to write SEND_MAIL or ADD_EVENT and never to say it was sent. It still cannot delete or change.
+test('F4-4 (Sprint 2): every turn the model is told it can send only through a card, and can never delete or change', async () => {
   const s = await paired();
   await s.say('hi');
   const off = s.brain.notes.at(-1) ?? '';
   assert.match(off, /Google is not connected/);
   // The standing rules go with every turn in the system prompt; the note says what is on right now.
-  assert.match(SYSTEM_PROMPT, /Mail and calendar are read-only\. Asked to send, reply, delete or change, say you cannot do that yet and offer to write a draft/);
+  assert.ok(!/read-only|offer to write a draft/.test(SYSTEM_PROMPT));
+  assert.match(SYSTEM_PROMPT, /\[\[SEND_MAIL \{"to":\["sharma@example\.com"\]/);
+  assert.match(SYSTEM_PROMPT, /\[\[ADD_EVENT \{"title":"Dentist"/);
+  assert.match(SYSTEM_PROMPT, /Never say it is sent or added\. The app shows a card and the owner decides\./);
+  assert.match(SYSTEM_PROMPT, /cannot delete or change a mail or an event/);
   assert.match(SYSTEM_PROMPT, /\[\[MAIL \{"q"/);
   assert.match(SYSTEM_PROMPT, /\[\[CALENDAR \{"from"/);
 
@@ -230,11 +240,11 @@ test('F4-4: every turn the model is told it can only read: no sending, deleting 
   c.g.mails = INBOX;
   await c.say('send a mail to my manager saying I am late');
   const on = c.brain.notes.at(-1) ?? '';
-  assert.match(on, /Mail and calendar: connected, read-only\./);
+  assert.match(on, /Mail and calendar: connected\. Sending mail and adding events: only as a SEND_MAIL or ADD_EVENT card/);
   assert.match(on, /Web lookup: /, 'the web note is still there');
   c.brain.script.push(MAIL('is:unread'), 'summary');
   await c.say('unread?');
-  assert.match(c.brain.notes.at(-1) ?? '', /cannot send, delete or change/);
+  assert.match(c.brain.notes.at(-1) ?? '', /cannot delete or change/);
   assert.ok(c.g.onlyReads());
 });
 

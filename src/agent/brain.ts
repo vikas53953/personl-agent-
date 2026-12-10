@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
 import { SYSTEM_PROMPT } from './prompt.js';
+import { MEDIA_TEXT } from '../media.js';
 
 type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
@@ -16,6 +17,8 @@ export class ClaudeBrain implements Brain {
   }
 
   async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
+    // Sprint 2 media go through Claude Code only. Here they are refused in plain words, with no API call.
+    if (opts.attachments?.length) return { text: MEDIA_TEXT.apiBrain, model: 'none', inputTokens: 0, outputTokens: 0 };
     const response = await this.client.beta.messages.create(
       {
       model: this.model,

@@ -184,6 +184,11 @@ export class Store {
       .run(channel, senderId, at.toISOString());
   }
 
+  /** Unpairs a channel (/disconnect whatsapp). */
+  deleteOwner(channel: Channel): void {
+    this.db.prepare('DELETE FROM owner WHERE channel = ?').run(channel);
+  }
+
   addMessage(channel: Channel, turn: ChatTurn, at: Date): void {
     this.db
       .prepare('INSERT INTO messages (channel, role, text, at, tainted) VALUES (?, ?, ?, ?, ?)')

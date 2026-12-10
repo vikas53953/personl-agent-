@@ -4,6 +4,7 @@ import type { ReminderRequest } from '../reminders.js';
 import { formatTime, formatWhen } from '../time.js';
 import { errText } from '../errors.js';
 import { Executors } from './execute.js';
+import { capOf, eventCard, firstTimeAddresses, mailCard, writeShown, type WriteRequest } from './google-write.js';
 import {
   APPROVAL_TTL_MS,
   CARD,
@@ -69,9 +70,23 @@ export class Approvals {
    * share a turn key and do not replace each other; every older pending card is replaced.
    */
   async proposeReminders(channel: Channel, to: string, requests: ReminderRequest[], tainted: boolean): Promise<void> {
-    if (requests.length === 0) return;
+    return this.proposeTurn(channel, to, requests, undefined, tainted);
+  }
+
+  /**
+   * Every card from one reply: at most one mail or event card (S2-M), then reminder cards.
+   * A mail or event card is made in any turn, tainted or not (S2 law 5).
+   */
+  async proposeTurn(channel: Channel, to: string, requests: ReminderRequest[], write: WriteRequest | undefined, tainted: boolean): Promise<void> {
+    if (requests.length === 0 && !write) return;
     const turn = newProposalId();
     const replaced = this.replaceOlder(turn);
+    if (write?.kind === 'mail') {
+      const first = firstTimeAddresses(this.store, write.payload.to);
+      await this.propose(channel, to, 'mail', write.payload, turn, tainted, (expires) => mailCard(write.payload, expires, this.tz, tainted, first), writeShown(write));
+    } else if (write?.kind === 'event') {
+      await this.propose(channel, to, 'event', write.payload, turn, tainted, (expires) => eventCard(write.payload, expires, this.tz, tainted), writeShown(write));
+    }
     for (const r of requests) {
       const payload: ReminderPayload = { at: r.at.toISOString(), repeat: r.repeat, text: r.text, urgent: r.urgent };
       await this.propose(channel, to, 'reminder', payload, turn, tainted, (expires) => reminderCard(payload, expires, this.tz, tainted), reminderShown(payload, this.tz));
@@ -199,7 +214,9 @@ export class Approvals {
     }
     if (!res.ok) {
       this.store.moveProposal(p.id, 'executing', 'failed');
-      return this.finish(p, 'failed', res.why === 'not-connected' ? CARD.notConnected : CARD.failed);
+      const line =
+        res.why === 'not-connected' ? CARD.notConnected : res.why === 'cap' && p.kind !== 'reminder' ? CARD.capReached(capOf(p.kind)) : CARD.failed;
+      return this.finish(p, 'failed', line);
     }
     this.store.moveProposal(p.id, 'executing', 'sent');
     this.store.audit('send', `${p.kind} ${p.id} done`);
