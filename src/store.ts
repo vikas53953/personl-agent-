@@ -38,7 +38,78 @@ CREATE TABLE IF NOT EXISTS kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS proposals (
+  id         TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL CHECK (kind IN ('mail','event','reminder')),
+  payload    TEXT NOT NULL,
+  hash       TEXT NOT NULL,
+  tainted    INTEGER NOT NULL DEFAULT 0,
+  created    TEXT NOT NULL,
+  expires    TEXT NOT NULL,
+  status     TEXT NOT NULL CHECK (status IN ('pending','executing','sent','cancelled','expired','replaced','failed','unknown')),
+  channel    TEXT NOT NULL,
+  chat       TEXT NOT NULL,
+  turn       TEXT NOT NULL,
+  card       TEXT NOT NULL,
+  message_id TEXT
+);
 `;
+
+export type ProposalKind = 'mail' | 'event' | 'reminder';
+export type ProposalStatus = 'pending' | 'executing' | 'sent' | 'cancelled' | 'expired' | 'replaced' | 'failed' | 'unknown';
+
+export interface Proposal {
+  id: string;
+  kind: ProposalKind;
+  /** Canonical JSON, exactly as hashed at card time. */
+  payload: string;
+  /** SHA-256 of payload, hex. */
+  hash: string;
+  tainted: boolean;
+  created: Date;
+  expires: Date;
+  status: ProposalStatus;
+  channel: Channel;
+  /** The owner's chat the card went to. */
+  chat: string;
+  /** Proposals made from one reply share this, so they do not replace each other. */
+  turn: string;
+  /** The card text as shown. */
+  card: string;
+  messageId?: string;
+}
+
+interface ProposalRow {
+  id: string;
+  kind: ProposalKind;
+  payload: string;
+  hash: string;
+  tainted: number;
+  created: string;
+  expires: string;
+  status: ProposalStatus;
+  channel: Channel;
+  chat: string;
+  turn: string;
+  card: string;
+  message_id: string | null;
+}
+
+const toProposal = (r: ProposalRow): Proposal => ({
+  id: r.id,
+  kind: r.kind,
+  payload: r.payload,
+  hash: r.hash,
+  tainted: r.tainted === 1,
+  created: new Date(r.created),
+  expires: new Date(r.expires),
+  status: r.status,
+  channel: r.channel,
+  chat: r.chat,
+  turn: r.turn,
+  card: r.card,
+  ...(r.message_id ? { messageId: r.message_id } : {}),
+});
 
 export interface AuditRow {
   at: string;
@@ -89,6 +160,15 @@ export class Store {
     // Deleted rows (a removed Google sign-in, a forgotten fact) are wiped from the file, not just unlinked.
     this.db.exec('PRAGMA secure_delete = ON');
     this.db.exec(SCHEMA);
+    this.migrate();
+  }
+
+  /** A database file from Sprint 1 gets the new columns. Safe to run on every start. */
+  private migrate(): void {
+    const cols = this.db.prepare('PRAGMA table_info(messages)').all() as unknown as { name: string }[];
+    if (!cols.some((c) => c.name === 'tainted')) {
+      this.db.exec('ALTER TABLE messages ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0');
+    }
   }
 
   getOwner(channel: Channel): string | undefined {
@@ -106,16 +186,61 @@ export class Store {
 
   addMessage(channel: Channel, turn: ChatTurn, at: Date): void {
     this.db
-      .prepare('INSERT INTO messages (channel, role, text, at) VALUES (?, ?, ?, ?)')
-      .run(channel, turn.role, noNul(turn.text), at.toISOString());
+      .prepare('INSERT INTO messages (channel, role, text, at, tainted) VALUES (?, ?, ?, ?, ?)')
+      .run(channel, turn.role, noNul(turn.text), at.toISOString(), turn.tainted ? 1 : 0);
   }
 
-  /** The most recent turns, oldest first. One thread across all channels. */
+  /** The most recent turns, oldest first. One thread across all channels. `tainted` is set only when true. */
   recentMessages(limit: number): ChatTurn[] {
     const rows = this.db
-      .prepare('SELECT role, text FROM messages ORDER BY id DESC LIMIT ?')
-      .all(limit) as unknown as ChatTurn[];
-    return rows.reverse().map((r) => ({ role: r.role, text: r.text }));
+      .prepare('SELECT role, text, tainted FROM messages ORDER BY id DESC LIMIT ?')
+      .all(limit) as unknown as { role: ChatTurn['role']; text: string; tainted: number }[];
+    return rows.reverse().map((r) => (r.tainted === 1 ? { role: r.role, text: r.text, tainted: true } : { role: r.role, text: r.text }));
+  }
+
+  addProposal(p: Proposal): void {
+    this.db
+      .prepare(
+        'INSERT INTO proposals (id, kind, payload, hash, tainted, created, expires, status, channel, chat, turn, card, message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        p.id,
+        p.kind,
+        noNul(p.payload),
+        p.hash,
+        p.tainted ? 1 : 0,
+        p.created.toISOString(),
+        p.expires.toISOString(),
+        p.status,
+        p.channel,
+        p.chat,
+        p.turn,
+        noNul(p.card),
+        p.messageId ?? null,
+      );
+  }
+
+  getProposal(id: string): Proposal | undefined {
+    const row = this.db.prepare('SELECT * FROM proposals WHERE id = ?').get(id) as ProposalRow | undefined;
+    return row ? toProposal(row) : undefined;
+  }
+
+  proposalsWith(status: ProposalStatus): Proposal[] {
+    const rows = this.db.prepare('SELECT * FROM proposals WHERE status = ? ORDER BY created, rowid').all(status) as unknown as ProposalRow[];
+    return rows.map(toProposal);
+  }
+
+  /**
+   * Moves a proposal from one status to another in one guarded update.
+   * True only for the one caller that made the move, so two taps cannot both win.
+   */
+  moveProposal(id: string, from: ProposalStatus, to: ProposalStatus): boolean {
+    const r = this.db.prepare('UPDATE proposals SET status = ? WHERE id = ? AND status = ?').run(to, id, from);
+    return Number(r.changes) === 1;
+  }
+
+  setProposalMessage(id: string, messageId: string): void {
+    this.db.prepare('UPDATE proposals SET message_id = ? WHERE id = ?').run(messageId, id);
   }
 
   /** Never throws: the log is written from error handlers, and a failed log line must not take the agent down. */

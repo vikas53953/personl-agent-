@@ -58,6 +58,7 @@ You can also just talk to it in plain words, for example "remind me at 6 pm to c
 | `/connect google` | Links your Gmail and Calendar, read-only. See [docs/SETUP-GOOGLE.md](docs/SETUP-GOOGLE.md) first. |
 | `/disconnect google` | Unlinks Google and deletes the sign-in from your PC. |
 | `/log` | Shows its last 10 actions. |
+| `/status` | Where it runs (your own name for the machine), since when, and whether its brain, Google and WhatsApp are connected. |
 
 ## Settings in `.env`
 
@@ -68,7 +69,10 @@ One per line. Lines starting with `#` are switched off.
 - `ANTHROPIC_API_KEY`: only needed when `AGENT_BRAIN=api`.
 - `AGENT_MODEL`: which Claude model to use, for example `sonnet`. Optional; Claude Code's default if empty.
 - `AGENT_EFFORT`: how hard it thinks: `low` (default), `medium`, `high`, `xhigh` or `max`. Higher is slower and costs more.
-- `AGENT_DB`: where its database file is kept. Default `./data/agent.sqlite`.
+- `AGENT_DATA_DIR`: the folder for its database, its lock file and (later) the WhatsApp link. Default `./data`. On a server the service sets it to `/var/lib/saathi`.
+- `AGENT_DB`: where its database file is kept. Default `agent.sqlite` inside `AGENT_DATA_DIR`.
+- `AGENT_HOST_LABEL`: your own short name for the machine it runs on, shown by `/status`. Optional.
+- `AGENT_DEADMAN_URL`: optional, off when empty. An `https://` address from an uptime check service you signed up for. The agent opens it every 5 minutes, so the service can warn you when the whole machine is down.
 - `AGENT_TZ`: your time zone, for reminders, quiet hours and the daily cap, for example `Asia/Kolkata`. Default: the PC's own zone.
 - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: your own Google sign-in client, for mail and calendar. See [docs/SETUP-GOOGLE.md](docs/SETUP-GOOGLE.md).
 
@@ -100,10 +104,13 @@ On Windows, run `npm run agent:install` once in the agent folder. No administrat
 - Remove the automatic start: `npm run agent:uninstall` (your data is kept)
 - Logs are in `data\agent.out.log` and `data\agent.err.log`.
 
+On a Linux server it runs as a service that starts at boot and comes back within 10 seconds of a crash. Steps for setting that up: [docs/SETUP-SERVER.md](docs/SETUP-SERVER.md). Once it runs, it checks every 6 hours that Claude Code on the server is still signed in, and tells you in Telegram before the sign-in ends.
+
 ## More
 
 - Your test of Sprint 1: [docs/TEST-SPRINT1.md](docs/TEST-SPRINT1.md)
 - Google setup: [docs/SETUP-GOOGLE.md](docs/SETUP-GOOGLE.md)
+- Moving it to a server: [docs/SETUP-SERVER.md](docs/SETUP-SERVER.md)
 - Plan, status and decisions: [PIPELINE.md](PIPELINE.md)
 - The day-one test: [docs/TEST-DAY1.md](docs/TEST-DAY1.md)
 

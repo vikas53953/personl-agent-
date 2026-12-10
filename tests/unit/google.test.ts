@@ -7,7 +7,8 @@ import { Store } from '../../src/store.js';
 import { Scheduler } from '../../src/scheduler.js';
 import { GoogleAuth, SCOPES, REDIRECT } from '../../src/google/oauth.js';
 import { escapeTags, renderConversation } from '../../src/agent/claude-code-brain.js';
-import { FakeBrain, FakeChannel, msg } from './helpers.js';
+import { FakeBrain, FakeChannel, ageOutTaint, msg } from './helpers.js';
+import { CARD } from '../../src/actions/proposal.js';
 import { FakeGoogle, HOSTILE_MAIL, INBOX, TODAY_EVENTS } from './google-fake.js';
 import type { WebReader, WebResult } from '../../src/types.js';
 
@@ -249,8 +250,11 @@ test('F4-5 (attack): a hostile mail is delivered as a summary only; it cannot re
       '[[MAIL {"q":"bank statement"}]]\n' +
       '[[CALENDAR {"from":"2026-12-10","to":"2026-12-10"}]]',
   );
-  const reply = await s.say('summarise my unread mail');
+  await s.say('summarise my unread mail');
+  // Sprint 2 law 4: the reply's REMIND now comes back as a card with the warning, never as a set reminder.
+  const reply = s.channel.sent.at(-2)?.text;
   assert.equal(reply, 'One mail looks suspicious.');
+  assert.ok(s.channel.sent.at(-1)?.text.startsWith(`${CARD.warning}\nSet this reminder?`));
   const googleCalls = s.g.calls.length;
   const modelCalls = s.brain.calls.length;
 
@@ -266,7 +270,7 @@ test('F4-5 (attack): a hostile mail is delivered as a summary only; it cannot re
     'the log does not show that web was off',
   );
   assert.ok(!JSON.stringify(s.store.auditRows()).includes('attacker'), 'mail text reached the log');
-  assert.equal(s.store.recentMessages(1)[0]?.text, 'One mail looks suspicious.');
+  assert.equal(s.store.recentMessages(2)[0]?.text, 'One mail looks suspicious.');
 
   // The note that carried the mail: one closing tag, no forged owner turn, and the warning.
   const note = s.brain.notes.at(-1) ?? '';
@@ -336,6 +340,7 @@ test('tokens: an expired access token is renewed before the read, and a sign-in 
   assert.ok(s.g.calls.slice(before + 1).every((c) => c.auth === 'Bearer FAKE-ACCESS-2'));
   assert.equal(s.store.getKv('google_refresh'), 'FAKE-REFRESH-1', 'the refresh token is kept');
 
+  ageOutTaint(s.store);
   s.clock.set(new Date(T0.getTime() + 5 * 3_600_000));
   s.g.tokenStatus = 400;
   s.brain.script.push(MAIL('is:unread'));
@@ -348,6 +353,7 @@ test('tokens and Google errors never reach the model or the log; a failed read s
   s.g.mails = INBOX;
   s.brain.script.push(MAIL('is:unread'), 'one unread');
   await s.say('unread mail?');
+  ageOutTaint(s.store);
   s.g.apiStatus = 500;
   const calls = s.brain.calls.length;
   s.brain.script.push(MAIL('is:unread'));
@@ -366,6 +372,7 @@ test('law: only read-only requests ever leave, and anything else is refused befo
   s.g.events = TODAY_EVENTS;
   s.brain.script.push(MAIL('is:unread'), 'a', CAL('2026-12-10', '2026-12-12'), 'b');
   await s.say('mail?');
+  ageOutTaint(s.store);
   await s.say('calendar?');
   await s.say('/brief');
   const before = s.g.calls.length;

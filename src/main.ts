@@ -1,4 +1,4 @@
-import { loadConfig } from './config.js';
+import { dataPaths, loadConfig, loadEnv } from './config.js';
 import { Store } from './store.js';
 import { App } from './app.js';
 import { ClaudeBrain } from './agent/brain.js';
@@ -9,9 +9,13 @@ import { TelegramAdapter } from './channels/telegram.js';
 import { GoogleAuth } from './google/oauth.js';
 import { BriefWriter } from './brief.js';
 import { takeLock } from './lock.js';
+import { findClaude } from './agent/find-claude.js';
+import { DeadMan, HostWatch, runAuthStatus } from './host.js';
 
 async function main(): Promise<void> {
-  const lock = takeLock('./data/agent.lock');
+  const upSince = new Date();
+  loadEnv(); // AGENT_DATA_DIR may be set in .env
+  const lock = takeLock(dataPaths().lockPath);
   if (!lock.ok) {
     console.error(`Another copy of the agent is already running (process ${lock.pid}). Not starting a second one.`);
     process.exit(1);
@@ -19,7 +23,11 @@ async function main(): Promise<void> {
   process.on('exit', lock.release);
   const config = loadConfig();
   const store = new Store(config.dbPath);
-  const telegram = new TelegramAdapter(config.telegramToken, (line) => console.error(line));
+  let watch: HostWatch | undefined;
+  const telegram = new TelegramAdapter(config.telegramToken, (line) => {
+    console.error(line);
+    watch?.onTelegramLog(line);
+  });
   const brain =
     config.brain === 'api'
       ? new ClaudeBrain(config.model, config.effort)
@@ -40,7 +48,17 @@ async function main(): Promise<void> {
     reader: config.brain === 'plan' ? reader : undefined,
     google,
     brief,
+    host: {
+      label: config.hostLabel,
+      upSince,
+      brainSignedIn: () => (config.brain === 'api' ? 'api' : watch?.signedIn()),
+    },
   });
+  watch = new HostWatch(store, telegram, {
+    timeZone: config.timeZone,
+    authStatus: config.brain === 'plan' ? () => runAuthStatus(findClaude()) : undefined,
+  });
+  const deadman = new DeadMan(config.deadmanUrl);
   const scheduler = new Scheduler(store, telegram, config.timeZone, () => new Date(), google, brief);
 
   if (!app.gate.isPaired('telegram')) {
@@ -53,6 +71,8 @@ async function main(): Promise<void> {
 
   await app.start();
   scheduler.start();
+  watch.start();
+  deadman.start();
   console.log('Agent is running. Press Ctrl+C to stop.');
 
   // Claude Code is slow to start, so one process is kept ready for the next message.
@@ -65,6 +85,8 @@ async function main(): Promise<void> {
     stopping = true;
     telegram.stop(); // take no new messages
     scheduler.stop();
+    watch?.stop();
+    deadman.stop();
     // A message already taken from Telegram will not be sent again, so it is answered before leaving, within reason.
     const wait = new Promise((r) => setTimeout(r, 20_000));
     void Promise.race([app.idle(), wait]).finally(() => {

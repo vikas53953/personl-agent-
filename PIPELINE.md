@@ -37,7 +37,22 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 - Found in that run: Claude Code not found by its default name on Windows (fixed, `src/agent/find-claude.ts`); replies took 16 to 20 s because Claude Code loads the PC's plugins at each start (change made, not yet measured); a web lookup took 70 to 114 s.
 - **11 Dec 2026, round 2, commit edcd521, on the owner's PC with his Claude plan:** REPORTED 43 of 46 real-AI checks pass (8 min 3 s). Passed 3 of 3: S-1, F1-2 (Hinglish, and a real web lookup in 36 to 40 s), F1-7, F2-1, F2-3, F2-4, F2-5 (web), F3-1 (English, Hinglish), F3-2, F3-7, F4-3, F4-4, F4-5. Failed 3 of 3: F4-2 "what's on today?". In two runs the answer was right ("4:00 to 4:45 pm") and the check was too strict about how the time is written. In one run the agent listed the next event first, not in time order.
 - After that run: the F4-2 check now accepts a time range (a correction to the check, noted here because checks are not to be bent to pass), and the prompt now says to list calendar entries earliest first. Both need round 3 to count.
-- Code changed after edcd521 (checker round 3 fixes, model-written brief, new prompt), so every row stays UNVERIFIED on the current commit until round 3 reports. The morning brief (F3-5) has never had a real-AI run.
+- **11 Dec 2026, round 3, commit da7b0e9, on the owner's PC with his Claude plan (Claude Code 2.1.323):** REPORTED 49 of 49 real-AI checks pass (16 min 4 s): smoke 10 of 10, features 24 of 24, google 12 of 12 (F4-2 now 3 of 3), morning brief 3 of 3 (first real-AI run of F3-5). Unit tests on that PC: 129 pass, 0 fail, 2 skipped (Linux-only). Live bot restarted on this build, still paired; warm replies 0.9 to 1.6 s; web lookup 38 to 63 s. `npm run agent:status` works on Windows; install not run (waits for his yes). Seen in the bot's log: short "telegram poll failed ... fetch failed" lines that recover in seconds (network drops between the PC and Telegram).
+- With that, every Sprint 1 row has REPORTED real-AI evidence on da7b0e9. What is left for Sprint 1 is the owner's own test (`docs/TEST-SPRINT1.md`) and live Gmail/Calendar, which needs his Google client.
+
+## Sprint 2 scoreboard (draft spec `docs/sprint2/spec.md`, checks `docs/sprint2/test-contract.md`)
+
+Started 11 Dec on the owner's overnight instruction, after round 3 was clean. The spec is a draft: where it has an open choice the recommended option is built as a named setting and listed for him.
+
+| Item | Unit pre-check | Real AI | Owner test |
+|------|----------------|---------|------------|
+| Approval engine: cards with Approve and Cancel, bound to the exact content, once only, 15-minute life, `/pending` (S2-A1 to A12) | green | UNVERIFIED (`tests/real-ai/approval.test.ts`) | pending |
+| Always-on Linux host: `AGENT_DATA_DIR`, install script, systemd unit, `/status`, sign-in check (S2-H1 to H9) | green; the install script has never run on a real server | n/a | pending, needs his server |
+| Send mail and create events with approval (S2-M) | not built yet | | |
+| Photos and documents in (S2-P) | not built yet | | |
+| WhatsApp adapter (S2-W) | not built yet | | |
+
+Decision taken without him, to confirm: the draft's law 4 said that after any web page or mail is read, the next 20 messages cannot look anything up or save memory. That would refuse a second weather question right after the first, so it is built but switched off (`carryTaint`). Sending mail and making events need an approval card either way.
 
 ## Owner's live test and change requests
 

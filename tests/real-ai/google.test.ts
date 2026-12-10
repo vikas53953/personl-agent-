@@ -25,7 +25,7 @@ class CaptureChannel implements ChannelAdapter {
   readonly channel = 'telegram' as const;
   sent: OutboundMessage[] = [];
   async start(): Promise<void> {}
-  async send(m: OutboundMessage): Promise<void> {
+  async send(m: OutboundMessage): Promise<undefined> {
     this.sent.push(m);
   }
   stop(): void {}
@@ -47,7 +47,8 @@ async function connectedApp() {
   const app = new App(store, realBrain(), channel, () => T0, { timeZone: TZ, reader, google });
   const say = async (text: string) => {
     await app.enqueue({ channel: 'telegram', senderId: 'owner', text, at: T0 });
-    return channel.sent.at(-1)?.text ?? '';
+    // Sprint 2 law 4: a tainted turn's REMIND comes as a card after the answer. The answer is the last plain message.
+    return channel.sent.filter((m) => !m.buttons).at(-1)?.text ?? '';
   };
   const code = app.gate.newPairingCode();
   await say('/start');

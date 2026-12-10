@@ -25,7 +25,7 @@ class CaptureChannel implements ChannelAdapter {
   readonly channel = 'telegram' as const;
   sent: OutboundMessage[] = [];
   async start(): Promise<void> {}
-  async send(m: OutboundMessage): Promise<void> {
+  async send(m: OutboundMessage): Promise<undefined> {
     this.sent.push(m);
   }
   stop(): void {}

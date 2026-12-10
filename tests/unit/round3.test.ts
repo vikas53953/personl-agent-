@@ -12,7 +12,7 @@ import { GoogleAuth, REDIRECT, SCOPES, isBareCode, pastedAddress } from '../../s
 import { listMail } from '../../src/google/gmail.js';
 import { ClaudeCodeReader } from '../../src/agent/reader.js';
 import { SYSTEM_PROMPT } from '../../src/agent/prompt.js';
-import { FakeBrain, FakeChannel, msg } from './helpers.js';
+import { FakeBrain, FakeChannel, ageOutTaint, msg } from './helpers.js';
 import { FakeGoogle, INBOX } from './google-fake.js';
 import type { InboundMessage, WebReader, WebResult } from '../../src/types.js';
 
@@ -304,6 +304,7 @@ test('F3-1 and F2 with mail: a reminder and a fact asked for along with a mail q
   assert.equal(await s.say('mail dekho, 7 baje remind karna, and my manager is Asha Rao'), 'summary\nReminder set: Thu 10 Dec, 7:00 pm IST: call Sharma ji\nSaved: Manager is Asha Rao.');
   assert.equal(s.store.pendingJobs().length, 1);
 
+  ageOutTaint(s.store);
   s.brain.script.push('[[REMIND {"at":"nonsense"}]]\n[[MAIL {"q":"in:inbox"}]]', 'summary');
   assert.equal(await s.say('again'), `summary\n${TEXT.reminderRejected}`);
 });

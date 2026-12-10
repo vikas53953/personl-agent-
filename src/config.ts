@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 export interface Config {
   telegramToken: string;
@@ -12,12 +13,41 @@ export interface Config {
   /** A Google "Desktop app" OAuth client, for read-only mail and calendar. Without both, Google stays off. */
   googleClientId: string | undefined;
   googleClientSecret: string | undefined;
+  /** AGENT_DATA_DIR: the database, the lock file and the WhatsApp session live here. */
+  dataDir: string;
+  /** AGENT_HOST_LABEL: the owner's own name for this machine, shown by /status. */
+  hostLabel: string | undefined;
+  /** AGENT_DEADMAN_URL: an https address pinged every 5 minutes. Off when empty. */
+  deadmanUrl: string | undefined;
+}
+
+export interface DataPaths {
+  dataDir: string;
+  dbPath: string;
+  lockPath: string;
+  whatsappDir: string;
+}
+
+/** Reads .env from the working folder, the one file read from there. Variables already set win. */
+export function loadEnv(): void {
+  if (existsSync('.env')) process.loadEnvFile('.env');
+}
+
+/** Every path the agent writes, from AGENT_DATA_DIR (default ./data). AGENT_DB still names the database file. */
+export function dataPaths(env: NodeJS.ProcessEnv = process.env): DataPaths {
+  const dataDir = env.AGENT_DATA_DIR?.trim() || './data';
+  return {
+    dataDir,
+    dbPath: env.AGENT_DB?.trim() || join(dataDir, 'agent.sqlite'),
+    lockPath: join(dataDir, 'agent.lock'),
+    whatsappDir: join(dataDir, 'whatsapp'),
+  };
 }
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
 export function loadConfig(): Config {
-  if (existsSync('.env')) process.loadEnvFile('.env');
+  loadEnv();
   const telegramToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
   if (!telegramToken) {
     throw new Error('TELEGRAM_BOT_TOKEN is missing. Copy .env.example to .env and paste the token from @BotFather.');
@@ -31,11 +61,33 @@ export function loadConfig(): Config {
     brain,
     model: process.env.AGENT_MODEL?.trim() || undefined,
     effort,
-    dbPath: process.env.AGENT_DB?.trim() || './data/agent.sqlite',
+    dbPath: dataPaths().dbPath,
     timeZone: checkZone(process.env.AGENT_TZ?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone),
     googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || undefined,
     googleClientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() || undefined,
+    dataDir: dataPaths().dataDir,
+    hostLabel: hostLabel(process.env.AGENT_HOST_LABEL),
+    deadmanUrl: deadmanUrl(process.env.AGENT_DEADMAN_URL),
   };
+}
+
+/** One short line of the owner's own words, nothing that could break the /status layout. */
+export function hostLabel(raw: string | undefined): string | undefined {
+  const label = raw?.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+  return label || undefined;
+}
+
+export function deadmanUrl(raw: string | undefined): string | undefined {
+  const url = raw?.trim();
+  if (!url) return undefined;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new Error('AGENT_DEADMAN_URL is not a web address. Leave it empty, or paste the https address from your check service.');
+  }
+  if (u.protocol !== 'https:') throw new Error('AGENT_DEADMAN_URL must start with https://');
+  return url;
 }
 
 function checkZone(tz: string): string {
