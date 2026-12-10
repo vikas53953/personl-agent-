@@ -74,6 +74,11 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 | D-09 | mechanical | Telegram client | Plain HTTPS long polling, no bot framework, to keep the dependency list to one runtime package | mechanical |
 | D-10 | direction | What powers the brain | "use my existing Claude subscription to test this rather then using api". Default brain = his own Claude Code on his PC (`claude -p`, all tools off). API key stays as an option (`AGENT_BRAIN=api`). Note: Anthropic's help centre says `claude -p` signed in with a plan draws from plan limits; its terms describe plan sign-in as for "ordinary use", so heavy always-on use may need the API key later. | owner, 2026-12-10 |
 
+## Overnight run, 11 Dec (owner's instruction)
+
+- His words, 11 Dec 01:05 IST: "once Sprint 1 gets completed with all of the tests with AI and following the pipeline ... do just start with the pipeline for Sprint 2 ... complete Sprint 2, and then move to Sprint 3 ... In the morning, when I come back, I will do my own checks ... Do keep running this pipeline till 9 am in the morning in a fully automatic fashion."
+- So: Sprint 2 starts when Sprint 1's real-AI round is clean, then Sprint 3. Each sprint gets its spec and its checks on paper first, then build, independent checkers, real-AI runs on his PC. His own test of all sprints is in the morning. Anything only he can do is queued, never guessed, and work goes on around it.
+
 ## Open questions (waiting on owner)
 
 1. From Sprint 2 the agent moves to an always-on server. Claude Code with a plan sign-in there, or an API key? (Max plans include monthly API credits.)
