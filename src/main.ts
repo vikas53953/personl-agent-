@@ -2,13 +2,18 @@ import { loadConfig } from './config.js';
 import { Store } from './store.js';
 import { App } from './app.js';
 import { ClaudeBrain } from './agent/brain.js';
+import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
 import { TelegramAdapter } from './channels/telegram.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
   const store = new Store(config.dbPath);
   const telegram = new TelegramAdapter(config.telegramToken, (line) => console.error(line));
-  const app = new App(store, new ClaudeBrain(config.model, config.effort), telegram);
+  const brain =
+    config.brain === 'api'
+      ? new ClaudeBrain(config.model, config.effort)
+      : new ClaudeCodeBrain(config.model, config.effort);
+  const app = new App(store, brain, telegram);
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();

@@ -18,7 +18,7 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 
 | Item | Unit pre-check | Real AI (3 runs) | Owner test |
 |------|----------------|------------------|------------|
-| Day one: walking skeleton (S-1, S-2, S-3, F1-1, F1-3, F1-4) | green | UNVERIFIED (no key in CI yet) | pending |
+| Day one: walking skeleton (S-1, S-2, S-3, F1-1, F1-3, F1-4) | green | UNVERIFIED (runs on owner's PC with his plan; CI job needs an API key) | pending |
 | F1 Chat on Telegram (web search, /stop, spend cap) | | | |
 | F3 Reminders + morning brief | | | |
 | F2 Memory | | | |
@@ -38,11 +38,11 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 | D-07 | direction | Where it lives | "My PC for Sprint 1, small always-on server from Sprint 2" | owner, 2026-12-10 |
 | D-08 | direction | Repository visibility | "Keep the repo public." Consequence: synthetic test data only, no real data, keys or machine details in the repo, ever. | owner, 2026-12-10 |
 | D-09 | mechanical | Telegram client | Plain HTTPS long polling, no bot framework, to keep the dependency list to one runtime package | mechanical |
-| D-10 | cost | Model | Default `claude-opus-5-5` at low effort, changeable with `AGENT_MODEL` / `AGENT_EFFORT` in `.env`. **Owner may want a cheaper default; open question 1.** | default pending owner |
+| D-10 | direction | What powers the brain | "use my existing Claude subscription to test this rather then using api". Default brain = his own Claude Code on his PC (`claude -p`, all tools off). API key stays as an option (`AGENT_BRAIN=api`). Note: Anthropic's help centre says `claude -p` signed in with a plan draws from plan limits; its terms describe plan sign-in as for "ordinary use", so heavy always-on use may need the API key later. | owner, 2026-12-10 |
 
 ## Open questions (waiting on owner)
 
-1. Model cost: keep Claude Opus 5.5 as the default, or use the cheaper Sonnet 5.5 for everyday chat?
+1. From Sprint 2 the agent moves to an always-on server. Claude Code with a plan sign-in there, or an API key? (Max plans include monthly API credits.)
 2. iMessage route (asked again when Sprint 3 starts).
 3. Name and personality of the agent.
 

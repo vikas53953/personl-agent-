@@ -2,7 +2,9 @@ import { existsSync } from 'node:fs';
 
 export interface Config {
   telegramToken: string;
-  model: string;
+  /** 'plan' = the owner's own Claude Code sign-in. 'api' = a Claude API key. */
+  brain: 'plan' | 'api';
+  model: string | undefined;
   effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   dbPath: string;
 }
@@ -17,9 +19,12 @@ export function loadConfig(): Config {
   }
   const effort = (process.env.AGENT_EFFORT?.trim() || 'low') as Config['effort'];
   if (!EFFORTS.includes(effort)) throw new Error(`AGENT_EFFORT must be one of: ${EFFORTS.join(', ')}`);
+  const brain = (process.env.AGENT_BRAIN?.trim() || 'plan') as Config['brain'];
+  if (brain !== 'plan' && brain !== 'api') throw new Error('AGENT_BRAIN must be plan or api');
   return {
     telegramToken,
-    model: process.env.AGENT_MODEL?.trim() || 'claude-opus-5-5',
+    brain,
+    model: process.env.AGENT_MODEL?.trim() || undefined,
     effort,
     dbPath: process.env.AGENT_DB?.trim() || './data/agent.sqlite',
   };

@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      AGENT_BRAIN: api
     steps:
       - name: Check for the key
         id: key

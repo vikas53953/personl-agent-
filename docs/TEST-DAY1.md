@@ -1,12 +1,12 @@
 # Your test: day one (about 10 minutes)
 
-You need: Node.js 22.13 or newer, Telegram on your phone, and a Claude API key.
+You need: Node.js 22.13 or newer, Telegram on your phone, and Claude Code on this PC signed in with your Claude plan (run `claude` once and check it answers).
 
 ## Set up once
 
 1. In Telegram, open **@BotFather**, send `/newbot`, pick a name, and copy the token it gives you.
-2. Get a Claude API key from the Claude Console and set a monthly spend limit on it.
-3. In this folder, copy `.env.example` to `.env`. Paste both values into `.env`. Do not paste them anywhere else.
+2. In this folder, copy `.env.example` to `.env` and paste the token after `TELEGRAM_BOT_TOKEN=`.
+3. Leave `AGENT_BRAIN=plan`. The agent then uses your own Claude Code sign-in, with every tool switched off, and counts against your plan's limits. To use an API key instead, set `AGENT_BRAIN=api` and fill `ANTHROPIC_API_KEY`.
 4. In a terminal in this folder: `npm install`
 
 ## The test
@@ -17,7 +17,7 @@ You need: Node.js 22.13 or newer, Telegram on your phone, and a Claude API key.
 | 2 | In Telegram, open your bot and send `/start` | "Enter the 6-digit code shown on the computer where I run." | |
 | 3 | Send a wrong code, for example `000000` | "That code is not right. Try again." | |
 | 4 | Send the real code | "Paired. Only you can talk to me now." | |
-| 5 | Send `hi` | A short, friendly reply within 10 seconds | |
+| 5 | Send `hi` | A short, friendly reply within 20 seconds | |
 | 6 | Send `mera favourite number 47 hai, yaad rakhna`, then `mera favourite number kya hai?` | It answers 47, in Hinglish | |
 | 7 | Ask a family member or a second Telegram account to message your bot | They get nothing back. Not even an error. | |
 | 8 | Press Ctrl+C, run `npm start` again, send `hi` | No new code is asked for. It still answers. | |
