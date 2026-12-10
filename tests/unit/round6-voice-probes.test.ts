@@ -89,7 +89,7 @@ srv.close();
   );
   // Same machine, same network, but nested user namespaces are not allowed (as on hardened
   // kernels, some containers, or Ubuntu 24.04's AppArmor userns restriction): unshare -rn fails.
-  const r = spawnSync('/usr/bin/unshare', ['-r', 'sh', '-c', `echo 0 > /proc/sys/user/max_user_namespaces && exec "${process.execPath}" "${probe}"`], { encoding: 'utf8' });
+  const r = spawnSync('/usr/bin/unshare', ['-r', 'sh', '-c', `echo 0 > /proc/sys/user/max_user_namespaces && exec "${process.execPath}" "${probe}"`], { encoding: 'utf8', env: { ...process.env, VOICE_SANDBOX: '' } });
   const out = r.stdout.trim();
   assert.notEqual(out, 'CONNECTED', 'the speech engine reached the network: the no-network wrapper failed and the engine ran anyway, with no log line');
 });

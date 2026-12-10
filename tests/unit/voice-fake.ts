@@ -5,6 +5,11 @@ import { oggCrc } from '../../src/voice/audio.js';
 import { FfmpegConverter, PiperTts, WhisperCli } from '../../src/voice/engines.js';
 import { VoiceIn, VoiceOut, tempWavPath } from '../../src/voice/voice.js';
 import type { Schedule } from '../../src/voice/child.js';
+import { unsharePath as sandboxCheck } from '../../src/voice/child.js';
+
+// Where this machine cannot make a no-network namespace (some CI runners), the engine classes are
+// still tested, without the wrapper. The refusal itself is tested by R6-1.
+if (process.platform === 'linux' && !(await sandboxCheck())) process.env['VOICE_SANDBOX'] = 'off';
 
 /**
  * Sprint 3 stand-ins, for unit tests only. The engines are tiny Node scripts run as real
