@@ -6,36 +6,48 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 | # | Phase | Status | Where |
 |---|-------|--------|-------|
 | A1 | Research | done | docs/foundation/01-research.md |
-| A2 | Architecture + full feature map | done (draft) | docs/foundation/02-architecture.md |
-| A3 | Spec + Definition of Done (MVP only) | done (draft, not frozen) | docs/foundation/03-spec-mvp.md |
-| A4 | Design (chat flows, types, modules) | done (draft) | docs/foundation/04-design.md |
-| A5 | Backlog + sprint plan | done (draft) | docs/foundation/05-backlog.md |
-| B | Sprint 1 = MVP | **waiting: owner confirms the 3-4 MVP features** | foundation page |
-| C | Sprint loop | blocked until B is confirmed | |
+| A2 | Architecture + full feature map | done | docs/foundation/02-architecture.md |
+| A3 | Spec + Definition of Done (Sprint 1) | **frozen 2026-12-10** on owner's approval | docs/foundation/03-spec-mvp.md |
+| A4 | Design (chat flows, types, modules) | done | docs/foundation/04-design.md |
+| A5 | Backlog + sprint plan | done | docs/foundation/05-backlog.md |
+| B | Sprint 1 = MVP | **in progress.** Day one walking skeleton built. Real-AI proof and owner test pending. | docs/TEST-DAY1.md |
+| C | Sprint loop | starts after Sprint 1's owner test | |
 | D | Release | | |
 
-No code exists yet. Nothing is built before the owner confirms the MVP picks.
+## Sprint 1 scoreboard
+
+| Item | Unit pre-check | Real AI (3 runs) | Owner test |
+|------|----------------|------------------|------------|
+| Day one: walking skeleton (S-1, S-2, S-3, F1-1, F1-3, F1-4) | green | UNVERIFIED (no key in CI yet) | pending |
+| F1 Chat on Telegram (web search, /stop, spend cap) | | | |
+| F3 Reminders + morning brief | | | |
+| F2 Memory | | | |
+| F4 Gmail + Calendar read-only | | | |
+
 
 ## Decisions
 
 | id | kind | question | answer | source |
 |----|------|----------|--------|--------|
-| D-01 | direction | What does "Instinct like agent" mean? | Reading taken: a private, single-owner, proactive assistant he texts, modelled on Instinct (instinct.com). Not a public multi-user service. | reading of owner's message 2026-12-10 "Build me Instinct like agent via whatsapp/ telegram / and iMessages"; **to be confirmed** |
-| D-02 | mechanical | Language and runtime | TypeScript on Node.js 22 LTS | mechanical |
-| D-03 | mechanical | Storage | One SQLite file on the host disk | mechanical |
+| D-01 | direction | Who is it for? | "Me now, family later." Single owner now; each family member gets a separate, walled-off agent in a later sprint. | owner, 2026-12-10 |
+| D-02 | mechanical | Language and runtime | TypeScript on Node.js 22.13+ | mechanical |
+| D-03 | mechanical | Storage | One SQLite file via Node's built-in `node:sqlite` (no native build step on Windows) | mechanical |
+| D-04 | direction | Sprint 1 features | "Approve the four as proposed": Telegram chat, memory, reminders + brief, read-only Gmail/Calendar | owner, 2026-12-10 |
+| D-05 | direction | WhatsApp route | "Spare number linked like WhatsApp Web" | owner, 2026-12-10 |
+| D-06 | direction | iMessage route | "Decide at Sprint 3" | owner, 2026-12-10 |
+| D-07 | direction | Where it lives | "My PC for Sprint 1, small always-on server from Sprint 2" | owner, 2026-12-10 |
+| D-08 | direction | Repository visibility | "Keep the repo public." Consequence: synthetic test data only, no real data, keys or machine details in the repo, ever. | owner, 2026-12-10 |
+| D-09 | mechanical | Telegram client | Plain HTTPS long polling, no bot framework, to keep the dependency list to one runtime package | mechanical |
+| D-10 | cost | Model | Default `claude-opus-5-5` at low effort, changeable with `AGENT_MODEL` / `AGENT_EFFORT` in `.env`. **Owner may want a cheaper default; open question 1.** | default pending owner |
 
 ## Open questions (waiting on owner)
 
-1. Confirm the 4 MVP features (or swap one).
-2. Confirm D-01: just for you, not a product for other people.
-3. WhatsApp route: spare number linked like WhatsApp Web (works, small ban risk) or official Business API (policy grey area, proactive texts need paid templates).
-4. iMessage route: do you own a Mac that can stay on? If not, a paid iMessage line (about $100 a month) or leave iMessage for later.
-5. Where it lives after the first test on your PC: your PC only, or a small always-on server.
-6. Repo is public today. Recommended: make it private before any build.
-7. Name and personality of the agent.
+1. Model cost: keep Claude Opus 5.5 as the default, or use the cheaper Sonnet 5.5 for everyday chat?
+2. iMessage route (asked again when Sprint 3 starts).
+3. Name and personality of the agent.
 
-## Owner setup items (only he can do these, needed at Sprint 1 start)
+## Owner setup items (only he can do these)
 
-- Telegram bot token from @BotFather
-- Anthropic API key with a monthly spend limit
-- Google OAuth client (read-only Gmail and Calendar)
+- **Now, for the day-one test:** Telegram bot token from @BotFather; Claude API key with a monthly spend limit. Both go in `.env` on his PC.
+- **Now, for real-AI proof in CI:** add the same Claude key as the repository secret `ANTHROPIC_API_KEY` (GitHub: Settings, Secrets and variables, Actions).
+- **Before F4:** Google OAuth client (read-only Gmail and Calendar).

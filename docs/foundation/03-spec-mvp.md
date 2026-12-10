@@ -1,6 +1,6 @@
 # A3. Spec + Definition of Done (Sprint 1 = MVP)
 
-Status: **draft, not frozen**. It freezes when the owner confirms the MVP picks. Later sprints get their own spec when he picks them.
+Status: **frozen 2026-12-10** on the owner's approval ("Approve the four as proposed"). From here it changes only through a change request he approves. Later sprints get their own spec when he picks them.
 
 "Done" is a test, not a hope. Every line below is checked three ways:
 - **Auto**: a test in CI.
