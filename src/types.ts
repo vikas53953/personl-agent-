@@ -21,12 +21,19 @@ export interface InboundMessage {
 }
 
 export interface InboundFile {
-  /** What the chat app says it is. The app checks the bytes itself. 'other' is voice, video, sticker and the like. */
-  kind: Attachment['kind'] | 'other';
+  /**
+   * What the chat app says it is. The app checks the bytes itself. 'voice' is a recorded voice
+   * note, 'audio' an uploaded sound file (Sprint 3, V rows). 'other' is video, sticker and the like.
+   */
+  kind: Attachment['kind'] | 'voice' | 'audio' | 'other';
   mediaType?: string;
   name?: string;
   /** The size the chat app reports, when it does. Checked before download. */
   size?: number;
+  /** Voice and audio: the length in seconds the chat app reports. Checked before download. */
+  duration?: number;
+  /** Voice and audio: the chat app marks it as forwarded from someone else (S3 law 13). */
+  forwarded?: boolean;
   /** Fetches the bytes, and fails with FileTooBig past max bytes. Its errors never carry a URL. */
   download?(max: number, signal?: AbortSignal): Promise<Uint8Array>;
 }
@@ -67,6 +74,8 @@ export interface ChannelAdapter {
   send(m: OutboundMessage): Promise<string | undefined>;
   /** Changes a sent message's text and removes its buttons. */
   edit?(to: string, messageId: string, text: string): Promise<void>;
+  /** Sends a voice note (Ogg Opus bytes). Only Telegram has it; the bytes are not kept (S3-T6). */
+  sendVoice?(to: string, ogg: Uint8Array): Promise<void>;
   /** Answers a tap so the button stops spinning, with an optional short toast. */
   ack?(ackId: string, text?: string): Promise<void>;
   stop(): void;
@@ -112,4 +121,4 @@ export interface WebReader {
   search(query: string, signal?: AbortSignal): Promise<WebResult>;
 }
 
-export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'budget' | 'job' | 'command' | 'memory' | 'web' | 'mail' | 'approval';
+export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'budget' | 'job' | 'command' | 'memory' | 'web' | 'mail' | 'approval' | 'voice';

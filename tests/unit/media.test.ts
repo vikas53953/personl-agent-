@@ -489,7 +489,7 @@ async function collect(t: TelegramAdapter): Promise<InboundMessage[]> {
   return got;
 }
 
-test('telegram: photos and documents are passed on undownloaded; an album is one message; voice and stickers are "other"', async () => {
+test('telegram: photos and documents are passed on undownloaded; an album is one message; stickers are "other" (voice: S3)', async () => {
   await withTelegram(
     (c) => {
       if (c.method === 'getUpdates') {
@@ -515,7 +515,7 @@ test('telegram: photos and documents are passed on undownloaded; an album is one
         [
           ['total?', ['image'], false],
           ['', ['pdf'], false],
-          ['', ['other'], false],
+          ['', ['voice'], false], // Sprint 3 (S3-V13): a voice note is now passed on as voice, not "other"
           ['', ['other'], false],
           ['compare', ['image', 'image'], false],
           ['', ['other'], false],

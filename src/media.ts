@@ -154,11 +154,11 @@ export function inboundFiles(m: InboundMessage): InboundFile[] {
 export function precheck(files: InboundFile[], pdf = PDF_ENABLED): string | undefined {
   if (files.length > MAX_FILES) return MEDIA_TEXT.tooMany;
   for (const f of files) {
-    if (f.kind === 'other' || !f.download) return MEDIA_TEXT.wrongType;
+    if (f.kind === 'other' || f.kind === 'voice' || f.kind === 'audio' || !f.download) return MEDIA_TEXT.wrongType;
     if (f.kind === 'pdf' && !pdf) return MEDIA_TEXT.noPdf;
   }
   for (const f of files) {
-    if (f.kind !== 'other' && f.size !== undefined && f.size > LIMITS[f.kind]) return MEDIA_TEXT.tooBig;
+    if (f.kind !== 'other' && f.kind !== 'voice' && f.kind !== 'audio' && f.size !== undefined && f.size > LIMITS[f.kind]) return MEDIA_TEXT.tooBig;
   }
   return undefined;
 }
@@ -175,7 +175,7 @@ export async function load(
 ): Promise<{ attachments: Attachment[] } | { refuse: string; failed?: boolean }> {
   const out: Attachment[] = [];
   for (const f of files) {
-    if (f.kind === 'other' || !f.download) return { refuse: MEDIA_TEXT.wrongType };
+    if (f.kind === 'other' || f.kind === 'voice' || f.kind === 'audio' || !f.download) return { refuse: MEDIA_TEXT.wrongType };
     const max = LIMITS[f.kind];
     let bytes: Uint8Array;
     try {

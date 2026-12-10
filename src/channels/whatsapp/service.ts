@@ -4,9 +4,15 @@ import type { Store } from '../../store.js';
 import { errText } from '../../errors.js';
 import { OWNER_ALT_KEY, WA_TEXT, type WhatsAppAdapter } from './adapter.js';
 
-/** S2-W3: the owner's code works for 10 minutes, and three wrong codes end the try. */
+/**
+ * S2-W3: the owner's code works for 10 minutes. Wrong codes are counted per chat, so a
+ * stranger cannot end the owner's try: each chat gets MAX_WRONG tries, after which its codes
+ * are ignored without a word. MAX_WRONG_TOTAL wrong codes from all chats together end the
+ * try, so many chats cannot guess their way in.
+ */
 export const PAIR_MINUTES = 10;
 export const MAX_WRONG = 3;
+export const MAX_WRONG_TOTAL = 10;
 /** Where reminders and the brief go (S2-W11). Absent means Telegram. */
 export const HERE_KEY = 'deliver_to';
 
@@ -24,14 +30,18 @@ export const WA_COMMAND_TEXT = {
     'WhatsApp is already paired with your number. To pair another number, send /disconnect whatsapp, then /link whatsapp and /pair whatsapp again.',
   pairedHere: 'Paired. Only you can talk to me here now.',
   pairedTelegram: 'WhatsApp is paired with your number. You can talk to me there too. Reminders and the brief still come here; send /here on WhatsApp to move them.',
-  wrongCode: (n: number) => `A wrong pairing code came in on WhatsApp (${n} of ${MAX_WRONG}).`,
-  pairEnded: `${MAX_WRONG} wrong pairing codes came in on WhatsApp, so that try has ended. Send /pair whatsapp to start again.`,
+  /** Sent at most once per pairing try. */
+  wrongCode: `A wrong pairing code came in on WhatsApp. If it was you, check the digits: each chat gets ${MAX_WRONG} tries, and after ${MAX_WRONG_TOTAL} wrong codes in all the code stops working. Send /pair whatsapp for a fresh code.`,
   disconnected:
     'WhatsApp is disconnected. The spare number is logged out, its session is deleted from this computer, and your WhatsApp pairing is removed.',
+  disconnectedLinkDown:
+    'WhatsApp is disconnected here, but the link was down, so I could not log the spare number out. Its session is deleted from this computer and your WhatsApp pairing is removed. On the spare phone open WhatsApp, Settings, Linked devices, tap this device and Log out.',
   notLinked: 'WhatsApp is not linked, so there was nothing to disconnect.',
   disconnectOnTelegram: 'Send /disconnect whatsapp on Telegram. From here it would cut off its own answer.',
   hereTelegram: 'Reminders and the morning brief will come here, on Telegram.',
   hereWhatsApp: 'Reminders and the morning brief will come here, on WhatsApp.',
+  /** S3 section I (spec gap: no words given). */
+  hereIMessage: 'Reminders and the morning brief will come here, on iMessage.',
   typedApproval: 'Reply ok and the code from the card, like ok 1234.',
   noSuchCode: 'That code does not match an open card, so nothing was done.',
 } as const;
@@ -49,9 +59,10 @@ export function spareNumber(raw: string | undefined): string | undefined {
   return digits.length >= 8 && digits.length <= 15 ? digits : undefined;
 }
 
-/** S2-W11: the channel reminders and the brief go to. Telegram unless /here moved them and WhatsApp is paired. */
+/** S2-W11: the channel reminders and the brief go to. Telegram unless /here moved them and that channel is paired. */
 export function deliveryChannel(store: Store): Channel {
-  return store.getKv(HERE_KEY) === 'whatsapp' && store.getOwner('whatsapp') ? 'whatsapp' : 'telegram';
+  const here = store.getKv(HERE_KEY);
+  return (here === 'whatsapp' || here === 'imessage') && store.getOwner(here) ? here : 'telegram';
 }
 
 /** /here on a channel without WhatsApp turned on: only Telegram is possible. */
@@ -59,6 +70,10 @@ export function hereCommand(store: Store, m: InboundMessage): string {
   if (m.channel === 'whatsapp') {
     store.setKv(HERE_KEY, 'whatsapp');
     return WA_COMMAND_TEXT.hereWhatsApp;
+  }
+  if (m.channel === 'imessage') {
+    store.setKv(HERE_KEY, 'imessage');
+    return WA_COMMAND_TEXT.hereIMessage;
   }
   store.deleteKv(HERE_KEY);
   return WA_COMMAND_TEXT.hereTelegram;
@@ -70,7 +85,7 @@ export function hereCommand(store: Store, m: InboundMessage): string {
  * the owner (S2-W3).
  */
 export class WhatsAppService {
-  private pairing: { code: string; until: number; wrong: number } | undefined;
+  private pairing: { code: string; until: number; wrong: number; bySender: Map<string, number>; told: boolean } | undefined;
 
   constructor(
     readonly adapter: WhatsAppAdapter,
@@ -115,20 +130,21 @@ export class WhatsAppService {
     if (!this.adapter.linked()) return WA_COMMAND_TEXT.linkFirst;
     if (this.store.getOwner('whatsapp')) return WA_COMMAND_TEXT.alreadyPaired;
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
-    this.pairing = { code, until: this.now().getTime() + PAIR_MINUTES * 60_000, wrong: 0 };
+    this.pairing = { code, until: this.now().getTime() + PAIR_MINUTES * 60_000, wrong: 0, bySender: new Map(), told: false };
     this.store.audit('pair', 'whatsapp pairing code given');
     return WA_COMMAND_TEXT.pairCode(code);
   }
 
   private async disconnect(): Promise<string> {
     const was = this.adapter.linked() || this.store.getOwner('whatsapp') !== undefined;
-    await this.adapter.disconnect();
+    const loggedOut = await this.adapter.disconnect();
     this.store.deleteOwner('whatsapp');
     this.store.deleteKv(OWNER_ALT_KEY);
     this.store.deleteKv(HERE_KEY);
     this.pairing = undefined;
     this.store.audit('pair', 'whatsapp disconnected, session deleted');
-    return was ? WA_COMMAND_TEXT.disconnected : WA_COMMAND_TEXT.notLinked;
+    if (!was) return WA_COMMAND_TEXT.notLinked;
+    return loggedOut ? WA_COMMAND_TEXT.disconnected : WA_COMMAND_TEXT.disconnectedLinkDown;
   }
 
   /**
@@ -144,15 +160,24 @@ export class WhatsAppService {
       this.store.audit('drop', 'whatsapp message before pairing');
       return;
     }
+    const tries = p.bySender.get(m.senderId) ?? 0;
+    if (tries >= MAX_WRONG) {
+      // This chat has used its tries: ignored, not counted, nobody told.
+      this.store.audit('drop', 'whatsapp pairing code from a chat out of tries');
+      return;
+    }
     const ok = timingSafeEqual(Buffer.from(text), Buffer.from(p.code));
     if (!ok) {
+      p.bySender.set(m.senderId, tries + 1);
       p.wrong++;
       this.store.audit('pair', 'whatsapp wrong');
-      if (p.wrong >= MAX_WRONG) {
+      if (p.wrong >= MAX_WRONG_TOTAL) {
         this.pairing = undefined;
-        await this.notify(WA_COMMAND_TEXT.pairEnded);
-      } else {
-        await this.notify(WA_COMMAND_TEXT.wrongCode(p.wrong));
+        this.store.audit('pair', 'whatsapp pairing try ended, too many wrong codes');
+      }
+      if (!p.told) {
+        p.told = true;
+        await this.notify(WA_COMMAND_TEXT.wrongCode);
       }
       return;
     }

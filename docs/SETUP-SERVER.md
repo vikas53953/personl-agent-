@@ -100,7 +100,7 @@ It takes about an hour. Nothing on your PC is deleted, so you can go back (see t
    Installed. Next: sign in Claude Code as saathi.
    ```
 
-   The script made a user called `saathi` that runs the agent, put the agent in `/opt/saathi`, made the data folder `/var/lib/saathi` and an empty settings file `/etc/saathi/env`. It did not start the agent yet. Running it again is safe.
+   The script made a user called `saathi` that runs the agent, built the agent as that user and put it in `/opt/saathi`, made the data folder `/var/lib/saathi` and an empty settings file `/etc/saathi/env`. It did not start the agent yet. Running it again is safe. (WhatsApp's parts are not installed now; see "WhatsApp on the server" below if you use it.)
 
 8. **Server, then Phone or PC: sign Claude Code in with your subscription.** On the server type:
 
@@ -150,8 +150,10 @@ It takes about an hour. Nothing on your PC is deleted, so you can go back (see t
     sudo nano /etc/saathi/env
     ```
 
-    - If you see a line starting with `AGENT_DB=` or `AGENT_DATA_DIR=`, delete that line. The server has its own data folder.
+    - If you see a line starting with `AGENT_DB=` or `AGENT_DATA_DIR=`, delete that line. The server has its own data folder (the agent ignores those lines there anyway, but they only confuse).
     - Add a line with your own short name for this server, for example `AGENT_HOST_LABEL=myserver`. Any word you like.
+    - Check the form of every line: `NAME=value` and nothing else. No `export ` at the start of a line, and no `# comment` after a value on the same line. The server reads this file differently from the PC, so such a line can mean something else there. A comment goes on its own line starting with `#`.
+    - If Claude Code is somewhere unusual (not in `/usr/bin` or `/home/saathi/.local/bin`), add `CLAUDE_BIN=` and its full path.
 
     Save with Ctrl+O, Enter, then close with Ctrl+X.
 
@@ -182,11 +184,29 @@ It takes about an hour. Nothing on your PC is deleted, so you can go back (see t
 
 16. **Phone or PC: a warning when the whole server is down (optional).** The agent cannot tell you it is down when the server itself is off. A free uptime check service can. Sign up at one that gives you a "ping URL" starting with `https://`, set it to expect a ping every 5 minutes, then on the server add a line to the settings file (step 12) like `AGENT_DEADMAN_URL=https://the-address-they-gave-you` and type `sudo systemctl restart saathi`. If the pings stop, the service mails or texts you. Without that line, nothing is sent.
 
+## WhatsApp on the server (only if you use it)
+
+The WhatsApp link (the spare number's login) is a folder next to the database. Step 10 did not copy it, on purpose: it is the key to the spare number. Re-make it on the server; that is the safe way.
+
+1. **Phone, before step 9 (or now, if the PC copy still runs):** in Telegram send `/disconnect whatsapp`. The PC logs the spare number out and deletes its login. If the agent says the link was down, also remove the device on the spare phone: WhatsApp, **Settings**, **Linked devices**, tap the agent's device, **Log out**.
+2. **Server:** make sure `/etc/saathi/env` has the two lines `WHATSAPP_ENABLED=1` and `WHATSAPP_NUMBER=...` (step 12 shows how to open it). Then install WhatsApp's parts and restart:
+
+   ```
+   cd ~/agent
+   sudo bash scripts/install-linux.sh
+   sudo systemctl restart saathi
+   ```
+
+3. **Phone and spare phone:** in Telegram send `/link whatsapp` and `/pair whatsapp`, and follow docs/SETUP-WHATSAPP.md from step 10.
+
+Moving the folder instead (only if you cannot re-link): stop the PC copy first (step 9), copy `data\whatsapp` from the PC to `/var/lib/saathi/whatsapp`, then on the server `sudo chown -R saathi:saathi /var/lib/saathi/whatsapp` and `sudo chmod 0700 /var/lib/saathi/whatsapp`, delete every other copy of the folder (on the PC and in your home folder on the server), and do step 2 above. Never run both copies with the link: WhatsApp then stops one of them.
+
 ## Later
 
 - **Sign-in about to end.** When Telegram says "My brain's sign-in ends on ...", repeat step 8.
 - **Brain not signed in.** When Telegram says "My brain is not signed in on the server", repeat step 8, then type `sudo systemctl restart saathi`.
 - **"Another copy of me is running somewhere else."** The PC copy is running again. Do step 9 on the PC.
+- **Turning WhatsApp on or off on the server.** Change `WHATSAPP_ENABLED` in `/etc/saathi/env`, then run the install script again (`cd ~/agent && sudo bash scripts/install-linux.sh`) and `sudo systemctl restart saathi`. The script installs WhatsApp's parts only when that line says 1.
 - **A new version of the agent.** Repeat step 3 on the PC, then on the server: `rm -rf ~/agent && mkdir -p ~/agent && tar -xf ~/agent.tar -C ~/agent && cd ~/agent && sudo bash scripts/install-linux.sh && sudo systemctl restart saathi`.
 - **Stop it for a while:** `sudo systemctl stop saathi`. Start again: `sudo systemctl start saathi`.
 

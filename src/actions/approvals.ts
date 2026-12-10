@@ -237,22 +237,37 @@ export class Approvals {
 
   /**
    * At start: a proposal left `executing` by a crash may or may not have gone out.
-   * It is never retried; it is marked `unknown` and the owner is told to check.
+   * It is never retried; it is marked `unknown` and the owner is told to check. A card from
+   * another channel (WhatsApp) is told on the main channel (Telegram), where he is sure to see it.
+   * Open WhatsApp cards expire: their typed codes lived only in memory and are gone. He hears
+   * that once, on the main channel, in one line.
    */
   async recover(): Promise<void> {
+    const main = this.channel.channel;
+    const tell = async (p: Proposal, text: string): Promise<void> => {
+      const to = p.channel === main ? p.chat : this.store.getOwner(main);
+      if (!to) return;
+      try {
+        await this.channel.send({ channel: main, to, text });
+        this.store.audit('send', `${main} ${text.length} chars`);
+      } catch (e) {
+        this.store.audit('error', `recover: ${errText(e)}`);
+      }
+    };
     for (const p of this.store.proposalsWith('executing')) {
       if (!this.store.moveProposal(p.id, 'executing', 'unknown')) continue;
       this.store.audit('approval', `unknown ${p.kind} ${p.id}`);
       this.result(p, 'unknown');
-      if (p.channel !== this.channel.channel) continue;
-      const text = p.kind === 'mail' ? CARD.unknownMail : p.kind === 'event' ? CARD.unknownEvent : CARD.unknownReminder;
-      try {
-        await this.channel.send({ channel: p.channel, to: p.chat, text });
-        this.store.audit('send', `${p.channel} ${text.length} chars`);
-      } catch (e) {
-        this.store.audit('error', `recover: ${errText(e)}`);
-      }
+      await tell(p, p.kind === 'mail' ? CARD.unknownMail : p.kind === 'event' ? CARD.unknownEvent : CARD.unknownReminder);
     }
+    let gone: Proposal | undefined;
+    for (const p of this.store.proposalsWith('pending')) {
+      if (p.channel === main || !this.store.moveProposal(p.id, 'pending', 'expired')) continue;
+      this.store.audit('approval', `expired ${p.kind} ${p.id} at restart`);
+      this.result(p, 'expired');
+      gone ??= p;
+    }
+    if (gone) await tell(gone, CARD.waExpiredOnRestart);
   }
 
   /** /pending */

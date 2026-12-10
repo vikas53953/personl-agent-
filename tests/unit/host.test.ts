@@ -56,16 +56,17 @@ test('S2-H1: with AGENT_DATA_DIR set, the database and lock are made there and n
   done();
 });
 
-test('S2-H1: the default stays ./data, so the Windows script keeps working; AGENT_DB still wins for the database', () => {
+test('S2-H1: the default stays ./data, so the Windows script keeps working; AGENT_DB counts only without AGENT_DATA_DIR', () => {
   assert.deepEqual(dataPaths({}), {
     dataDir: './data',
     dbPath: join('./data', 'agent.sqlite'),
     lockPath: join('./data', 'agent.lock'),
     whatsappDir: join('./data', 'whatsapp'),
   });
-  assert.equal(dataPaths({ AGENT_DATA_DIR: '/srv/x', AGENT_DB: '/elsewhere/a.sqlite' }).dbPath, '/elsewhere/a.sqlite');
+  assert.equal(dataPaths({ AGENT_DATA_DIR: '/srv/x', AGENT_DB: '/elsewhere/a.sqlite' }).dbPath, join('/srv/x', 'agent.sqlite'));
+  assert.equal(dataPaths({ AGENT_DB: '/elsewhere/a.sqlite' }).dbPath, '/elsewhere/a.sqlite');
   const ps1 = readFileSync('scripts/agent.ps1', 'utf8');
-  assert.match(ps1, /\$LockFile = Join-Path \$DataDir 'agent\.lock'/);
+  assert.match(ps1, /\$LockFile = Join-Path \(Get-AgentDataDir\) 'agent\.lock'/);
   assert.match(ps1, /\$DataDir  = Join-Path \$Root 'data'/);
 });
 
@@ -136,7 +137,7 @@ test('S2-H2: the install script uses the names and modes the spec gives, and is 
 test('S2-H6: the Linux entry point opens no port: the unit has no socket and the service runs the same main.js', () => {
   const unit = scriptUnit();
   assert.ok(!/Listen|Socket|Port/i.test(unit), 'unit mentions a socket');
-  assert.match(unit, /^ExecStart=\/usr\/bin\/node --disable-warning=ExperimentalWarning dist\/src\/main\.js$/m);
+  assert.match(unit, /^ExecStart=\/usr\/bin\/env AGENT_DATA_DIR=\/var\/lib\/saathi \/usr\/bin\/node --disable-warning=ExperimentalWarning dist\/src\/main\.js$/m);
   const script = readFileSync(SCRIPT, 'utf8');
   assert.ok(!/\.socket\b|ListenStream|\bnc\b|socat/.test(script));
 });

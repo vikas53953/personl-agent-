@@ -65,6 +65,8 @@ export const CARD = {
   // Spec gap: the spec gives only "Check your calendar" for an event, and nothing for a reminder.
   unknownEvent: 'I could not confirm that the event was added. Check your calendar before asking again.',
   unknownReminder: 'I could not confirm that the reminder was set. Check /reminders before asking again.',
+  /** After a restart: WhatsApp card codes live only in memory, so open WhatsApp cards are gone. Told once, on Telegram. */
+  waExpiredOnRestart: 'I restarted, so the WhatsApp cards waiting for your ok have expired. Nothing was sent. Ask me again if you still want them.',
 } as const;
 
 const REPEAT_WORDS: Record<Repeat, string> = {

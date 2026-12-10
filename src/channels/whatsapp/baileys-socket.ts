@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WaMissing, type WaBackend, type WaClose, type WaEvents, type WaRawMessage, type WaSocket } from './socket.js';
 
 /**
@@ -56,10 +57,35 @@ interface Upsert {
   }[];
 }
 
+/** The agent's own folder: this file is dist/src/channels/whatsapp/baileys-socket.js in it. */
+const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
+
+/**
+ * The library's entry file, by its absolute path in `{root}/node_modules/baileys`. A plain
+ * import would also look in every parent folder (/opt/node_modules, /node_modules ...), where
+ * anyone could have put a package of that name. Undefined when it is not right there, or when
+ * it is a link to somewhere outside the agent's own node_modules.
+ */
+export function baileysEntry(root: string = ROOT): string | undefined {
+  try {
+    const modules = realpathSync(join(root, 'node_modules'));
+    const own = join(modules, PACKAGE);
+    const pkg = JSON.parse(readFileSync(join(own, 'package.json'), 'utf8')) as { name?: unknown; main?: unknown };
+    if (pkg.name !== PACKAGE) return undefined;
+    const entry = realpathSync(resolve(own, typeof pkg.main === 'string' ? pkg.main : 'index.js'));
+    const rel = relative(own, entry);
+    return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) ? entry : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 let lib: Promise<Lib> | undefined;
 
 async function load(): Promise<Lib> {
-  lib ??= (import(PACKAGE) as Promise<Record<string, unknown>>).then(
+  const entry = baileysEntry();
+  if (!entry) throw new WaMissing();
+  lib ??= (import(pathToFileURL(entry).href) as Promise<Record<string, unknown>>).then(
     (m) => {
       // [read] lib/index.d.ts: default export and named `makeWASocket`; the other three are named exports.
       const makeWASocket = (m.makeWASocket ?? m.default) as Lib['makeWASocket'] | undefined;

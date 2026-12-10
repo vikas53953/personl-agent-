@@ -37,12 +37,17 @@ export function loadEnv(): void {
   if (existsSync('.env')) process.loadEnvFile('.env');
 }
 
-/** Every path the agent writes, from AGENT_DATA_DIR (default ./data). AGENT_DB still names the database file. */
+/**
+ * Every path the agent writes, from AGENT_DATA_DIR (default ./data). AGENT_DB names the
+ * database file only when AGENT_DATA_DIR is not set: a server's data folder always holds
+ * its own database, even when an AGENT_DB line came along in a .env copied from the PC.
+ */
 export function dataPaths(env: NodeJS.ProcessEnv = process.env): DataPaths {
-  const dataDir = env.AGENT_DATA_DIR?.trim() || './data';
+  const fromDir = env.AGENT_DATA_DIR?.trim();
+  const dataDir = fromDir || './data';
   return {
     dataDir,
-    dbPath: env.AGENT_DB?.trim() || join(dataDir, 'agent.sqlite'),
+    dbPath: (fromDir ? undefined : env.AGENT_DB?.trim()) || join(dataDir, 'agent.sqlite'),
     lockPath: join(dataDir, 'agent.lock'),
     whatsappDir: join(dataDir, 'whatsapp'),
   };

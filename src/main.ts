@@ -15,6 +15,8 @@ import { ChannelRouter } from './channels/router.js';
 import { WhatsAppAdapter } from './channels/whatsapp/adapter.js';
 import { WhatsAppService, spareNumber } from './channels/whatsapp/service.js';
 import { baileysBackend } from './channels/whatsapp/baileys-socket.js';
+import { sweepVoiceTemp, voiceFromSettings, voiceSettings, voiceTmpDir } from './voice/voice.js';
+import { imessageRoute } from './channels/imessage/backend.js';
 
 async function main(): Promise<void> {
   const upSince = new Date();
@@ -27,11 +29,19 @@ async function main(): Promise<void> {
   process.on('exit', lock.release);
   const config = loadConfig();
   const store = new Store(config.dbPath);
+  // S3-V10: a voice note's WAV left by a crash is deleted at every start.
+  const tmpDir = voiceTmpDir(config.dataDir);
+  sweepVoiceTemp(tmpDir);
+  const voice = voiceFromSettings(voiceSettings(), tmpDir);
   let watch: HostWatch | undefined;
-  const telegram = new TelegramAdapter(config.telegramToken, (line) => {
-    console.error(line);
-    watch?.onTelegramLog(line);
-  });
+  const telegram = new TelegramAdapter(
+    config.telegramToken,
+    (line) => {
+      console.error(line);
+      watch?.onTelegramLog(line);
+    },
+    (detail) => store.audit('drop', detail),
+  );
   const brain =
     config.brain === 'api'
       ? new ClaudeBrain(config.model, config.effort)
@@ -54,6 +64,9 @@ async function main(): Promise<void> {
         tellOwner,
       )
     : undefined;
+  // S3 section I: no iMessage route is built yet (I9 to I12 wait for the owner's choice), so iMessage stays off.
+  const route = imessageRoute();
+  if (route) console.error(`IMESSAGE_ENABLED=1 with route ${route}, but that route is not built yet. iMessage stays off.`);
   const channels = new ChannelRouter(telegram, whatsapp ? [whatsapp.adapter] : [], (l) => console.error(l));
   const reader = new ClaudeCodeReader(config.model, undefined, config.brain === 'plan');
   // The model-written brief reads mail, calendar and the web, so it is on only with the plan
@@ -75,6 +88,8 @@ async function main(): Promise<void> {
       whatsappLinked: () => whatsapp?.linked() ?? false,
     },
     whatsapp,
+    voiceIn: voice.voiceIn,
+    voiceOut: voice.voiceOut,
   });
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,

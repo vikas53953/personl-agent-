@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import type { ChannelAdapter } from './types.js';
 import type { Store } from './store.js';
@@ -19,11 +19,17 @@ const AUTH_TIMEOUT_MS = 30_000;
 
 export type SignInState = { state: 'ok' } | { state: 'missing' } | { state: 'ending'; date: string } | { state: 'unknown' };
 
+/** Lines a signed-in `claude auth status --text` prints, in the versions seen so far. */
+const SIGNED_IN_WORDS = /^\s*(Login method|Auth token|API key|Organization|Email)\s*:|\b(logged|signed) in\b/im;
+
 /** What `claude auth status --text` printed, made into one of four answers. */
 export function parseAuthStatus(exitCode: number | null, out: string, now: Date): SignInState {
   if (exitCode === null) return { state: 'unknown' }; // timed out or killed
   if (exitCode !== 0 || /\bnot (logged|signed) in\b/i.test(out)) return { state: 'missing' };
   const line = out.split(/\r?\n/).find((l) => /^\s*Sign-in ends:/i.test(l));
+  // Exit 0 alone proves nothing: a broken or wrong binary can print anything. Only words a signed-in
+  // Claude Code prints count as yes; anything else is "could not tell".
+  if (!line && !SIGNED_IN_WORDS.test(out)) return { state: 'unknown' };
   if (!line) return { state: 'ok' }; // older Claude Code, another kind of credential, or no date known
   // "Sign-in ends: between 2026-11-20 and 2026-11-23 (2026-11-23T17:04:11.000Z)". The earlier date counts.
   const day = /(\d{4})-(\d{2})-(\d{2})/.exec(line);
@@ -42,21 +48,45 @@ function dateText(iso: string): string {
   return t.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).replace(',', '');
 }
 
-/** Runs `claude auth status --text`. `pre` lets a test run a fake through node. Never uses a shell. */
+/**
+ * Runs `claude auth status --text`. `pre` lets a test run a fake through node. Never uses a shell.
+ * The answer comes by this function's own timer: a `claude` that ignores SIGTERM, or leaves a
+ * child holding its output open, cannot keep the check waiting. On time-out it is killed with SIGKILL.
+ */
 export function runAuthStatus(bin: string, pre: string[] = [], timeoutMs = AUTH_TIMEOUT_MS): Promise<{ code: number | null; out: string }> {
   return new Promise((resolve) => {
-    execFile(
-      bin,
-      [...pre, 'auth', 'status', '--text'],
-      { cwd: tmpdir(), timeout: timeoutMs, windowsHide: true, maxBuffer: 64 * 1024, encoding: 'utf8' },
-      (err, stdout) => {
-        if (!err) return resolve({ code: 0, out: stdout });
-        const e = err as NodeJS.ErrnoException & { code?: unknown; killed?: boolean; signal?: string | null };
-        if (e.code === 'ENOENT') return resolve({ code: 127, out: '' }); // Claude Code is not installed: not signed in either
-        if (e.killed || e.signal) return resolve({ code: null, out: stdout });
-        resolve({ code: typeof e.code === 'number' ? e.code : 1, out: stdout });
-      },
-    );
+    let out = '';
+    let done = false;
+    const finish = (r: { code: number | null; out: string }) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(r);
+    };
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(bin, [...pre, 'auth', 'status', '--text'], { cwd: tmpdir(), windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch {
+      return finish({ code: 127, out: '' });
+    }
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // already gone
+      }
+      finish({ code: null, out });
+    }, timeoutMs);
+    timer.unref();
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (d: string) => {
+      if (out.length < 64 * 1024) out += d;
+    });
+    child.on('error', (e: NodeJS.ErrnoException) => {
+      // Claude Code is not installed: not signed in either.
+      finish(e.code === 'ENOENT' ? { code: 127, out: '' } : { code: null, out });
+    });
+    child.on('close', (code, signal) => finish({ code: signal ? null : code, out }));
   });
 }
 

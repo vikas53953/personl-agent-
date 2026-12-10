@@ -1,5 +1,6 @@
 # Keeps the personal agent running on a Windows PC, for the current user only.
-# Needs no administrator rights, opens no port, and never reads or prints .env.
+# Needs no administrator rights, opens no port, and never prints .env. Of .env it reads only the
+# AGENT_DATA_DIR line, to find the agent's lock file.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\agent.ps1 <command>
 #
@@ -21,12 +22,36 @@ $Root     = Split-Path -Parent $PSScriptRoot
 $DataDir  = Join-Path $Root 'data'
 $MainJs   = Join-Path $Root 'dist\src\main.js'
 $PidFile  = Join-Path $DataDir 'agent.pid'
-$LockFile = Join-Path $DataDir 'agent.lock'
 $Stopped  = Join-Path $DataDir 'agent.stopped'
 $OutLog   = Join-Path $DataDir 'agent.out.log'
 $ErrLog   = Join-Path $DataDir 'agent.err.log'
 $TaskName = 'PersonalAgent-KeepRunning'
 $MaxLog   = 5MB
+
+# The agent's own data folder, as the agent reads it: AGENT_DATA_DIR from the environment wins, else the
+# last AGENT_DATA_DIR line of .env, else data\. Only the lock file is looked for there; this script's own
+# files (pid, logs, the stopped mark) stay in data\. No other .env line is read, and nothing is printed.
+function Get-AgentDataDir {
+  $value = [string]$env:AGENT_DATA_DIR
+  if ($value.Trim() -eq '') {
+    $envFile = Join-Path $Root '.env'
+    if (Test-Path -LiteralPath $envFile) {
+      foreach ($line in [System.IO.File]::ReadAllLines($envFile)) {
+        $m = [regex]::Match($line, '^\s*(?:export\s+)?AGENT_DATA_DIR\s*=\s*(.*)$')
+        if (-not $m.Success) { continue }
+        $v = $m.Groups[1].Value.Trim()
+        $q = [regex]::Match($v, '^([''"`])(.*)\1')
+        if ($q.Success) { $v = $q.Groups[2].Value } else { $v = ($v -split '#', 2)[0].Trim() }
+        $value = $v
+      }
+    }
+  }
+  $value = $value.Trim()
+  if ($value -eq '') { return $DataDir }
+  if ([System.IO.Path]::IsPathRooted($value)) { return $value }
+  return (Join-Path $Root $value)
+}
+$LockFile = Join-Path (Get-AgentDataDir) 'agent.lock'
 
 function Say([string]$text) { Write-Output $text }
 

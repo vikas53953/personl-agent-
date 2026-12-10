@@ -21,6 +21,27 @@ import { CARD } from './actions/proposal.js';
 import { statusText, type HostInfo } from './host.js';
 import { FOLLOW_UP_MS, MEDIA_TEXT, inboundFiles, load, mediaLabel, mediaNote, precheck } from './media.js';
 import { WA_COMMAND_TEXT, hereCommand, isCodeReply, type WhatsAppService } from './channels/whatsapp/service.js';
+import { FileTooBig } from './media.js';
+import { IM_TEXT, type IMessageAdapter } from './channels/imessage/adapter.js';
+import {
+  FORWARDED_LABEL,
+  OWN_VOICE_NOTE,
+  SAY_NOTE,
+  SPEAK_MAX,
+  VOICE_MAX_BYTES,
+  VOICE_PREFIX,
+  VOICE_REPLIES_KEY,
+  VOICE_TEXT,
+  asksForVoice,
+  forwardedVoiceNote,
+  heardText,
+  speakable,
+  takeSay,
+  voicePrecheck,
+  type Heard,
+  type VoiceIn,
+  type VoiceOut,
+} from './voice/voice.js';
 
 const HISTORY_TURNS = 20;
 const SLOW_MS = 20_000;
@@ -112,6 +133,19 @@ export interface AppOptions {
   host?: HostInfo;
   /** WhatsApp (S2 section W), when WHATSAPP_ENABLED=1. The channel adapter then routes both apps. */
   whatsapp?: WhatsAppService;
+  /** Voice notes in (S3 section V). Without it, or when it is off, a voice note gets VOICE_TEXT.missing. */
+  voiceIn?: VoiceIn;
+  /** Voice replies (S3 section T, nice). Off unless its engine and the converter are configured. */
+  voiceOut?: VoiceOut;
+  /** iMessage (S3 section I), when IMESSAGE_ENABLED=1 and its route is built. */
+  imessage?: IMessageAdapter;
+}
+
+/** S3 section T: what one turn said, for the voice reply after it. */
+interface Speech {
+  wanted: boolean;
+  said: string[];
+  say?: { lang: 'hi' | 'en'; text: string };
 }
 
 const SEARCH = /\[\[SEARCH\s+(\{.*?\})\s*\]\]/s;
@@ -245,6 +279,13 @@ export class App {
   private noticed: { m: InboundMessage | undefined; texts: Set<string> } = { m: undefined, texts: new Set() };
   /** S2-P8: the last photos or files, in memory only, given to the model once more within 10 minutes. */
   private lastMedia: { at: number; media: Attachment[] } | undefined;
+  private voiceIn: VoiceIn | undefined;
+  private voiceOut: VoiceOut | undefined;
+  private imessage: IMessageAdapter | undefined;
+  /** Extra model note for the turn running now (S3: the owner's own voice note). */
+  private turnNote: string | undefined;
+  /** Set while a turn that may get a voice reply runs (S3 section T). */
+  private speech: Speech | undefined;
 
   constructor(
     private store: Store,
@@ -262,6 +303,9 @@ export class App {
     this.carryTaint = opts.carryTaint ?? true;
     this.host = opts.host ?? { label: undefined, upSince: now(), brainSignedIn: () => undefined };
     this.whatsapp = opts.whatsapp;
+    this.voiceIn = opts.voiceIn;
+    this.voiceOut = opts.voiceOut;
+    this.imessage = opts.imessage;
     this.budget = new Budget(store, this.tz, now);
     const executors = opts.executors ?? new Executors().register(new ReminderExecutor(store));
     if (!opts.executors && this.google) {
@@ -302,7 +346,7 @@ export class App {
     }
     const epoch = this.epoch;
     this.queue = this.queue
-      .then(() => (epoch === this.epoch ? this.handle(m, epoch) : this.store.audit('stop', 'queued message dropped')))
+      .then(() => (epoch === this.epoch ? this.turn(m, epoch) : this.store.audit('stop', 'queued message dropped')))
       .catch((e) => {
         this.store.audit('error', `handler: ${errText(e)}`);
       });
@@ -312,6 +356,8 @@ export class App {
   private async handle(m: InboundMessage, epoch: number): Promise<void> {
     if (!this.gate.isPaired(m.channel)) {
       // WhatsApp pairs with a code given on Telegram, never with the console code, and never answers a stranger (S2-W3, law 11).
+      // iMessage pairs inside its adapter with a code given on Telegram; nothing unpaired gets this far (S3-I3, I4).
+      if (m.channel === 'imessage') return this.store.audit('drop', 'imessage message before pairing');
       if (m.channel !== 'whatsapp') return this.handleUnpaired(m);
       if (this.whatsapp) return this.whatsapp.unpaired(m);
       this.store.audit('drop', 'whatsapp message before pairing');
@@ -325,6 +371,9 @@ export class App {
     }
 
     const files = inboundFiles(m);
+    // S3 section V: a voice note or a sound file takes its own path, before any download.
+    const sound = files.find((f) => f.kind === 'voice' || f.kind === 'audio');
+    if (sound) return this.voiceTurn(m, epoch, sound);
     if (m.unsupported && files.length === 0) return this.send(m, TEXT.textOnly);
     const text = m.text.trim();
     // The address pasted back after the Google sign-in holds a one-time code. It is taken
@@ -335,9 +384,10 @@ export class App {
     if (/^\/[a-z]+(@\w+)?(\s|$)/i.test(text)) return this.command(m, text, epoch);
     // Typed words never approve (S2 law 5). The model is not asked, so it cannot be talked into it.
     // On WhatsApp the typed code is the button (S2-W6): a code the adapter did not match, or bare words, run nothing.
-    if (m.channel === 'whatsapp' && isCodeReply(text)) return this.send(m, WA_COMMAND_TEXT.noSuchCode);
+    const typedCodes = m.channel === 'whatsapp' || m.channel === 'imessage';
+    if (typedCodes && isCodeReply(text)) return this.send(m, WA_COMMAND_TEXT.noSuchCode);
     if (isTypedApproval(text) && this.approvals.open().length > 0) {
-      return this.send(m, m.channel === 'whatsapp' ? WA_COMMAND_TEXT.typedApproval : CARD.typedApproval);
+      return this.send(m, typedCodes ? WA_COMMAND_TEXT.typedApproval : CARD.typedApproval);
     }
     // Wrong type, too many or too big by the size the chat app reports: refused before any download, no model call.
     const refused = files.length > 0 ? precheck(files) : undefined;
@@ -543,6 +593,7 @@ export class App {
 
   /** Stores the reply in the chat and sends it. */
   private async say(m: InboundMessage, text: string, tainted = false): Promise<void> {
+    this.speech?.said.push(text);
     this.store.addMessage(m.channel, { role: 'assistant', text, ...(tainted ? { tainted: true } : {}) }, this.now());
     await this.send(m, text);
   }
@@ -688,7 +739,8 @@ export class App {
   /** One model call with one retry. The owner hears within slowMs if it is slow or failing. */
   private async ask(m: InboundMessage, epoch: number, extra: string, withMemory = true, attachments?: Attachment[]): Promise<BrainReply | undefined> {
     const memory = withMemory ? `\n\n${memoryNote(this.store.facts())}` : '';
-    const note = `${timeNote(this.now(), this.tz)}${memory}\n\n${extra}`;
+    const voice = `${this.turnNote ? `\n\n${this.turnNote}` : ''}${this.speech?.wanted ? `\n\n${SAY_NOTE}` : ''}`;
+    const note = `${timeNote(this.now(), this.tz)}${memory}\n\n${extra}${voice}`;
     let telling: Promise<void> | undefined;
     // At most one "still working" and one "trouble" notice per message, however many model calls it takes.
     const tell = async (text: string) => {
@@ -706,7 +758,7 @@ export class App {
       try {
         const reply = await this.brain.reply(this.store.recentMessages(HISTORY_TURNS), { note, signal: ctl.signal, ...(attachments ? { attachments } : {}) });
         await telling; // the notice, if one is on its way, must land before the answer
-        return reply;
+        return this.withoutSay(reply);
       } catch (e) {
         if (epoch !== this.epoch) return undefined; // halted by /stop
         this.store.audit('error', `brain attempt ${attempt}: ${errText(e)}`);
@@ -724,7 +776,7 @@ export class App {
   private async command(m: InboundMessage, text: string, epoch: number): Promise<void> {
     const [first = '', ...args] = text.toLowerCase().split(/\s+/);
     const name = first.replace(/@\w+$/, ''); // Telegram adds the bot's name to a tapped command
-    const known = ['/help', '/start', '/reminders', '/brief', '/budget', '/log', '/memory', '/connect', '/disconnect', '/pending', '/status', '/link', '/pair', '/here'];
+    const known = ['/help', '/start', '/reminders', '/brief', '/budget', '/log', '/memory', '/connect', '/disconnect', '/pending', '/status', '/link', '/pair', '/here', '/voice'];
     // Only known names are logged, so a mistyped message never lands in the log.
     this.store.audit('command', known.includes(name) ? name : 'unknown');
     switch (name) {
@@ -751,7 +803,10 @@ export class App {
       case '/link':
       case '/pair':
       case '/here':
+        if (name === '/pair' && args[0] === 'imessage') return this.send(m, this.imessage ? this.imessage.beginPair() : IM_TEXT.off);
         return this.send(m, await this.whatsappCommand(name, args, m));
+      case '/voice':
+        return this.send(m, this.voiceCommand(args));
       case '/pending':
         return this.send(m, this.approvals.pendingText());
       case '/status':
@@ -905,6 +960,164 @@ export class App {
       return this.send(m, TEXT.locked);
     }
     return this.send(m, TEXT.wrongCode);
+  }
+
+  // ---------- Sprint 3, sections V and T: voice notes in and out ----------
+
+  /**
+   * One turn. When voice replies are possible, it notes what the turn said so the answer can
+   * also go as a voice note afterwards (S3 section T). Otherwise it is just handle().
+   */
+  private async turn(m: InboundMessage, epoch: number): Promise<void> {
+    if (m.tap || m.channel !== 'telegram' || !this.voiceOut?.ready()) return this.handle(m, epoch);
+    const owner = this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId);
+    const typed = !m.files?.length && !m.attachments?.length && !m.text.trim().startsWith('/');
+    const s: Speech = { wanted: owner && typed && asksForVoice(m.text), said: [] };
+    this.speech = s;
+    try {
+      await this.handle(m, epoch);
+    } finally {
+      this.speech = undefined;
+    }
+    if (s.wanted && s.said.length > 0 && epoch === this.epoch) await this.speak(m, s, epoch);
+  }
+
+  /** S3-T3 to T5: the answer as a voice note, after the text. Never cards, codes, links, addresses or the Heard line. */
+  private async speak(m: InboundMessage, s: Speech, epoch: number): Promise<void> {
+    const spoken = speakable(s.said.join('\n'));
+    if (!spoken) return;
+    if (spoken.length > SPEAK_MAX) return this.send(m, VOICE_TEXT.long);
+    const what = s.say ?? { lang: 'en' as const, text: spoken };
+    const ctl = new AbortController();
+    this.inFlight = ctl;
+    let ogg: Uint8Array;
+    try {
+      ogg = await this.voiceOut!.make(what.text, what.lang, ctl.signal);
+    } catch {
+      if (epoch !== this.epoch) return;
+      this.store.audit('error', 'voice reply could not be made');
+      return this.send(m, VOICE_TEXT.ttsFailed);
+    } finally {
+      this.inFlight = undefined;
+    }
+    if (epoch !== this.epoch || !this.channel.sendVoice) return;
+    try {
+      await this.channel.sendVoice(m.senderId, ogg);
+      this.store.audit('send', `${m.channel} voice note`);
+    } catch {
+      this.store.audit('error', 'voice reply could not be sent');
+      await this.send(m, VOICE_TEXT.ttsFailed);
+    }
+  }
+
+  /** S3-T4: the SAY line never reaches the chat; on a spoken turn it picks the voice. */
+  private withoutSay(reply: BrainReply): BrainReply {
+    const t = takeSay(reply.text);
+    if (t.say && this.speech) this.speech.say = t.say;
+    reply.text = t.text;
+    return reply;
+  }
+
+  /** S3-T2. The setting is kept in the store, so it survives a restart. */
+  private voiceCommand(args: string[]): string {
+    if (args[0] === 'on') {
+      this.store.setKv(VOICE_REPLIES_KEY, 'on');
+      return VOICE_TEXT.repliesOn;
+    }
+    if (args[0] === 'off') {
+      this.store.deleteKv(VOICE_REPLIES_KEY);
+      return VOICE_TEXT.repliesOff;
+    }
+    return VOICE_TEXT.usage;
+  }
+
+  /**
+   * A voice note or a sound file from the owner (S3 section V). Checked before download
+   * (engine there, length, size), fetched into memory, turned into text, and then: his own
+   * voice note is his words (a normal turn); anything else is untrusted (law 13).
+   */
+  private async voiceTurn(m: InboundMessage, epoch: number, f: InboundFile): Promise<void> {
+    // S3-V12: never from a group. The Telegram adapter passes on private chats only; this is the second wall.
+    if (m.chatId !== undefined && m.chatId !== m.senderId) {
+      this.store.audit('drop', `${m.channel} voice note from a group`);
+      return;
+    }
+    const v = this.voiceIn;
+    const state = v?.state() ?? 'off';
+    if (!v || state !== 'ok') {
+      if (state === 'missing') this.store.audit('error', 'voice engine or model file not found');
+      return this.send(m, VOICE_TEXT.missing);
+    }
+    const refused = voicePrecheck(f);
+    if (refused) {
+      this.store.audit('drop', 'voice note refused before download');
+      return this.send(m, refused);
+    }
+    if (this.budget.reached()) {
+      this.store.audit('budget', 'cap reached, voice note not fetched');
+      if (this.budget.tellOnce()) await this.send(m, TEXT.capReached);
+      return;
+    }
+    const ctl = new AbortController();
+    this.inFlight = ctl;
+    let heard: Heard;
+    try {
+      let bytes: Uint8Array;
+      try {
+        bytes = await f.download!(VOICE_MAX_BYTES, ctl.signal);
+      } catch (e) {
+        if (epoch !== this.epoch) return;
+        if (e instanceof FileTooBig) {
+          this.store.audit('drop', 'voice note refused after download');
+          return this.send(m, VOICE_TEXT.tooLong);
+        }
+        this.store.audit('error', 'voice note download failed');
+        return this.send(m, MEDIA_TEXT.failed);
+      }
+      if (bytes.length > VOICE_MAX_BYTES) return this.send(m, VOICE_TEXT.tooLong);
+      heard = await v.transcribe(bytes, ctl.signal);
+    } finally {
+      this.inFlight = undefined;
+    }
+    if (epoch !== this.epoch || heard.kind === 'stopped') return;
+    // The audit keeps the length and nothing else about the audio (S3-V10).
+    this.store.audit('voice', 'seconds' in heard && heard.seconds !== undefined ? `voice note, ${heard.seconds} s` : 'voice note');
+    if (heard.kind === 'refuse') {
+      if (heard.failed) this.store.audit('error', 'voice engine failed');
+      return this.send(m, heard.text);
+    }
+    if (heard.kind === 'unsure') {
+      await this.send(m, VOICE_TEXT.heardUnsure(heardText(heard.text)));
+      return this.send(m, VOICE_TEXT.unsure);
+    }
+    const forwarded = f.kind === 'audio' || f.forwarded === true;
+    const line = heardText(heard.text);
+    await this.send(m, forwarded ? VOICE_TEXT.heardForwarded(line) : VOICE_TEXT.heard(line));
+    if (epoch !== this.epoch) return;
+    if (forwarded) return this.forwardedVoiceTurn(m, epoch, heard.text);
+    if (this.speech) this.speech.wanted ||= this.store.getKv(VOICE_REPLIES_KEY) === 'on' || asksForVoice(heard.text);
+    // His own voice note is his words: the normal turn, with the transcript as his message.
+    // The prefix starts with "[", so a transcript is never read as a command, a code or a typed approval.
+    const own: InboundMessage = { channel: m.channel, senderId: m.senderId, text: `${VOICE_PREFIX} ${heard.text.trim()}`, at: m.at };
+    if (m.chatId !== undefined) own.chatId = m.chatId;
+    this.turnNote = OWN_VOICE_NOTE;
+    try {
+      await this.handle(own, epoch);
+    } finally {
+      this.turnNote = undefined;
+    }
+  }
+
+  /** Law 13: a forwarded voice note or a sound file is untrusted content, like a document. Tainted, cards only. */
+  private async forwardedVoiceTurn(m: InboundMessage, epoch: number, transcript: string): Promise<void> {
+    this.store.addMessage(m.channel, { role: 'user', text: FORWARDED_LABEL }, m.at);
+    const reply = await this.ask(m, epoch, forwardedVoiceNote(transcript, CARD_RULE), false);
+    if (!reply || epoch !== this.epoch) return;
+    this.budget.add(costOf(reply));
+    this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
+    this.store.audit('approval', 'forwarded voice turn: lookups and memory off, reminders as cards');
+    const off = TAINT_DROPPED.test(reply.text) ? TEXT.taintedOff : '';
+    return this.taintedReply(m, reply.text.slice(0, MAX_REPLY), [], true, (answer) => [answer, off].filter(Boolean).join('\n'), off !== '');
   }
 
   private async send(m: InboundMessage, text: string): Promise<void> {

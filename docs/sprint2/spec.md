@@ -160,7 +160,7 @@ Done means: he messages the spare number from his own WhatsApp and gets the same
 |---|---|---|
 | S2-W1 | must | `WhatsAppAdapter implements ChannelAdapter` with `channel = 'whatsapp'`. It dials out only and opens no port (S-3 test extended to it). |
 | S2-W2 | must | When he sends `/link whatsapp` on Telegram, then the app asks Baileys for a pairing code for the spare number in `.env` (`WHATSAPP_NUMBER`, digits only) and sends him: "On the spare phone open WhatsApp, Settings, Linked devices, Link a device, Link with phone number instead, and type {code}. It works for a few minutes." On success: "WhatsApp is linked to the spare number." |
-| S2-W3 | must | Owner pairing for WhatsApp: when he sends `/pair whatsapp` on Telegram, then he gets a 6-digit code to send from his own WhatsApp to the spare number. The first chat that sends it within 10 minutes becomes the WhatsApp owner; both its phone id and its LID are stored. Three wrong codes end the try. No console is needed. |
+| S2-W3 | must | Owner pairing for WhatsApp: when he sends `/pair whatsapp` on Telegram, then he gets a 6-digit code to send from his own WhatsApp to the spare number. The first chat that sends it within 10 minutes becomes the WhatsApp owner; both its phone id and its LID are stored. Each chat gets three wrong codes, after which its codes are ignored silently; ten wrong codes in all end the try; he hears about wrong codes once per try (changed in the Sprint 2 fix round, so a stranger cannot end his try). No console is needed. |
 | S2-W4 | must | When anyone else, a group, a status update, a channel, a call, or the spare phone itself writes, then there is no reply, no read receipt, no model call, and a `drop` in the audit log. |
 | S2-W5 | must | When he texts the spare number, then he gets the same agent: same memory, reminders and chat history, reply on WhatsApp. |
 | S2-W6 | must | Approvals on WhatsApp: the card's last line is "Nothing is sent until you reply ok {4-digit code}. This expires at {time}." Only "ok {code}" from the owner within 15 minutes approves; "no {code}" cancels. The code is never shown to the model. |
@@ -196,17 +196,19 @@ Wants=network-online.target
 User=saathi
 WorkingDirectory=/opt/saathi
 EnvironmentFile=/etc/saathi/env
-Environment=AGENT_DATA_DIR=/var/lib/saathi
-ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning dist/src/main.js
+Environment=PATH=/home/saathi/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env AGENT_DATA_DIR=/var/lib/saathi /usr/bin/node --disable-warning=ExperimentalWarning dist/src/main.js
 Restart=always
 RestartSec=10
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/saathi /home/saathi/.claude
+ReadWritePaths=/var/lib/saathi /home/saathi
 PrivateTmp=yes
 [Install]
 WantedBy=multi-user.target
 ```
+Changed in the Sprint 2 fix round: a line in `EnvironmentFile=` wins over `Environment=`, so the data folder is now set on the `ExecStart` line through `/usr/bin/env`, and with `AGENT_DATA_DIR` set the app ignores `AGENT_DB`. `ReadWritePaths` now gives the whole home folder, because Claude Code also writes `~/.claude.json` (through a new file beside it), and `PATH` includes `~/.local/bin`, where Claude Code's own installer puts it. Not yet checked on a real server. The install script builds as `saathi`, never runs npm as root, and without `WHATSAPP_ENABLED=1` uses `--omit=optional --ignore-scripts`.
+
 Claude Code on the server is signed in once as user `saathi` with `claude auth login` over SSH (it shows a link and takes the pasted code). On Linux the sign-in lives in `~/.claude/.credentials.json`, mode 0600 [verified: authentication page above, 10 Dec 2026]. The agent never reads that file. The other route, `claude setup-token`, gives a one-year token for `CLAUDE_CODE_OAUTH_TOKEN` on a Pro, Max, Ultra, Team or Enterprise plan [verified: same page]; it would put the token in the agent's own environment, so it is the fallback only.
 
 ## Needs the owner's hands

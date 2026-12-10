@@ -8,6 +8,12 @@ import type { WaBackend, WaClose, WaRawMessage, WaSocket } from './socket.js';
 /** Backoff after a dropped link: 5 s, 10 s, 20 s ... up to 5 minutes (S2-W8). */
 export const FIRST_RETRY_MS = 5_000;
 export const MAX_RETRY_MS = 5 * 60_000;
+/**
+ * The backoff starts again from 5 s only after the link has stayed open this long. A link
+ * that opens and drops at once (a ban, a broken session) keeps backing off to 5 minutes
+ * instead of reconnecting every 5 s for ever, which WhatsApp could read as abuse.
+ */
+export const STABLE_MS = 60_000;
 /** How long the adapter waits for WhatsApp to be ready for a pairing code. */
 const LINK_WAIT_MS = 60_000;
 /** A card's code answers "Already done." for this long after it was shown; then it is forgotten. */
@@ -73,6 +79,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
   private leaving = false;
   private attempt = 0;
   private cancelRetry: (() => void) | undefined;
+  private cancelStable: (() => void) | undefined;
   private handler: ((m: InboundMessage) => Promise<void>) | undefined;
   private ready: (() => void) | undefined;
   private readyFail: ((e: Error) => void) | undefined;
@@ -119,6 +126,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
   stop(): void {
     this.stopped = true;
     this.cancelRetry?.();
+    this.cancelStable?.();
     this.sock?.end();
     this.sock = undefined;
     this.isOpen = false;
@@ -200,6 +208,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
     this.sock = undefined;
     this.isOpen = false;
     this.wipe(); // an unfinished link from before is thrown away
+    this.attempt = 0;
     this.state = 'linking';
     this.stopped = false;
     const ready = new Promise<void>((resolve, reject) => {
@@ -227,12 +236,22 @@ export class WhatsAppAdapter implements ChannelAdapter {
     }
   }
 
-  /** /disconnect whatsapp: logs the device out and deletes the session folder (S2-W10). */
-  async disconnect(): Promise<void> {
+  /**
+   * /disconnect whatsapp: logs the device out and deletes the session folder (S2-W10).
+   * Resolves true only when WhatsApp took the logout. With the link down it is not tried
+   * (a fresh connection could not be trusted to log out either): the session is deleted
+   * all the same and the caller tells him to remove the device on the spare phone.
+   */
+  async disconnect(): Promise<boolean> {
     this.leaving = true;
     this.cancelRetry?.();
+    this.cancelStable?.();
+    let loggedOut = false;
     try {
-      if (this.sock && this.isOpen) await this.sock.logout();
+      if (this.sock && this.isOpen) {
+        await this.sock.logout();
+        loggedOut = true;
+      }
     } catch (e) {
       this.log(`whatsapp logout failed (${errText(e)}), session deleted anyway`);
     } finally {
@@ -244,6 +263,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
       this.wipe();
       this.leaving = false;
     }
+    return loggedOut;
   }
 
   private endLink(): void {
@@ -266,8 +286,15 @@ export class WhatsAppAdapter implements ChannelAdapter {
       open: () => {
         if (this.sock !== sock) return;
         this.isOpen = true;
-        this.attempt = 0;
+        // The wait starts again from 5 s only once this link has held for a minute.
+        this.cancelStable?.();
+        this.cancelStable = this.schedule(() => {
+          this.cancelStable = undefined;
+          if (this.sock === sock && this.isOpen) this.attempt = 0;
+        }, STABLE_MS);
         if (this.state === 'linking') {
+          // A fresh link: the restart WhatsApp asked for right after it is not a failure.
+          this.attempt = 0;
           this.state = 'linked';
           this.audit('pair', 'whatsapp linked to the spare number');
           void this.o.notify(WA_TEXT.linked).catch(() => undefined);
@@ -287,6 +314,8 @@ export class WhatsAppAdapter implements ChannelAdapter {
 
   private onClose(why: WaClose): void {
     this.isOpen = false;
+    this.cancelStable?.();
+    this.cancelStable = undefined;
     this.sock = undefined;
     if (this.stopped || this.leaving) return;
     if (this.state === 'linking') {

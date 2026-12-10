@@ -219,22 +219,26 @@ test('S2-W3: the right code from a chat pairs it and keeps both its phone id and
   assert.equal(t.waToOwner().at(-1), 'hello from WA');
 });
 
-test('S2-W3: three wrong codes end the try; strangers never get a reply', async () => {
+test('S2-W3: three wrong codes end that chat\'s tries, not his; strangers never get a reply', async () => {
   const t = await setup();
   await t.link();
   await t.telegram('/pair whatsapp');
   const code = /: (\d{6})\n/.exec(t.tgTexts().at(-1)!)![1]!;
   const wrong = code === '000000' ? '111111' : '000000';
+  const told = t.tgTexts().length;
   await t.wa({ chat: STRANGER, text: wrong });
-  assert.equal(t.tgTexts().at(-1), WA_COMMAND_TEXT.wrongCode(1));
+  assert.equal(t.tgTexts().at(-1), WA_COMMAND_TEXT.wrongCode);
   await t.wa({ chat: STRANGER, text: 'hello?' }); // not a code: dropped, not counted
   await t.wa({ chat: STRANGER, text: wrong });
   await t.wa({ chat: STRANGER, text: wrong });
-  assert.equal(t.tgTexts().at(-1), WA_COMMAND_TEXT.pairEnded);
-  // The try is over: even the right code does nothing now.
-  await t.wa({ chat: OWNER_PN, text: code });
+  // Out of tries: even the right code from that chat does nothing now.
+  await t.wa({ chat: STRANGER, text: code });
   assert.equal(t.store.getOwner('whatsapp'), undefined);
+  assert.equal(t.tgTexts().length, told + 1, 'one notice for the whole try');
   assert.equal(t.backend.allSent().length, 0, 'nothing was ever sent on WhatsApp');
+  // His own try still works.
+  await t.wa({ chat: OWNER_PN, text: code });
+  assert.equal(t.store.getOwner('whatsapp'), OWNER_PN);
   assert.equal(t.brain.calls.length, 0);
 });
 
@@ -427,9 +431,10 @@ test('S2-W8: a dropped link comes back at 5 s, 10 s, 20 s ... never more than 5 
     t.backend.last.close('other');
     await t.settle();
   }
-  // A good connection resets the wait.
+  // A good connection resets the wait, once it has held for a minute.
   await t.clock.advance(300_000);
   t.backend.last.open();
+  await t.clock.advance(60_000);
   t.backend.last.close('other');
   await t.settle();
   const n1 = t.backend.sockets.length;
@@ -572,25 +577,37 @@ test('S2-W1: the agent starts and runs on Telegram with no WhatsApp library at a
 test('S2-W1 supply chain: the only *baileys* packages are the exact pinned `baileys` and its own `baileys-core`', () => {
   const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as Record<string, Record<string, string> | undefined>;
   const lock = readFileSync('package-lock.json', 'utf8');
-  const lockJson = JSON.parse(lock) as { packages: Record<string, { version?: string; resolved?: string; optional?: boolean }> };
+  const lockJson = JSON.parse(lock) as { packages: Record<string, { version?: string; resolved?: string; integrity?: string; optional?: boolean }> };
   // Not a runtime or dev dependency: optional, loaded only with WHATSAPP_ENABLED=1.
   assert.equal(pkg.dependencies?.baileys, undefined);
   assert.equal(pkg.devDependencies?.baileys, undefined);
   assert.match(pkg.optionalDependencies?.baileys ?? '', /^7\.\d+\.\d+$/, 'an exact 7.x version, no range');
   const named = new Set<string>();
   for (const field of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
-    for (const name of Object.keys(pkg[field] ?? {})) if (/baileys/i.test(name)) named.add(name);
+    for (const name of Object.keys(pkg[field] ?? {})) if (/bail/i.test(name)) named.add(name);
   }
   // Every package name anywhere in the lock file: keys like node_modules/x and dependency names.
   for (const key of Object.keys(lockJson.packages)) {
     const name = key.replace(/^.*node_modules\//, '');
-    if (/baileys/i.test(name)) named.add(name);
+    if (/bail/i.test(name)) named.add(name);
   }
-  for (const m of lock.matchAll(/"([^"]*baileys[^"]*)"\s*:/gi)) named.add(m[1]!.replace(/^.*node_modules\//, ''));
+  for (const m of lock.matchAll(/"([^"]*bail[^"]*)"\s*:/gi)) named.add(m[1]!.replace(/^.*node_modules\//, ''));
   // baileys-core is the library's own Rust/WebAssembly core, published from the same
   // WhiskeySockets/Baileys repository; baileys 7.2.0 depends on it. Anything else is a look-alike.
   const allowed = new Set(['baileys', 'baileys-core']);
   for (const n of named) assert.ok(allowed.has(n), `look-alike package in package.json or the lock file: ${n}`);
+  // Every lock entry whose own package looks like it, at any depth (node_modules/x/node_modules/baileys too),
+  // must be one of the two names, come from the npm registry as a tarball of that name, and carry an integrity hash.
+  for (const [key, entry] of Object.entries(lockJson.packages)) {
+    const name = key.replace(/^.*node_modules\//, '');
+    if (!/bail/i.test(name)) continue;
+    assert.ok(allowed.has(name), `look-alike package at ${key}`);
+    assert.ok(
+      (entry.resolved ?? '').startsWith(`https://registry.npmjs.org/${name}/-/${name}-`),
+      `${key} does not come from the npm registry: ${entry.resolved ?? 'no resolved field'}`,
+    );
+    assert.match(entry.integrity ?? '', /^sha512-[A-Za-z0-9+/]+=*$/, `${key} has no integrity hash`);
+  }
   const b = lockJson.packages['node_modules/baileys'];
   assert.equal(b?.version, pkg.optionalDependencies?.baileys);
   assert.equal(b?.resolved, `https://registry.npmjs.org/baileys/-/baileys-${b?.version}.tgz`);

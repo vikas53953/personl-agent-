@@ -55,6 +55,11 @@ export class ChannelRouter implements ChannelAdapter {
     return a === this.main ? id : `${a.channel}:${id ?? ''}`;
   }
 
+  /** S3-T1: a voice note, on a channel that can send one. Others are skipped quietly: the text answer stands. */
+  async sendVoice(to: string, ogg: Uint8Array, channel: Channel = this.main.channel): Promise<void> {
+    await this.pick(channel).sendVoice?.(to, ogg);
+  }
+
   async edit(to: string, messageId: string, text: string): Promise<void> {
     const [a, id] = this.split(messageId);
     await a.edit?.(to, id, text);

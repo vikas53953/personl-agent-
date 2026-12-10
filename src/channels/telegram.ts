@@ -20,6 +20,15 @@ interface TgDocument {
   file_size?: number;
 }
 
+/** Bot API `Voice` and `Audio` [verified for voice: core.telegram.org/bots/api#voice, per the Sprint 3 spec]. */
+interface TgSound {
+  file_id?: string;
+  duration?: number;
+  mime_type?: string;
+  file_size?: number;
+  file_name?: string;
+}
+
 interface TgUpdate {
   update_id: number;
   message?: {
@@ -32,8 +41,16 @@ interface TgUpdate {
     media_group_id?: string;
     photo?: TgPhotoSize[];
     document?: TgDocument;
-    voice?: unknown;
-    audio?: unknown;
+    voice?: TgSound;
+    audio?: TgSound;
+    /** Bot API 7.0+: set on a forwarded message [verified: spec, law 13]. */
+    forward_origin?: unknown;
+    /** Older forward fields, replaced by forward_origin in Bot API 7.0 [unverified that none still arrive]; read too, to be safe. */
+    forward_date?: number;
+    forward_from?: unknown;
+    forward_from_chat?: unknown;
+    forward_sender_name?: string;
+    is_automatic_forward?: boolean;
     video?: unknown;
     video_note?: unknown;
     sticker?: unknown;
@@ -106,6 +123,8 @@ export class TelegramAdapter implements ChannelAdapter {
   constructor(
     private token: string,
     log: (line: string) => void = () => {},
+    /** Writes a `drop` audit row (S3-V12). Never given the text. */
+    private drop: (detail: string) => void = () => {},
   ) {
     // The token is part of every Telegram URL. Whatever an error carries, it never reaches the log.
     this.log = (line) => log(token ? line.split(token).join('<token>') : line);
@@ -213,7 +232,11 @@ export class TelegramAdapter implements ChannelAdapter {
             continue;
           }
           const msg = u.message;
-          if (!msg?.from || msg.chat.type !== 'private') continue;
+          if (!msg?.from) continue;
+          if (msg.chat.type !== 'private') {
+            this.drop(`telegram message from a ${msg.chat.type === 'channel' ? 'channel' : 'group'}`);
+            continue;
+          }
           // A caption is read as the text. Photos and documents are passed on undownloaded: the app
           // fetches them only after it has checked the sender and the limits. Anything else
           // without text is passed on marked as such, so the owner is told instead of met with silence.
@@ -254,6 +277,8 @@ export class TelegramAdapter implements ChannelAdapter {
 
   /** The photo, document or other media of a message, not downloaded. */
   private filesOf(msg: NonNullable<TgUpdate['message']>): InboundFile[] {
+    const sound = this.soundOf(msg);
+    if (sound) return [sound];
     // An animation also carries a document field; it is not a document to read.
     if (msg.voice || msg.audio || msg.video || msg.video_note || msg.sticker || msg.animation) return [{ kind: 'other' }];
     const out: InboundFile[] = [];
@@ -274,6 +299,52 @@ export class TelegramAdapter implements ChannelAdapter {
       out.push(f);
     }
     return out;
+  }
+
+  /**
+   * S3 section V: a voice note (`voice`) or a sound file (`audio`), not downloaded. Its
+   * reported length and size are checked by the app first; `forwarded` is law 13.
+   */
+  private soundOf(msg: NonNullable<TgUpdate['message']>): InboundFile | undefined {
+    const kind = msg.voice ? 'voice' : msg.audio ? 'audio' : undefined;
+    const v = msg.voice ?? msg.audio;
+    if (!kind || !v || typeof v.file_id !== 'string' || !v.file_id) return undefined;
+    const id = v.file_id;
+    const forwarded =
+      msg.forward_origin !== undefined ||
+      msg.forward_date !== undefined ||
+      msg.forward_from !== undefined ||
+      msg.forward_from_chat !== undefined ||
+      msg.forward_sender_name !== undefined ||
+      msg.is_automatic_forward === true;
+    const f: InboundFile = { kind, forwarded, download: (max, signal) => this.download(id, max, signal) };
+    if (typeof v.duration === 'number') f.duration = v.duration;
+    if (typeof v.file_size === 'number') f.size = v.file_size;
+    if (typeof v.mime_type === 'string') f.mediaType = v.mime_type;
+    if (typeof v.file_name === 'string') f.name = v.file_name;
+    return f;
+  }
+
+  /**
+   * S3-T1: one voice note, uploaded as multipart with Node's own FormData. The bytes are
+   * not kept. Errors carry Telegram's text only, never the address with the token.
+   */
+  async sendVoice(to: string, ogg: Uint8Array): Promise<void> {
+    const form = new FormData();
+    form.append('chat_id', to);
+    form.append('voice', new Blob([new Uint8Array(ogg)], { type: 'audio/ogg' }), 'voice.ogg');
+    let json: TgReply;
+    try {
+      const res = await fetch(`${API}/bot${this.token}/sendVoice`, {
+        method: 'POST',
+        body: form,
+        signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(DOWNLOAD_MS)]),
+      });
+      json = (await res.json()) as TgReply;
+    } catch {
+      throw new Error('telegram sendVoice failed');
+    }
+    if (!json.ok) throw new TelegramError(`telegram sendVoice: ${json.description ?? 'failed'}`, json.error_code);
   }
 
   /**

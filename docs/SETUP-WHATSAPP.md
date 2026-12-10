@@ -56,7 +56,7 @@ This tells the agent which WhatsApp is yours. Only that chat will ever get answe
     It answers with a 6-digit code. The code works for 10 minutes.
 14. **[Phone]** Open WhatsApp on your own phone, open the chat with the spare number, and send just those 6 digits.
 15. **[Phone]** WhatsApp answers: "Paired. Only you can talk to me here now." Telegram also tells you it is paired.
-    If three wrong codes come in, the try ends. Send `/pair whatsapp` again.
+    If a wrong code comes in, Telegram tells you once. Each chat gets three tries; after ten wrong codes in all, the code stops working. Send `/pair whatsapp` again for a fresh code.
 
 ## Part 5. Use it
 
@@ -67,7 +67,7 @@ This tells the agent which WhatsApp is yours. Only that chat will ever get answe
 
 ## Unlink
 
-20. **[Phone]** To unlink, send `/disconnect whatsapp` in Telegram. The agent logs the spare number out, deletes its login from the PC, and forgets which WhatsApp is yours. To use WhatsApp again, start from step 10.
+20. **[Phone]** To unlink, send `/disconnect whatsapp` in Telegram. The agent logs the spare number out, deletes its login from the PC, and forgets which WhatsApp is yours. If the link was down at that moment, it says so: then also remove the agent's device on the spare phone (step 21). To use WhatsApp again, start from step 10.
 21. **[Spare phone]** You can also unlink from the spare phone: **Settings**, **Linked devices**, tap the agent's device, **Log out**. Telegram then tells you: "WhatsApp unlinked the spare number. Send /link whatsapp to link it again."
 22. **[PC]** To turn WhatsApp off completely, remove the two lines from `.env` (or set `WHATSAPP_ENABLED=0`) and restart the agent.
 
