@@ -47,4 +47,14 @@ export interface Brain {
   reply(history: ChatTurn[], opts?: BrainOptions): Promise<BrainReply>;
 }
 
-export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'budget' | 'job' | 'command' | 'memory';
+export interface WebResult {
+  text: string;
+  costUsd?: number;
+}
+
+/** Looks things up on the open web. It is given the search words and nothing private. */
+export interface WebReader {
+  search(query: string, signal?: AbortSignal): Promise<WebResult>;
+}
+
+export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'budget' | 'job' | 'command' | 'memory' | 'web';
