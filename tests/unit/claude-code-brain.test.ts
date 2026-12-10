@@ -8,6 +8,7 @@ test('law: the plan brain runs Claude Code with every tool switched off', () => 
   assert.equal(after('--tools'), '', 'built-in tools must be disabled');
   assert.equal(after('--disallowedTools'), 'mcp__*', 'MCP tools must be denied');
   assert.ok(args.includes('--strict-mcp-config'));
+  assert.equal(after('--setting-sources'), 'project', "the owner's own plugins and hooks must not load");
   assert.ok(args.includes('--no-session-persistence'));
   assert.equal(after('--permission-prompts'), 'none');
   assert.equal(after('--max-turns'), '1');

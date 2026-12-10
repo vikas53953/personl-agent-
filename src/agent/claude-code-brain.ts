@@ -30,18 +30,20 @@ export class ClaudeCodeBrain implements Brain {
     private bin: string = process.env.CLAUDE_BIN || (process.platform === 'win32' ? 'claude.exe' : 'claude'),
   ) {}
 
-  args(note?: string): string[] {
+  args(): string[] {
     const a = [
       '-p',
       '--tools', '',
       '--disallowedTools', 'mcp__*',
       '--strict-mcp-config',
+      // Only settings from the empty working folder: the owner's own plugins and hooks stay out.
+      '--setting-sources', 'project',
       '--disable-slash-commands',
       '--no-session-persistence',
       '--permission-prompts', 'none',
       '--max-turns', '1',
       '--effort', this.effort,
-      '--system-prompt', note ? `${SYSTEM_PROMPT}\n\n${note}` : SYSTEM_PROMPT,
+      '--system-prompt', SYSTEM_PROMPT,
       '--output-format', 'json',
     ];
     if (this.model) a.push('--model', this.model);
@@ -49,7 +51,7 @@ export class ClaudeCodeBrain implements Brain {
   }
 
   async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
-    const out = await this.run(renderConversation(history), opts);
+    const out = await this.run(renderConversation(history, opts.note), opts);
     let parsed: CliResult;
     try {
       parsed = JSON.parse(out) as CliResult;
@@ -57,7 +59,7 @@ export class ClaudeCodeBrain implements Brain {
       throw new Error('claude -p returned something that is not JSON');
     }
     const text = (parsed.result ?? '').trim();
-    if (parsed.is_error || !text) throw new Error(`claude -p failed: ${text.slice(0, 200) || 'empty reply'}`);
+    if (parsed.is_error || !text) throw new Error(text ? 'claude -p failed' : 'claude -p failed: empty reply'); // never carry model text into logs
     return {
       text,
       model: Object.keys(parsed.modelUsage ?? {})[0] ?? this.model ?? 'claude-code-default',
@@ -70,7 +72,7 @@ export class ClaudeCodeBrain implements Brain {
   private run(stdin: string, opts: BrainOptions): Promise<string> {
     return new Promise((resolve, reject) => {
       // No shell: arguments are passed as-is, so chat text can never become a command.
-      const child = spawn(this.bin, this.args(opts.note), { cwd: this.cwd, shell: false, windowsHide: true });
+      const child = spawn(this.bin, this.args(), { cwd: this.cwd, shell: false, windowsHide: true });
       const onAbort = () => {
         child.kill();
         reject(new Error('stopped'));
@@ -98,7 +100,19 @@ export class ClaudeCodeBrain implements Brain {
 }
 
 /** One prompt holding the recent chat. The owner's lines are data to answer, in order. */
-export function renderConversation(history: ChatTurn[]): string {
-  const lines = history.map((t) => `<${t.role === 'user' ? 'owner' : 'you'}>\n${t.text}\n</${t.role === 'user' ? 'owner' : 'you'}>`);
-  return `This is your text conversation with your owner so far, oldest first.\n\n${lines.join('\n')}\n\nWrite your next text message to the owner. Reply with the message only.`;
+export function renderConversation(history: ChatTurn[], note?: string): string {
+  const lines = history.map((t) => {
+    const tag = t.role === 'user' ? 'owner' : 'you';
+    return `<${tag}>\n${escapeTags(t.text)}\n</${tag}>`;
+  });
+  const context = note ? `<context>\n${escapeTags(note, true)}\n</context>\n\n` : '';
+  return `${context}This is your text conversation with your owner so far, oldest first.\n\n${lines.join('\n')}\n\nWrite your next text message to the owner. Reply with the message only.`;
+}
+
+/** Stops chat or web text from closing its own block or opening a forged one. Also drops control characters. */
+export function escapeTags(text: string, keepWeb = false): string {
+  const names = keepWeb ? 'owner|you|context' : 'owner|you|context|web';
+  return text
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
+    .replace(new RegExp(`<(\\s*/?\\s*(?:${names})\\b)`, 'gi'), '‹$1');
 }

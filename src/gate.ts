@@ -45,7 +45,7 @@ export class Gate {
 
     const a = Buffer.from(attempt.trim().padEnd(6).slice(0, 6));
     const b = Buffer.from(this.code);
-    const ok = attempt.trim().length === 6 && timingSafeEqual(a, b);
+    const ok = attempt.trim().length === 6 && a.length === b.length && timingSafeEqual(a, b);
 
     if (ok) {
       this.store.setOwner(channel, senderId, this.now());

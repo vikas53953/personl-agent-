@@ -50,7 +50,7 @@ function parseOne(json: string, tz: string, now: Date): ReminderRequest | undefi
   const o = raw as Record<string, unknown>;
   const local = typeof o.at === 'string' ? parseLocal(o.at) : undefined;
   const repeat = (o.repeat ?? 'none') as Repeat;
-  const text = typeof o.text === 'string' ? o.text.trim().replace(/\s+/g, ' ') : '';
+  const text = typeof o.text === 'string' ? o.text.replace(/[\u0000-\u001f]/g, ' ').trim().replace(/\s+/g, ' ') : '';
   if (!local || !REPEATS.includes(repeat) || !text || text.length > MAX_TEXT) return undefined;
   let at = wallToUtc(local, tz);
   if (at.getTime() <= now.getTime()) {
@@ -67,22 +67,24 @@ function isWeekend(date: Date, tz: string): boolean {
   return dow === 0 || dow === 6;
 }
 
-/** The next time a repeating job is due, strictly after `now`, at the same clock time. */
+/** The next time a repeating job is due, strictly after both `due` and `now`, at the same clock time. */
 export function nextDue(due: Date, repeat: Repeat, tz: string, now: Date): Date {
   const w = wall(due, tz);
+  const today = wall(now, tz);
   const step = repeat === 'weekly' ? 7 : 1;
-  let next = due;
-  for (let i = 1; i < 800; i++) {
+  // Jump close to today first, so a very old job costs a few steps, not thousands.
+  const daysApart = Math.floor((Date.UTC(today.y, today.mo - 1, today.d) - Date.UTC(w.y, w.mo - 1, w.d)) / 86_400_000);
+  const start = Math.max(1, Math.floor(daysApart / step));
+  for (let i = start; ; i++) {
     const day = new Date(Date.UTC(w.y, w.mo - 1, w.d + i * step));
-    next = wallToUtc(
+    const next = wallToUtc(
       { y: day.getUTCFullYear(), mo: day.getUTCMonth() + 1, d: day.getUTCDate(), h: w.h, mi: w.mi },
       tz,
     );
-    if (next.getTime() <= now.getTime()) continue;
+    if (next.getTime() <= now.getTime() || next.getTime() <= due.getTime()) continue;
     if (repeat === 'weekdays' && isWeekend(next, tz)) continue;
     return next;
   }
-  return next;
 }
 
 const REPEAT_WORDS: Record<Repeat, string> = {

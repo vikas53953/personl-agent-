@@ -9,7 +9,7 @@ const EST_INPUT_PER_M = 4;
 const EST_OUTPUT_PER_M = 20;
 
 export function costOf(reply: BrainReply): number {
-  if (typeof reply.costUsd === 'number' && reply.costUsd >= 0) return reply.costUsd;
+  if (typeof reply.costUsd === 'number' && Number.isFinite(reply.costUsd) && reply.costUsd >= 0) return reply.costUsd;
   return (reply.inputTokens * EST_INPUT_PER_M + reply.outputTokens * EST_OUTPUT_PER_M) / 1_000_000;
 }
 
@@ -35,14 +35,18 @@ export class Budget {
 
   setCap(usd: number): void {
     this.store.setKv('budget_cap_usd', String(usd));
+    // A changed cap can be reached again today, and the owner must be told again.
+    this.store.setKv(`budget_told:${this.day()}`, '');
   }
 
   spent(): number {
-    return Number(this.store.getKv(`spend:${this.day()}`) ?? 0);
+    const v = Number(this.store.getKv(`spend:${this.day()}`) ?? 0);
+    return Number.isFinite(v) && v > 0 ? v : 0;
   }
 
   add(usd: number): void {
-    this.store.setKv(`spend:${this.day()}`, String(this.spent() + usd));
+    const safe = typeof usd === 'number' && Number.isFinite(usd) && usd > 0 ? usd : 0;
+    this.store.setKv(`spend:${this.day()}`, String(this.spent() + safe));
   }
 
   reached(): boolean {

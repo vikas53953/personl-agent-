@@ -34,6 +34,7 @@ export class ClaudeCodeReader implements WebReader {
       '--allowedTools', 'WebSearch,WebFetch',
       '--disallowedTools', 'mcp__*',
       '--strict-mcp-config',
+      '--setting-sources', 'project',
       '--disable-slash-commands',
       '--no-session-persistence',
       '--permission-prompts', 'none',

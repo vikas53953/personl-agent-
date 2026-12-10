@@ -28,14 +28,14 @@ export function extractMemory(reply: string, facts: Fact[]): MemoryChanges {
   let rejected = 0;
 
   for (const m of reply.matchAll(FORGET)) {
-    const n = Number(parse(m[1])?.n);
-    const fact = Number.isInteger(n) ? facts[n - 1] : undefined;
+    const n = parse(m[1])?.n;
+    const fact = typeof n === 'number' && Number.isInteger(n) ? facts[n - 1] : undefined;
     if (fact && !forget.includes(fact)) forget.push(fact);
     else rejected++;
   }
   for (const m of reply.matchAll(REMEMBER)) {
     const raw = parse(m[1])?.fact;
-    const fact = typeof raw === 'string' ? raw.trim().replace(/\s+/g, ' ') : '';
+    const fact = typeof raw === 'string' ? raw.replace(/[\u0000-\u001f]/g, ' ').trim().replace(/\s+/g, ' ') : '';
     if (fact && fact.length <= MAX_FACT && remember.length < MAX_PER_REPLY) remember.push(fact);
     else rejected++;
   }

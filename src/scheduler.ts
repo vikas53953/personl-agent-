@@ -43,23 +43,31 @@ export class Scheduler {
       const quiet = inQuietHours(now, this.tz);
 
       for (const job of this.store.dueJobs(now)) {
-        if (quiet && !job.urgent) continue; // held until quiet hours end
-        const lateBy = now.getTime() - job.dueAt.getTime();
-        let text = `Reminder: ${job.text}`;
-        if (lateBy > LATE_MS) {
-          const held = !job.urgent && inQuietHours(job.dueAt, this.tz);
-          text = held
-            ? `Reminder (held during quiet hours, was due ${formatWhen(job.dueAt, this.tz)}): ${job.text}`
-            : `Reminder (late, was due ${formatWhen(job.dueAt, this.tz)}): ${job.text}`;
+        const heldKey = `held:${job.id}`;
+        if (quiet && !job.urgent) {
+          this.store.setKv(heldKey, '1'); // waits until quiet hours end
+          continue;
         }
-        await this.send(owner, text);
+        const lateBy = now.getTime() - job.dueAt.getTime();
+        const held = this.store.getKv(heldKey) === '1';
+        let text = `Reminder: ${job.text}`;
+        if (held) text = `Reminder (held during quiet hours, was due ${formatWhen(job.dueAt, this.tz)}): ${job.text}`;
+        else if (lateBy > LATE_MS) text = `Reminder (late, was due ${formatWhen(job.dueAt, this.tz)}): ${job.text}`;
+        try {
+          await this.send(owner, text);
+        } catch (e) {
+          // It stays pending and is tried again next tick. Other jobs still go out.
+          this.store.audit('error', `scheduler: reminder not sent (${e instanceof Error ? e.name : 'error'})`);
+          continue;
+        }
+        if (held) this.store.setKv(heldKey, '');
         if (job.repeat === 'none') this.store.deleteJob(job.id);
         else this.store.setJobDue(job.id, nextDue(job.dueAt, job.repeat, this.tz, now));
       }
 
       await this.maybeBrief(owner, now, quiet);
     } catch (e) {
-      this.store.audit('error', `scheduler: ${e instanceof Error ? e.message : String(e)}`);
+      this.store.audit('error', `scheduler: ${e instanceof Error ? e.name : 'error'}`);
     } finally {
       this.running = false;
     }
@@ -73,8 +81,8 @@ export class Scheduler {
     const [h, mi] = at.split(':').map(Number) as [number, number];
     const w = wall(now, this.tz);
     if (w.h * 60 + w.mi < h * 60 + mi || w.h >= BRIEF_LATEST_H) return;
-    this.store.setKv('brief_last', today);
     await this.send(owner, briefText(this.store.pendingJobs(), now, this.tz));
+    this.store.setKv('brief_last', today); // only after it really went out
   }
 
   private async send(owner: string, text: string): Promise<void> {
