@@ -30,16 +30,25 @@ export type FetchLike = (
   init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
 ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
-export type SignIn = 'connected' | 'expired' | 'state' | 'denied' | 'failed';
+export type SignIn = 'connected' | 'expired' | 'state' | 'denied' | 'failed' | 'partial';
 
-/** True for the address the browser ends on after sign-in, with or without the http part. */
+/**
+ * The address the browser ends on after sign-in, wherever it sits in the message and
+ * whatever was typed in front of it (http, https or nothing). Undefined when there is none.
+ */
+export function pastedAddress(text: string): string | undefined {
+  const m = /(?:https?:\/\/)?127\.0\.0\.1:1\/\S*/i.exec(text);
+  return m ? `http://${m[0].replace(/^https?:\/\//i, '')}` : undefined;
+}
+
+/** True when the message holds the sign-in address. */
 export function isRedirect(text: string): boolean {
-  return /^(http:\/\/)?127\.0\.0\.1:1\//i.test(text);
+  return pastedAddress(text) !== undefined;
 }
 
 /** What a bare sign-in code from Google looks like, if the owner copies only that. */
 export function isBareCode(text: string): boolean {
-  return /^4\/[\w.%-]{10,}$/.test(text);
+  return /^4\/[\w.%-]{10,}$/.test(text.trim());
 }
 
 /**
@@ -99,11 +108,12 @@ export class GoogleAuth {
       this.waiting = undefined;
       return 'expired';
     }
-    let code = pasted;
-    if (isRedirect(pasted)) {
+    let code = pasted.trim();
+    const address = pastedAddress(pasted);
+    if (address) {
       let q: URLSearchParams;
       try {
-        q = new URL(pasted.startsWith('http') ? pasted : `http://${pasted}`).searchParams;
+        q = new URL(address).searchParams;
       } catch {
         return 'failed';
       }
@@ -130,8 +140,13 @@ export class GoogleAuth {
       signal,
     );
     if (!res.ok) return 'failed';
-    const t = (await res.json()) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown };
+    const t = (await res.json()) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown; scope?: unknown };
     if (typeof t.refresh_token !== 'string' || !t.refresh_token) return 'failed';
+    // If the owner unticked a box, Google signs in with less. Then nothing is kept, and he is told why.
+    if (typeof t.scope === 'string') {
+      const granted = t.scope.split(/\s+/);
+      if (!SCOPES.every((s) => granted.includes(s))) return 'partial';
+    }
     this.store.setKv('google_refresh', t.refresh_token);
     this.keepAccess(t);
     return 'connected';
@@ -152,7 +167,9 @@ export class GoogleAuth {
 
   /** One signed, read-only GET. Anything outside the read-only list is refused before it leaves. */
   async get(url: string, signal?: AbortSignal): Promise<unknown> {
-    if (!READ_ONLY.test(url)) throw new Error('google request failed');
+    // Checked on the address as it will be sent: a path with ".." in it could end somewhere else.
+    const path = url.split('?')[0] ?? '';
+    if (!READ_ONLY.test(url) || /\.\.|%2e|\\/i.test(path)) throw new Error('google request failed');
     for (let attempt = 1; ; attempt++) {
       const token = await this.token(signal);
       const res = await this.fetchFn(url, {

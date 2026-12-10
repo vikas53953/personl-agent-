@@ -25,6 +25,8 @@ export class Scheduler {
   private briefing: Promise<void> | undefined;
   /** A brief that was written but not yet sent, so a failed send does not pay for a second model call. */
   private ready: (Brief & { day: string }) | undefined;
+  /** Reminders that went out but whose store update failed, so they are not sent twice. */
+  private sent = new Set<string>();
 
   constructor(
     private store: Store,
@@ -74,16 +76,21 @@ export class Scheduler {
         let text = `Reminder: ${job.text}`;
         if (held) text = `Reminder (held during quiet hours, was due ${formatWhen(job.dueAt, this.tz)}): ${job.text}`;
         else if (lateBy > LATE_MS) text = `Reminder (late, was due ${formatWhen(job.dueAt, this.tz)}): ${job.text}`;
-        try {
-          await this.send(owner, text);
-        } catch (e) {
-          // It stays pending and is tried again next tick. Other jobs still go out.
-          this.noteFailure(e);
-          continue;
+        const sentKey = `${job.id}:${job.dueAt.getTime()}`;
+        if (!this.sent.has(sentKey)) {
+          try {
+            await this.send(owner, text);
+          } catch (e) {
+            // It stays pending and is tried again next tick. Other jobs still go out.
+            this.noteFailure(e);
+            continue;
+          }
+          this.sent.add(sentKey);
         }
         if (held) this.store.deleteKv(heldKey);
         if (job.repeat === 'none') this.store.deleteJob(job.id);
         else this.store.setJobDue(job.id, nextDue(job.dueAt, job.repeat, this.tz, now));
+        this.sent.delete(sentKey);
       }
 
       await this.maybeBrief(owner, now, quiet);
@@ -158,7 +165,11 @@ export class Scheduler {
   /** `kept` is what goes in the chat history when it must differ from what was sent. */
   private async send(owner: string, text: string, kept = text): Promise<void> {
     await this.channel.send({ channel: this.channel.channel, to: owner, text });
-    this.store.addMessage(this.channel.channel, { role: 'assistant', text: kept }, this.now());
+    try {
+      this.store.addMessage(this.channel.channel, { role: 'assistant', text: kept }, this.now());
+    } catch {
+      // It went out. A store that is busy must not make it go out a second time.
+    }
     this.store.audit('job', `${this.channel.channel} ${text.length} chars`);
   }
 }

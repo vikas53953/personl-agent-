@@ -108,7 +108,7 @@ export function listText(jobs: Job[], tz: string): string {
   const lines = jobs.map(
     (j, i) => `${i + 1}. ${formatWhen(j.dueAt, tz)}${REPEAT_WORDS[j.repeat]}: ${j.text}${j.urgent ? ' (urgent)' : ''}`,
   );
-  return `${lines.join('\n')}\nTo cancel one, send: /reminders cancel 2`;
+  return `${lines.join('\n')}\nTo cancel one, send: /reminders cancel ${jobs.length}`;
 }
 
 /** "Under 120 words" (spec F3-5), for every brief, plain or written by the model. */

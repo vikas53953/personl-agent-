@@ -128,7 +128,7 @@ test('F3-1: a reminder is confirmed with exact time and zone, and arrives when d
   brain.script.push(remind({ at: '2026-12-10T18:00', repeat: 'none', text: 'call Sharma ji', urgent: false }));
   await app.enqueue(msg(OWNER, 'remind me at 6 pm to call Sharma ji'));
   assert.equal(channel.sent.at(-1)?.text, 'ok\nReminder set: Thu 10 Dec, 6:00 pm IST: call Sharma ji');
-  assert.match(brain.notes.at(-1) ?? '', /2026-12-10T15:00, time zone Asia\/Kolkata/);
+  assert.match(brain.notes.at(-1) ?? '', /Now: Thu 2026-12-10 15:00 \(3:00 pm IST\), time zone Asia\/Kolkata\. Tomorrow: Fri 2026-12-11\./);
 
   const before = channel.sent.length;
   clock.set(new Date('2026-12-10T12:29:00Z'));
@@ -249,7 +249,8 @@ test('commands: /help lists commands, unbuilt ones say so, none of them call the
   await app.enqueue(msg(OWNER, '/connect google'));
   assert.equal(channel.sent.at(-1)?.text, TEXT.googleNotSetUp);
   await app.enqueue(msg(OWNER, '/log'));
-  assert.match(channel.sent.at(-1)?.text ?? '', /command/);
+  assert.match(channel.sent.at(-1)?.text ?? '', /pair {2}paired/);
+  assert.doesNotMatch(channel.sent.at(-1)?.text ?? '', /send telegram|command/, 'the log shows what happened, not its own plumbing');
   assert.equal(brain.calls.length, 0);
 });
 

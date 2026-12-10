@@ -59,16 +59,25 @@ async function main(): Promise<void> {
   if (brain instanceof ClaudeCodeBrain) brain.warmUp();
   reader.warmUp();
 
+  let stopping = false;
   const shutdown = () => {
-    if (brain instanceof ClaudeCodeBrain) brain.close();
-    reader.close();
+    if (stopping) process.exit(0); // a second Ctrl+C does not wait
+    stopping = true;
+    telegram.stop(); // take no new messages
     scheduler.stop();
-    telegram.stop();
-    store.close();
-    process.exit(0);
+    // A message already taken from Telegram will not be sent again, so it is answered before leaving, within reason.
+    const wait = new Promise((r) => setTimeout(r, 20_000));
+    void Promise.race([app.idle(), wait]).finally(() => {
+      if (brain instanceof ClaudeCodeBrain) brain.close();
+      reader.close();
+      store.close();
+      process.exit(0);
+    });
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  // One odd failure must not take the agent down. Only the kind of error is printed, never its text.
+  process.on('unhandledRejection', (e) => console.error(`unexpected failure (${e instanceof Error ? e.name : 'error'}), carrying on`));
 }
 
 main().catch((e) => {

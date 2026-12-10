@@ -33,7 +33,7 @@ async function ids(auth: GoogleAuth, query: string, max: number, signal?: AbortS
 export async function listMail(auth: GoogleAuth, query: string, max = MAX_LIST, signal?: AbortSignal): Promise<Mail[]> {
   const found = await ids(auth, query, Math.min(max, MAX_LIST), signal);
   const fields = 'format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date';
-  return Promise.all(
+  const read = await Promise.allSettled(
     found.ids.map(async (id) => {
       const m = (await auth.get(`${BASE}/${id}?${fields}`, signal)) as {
         snippet?: unknown;
@@ -51,6 +51,11 @@ export async function listMail(auth: GoogleAuth, query: string, max = MAX_LIST, 
       };
     }),
   );
+  // A mail deleted between the list and the read is skipped. If none could be read, that is a failure.
+  const mails = read.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+  const failed = read.find((r) => r.status === 'rejected');
+  if (mails.length === 0 && failed) throw failed.reason;
+  return mails;
 }
 
 /** How many mails match, counted up to 50. One request; no mail is opened. */

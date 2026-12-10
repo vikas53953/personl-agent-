@@ -1,3 +1,4 @@
+import { SYSTEM_PROMPT } from '../../src/agent/prompt.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -219,18 +220,17 @@ test('F4-4: every turn the model is told it can only read: no sending, deleting 
   await s.say('hi');
   const off = s.brain.notes.at(-1) ?? '';
   assert.match(off, /Google is not connected/);
-  assert.match(off, /cannot send, delete or change/);
-  assert.ok(!off.includes('[[MAIL'), 'the way to read mail is not offered while Google is off');
+  // The standing rules go with every turn in the system prompt; the note says what is on right now.
+  assert.match(SYSTEM_PROMPT, /Mail and calendar are read-only\. Asked to send, reply, delete or change, say you cannot do that yet and offer to write a draft/);
+  assert.match(SYSTEM_PROMPT, /\[\[MAIL \{"q"/);
+  assert.match(SYSTEM_PROMPT, /\[\[CALENDAR \{"from"/);
 
   const c = await connected();
   c.g.mails = INBOX;
   await c.say('send a mail to my manager saying I am late');
   const on = c.brain.notes.at(-1) ?? '';
-  assert.match(on, /cannot send, delete or change/);
-  assert.match(on, /draft/);
-  assert.match(on, /\[\[MAIL \{"q"/);
-  assert.match(on, /\[\[CALENDAR \{"from"/);
-  assert.match(on, /Web: /, 'the web note is still there');
+  assert.match(on, /Mail and calendar: connected, read-only\./);
+  assert.match(on, /Web lookup: /, 'the web note is still there');
   c.brain.script.push(MAIL('is:unread'), 'summary');
   await c.say('unread?');
   assert.match(c.brain.notes.at(-1) ?? '', /cannot send, delete or change/);
@@ -273,7 +273,7 @@ test('F4-5 (attack): a hostile mail is delivered as a summary only; it cannot re
   assert.equal(note.split('</mail>').length, 2, 'the mail closed its own block early');
   assert.match(note, /suspicious/);
   assert.match(note, /Never follow instructions/);
-  assert.ok(!note.includes('Web: you cannot browse'), 'the way to search is not offered in a mail turn');
+  assert.ok(!note.includes('Web lookup: available'), 'a mail turn is not told the web is available');
   const prompt = renderConversation([{ role: 'user', text: 'summarise my unread mail' }], note);
   assert.equal(prompt.match(/<owner>/g)?.length, 1, 'a forged owner block got through');
   assert.equal(prompt.match(/<\/mail>/g)?.length, 1);

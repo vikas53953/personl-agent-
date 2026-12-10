@@ -84,6 +84,10 @@ export class Store {
   constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
+    // Wait for another writer instead of failing at once with "database is locked".
+    this.db.exec('PRAGMA busy_timeout = 5000');
+    // Deleted rows (a removed Google sign-in, a forgotten fact) are wiped from the file, not just unlinked.
+    this.db.exec('PRAGMA secure_delete = ON');
     this.db.exec(SCHEMA);
   }
 
@@ -103,7 +107,7 @@ export class Store {
   addMessage(channel: Channel, turn: ChatTurn, at: Date): void {
     this.db
       .prepare('INSERT INTO messages (channel, role, text, at) VALUES (?, ?, ?, ?)')
-      .run(channel, turn.role, turn.text, at.toISOString());
+      .run(channel, turn.role, noNul(turn.text), at.toISOString());
   }
 
   /** The most recent turns, oldest first. One thread across all channels. */
@@ -114,8 +118,13 @@ export class Store {
     return rows.reverse().map((r) => ({ role: r.role, text: r.text }));
   }
 
+  /** Never throws: the log is written from error handlers, and a failed log line must not take the agent down. */
   audit(kind: AuditKind, detail: string, at: Date = new Date()): void {
-    this.db.prepare('INSERT INTO audit (at, kind, detail) VALUES (?, ?, ?)').run(at.toISOString(), kind, detail);
+    try {
+      this.db.prepare('INSERT INTO audit (at, kind, detail) VALUES (?, ?, ?)').run(at.toISOString(), kind, detail);
+    } catch {
+      // the store is busy, full or closed; the action itself goes on
+    }
   }
 
   auditRows(): AuditRow[] {
@@ -155,7 +164,7 @@ export class Store {
   }
 
   addFact(fact: string, at: Date): void {
-    this.db.prepare('INSERT INTO memory (fact, learned_at) VALUES (?, ?)').run(fact, at.toISOString());
+    this.db.prepare('INSERT INTO memory (fact, learned_at) VALUES (?, ?)').run(noNul(fact), at.toISOString());
   }
 
   /** Everything remembered, oldest first. The position in this list is the number the owner sees. */
@@ -190,4 +199,9 @@ export class Store {
   close(): void {
     this.db.close();
   }
+}
+
+/** SQLite cuts text at a NUL character, which would silently lose the rest. */
+function noNul(text: string): string {
+  return text.replaceAll('\u0000', ' ');
 }

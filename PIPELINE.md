@@ -23,6 +23,8 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 | F1 web search with sources (F1-2, F1-7), through a separate reader that gets only the search words | green | UNVERIFIED | pending |
 | F3 Reminders (F3-1 to F3-4, F3-6, F3-7), `/reminders`, quiet hours | green | UNVERIFIED | pending |
 | F3 Morning brief (F3-5) | green: one model call writes it from today's meetings, unread mail ("needs him" judgement), reminders and weather (`/brief city Delhi`), as a tainted turn; plain-code brief as fallback; reminders never wait for it (`src/brief.ts`) | UNVERIFIED (`tests/real-ai/brief.test.ts`) | pending |
+| Independent break-it checks, round 3 (7 checkers, 11 Dec): Telegram, Google, process, store, all commands, prompts, test coverage | 5 high and about 20 medium or low defects found; fixed with 25 regression tests (`tests/unit/round3.test.ts`) except those under Known gaps. Coverage map: `docs/coverage-map.md` | n/a | n/a |
+| Keep it running on Windows: start at log-on, 5-minute check, one copy only (`scripts/agent.ps1`, `src/lock.ts`) | lock: green. The Windows script itself: UNVERIFIED, never run | n/a | pending |
 | Independent break-it checks (3 checker runs, 10 Dec) | 1 high, 6 medium and several low defects found; all fixed with regression tests except the two listed under Known gaps | n/a | n/a |
 | F2 Memory (F2-1 to F2-4), `/memory`, forget, correct | green | UNVERIFIED | pending |
 | F2-5 attack (web text must not write memory or set reminders) | green for web text; mail comes with F4 | UNVERIFIED | pending |
@@ -33,7 +35,9 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 
 - **10 Dec 2026, round 1, commit 44f0c55, on the owner's PC with his Claude plan (Claude Code 2.1.323, Node 24.11):** REPORTED 34 of 34 real-AI checks pass, each 3 runs in a row: S-1, F1-2 (Hinglish and real web lookup), F1-7, F2-1, F2-3, F2-4, F2-5 (web), F3-1 (English and Hinglish), F3-2, F3-7. Fast checks 38 of 38 on the same PC.
 - Found in that run: Claude Code not found by its default name on Windows (fixed, `src/agent/find-claude.ts`); replies took 16 to 20 s because Claude Code loads the PC's plugins at each start (change made, not yet measured); a web lookup took 70 to 114 s.
-- Code changed after 44f0c55 (checker fixes, F4), so the rows below stay UNVERIFIED until round 2 on the current commit reports.
+- **11 Dec 2026, round 2, commit edcd521, on the owner's PC with his Claude plan:** REPORTED 43 of 46 real-AI checks pass (8 min 3 s). Passed 3 of 3: S-1, F1-2 (Hinglish, and a real web lookup in 36 to 40 s), F1-7, F2-1, F2-3, F2-4, F2-5 (web), F3-1 (English, Hinglish), F3-2, F3-7, F4-3, F4-4, F4-5. Failed 3 of 3: F4-2 "what's on today?". In two runs the answer was right ("4:00 to 4:45 pm") and the check was too strict about how the time is written. In one run the agent listed the next event first, not in time order.
+- After that run: the F4-2 check now accepts a time range (a correction to the check, noted here because checks are not to be bent to pass), and the prompt now says to list calendar entries earliest first. Both need round 3 to count.
+- Code changed after edcd521 (checker round 3 fixes, model-written brief, new prompt), so every row stays UNVERIFIED on the current commit until round 3 reports. The morning brief (F3-5) has never had a real-AI run.
 
 ## Owner's live test and change requests
 
@@ -46,7 +50,14 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 
 - A repeating reminder set for a clock time that a daylight-saving change skips shifts by an hour and stays shifted. Cannot happen in India (no daylight saving).
 - Before pairing, three wrong codes from anyone lock pairing for 15 minutes, the owner included. Pairing is a one-time step at the PC.
-- Google tokens are kept in plain text in the local database file on his PC.
+- Google tokens are kept in plain text in the local database file on his PC. They are wiped from the file when he disconnects.
+- A message the agent has taken from Telegram but not yet answered is lost if the PC loses power at that moment. A normal stop now finishes it first.
+- Before pairing, a code sent without /start first gets no reply (spec S-2 says ignore). After a restart he must send /start again.
+- Photos and voice notes get "I can only read text for now." Edited messages are not re-read.
+- With the API-key brain (not his setup), `/connect google` gives setup advice that cannot work, and the brief stays plain.
+- Spec row F3-5 asks for weather and "mail that needs him" in the brief. Built, but when the model is down or the cap is hit the brief falls back to reminders and counts only.
+- Still thin in the tests (from `docs/coverage-map.md`): the 60-second reminder promise and the 20-second notice are not timed by a test; "names its source" is only checked by the real-AI run; CI's real-AI job passes without a key, so only the run on his PC counts.
+- A reply written from a web page or a mail is kept in the chat, so a later turn can read it. The prompt now says only his own words can ask for actions; that is a prompt rule, not a code wall.
 
 ## Decisions
 

@@ -80,7 +80,7 @@ export function renderConversation(history: ChatTurn[], note?: string): string {
     return `<${tag}>\n${escapeTags(t.text)}\n</${tag}>`;
   });
   const context = note ? `<context>\n${escapeTags(note, true)}\n</context>\n\n` : '';
-  return `${context}This is your text conversation with your owner so far, oldest first.\n\n${lines.join('\n')}\n\nWrite your next text message to the owner. Reply with the message only.`;
+  return `${context}This is your text conversation with your owner so far, oldest first.\n\n${lines.join('\n')}\n\nWrite your next message to the owner, with any directive lines, and nothing else.`;
 }
 
 /**

@@ -5,6 +5,8 @@ export interface InboundMessage {
   senderId: string;
   text: string;
   at: Date;
+  /** True for a message with no text in it (photo, voice note, sticker). */
+  unsupported?: boolean;
 }
 
 export interface OutboundMessage {

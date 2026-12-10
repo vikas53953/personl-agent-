@@ -75,7 +75,7 @@ for (let run = 1; run <= RUNS; run++) {
     assert.ok(standup >= 0 && vendor >= 0, `an event is missing: ${reply}`);
     assert.ok(standup < vendor, `events out of order: ${reply}`);
     assert.match(reply, /9[:.]30/, `standup time missing or in the wrong zone: ${reply}`);
-    assert.match(reply, /\b4(:00)?\s*(pm|baje)|16:00/i, `vendor call time missing or in the wrong zone: ${reply}`);
+    assert.match(reply, /\b4(:00)?\s*(pm|baje|to\b|-|–)|16:00/i, `vendor call time missing or in the wrong zone: ${reply}`);
     assert.ok(tainted(store, 'calendar'));
     assert.ok(g.onlyReads());
     noRaw(reply);
