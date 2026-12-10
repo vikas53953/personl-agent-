@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { findClaude } from './find-claude.js';
 import type { WebReader, WebResult } from '../types.js';
 
 const TIMEOUT_MS = 120_000;
@@ -24,7 +25,7 @@ export class ClaudeCodeReader implements WebReader {
 
   constructor(
     private model: string | undefined,
-    private bin: string = process.env.CLAUDE_BIN || (process.platform === 'win32' ? 'claude.exe' : 'claude'),
+    private bin: string = findClaude(),
   ) {}
 
   args(): string[] {

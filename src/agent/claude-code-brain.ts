@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { findClaude } from './find-claude.js';
 import type { Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 
@@ -27,7 +28,7 @@ export class ClaudeCodeBrain implements Brain {
   constructor(
     private model: string | undefined,
     private effort: string = 'low',
-    private bin: string = process.env.CLAUDE_BIN || (process.platform === 'win32' ? 'claude.exe' : 'claude'),
+    private bin: string = findClaude(),
   ) {}
 
   args(): string[] {

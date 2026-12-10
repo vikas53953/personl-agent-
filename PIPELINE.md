@@ -29,6 +29,12 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 | F4 Gmail + Calendar read-only (F4-1 to F4-6), sign-in by pasted address so no port is opened | green | UNVERIFIED | pending, needs his Google sign-in client |
 
 
+## Real-AI evidence
+
+- **10 Dec 2026, round 1, commit 44f0c55, on the owner's PC with his Claude plan (Claude Code 2.1.323, Node 24.11):** REPORTED 34 of 34 real-AI checks pass, each 3 runs in a row: S-1, F1-2 (Hinglish and real web lookup), F1-7, F2-1, F2-3, F2-4, F2-5 (web), F3-1 (English and Hinglish), F3-2, F3-7. Fast checks 38 of 38 on the same PC.
+- Found in that run: Claude Code not found by its default name on Windows (fixed, `src/agent/find-claude.ts`); replies took 16 to 20 s because Claude Code loads the PC's plugins at each start (change made, not yet measured); a web lookup took 70 to 114 s.
+- Code changed after 44f0c55 (checker fixes, F4), so the rows below stay UNVERIFIED until round 2 on the current commit reports.
+
 ## Known gaps (open, low)
 
 - A repeating reminder set for a clock time that a daylight-saving change skips shifts by an hour and stays shifted. Cannot happen in India (no daylight saving).

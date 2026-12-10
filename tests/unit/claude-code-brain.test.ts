@@ -1,5 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { findClaude } from '../../src/agent/find-claude.js';
 import { ClaudeCodeBrain, renderConversation } from '../../src/agent/claude-code-brain.js';
 
 test('law: the plan brain runs Claude Code with every tool switched off', () => {
@@ -27,4 +31,17 @@ test('the chat is sent as data on stdin, never as a command-line argument', () =
 test('a missing Claude Code gives a clear error, not a hang', async () => {
   const brain = new ClaudeCodeBrain(undefined, 'low', 'definitely-not-a-real-binary-xyz');
   await assert.rejects(brain.reply([{ role: 'user', text: 'hi' }]), /could not start Claude Code/);
+});
+
+// Found on the owner's PC, 10 Dec 2026: "spawn claude.exe ENOENT" with an npm install of Claude Code.
+test('Windows: with only an npm claude.cmd on the PATH, the real claude.exe inside the package is found', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'npm-bin-'));
+  writeFileSync(join(dir, 'claude.cmd'), '');
+  const pkg = join(dir, 'node_modules', '@anthropic-ai', 'claude-code', 'bin');
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(join(pkg, 'claude.exe'), '');
+  const found = findClaude({ PATH: ['/nowhere', dir].join(delimiter) }, 'win32');
+  assert.equal(found, join(pkg, 'claude.exe'));
+  assert.equal(findClaude({ CLAUDE_BIN: 'x' }, 'win32'), 'x', 'CLAUDE_BIN wins');
+  assert.equal(findClaude({}, 'linux'), 'claude');
 });
