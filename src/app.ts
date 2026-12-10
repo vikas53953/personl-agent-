@@ -3,6 +3,7 @@ import type { Store } from './store.js';
 import { Gate } from './gate.js';
 import { Budget, costOf } from './agent/policy.js';
 import { addAll, confirmation, extractReminders, listText, briefText } from './reminders.js';
+import { extractMemory, memoryList, memoryNote, MAX_FACTS } from './memory.js';
 import { DEFAULT_BRIEF } from './scheduler.js';
 import { formatWhen, localIso } from './time.js';
 
@@ -20,9 +21,11 @@ export const TEXT = {
   capReached:
     "Today's spend cap is reached, so I will stay quiet until tomorrow. Reminders still work. To raise it, send /budget and a number, like /budget 5.",
   reminderRejected: 'I could not set that reminder. Please tell me the time again.',
+  memoryRejected: 'I could not update my memory for that. Send /memory to see what I have.',
   notBuilt: 'That one is not built yet.',
   help: [
-    'What I can do now: chat, and set reminders in plain words ("remind me at 6 pm to call Sharma ji").',
+    'What I can do now: chat, remember what you tell me about yourself, and set reminders in plain words ("remind me at 6 pm to call Sharma ji").',
+    '/memory  what I remember about you, forget with /memory forget 3',
     '/reminders  see reminders, cancel with /reminders cancel 2',
     '/brief  morning brief: /brief 07:30 or /brief off',
     '/budget  today\'s spend and cap: /budget 5 sets the cap',
@@ -115,8 +118,24 @@ export class App {
     const now = this.now();
     const found = extractReminders(reply.text, this.tz, now);
     addAll(this.store, found.requests);
-    const parts = [found.text, ...found.requests.map((r) => confirmation(r, this.tz))];
+    const facts = this.store.facts();
+    const mem = extractMemory(found.text, facts);
+    for (const f of mem.forget) this.store.deleteFact(f.id);
+    const room = Math.max(0, MAX_FACTS - (facts.length - mem.forget.length));
+    const saved = mem.remember.slice(0, room);
+    for (const f of saved) this.store.addFact(f, now);
+    if (saved.length + mem.forget.length > 0) {
+      this.store.audit('memory', `saved ${saved.length}, forgot ${mem.forget.length}`);
+    }
+
+    const parts = [
+      mem.text,
+      ...found.requests.map((r) => confirmation(r, this.tz)),
+      ...mem.forget.map((f) => `Forgot: ${f.fact}`),
+      ...saved.map((f) => `Saved: ${f}`),
+    ];
     if (found.rejected > 0) parts.push(TEXT.reminderRejected);
+    if (mem.rejected > 0 || saved.length < mem.remember.length) parts.push(TEXT.memoryRejected);
     const out = parts.filter(Boolean).join('\n');
     if (found.requests.length > 0) this.store.audit('job', `${found.requests.length} reminder(s) set`);
 
@@ -127,7 +146,7 @@ export class App {
   /** One model call with one retry. The owner hears within slowMs if it is slow or failing. */
   private async ask(m: InboundMessage, epoch: number): Promise<BrainReply | undefined> {
     const now = this.now();
-    const note = `Current time for the owner: ${formatWhen(now, this.tz)} (${localIso(now, this.tz)}, time zone ${this.tz}).`;
+    const note = `Current time for the owner: ${formatWhen(now, this.tz)} (${localIso(now, this.tz)}, time zone ${this.tz}).\n\n${memoryNote(this.store.facts())}`;
     let told = false;
     const tell = async () => {
       if (told || epoch !== this.epoch) return;
@@ -172,6 +191,7 @@ export class App {
       case '/log':
         return this.send(m, this.log());
       case '/memory':
+        return this.send(m, this.memory(args));
       case '/connect':
       case '/disconnect':
         return this.send(m, TEXT.notBuilt);
@@ -188,6 +208,17 @@ export class App {
     if (!job) return `There is no reminder with that number.\n${listText(jobs, this.tz)}`;
     this.store.deleteJob(job.id);
     return `Cancelled: ${job.text}`;
+  }
+
+  private memory(args: string[]): string {
+    const facts = this.store.facts();
+    if (args[0] !== 'forget') return memoryList(facts, this.tz);
+    const n = Number(args[1]);
+    const fact = Number.isInteger(n) ? facts[n - 1] : undefined;
+    if (!fact) return `There is no memory with that number.\n${memoryList(facts, this.tz)}`;
+    this.store.deleteFact(fact.id);
+    this.store.audit('memory', 'saved 0, forgot 1');
+    return `Forgot: ${fact.fact}`;
   }
 
   private brief(args: string[]): string {

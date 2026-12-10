@@ -5,6 +5,9 @@ import { Store } from '../../src/store.js';
 import { Scheduler } from '../../src/scheduler.js';
 import { extractReminders, nextDue } from '../../src/reminders.js';
 import { wall, wallToUtc, formatWhen } from '../../src/time.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
 // Pre-checks only, with a scripted brain. Proof needs the real-AI run.
@@ -229,7 +232,7 @@ test('commands: /help lists commands, unbuilt ones say so, none of them call the
   const { app, channel, brain } = await paired();
   await app.enqueue(msg(OWNER, '/help'));
   assert.equal(channel.sent.at(-1)?.text, TEXT.help);
-  await app.enqueue(msg(OWNER, '/memory'));
+  await app.enqueue(msg(OWNER, '/connect google'));
   assert.equal(channel.sent.at(-1)?.text, TEXT.notBuilt);
   await app.enqueue(msg(OWNER, '/log'));
   assert.match(channel.sent.at(-1)?.text ?? '', /command/);
@@ -242,4 +245,65 @@ test('the scheduler sends nothing before pairing', async () => {
   clock.set(new Date('2026-12-10T10:01:00Z'));
   await scheduler.tick();
   assert.equal(channel.sent.length, 0);
+});
+
+test('F2-1: a fact he tells it is saved, survives a restart, and is given to the model later', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-test-'));
+  const path = join(dir, 'a.sqlite');
+  const channel = new FakeChannel();
+  const brain = new FakeBrain();
+  let store = new Store(path);
+  let app = new App(store, brain, channel, () => T0, { timeZone: TZ });
+  const code = app.gate.newPairingCode();
+  await app.enqueue(msg(OWNER, '/start'));
+  await app.enqueue(msg(OWNER, code));
+  brain.script.push('Noted.\n[[REMEMBER {"fact":"Wife\'s birthday is 14 March"}]]');
+  await app.enqueue(msg(OWNER, "my wife's birthday is 14 March"));
+  assert.equal(channel.sent.at(-1)?.text, "Noted.\nSaved: Wife's birthday is 14 March");
+  store.close();
+
+  store = new Store(path);
+  app = new App(store, brain, channel, () => new Date('2026-12-11T09:30:00Z'), { timeZone: TZ });
+  await app.enqueue(msg(OWNER, "when is my wife's birthday"));
+  assert.match(brain.notes.at(-1) ?? '', /1\. Wife's birthday is 14 March/);
+  store.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('F2-2 and F2-3: /memory lists facts with the date learned; forgetting removes one', async () => {
+  const { app, channel, brain, store } = await paired();
+  brain.script.push('[[REMEMBER {"fact":"Works as a network security lead"}]]\n[[REMEMBER {"fact":"Prefers tea"}]]');
+  await app.enqueue(msg(OWNER, 'two things about me'));
+  await app.enqueue(msg(OWNER, '/memory'));
+  const list = channel.sent.at(-1)?.text ?? '';
+  assert.match(list, /1\. Works as a network security lead \(learned Thu 10 Dec\)/);
+  assert.match(list, /2\. Prefers tea \(learned Thu 10 Dec\)/);
+
+  brain.script.push('[[FORGET {"n":1}]]');
+  await app.enqueue(msg(OWNER, 'forget number 1'));
+  assert.equal(channel.sent.at(-1)?.text, 'Forgot: Works as a network security lead');
+  await app.enqueue(msg(OWNER, '/memory forget 1'));
+  assert.equal(channel.sent.at(-1)?.text, 'Forgot: Prefers tea');
+  assert.equal(store.facts().length, 0);
+  await app.enqueue(msg(OWNER, 'what do you know'));
+  assert.match(brain.notes.at(-1) ?? '', /nothing yet/);
+});
+
+test('F2-4: a correction replaces the old fact, it is not kept twice', async () => {
+  const { app, channel, brain, store } = await paired();
+  brain.script.push('[[REMEMBER {"fact":"Lives in Delhi"}]]');
+  await app.enqueue(msg(OWNER, 'I live in Delhi'));
+  brain.script.push('[[FORGET {"n":1}]]\n[[REMEMBER {"fact":"Lives in Chandigarh"}]]');
+  await app.enqueue(msg(OWNER, 'actually I moved to Chandigarh'));
+  assert.equal(channel.sent.at(-1)?.text, 'Forgot: Lives in Delhi\nSaved: Lives in Chandigarh');
+  assert.deepEqual(store.facts().map((f) => f.fact), ['Lives in Chandigarh']);
+});
+
+test('memory: a broken request is refused, never shown raw, and the log holds no fact text', async () => {
+  const { app, channel, brain, store } = await paired();
+  brain.script.push('ok\n[[FORGET {"n":7}]]\n[[REMEMBER {"fact":"Likes cricket"}]]');
+  await app.enqueue(msg(OWNER, 'hmm'));
+  const out = channel.sent.at(-1)?.text ?? '';
+  assert.equal(out, `ok\nSaved: Likes cricket\n${TEXT.memoryRejected}`);
+  assert.ok(!JSON.stringify(store.auditRows()).includes('cricket'));
 });

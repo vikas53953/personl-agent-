@@ -23,7 +23,8 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 | F1 web search with sources (F1-2, F1-7) | not built | | |
 | F3 Reminders (F3-1 to F3-4, F3-6, F3-7), `/reminders`, quiet hours | green | UNVERIFIED | pending |
 | F3 Morning brief (F3-5) | part: reminders only. Meetings and mail need F4, weather needs web search | UNVERIFIED | pending |
-| F2 Memory | | | |
+| F2 Memory (F2-1 to F2-4), `/memory`, forget, correct | green | UNVERIFIED | pending |
+| F2-5 attack (mail or web text must not write memory) | not testable until F4 or web search brings in outside text; the code path only accepts the owner's own turns | | |
 | F4 Gmail + Calendar read-only | | | |
 
 

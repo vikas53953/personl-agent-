@@ -47,4 +47,4 @@ export interface Brain {
   reply(history: ChatTurn[], opts?: BrainOptions): Promise<BrainReply>;
 }
 
-export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'budget' | 'job' | 'command';
+export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'budget' | 'job' | 'command' | 'memory';

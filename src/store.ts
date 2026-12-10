@@ -29,6 +29,11 @@ CREATE TABLE IF NOT EXISTS jobs (
   text   TEXT NOT NULL,
   urgent INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS memory (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  fact       TEXT NOT NULL,
+  learned_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -66,6 +71,12 @@ const toJob = (r: JobRow): Job => ({
   text: r.text,
   urgent: r.urgent === 1,
 });
+
+export interface Fact {
+  id: number;
+  fact: string;
+  learnedAt: Date;
+}
 
 export class Store {
   private db: DatabaseSync;
@@ -141,6 +152,24 @@ export class Store {
 
   deleteJob(id: number): void {
     this.db.prepare('DELETE FROM jobs WHERE id = ?').run(id);
+  }
+
+  addFact(fact: string, at: Date): void {
+    this.db.prepare('INSERT INTO memory (fact, learned_at) VALUES (?, ?)').run(fact, at.toISOString());
+  }
+
+  /** Everything remembered, oldest first. The position in this list is the number the owner sees. */
+  facts(): Fact[] {
+    const rows = this.db.prepare('SELECT id, fact, learned_at FROM memory ORDER BY id').all() as unknown as {
+      id: number;
+      fact: string;
+      learned_at: string;
+    }[];
+    return rows.map((r) => ({ id: Number(r.id), fact: r.fact, learnedAt: new Date(r.learned_at) }));
+  }
+
+  deleteFact(id: number): void {
+    this.db.prepare('DELETE FROM memory WHERE id = ?').run(id);
   }
 
   getKv(key: string): string | undefined {
