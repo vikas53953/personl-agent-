@@ -85,6 +85,10 @@ Three checkers tried to break the build. Fixed with a regression test each: a lo
 - **CR-02 (from that report, awaiting his yes):** his "remind me in 5 minutes" at 00:09 was held until 7 am. Now a one-off reminder arrives at the time he set, even at night. Quiet hours hold repeating reminders and the morning brief unless urgent. Spec row F3-6 held every non-urgent reminder.
 - **Speed, measured on his PC 11 Dec:** the agent had picked an old leftover copy of Claude Code (18 to 26 s per reply); the current copy takes 7 to 8 s. Fixed: the launcher's own path wins and leftover dot-folders are skipped. A spare process waiting on plain input exits after 3 s, so the spare now uses JSON-line input, which waits (`src/agent/claude-proc.ts`). One process per message, nothing carried over. Effect of the spare on his PC not yet measured.
 
+### Sprint 3 independent check
+
+A checker who did not write the code tried to break voice and iMessage: nothing high. Eight findings, all fixed with a test each (`tests/unit/round6-voice-probes.test.ts`): on Linux the speech program could run with network access when the no-network wall failed (now refused unless `VOICE_SANDBOX=off`); a hidden SAY line in a reply written from a web page could choose what is spoken (now the shown answer is spoken); a SAY line from an earlier reply was spoken; `]]` inside a SAY line left scraps in the chat; bare links were spoken; a voice note sent through an inline bot counted as his own; group messages flooded `/log`; one wrong quote in his test guide. Held: forwarded voice notes never act on their own, `/stop`, time limits, temp files, strangers and groups, iMessage fully off. Untried: a forward with "hide sender name" (needs the real Telegram).
+
 ## Known gaps (open, low)
 
 - A repeating reminder set for a clock time that a daylight-saving change skips shifts by an hour and stays shifted. Cannot happen in India (no daylight saving).

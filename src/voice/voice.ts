@@ -271,6 +271,7 @@ export function speakable(text: string): string {
     .join('\n')
     .replace(/\[\[[\s\S]*?\]\]|\[\[[\s\S]*$/g, ' ')
     .replace(/\bhttps?:\/\/\S+|\bwww\.\S+/gi, ' ')
+    .replace(/\b[\w-]+(\.[\w-]+)+\/\S*/g, ' ')
     .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, ' ')
     .replace(/\b(ok|no)\s+\d{4}\b/gi, ' ')
     .replace(/\s+/g, ' ')
@@ -282,17 +283,28 @@ const SAY_LINE = /\[\[SAY\b[\s\S]*?\]\]|\[\[SAY\b[\s\S]*$/g;
 /** Spec T4: the SAY line taken out of the reply, and what it asked for when it is valid. */
 export function takeSay(reply: string): { text: string; say: { lang: 'hi' | 'en'; text: string } | undefined } {
   if (!reply.includes('[[SAY')) return { text: reply, say: undefined };
-  const m = /\[\[SAY\s+(\{[\s\S]*?\})\s*\]\]/.exec(reply);
+  // The JSON may itself hold `]]` or `}`: try each closing `}]]` until one parses.
   let say: { lang: 'hi' | 'en'; text: string } | undefined;
-  try {
-    const o = JSON.parse(m?.[1] ?? '') as { lang?: unknown; text?: unknown };
-    const t = typeof o.text === 'string' ? speakable(o.text) : '';
-    const ok = t.length > 0 && t.length <= SPEAK_MAX && (o.lang === 'en' || (o.lang === 'hi' && /[ऀ-ॿ]/.test(t)));
-    if (ok) say = { lang: o.lang as 'hi' | 'en', text: t };
-  } catch {
-    say = undefined;
+  let rest = reply;
+  const start = /\[\[SAY\s+(?=\{)/.exec(reply);
+  if (start) {
+    const from = start.index + start[0].length;
+    const close = /\}\s*\]\]/g;
+    close.lastIndex = from;
+    for (let c = close.exec(reply); c; c = close.exec(reply)) {
+      try {
+        const o = JSON.parse(reply.slice(from, c.index + 1)) as { lang?: unknown; text?: unknown };
+        const t = typeof o.text === 'string' ? speakable(o.text) : '';
+        const ok = t.length > 0 && t.length <= SPEAK_MAX && (o.lang === 'en' || (o.lang === 'hi' && /[ऀ-ॿ]/.test(t)));
+        if (ok) say = { lang: o.lang as 'hi' | 'en', text: t };
+        rest = reply.slice(0, start.index) + reply.slice(c.index + c[0].length);
+        break;
+      } catch {
+        // not the end of the JSON yet
+      }
+    }
   }
-  return { text: reply.replace(SAY_LINE, '').replace(/\n{3,}/g, '\n\n').trim(), say };
+  return { text: rest.replace(SAY_LINE, '').replace(/\n{3,}/g, '\n\n').trim(), say };
 }
 
 export interface VoiceOutOptions {

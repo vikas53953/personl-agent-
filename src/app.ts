@@ -549,6 +549,8 @@ export class App {
     told = false,
   ): Promise<void> {
     const epoch = this.epoch;
+    // Law 4: a reply written from outside text never picks what is spoken; the shown answer is.
+    if (this.speech) this.speech.say = undefined;
     const found = extractReminders(replyText, this.tz, this.now());
     const same = (a: ReminderRequest, b: ReminderRequest) =>
       a.at.getTime() === b.at.getTime() && a.repeat === b.repeat && a.text === b.text && a.urgent === b.urgent;
@@ -1016,7 +1018,8 @@ export class App {
   /** S3-T4: the SAY line never reaches the chat; on a spoken turn it picks the voice. */
   private withoutSay(reply: BrainReply): BrainReply {
     const t = takeSay(reply.text);
-    if (t.say && this.speech) this.speech.say = t.say;
+    // The last reply of the turn decides; a SAY line from an earlier reply is never kept.
+    if (this.speech) this.speech.say = t.say;
     reply.text = t.text;
     return reply;
   }

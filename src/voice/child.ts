@@ -80,6 +80,11 @@ export interface ChildOptions {
 export async function runChild(bin: string, args: readonly string[], o: ChildOptions): Promise<Uint8Array> {
   if (o.signal?.aborted) throw new SpeechChildError('stopped');
   const wrap = o.noNetwork ? await unsharePath() : undefined;
+  // Law 14: on Linux the engine never runs with the network just because the wrapper failed.
+  // `VOICE_SANDBOX=off` in .env is the owner's explicit choice to run it without the wrapper.
+  if (o.noNetwork && !wrap && process.platform === 'linux' && process.env['VOICE_SANDBOX'] !== 'off') {
+    throw new SpeechChildError('start');
+  }
   const file = wrap ?? bin;
   const argv = wrap ? ['-rn', '--', bin, ...args] : [...args];
   const env = strippedEnv();

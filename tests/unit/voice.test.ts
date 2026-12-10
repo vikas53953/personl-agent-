@@ -37,6 +37,10 @@ import { FakeGoogle } from './google-fake.js';
 import { fakeVoice, oggOpus, pdfBytes, pngBytes, truncatedOgg, twoStreams, vorbisOgg, type FakeVoiceOptions } from './voice-fake.js';
 import type { InboundFile, InboundMessage, WebReader, WebResult } from '../../src/types.js';
 
+// Where this machine cannot make a no-network namespace (some CI runners), the engine classes are
+// still tested, without the wrapper. The refusal itself is tested in round6-voice-probes.
+if (process.platform === 'linux' && !(await unsharePath())) process.env['VOICE_SANDBOX'] = 'off';
+
 // Sprint 3, section V (voice notes in) and T (voice notes out). Pre-checks with a fake engine,
 // a fake decoder and a fake Piper, each a real child process; audio made here from code.
 // The proof is tests/real-ai/voice.test.ts and the spike on the owner's PC.

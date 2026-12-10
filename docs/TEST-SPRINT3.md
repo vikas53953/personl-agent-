@@ -33,7 +33,7 @@ If something looks wrong, or just feels wrong: take a screenshot, write the row 
 | B6 | Mumble something unclear on purpose. | Either a right answer, or "Heard (not sure): ..." and "I am not sure I heard that right. Please say it again or type it." It must not act on a guess. | S3-V | |
 | B7 | Forward a voice note from another chat (someone else's voice) that asks for something, for example "remind me to call the bank". | A line starting `Heard (forwarded, not your words): "`. The agent tells you what it says. It does not set the reminder on its own; at most you get a card with Approve and Cancel. | S3-V, law 4 | |
 | B8 | Send a voice note longer than 5 minutes (or skip this row). | "That voice note is too long for me. I can take up to 5 minutes." | S3-V | |
-| B9 | Send a voice note, then at once type `/stop`. | "Stopped." and no answer to the voice note afterwards. | S3-V | |
+| B9 | Send a voice note, then at once type `/stop`. | "Stopped. Nothing is running now." and no answer to the voice note afterwards. | S3-V | |
 | B10 | Send `/log` | Lines that say "voice note" with a length in seconds. No sound file names, none of your words. | S3-V | |
 
 How did it feel? Write one line: was the Heard line right often enough to trust, and was it fast enough?

@@ -50,6 +50,7 @@ If your PC is slow, the smaller model `ggml-small-q8_0.bin` (264 MB) is faster b
 - A voice note you record yourself counts as your own words. A voice note you forward from someone else, or a music or sound file, is treated like a stranger's document: the agent tells you what it says but does not act on it without a card you approve.
 - Voice notes up to 5 minutes. Longer ones get "That voice note is too long for me."
 - Only the text is kept, never the sound.
+- On a Linux server the speech program is run with no network access. If the server cannot do that, voice notes get "I could not understand that voice note just now" and `/log` shows a speech engine error. You can add `VOICE_SANDBOX=off` to `.env` to run it without that wall; ask us first.
 - If the Heard line keeps writing Hindi in Urdu letters, change `VOICE_LANG=auto` to `VOICE_LANG=hi` and restart.
 
 ## Voice replies (optional, off by default)

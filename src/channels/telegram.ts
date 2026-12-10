@@ -45,6 +45,7 @@ interface TgUpdate {
     audio?: TgSound;
     /** Bot API 7.0+: set on a forwarded message [verified: spec, law 13]. */
     forward_origin?: unknown;
+    via_bot?: unknown;
     /** Older forward fields, replaced by forward_origin in Bot API 7.0 [unverified that none still arrive]; read too, to be safe. */
     forward_date?: number;
     forward_from?: unknown;
@@ -129,6 +130,8 @@ export class TelegramAdapter implements ChannelAdapter {
     // The token is part of every Telegram URL. Whatever an error carries, it never reaches the log.
     this.log = (line) => log(token ? line.split(token).join('<token>') : line);
   }
+
+  private readonly groupDrops = new Map<string, number>();
 
   async start(onMessage: (m: InboundMessage) => Promise<void>): Promise<void> {
     // A bad token fails at once. A network that is not up yet (PC just started) is waited for.
@@ -236,7 +239,14 @@ export class TelegramAdapter implements ChannelAdapter {
           const msg = u.message;
           if (!msg?.from) continue;
           if (msg.chat.type !== 'private') {
-            this.drop(`telegram message from a ${msg.chat.type === 'channel' ? 'channel' : 'group'}`);
+            // One row per chat per hour: a busy group must not push everything else out of /log.
+            const key = String(msg.chat.id);
+            const last = this.groupDrops.get(key) ?? 0;
+            if (Date.now() - last >= 3_600_000) {
+              if (this.groupDrops.size > 500) this.groupDrops.clear();
+              this.groupDrops.set(key, Date.now());
+              this.drop(`telegram message from a ${msg.chat.type === 'channel' ? 'channel' : 'group'}`);
+            }
             continue;
           }
           // A caption is read as the text. Photos and documents are passed on undownloaded: the app
@@ -318,7 +328,9 @@ export class TelegramAdapter implements ChannelAdapter {
       msg.forward_from !== undefined ||
       msg.forward_from_chat !== undefined ||
       msg.forward_sender_name !== undefined ||
-      msg.is_automatic_forward === true;
+      msg.is_automatic_forward === true ||
+      // Sent through an inline bot: not his own recording.
+      msg.via_bot !== undefined;
     const f: InboundFile = { kind, forwarded, download: (max, signal) => this.download(id, max, signal) };
     if (typeof v.duration === 'number') f.duration = v.duration;
     if (typeof v.file_size === 'number') f.size = v.file_size;
