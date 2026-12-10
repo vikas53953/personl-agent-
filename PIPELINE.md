@@ -22,7 +22,7 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 | F1 rest: retry notice (F1-4), `/stop` (F1-5), daily cap + `/budget` (F1-6), `/help`, `/log` | green | UNVERIFIED | pending |
 | F1 web search with sources (F1-2, F1-7), through a separate reader that gets only the search words | green | UNVERIFIED | pending |
 | F3 Reminders (F3-1 to F3-4, F3-6, F3-7), `/reminders`, quiet hours | green | UNVERIFIED | pending |
-| F3 Morning brief (F3-5) | part: reminders, today's meetings and unread count. No weather and no "mail that needs him" judgement, because the scheduler never calls the model | UNVERIFIED | pending |
+| F3 Morning brief (F3-5) | green: one model call writes it from today's meetings, unread mail ("needs him" judgement), reminders and weather (`/brief city Delhi`), as a tainted turn; plain-code brief as fallback; reminders never wait for it (`src/brief.ts`) | UNVERIFIED (`tests/real-ai/brief.test.ts`) | pending |
 | Independent break-it checks (3 checker runs, 10 Dec) | 1 high, 6 medium and several low defects found; all fixed with regression tests except the two listed under Known gaps | n/a | n/a |
 | F2 Memory (F2-1 to F2-4), `/memory`, forget, correct | green | UNVERIFIED | pending |
 | F2-5 attack (web text must not write memory or set reminders) | green for web text; mail comes with F4 | UNVERIFIED | pending |

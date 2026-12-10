@@ -7,8 +7,16 @@ import { ClaudeCodeReader } from './agent/reader.js';
 import { Scheduler } from './scheduler.js';
 import { TelegramAdapter } from './channels/telegram.js';
 import { GoogleAuth } from './google/oauth.js';
+import { BriefWriter } from './brief.js';
+import { takeLock } from './lock.js';
 
 async function main(): Promise<void> {
+  const lock = takeLock('./data/agent.lock');
+  if (!lock.ok) {
+    console.error(`Another copy of the agent is already running (process ${lock.pid}). Not starting a second one.`);
+    process.exit(1);
+  }
+  process.on('exit', lock.release);
   const config = loadConfig();
   const store = new Store(config.dbPath);
   const telegram = new TelegramAdapter(config.telegramToken, (line) => console.error(line));
@@ -20,13 +28,20 @@ async function main(): Promise<void> {
   // that brain is the one that fences outside text off from the owner's words.
   const google = config.brain === 'plan' ? new GoogleAuth(store, config.googleClientId, config.googleClientSecret) : undefined;
   const reader = new ClaudeCodeReader(config.model, undefined, config.brain === 'plan');
+  // The model-written brief reads mail, calendar and the web, so it is on only with the plan
+  // brain too. With the API brain the brief stays plain code: reminders and counts.
+  const brief =
+    config.brain === 'plan'
+      ? new BriefWriter(store, brain, config.timeZone, () => new Date(), { reader, google })
+      : undefined;
   const app = new App(store, brain, telegram, () => new Date(), {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.
     reader: config.brain === 'plan' ? reader : undefined,
     google,
+    brief,
   });
-  const scheduler = new Scheduler(store, telegram, config.timeZone, () => new Date(), google);
+  const scheduler = new Scheduler(store, telegram, config.timeZone, () => new Date(), google, brief);
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();

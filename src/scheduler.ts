@@ -4,6 +4,7 @@ import { briefText, nextDue } from './reminders.js';
 import { dayKey, formatWhen, inQuietHours, wall } from './time.js';
 import type { GoogleAuth } from './google/oauth.js';
 import { googleBrief, type GoogleBrief } from './google/brief.js';
+import type { Brief, BriefWriter } from './brief.js';
 
 const TICK_MS = 20_000;
 const LATE_MS = 120_000;
@@ -11,13 +12,19 @@ const BRIEF_LATEST_H = 12;
 export const DEFAULT_BRIEF = '07:30';
 
 /**
- * Sends what is due: reminders and the morning brief. It never calls the
- * model, so reminders keep working when the brain is down or the cap is hit.
+ * Sends what is due: reminders and the morning brief. Reminders never wait on
+ * the model, so they keep working when the brain is down or the cap is hit.
+ * With a BriefWriter the brief is written by the model, off to the side: a
+ * tick does not wait for it, and later ticks keep sending reminders.
  */
 export class Scheduler {
   private timer: NodeJS.Timeout | undefined;
   private running = false;
   private lastFailureAt = -Infinity;
+  /** The brief being written or sent now, so two never run at once. */
+  private briefing: Promise<void> | undefined;
+  /** A brief that was written but not yet sent, so a failed send does not pay for a second model call. */
+  private ready: (Brief & { day: string }) | undefined;
 
   constructor(
     private store: Store,
@@ -26,6 +33,8 @@ export class Scheduler {
     private now: () => Date = () => new Date(),
     /** When Google is connected the brief adds today's meetings and unread mail. */
     private google?: GoogleAuth,
+    /** With one, the brief is written by the model. Without, it is plain code, as before. */
+    private writer?: BriefWriter,
   ) {}
 
   start(): void {
@@ -36,6 +45,11 @@ export class Scheduler {
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
+  }
+
+  /** Resolves when no brief is being written or sent. For tests and shutdown. */
+  async briefDone(): Promise<void> {
+    await this.briefing;
   }
 
   async tick(): Promise<void> {
@@ -81,11 +95,11 @@ export class Scheduler {
   }
 
   /** At most one log line every ten minutes, so a long outage cannot flood the log. */
-  private noteFailure(e: unknown): void {
+  private noteFailure(e: unknown, what = 'reminder'): void {
     const t = this.now().getTime();
     if (t - this.lastFailureAt < 600_000) return;
     this.lastFailureAt = t;
-    this.store.audit('error', `scheduler: reminder not sent (${e instanceof Error ? e.name : 'error'}), trying again each tick`);
+    this.store.audit('error', `scheduler: ${what} not sent (${e instanceof Error ? e.name : 'error'}), trying again each tick`);
   }
 
   private async maybeBrief(owner: string, now: Date, quiet: boolean): Promise<void> {
@@ -96,6 +110,12 @@ export class Scheduler {
     const [h, mi] = at.split(':').map(Number) as [number, number];
     const w = wall(now, this.tz);
     if (w.h * 60 + w.mi < h * 60 + mi || w.h >= BRIEF_LATEST_H) return;
+    if (this.writer) {
+      // Not awaited: the model can take a minute, and reminders must not wait for it.
+      if (this.briefing) return;
+      this.briefing = this.writtenBrief(owner, today, this.writer).finally(() => (this.briefing = undefined));
+      return;
+    }
     let extra: GoogleBrief | undefined;
     if (this.google?.connected()) {
       try {
@@ -108,6 +128,31 @@ export class Scheduler {
     const jobs = this.store.pendingJobs();
     await this.send(owner, briefText(jobs, now, this.tz, extra?.text), briefText(jobs, now, this.tz, extra?.kept));
     this.store.setKv('brief_last', today); // only after it really went out
+  }
+
+  /** compose() never throws, but if anything else fails the plain reminders still go out. */
+  private async writtenBrief(owner: string, today: string, writer: BriefWriter): Promise<void> {
+    try {
+      let brief = this.ready?.day === today ? this.ready : undefined;
+      if (!brief) {
+        let made: Brief;
+        try {
+          made = await writer.compose();
+        } catch (e) {
+          this.store.audit('error', `scheduler: brief not written (${e instanceof Error ? e.name : 'error'}), plain one sent`);
+          const text = briefText(this.store.pendingJobs(), this.now(), this.tz);
+          made = { text, kept: text, how: 'plain' };
+        }
+        brief = { ...made, day: today };
+        this.ready = brief;
+      }
+      await this.send(owner, brief.text, brief.kept);
+      this.store.setKv('brief_last', today); // only after it really went out
+      this.ready = undefined;
+    } catch (e) {
+      // Not sent. The same text is tried again next tick.
+      this.noteFailure(e, 'brief');
+    }
   }
 
   /** `kept` is what goes in the chat history when it must differ from what was sent. */

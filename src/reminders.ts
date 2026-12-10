@@ -111,19 +111,25 @@ export function listText(jobs: Job[], tz: string): string {
   return `${lines.join('\n')}\nTo cancel one, send: /reminders cancel 2`;
 }
 
-const BRIEF_WORDS = 119;
-const words = (s: string) => s.split(/\s+/).filter(Boolean).length;
+/** "Under 120 words" (spec F3-5), for every brief, plain or written by the model. */
+export const BRIEF_WORDS = 119;
+export const words = (s: string) => s.split(/\s+/).filter(Boolean).length;
+
+/** Reminders due on the owner's today, in time order. These are his own words. */
+export function dueToday(jobs: Job[], now: Date, tz: string): Job[] {
+  const today = wall(now, tz);
+  return jobs.filter((j) => {
+    const w = wall(j.dueAt, tz);
+    return w.y === today.y && w.mo === today.mo && w.d === today.d;
+  });
+}
 
 /**
  * The morning brief. `extra` is the mail and calendar part, when there is one.
  * The whole thing stays under 120 words: if it runs long, later reminders are counted, not listed.
  */
 export function briefText(jobs: Job[], now: Date, tz: string, extra = ''): string {
-  const today = wall(now, tz);
-  const due = jobs.filter((j) => {
-    const w = wall(j.dueAt, tz);
-    return w.y === today.y && w.mo === today.mo && w.d === today.d;
-  });
+  const due = dueToday(jobs, now, tz);
   const tail = extra ? ` ${extra}` : '';
   if (due.length === 0) return `Good morning. No reminders today.${tail}`;
   const items = due.map((j) => `${formatTime(j.dueAt, tz)} ${j.text}`);

@@ -9,7 +9,13 @@
     "build": "tsc -p tsconfig.json",
     "start": "npm run build && node --disable-warning=ExperimentalWarning dist/src/main.js",
     "test": "npm run build && node --disable-warning=ExperimentalWarning --test \"dist/tests/unit/*.test.js\"",
-    "test:real": "npm run build && node --disable-warning=ExperimentalWarning --test \"dist/tests/real-ai/*.test.js\""
+    "test:real": "npm run build && node --disable-warning=ExperimentalWarning --test \"dist/tests/real-ai/*.test.js\"",
+    "agent:start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/agent.ps1 start",
+    "agent:stop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/agent.ps1 stop",
+    "agent:status": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/agent.ps1 status",
+    "agent:restart": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/agent.ps1 restart",
+    "agent:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/agent.ps1 install",
+    "agent:uninstall": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/agent.ps1 uninstall"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.19.0"

@@ -5,12 +5,14 @@ import { Budget, costOf } from './agent/policy.js';
 import { addAll, confirmation, extractReminders, listText, briefText } from './reminders.js';
 import { extractMemory, memoryList, memoryNote, MAX_FACTS } from './memory.js';
 import { escapeTags } from './agent/claude-code-brain.js';
+import { DIRECTIVES, UNCLOSED, clean } from './agent/directives.js';
 import { DEFAULT_BRIEF } from './scheduler.js';
 import { formatWhen, localIso } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
 import { daysIn, eventsText, listEvents, parseDay, MAX_RANGE_DAYS, type Day } from './google/calendar.js';
 import { googleBrief } from './google/brief.js';
+import { briefCity, validCity, type BriefWriter } from './brief.js';
 
 const HISTORY_TURNS = 20;
 const SLOW_MS = 20_000;
@@ -54,7 +56,7 @@ export const TEXT = {
     '/connect google  link Gmail and Calendar, read-only. /disconnect google unlinks',
     '/memory  what I remember about you, forget with /memory forget 1',
     '/reminders  see reminders, cancel with /reminders cancel 2',
-    '/brief  morning brief: /brief 07:30 or /brief off',
+    '/brief  morning brief: /brief 07:30 or /brief off. /brief city Delhi adds the weather',
     '/budget  today\'s spend and cap: /budget 5 sets the cap',
     '/stop  halt whatever I am doing',
     '/log  my last actions',
@@ -69,30 +71,15 @@ export interface AppOptions {
   reader?: WebReader;
   /** Without one, /connect google says Google is not set up. */
   google?: GoogleAuth;
+  /** Writes /brief with the model. Without one, /brief is plain code. */
+  brief?: BriefWriter;
 }
 
-const DIRECTIVES = /\[\[(REMIND|REMEMBER|FORGET|SEARCH|MAIL|CALENDAR)\b.*?\]\]/gs;
 const SEARCH = /\[\[SEARCH\s+(\{.*?\})\s*\]\]/s;
 const GOOGLE = /\[\[(MAIL|CALENDAR)\s+(\{.*?\})\s*\]\]/s;
 const MAX_QUERY = 200;
 /** Longer model output is cut before parsing, which also bounds the directive scan. */
 const MAX_REPLY = 8000;
-
-/** Removes every directive, including ones hidden inside each other, so none reaches the owner or the stored chat. */
-const UNCLOSED = /\[\[(REMIND|REMEMBER|FORGET|SEARCH|MAIL|CALENDAR)\b[\s\S]*$/;
-
-function clean(text: string): string {
-  let out = text;
-  for (;;) {
-    // Each pass removes at least one whole directive, so this ends.
-    const next = out.replace(DIRECTIVES, '');
-    if (next === out) break;
-    out = next;
-  }
-  // One that was cut off before its closing brackets goes too, to the end of the text.
-  out = out.replace(UNCLOSED, '');
-  return out.replace(/\[(?=\[)/g, '[ ').replace(/\n{3,}/g, '\n\n').trim();
-}
 
 const WEB_ON = `Web: you cannot browse yourself. To look up something that changes or that you are not sure of (weather, news, prices, scores, facts), reply with only this line and nothing else:
 [[SEARCH {"q":"search words"}]]
@@ -186,6 +173,7 @@ export class App {
   private slowMs: number;
   private reader: WebReader | undefined;
   private google: GoogleAuth | undefined;
+  private briefWriter: BriefWriter | undefined;
   /** Goes up on /stop. Work that started under an older number is dropped. */
   private epoch = 0;
   private inFlight: AbortController | undefined;
@@ -203,6 +191,7 @@ export class App {
     this.slowMs = opts.slowMs ?? SLOW_MS;
     this.reader = opts.reader;
     this.google = opts.google;
+    this.briefWriter = opts.brief;
     this.budget = new Budget(store, this.tz, now);
   }
 
@@ -215,6 +204,7 @@ export class App {
     if (/^\/stop(@\w+)?(\s|$)/i.test(m.text.trim()) && this.gate.isOwner(m.channel, m.senderId)) {
       this.epoch++;
       this.inFlight?.abort();
+      this.briefWriter?.stop(); // a brief being written, by the scheduler too, falls back to the plain one
       this.store.audit('stop', 'owner sent /stop');
       return this.send(m, TEXT.stopped).catch((e) => this.store.audit('error', `stop: ${errText(e)}`));
     }
@@ -240,7 +230,7 @@ export class App {
     // The address pasted back after the Google sign-in holds a one-time code. It is
     // taken here, before anything is stored, so it never reaches the chat history, the model or the log.
     if (isRedirect(text) || (this.google?.pending() && isBareCode(text))) return this.finishSignIn(m, text, epoch);
-    if (text.startsWith('/')) return this.command(m, text);
+    if (text.startsWith('/')) return this.command(m, text, epoch);
 
     if (this.budget.reached()) {
       this.store.audit('budget', 'cap reached, model not called');
@@ -456,7 +446,7 @@ export class App {
     return undefined;
   }
 
-  private async command(m: InboundMessage, text: string): Promise<void> {
+  private async command(m: InboundMessage, text: string, epoch: number): Promise<void> {
     const [name = '', ...args] = text.toLowerCase().split(/\s+/);
     const known = ['/help', '/start', '/reminders', '/brief', '/budget', '/log', '/memory', '/connect', '/disconnect'];
     // Only known names are logged, so a mistyped message never lands in the log.
@@ -467,8 +457,10 @@ export class App {
         return this.send(m, TEXT.help);
       case '/reminders':
         return this.send(m, this.reminders(args));
-      case '/brief':
-        return this.send(m, await this.brief(args));
+      case '/brief': {
+        const out = await this.brief(m, args, text, epoch);
+        return out === undefined ? undefined : this.send(m, out);
+      }
       case '/budget':
         return this.send(m, this.budgetCommand(args));
       case '/log':
@@ -506,11 +498,31 @@ export class App {
     return `Forgot: ${fact.fact}`;
   }
 
-  private async brief(args: string[]): Promise<string> {
+  /** Undefined when /stop came while it was being written: then nothing is sent. */
+  private async brief(m: InboundMessage, args: string[], text: string, epoch: number): Promise<string | undefined> {
     const arg = args[0];
     if (!arg) {
       const at = this.store.getKv('brief_time') ?? DEFAULT_BRIEF;
       const when = at === 'off' ? 'The morning brief is off.' : `The morning brief comes at ${at}.`;
+      if (this.briefWriter) {
+        const city = briefCity(this.store);
+        let weather = '';
+        if (this.briefWriter.hasWeather()) {
+          weather = city ? ` Weather for ${city}.` : ' To add the weather, send /brief city and your city, like /brief city Delhi.';
+        }
+        const ctl = new AbortController();
+        this.inFlight = ctl;
+        const slow = setTimeout(() => void this.send(m, TEXT.working).catch(() => undefined), this.slowMs);
+        try {
+          const b = await this.briefWriter.compose(ctl.signal);
+          if (epoch !== this.epoch) return undefined;
+          // A command reply is not kept in the chat history, so neither is this brief.
+          return `${when}${weather} Here it is now:\n${b.text}`;
+        } finally {
+          clearTimeout(slow);
+          this.inFlight = undefined;
+        }
+      }
       let extra: string | undefined;
       if (this.google?.connected()) {
         // Plain code, no model. Without Google the brief still shows the reminders.
@@ -518,6 +530,7 @@ export class App {
       }
       return `${when} Here it is now:\n${briefText(this.store.pendingJobs(), this.now(), this.tz, extra)}`;
     }
+    if (arg === 'city') return this.briefCityCommand(text);
     if (arg === 'off') {
       this.store.setKv('brief_time', 'off');
       return 'Morning brief is off.';
@@ -529,6 +542,26 @@ export class App {
     const at = `${String(h).padStart(2, '0')}:${t[2]}`;
     this.store.setKv('brief_time', at);
     return `Morning brief set for ${at}.`;
+  }
+
+  /** The command was lowercased for matching; the city keeps the owner's own spelling. */
+  private briefCityCommand(text: string): string {
+    const raw = /^\/brief\S*\s+city\b\s*(.*)$/is.exec(text)?.[1]?.trim() ?? '';
+    const now = briefCity(this.store);
+    if (!raw) {
+      return now
+        ? `The brief has the weather for ${now}. To change it send /brief city and the city. To remove it, /brief city off.`
+        : 'No city set, so the brief has no weather. Send /brief city and your city, like /brief city Delhi.';
+    }
+    if (raw.toLowerCase() === 'off') {
+      this.store.deleteKv('brief_city');
+      return 'Weather is off in the morning brief.';
+    }
+    const city = validCity(raw);
+    if (!city) return 'Give a city name in letters, spaces and hyphens only, up to 40 characters, like /brief city Delhi.';
+    this.store.setKv('brief_city', city);
+    const off = this.briefWriter?.hasWeather() ? '' : ' Web lookups are off with this setup, so the weather will show once they are on.';
+    return `The morning brief will have the weather for ${city}.${off}`;
   }
 
   private budgetCommand(args: string[]): string {
