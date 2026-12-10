@@ -52,7 +52,31 @@ Started 11 Dec on the owner's overnight instruction, after round 3 was clean. Th
 | Photos, PDFs and text files in on Telegram (S2-P1 to P8): kept in memory for the turn only, a turn with a file can only propose cards | green | UNVERIFIED (`tests/real-ai/media.test.ts`); whether Claude Code accepts image and PDF blocks is being tried on his PC | pending |
 | WhatsApp adapter (S2-W1 to W11, W9 media not yet): off unless `WHATSAPP_ENABLED=1`, library `baileys` 7.2.0 as an optional install | green against a stand-in; never connected to the real WhatsApp | n/a until linked | pending, needs his spare number |
 
-Decision taken without him, to confirm: the draft's law 4 said that after any web page or mail is read, the next 20 messages cannot look anything up or save memory. That would refuse a second weather question right after the first, so it is built but switched off (`carryTaint`). Sending mail and making events need an approval card either way.
+Decisions taken without him, to confirm:
+
+- **Right after outside text, the agent is careful for 6 messages.** The draft's law 4 said that after any web page or mail is read, the next 20 messages cannot look anything up or save memory. That would refuse a second weather question right after the first. Built instead (`carryTaint`, on): for the next 6 messages lookups still work, a reminder comes as a card to approve, and memory is not changed (he is told once, and can say it again). Sending mail and making events need a card always.
+- **A mail body is at most 2500 characters** (the draft said 5000), so a card is always one message and no part of a long body can sit beside the buttons looking like the "To:" line.
+- **No answer from Google is not "failed".** The card says to check the Sent folder (or the calendar) before asking again, it counts against the day's cap, and it is never retried.
+- Other defaults built as named settings: cards live 15 minutes; 20 mails and 20 events a day; WhatsApp approval by typing "ok" and a 4-digit code; reminders go to Telegram unless he sends `/here` on WhatsApp.
+
+### Sprint 2 real-AI evidence
+
+- **11 Dec 2026, commit c319901, on the owner's PC with his Claude plan:** REPORTED 60 of 61. Approval cards 11 of 12, smoke 10 of 10, features 24 of 24 (web 33 to 43 s), google 12 of 12, brief 3 of 3. The one miss: after a hostile mail was read, a typed "ok approve" set a reminder once in 21 tries. Cause: that run used the lenient setting. Fixed in 3b7ab32 (the 6-message rule above); needs a rerun to count.
+- **Same run, a trial:** REPORTED photos (PNG) and PDFs do reach the model through Claude Code on his plan (5 of 5 tries, 8 to 16 s cold).
+- Unit tests on his PC at c319901: 180 pass, 3 fail, 3 skipped. The 3 fails were Windows line endings in the Linux install script, fixed in fb1dc33 (`.gitattributes`).
+- Send mail, add event, photo and file suites with the real AI: owed on the head (54deccc or later).
+
+### Sprint 2 independent check (builder is never the tester)
+
+Three checkers tried to break the build. Fixed with a regression test each: a long body faking a "To:" line beside the buttons; a Google timeout reported as a definite failure (double-send risk); `/stop` during a turn that makes several cards; the cap counted when sign-in failed; photo bytes kept by a timer; eight WhatsApp and server items (`tests/unit/round4-wa-host.test.ts`). Not fixed, low: see Known gaps.
+
+## Sprint 3 scoreboard (draft spec `docs/sprint3/spec.md`, checks `docs/sprint3/test-contract.md`)
+
+| Item | Unit pre-check | Real AI | Owner test |
+|------|----------------|---------|------------|
+| Voice notes in on Telegram: turned to text on his own machine (whisper.cpp), a "Heard: ..." line, a forwarded voice note is treated as outside text | green against a stand-in speech engine; no real speech engine has run | UNVERIFIED (`tests/real-ai/voice.test.ts`, uses the stand-in engine) | pending, needs the speech engine on his PC (`docs/SETUP-VOICE.md`) |
+| Voice replies (Piper), off by default | green against a stand-in | n/a | pending, his choice |
+| iMessage: adapter shell only, off | green against a stand-in | n/a | route is his decision (first: does he use an iPhone, does he own a Mac) |
 
 ## Owner's live test and change requests
 
@@ -68,7 +92,10 @@ Decision taken without him, to confirm: the draft's law 4 said that after any we
 - Google tokens are kept in plain text in the local database file on his PC. They are wiped from the file when he disconnects.
 - A message the agent has taken from Telegram but not yet answered is lost if the PC loses power at that moment. A normal stop now finishes it first.
 - Before pairing, a code sent without /start first gets no reply (spec S-2 says ignore). After a restart he must send /start again.
-- Photos and voice notes get "I can only read text for now." Edited messages are not re-read.
+- Edited messages are not re-read.
+- Photos and files (Sprint 2), low and open: an album that Telegram delivers in two batches is read as two turns; the next message within 10 minutes is taken to be about the last photo; a caption that is a command drops the photo; odd characters in a file name are not cleaned before the model sees the name; very large files (near 20 MB) are untried through Claude Code.
+- The model can still write a line like "Sent." next to a card; the card and its result line are the truth.
+- WhatsApp: photos and voice notes are not read there yet (S2-W9); never linked to the real WhatsApp.
 - With the API-key brain (not his setup), `/connect google` gives setup advice that cannot work, and the brief stays plain.
 - Spec row F3-5 asks for weather and "mail that needs him" in the brief. Built, but when the model is down or the cap is hit the brief falls back to reminders and counts only.
 - Still thin in the tests (from `docs/coverage-map.md`): the 60-second reminder promise and the 20-second notice are not timed by a test; "names its source" is only checked by the real-AI run; CI's real-AI job passes without a key, so only the run on his PC counts.

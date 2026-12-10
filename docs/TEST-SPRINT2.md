@@ -120,7 +120,7 @@ Needs: the Sprint 2 step in [SETUP-GOOGLE.md](SETUP-GOOGLE.md). If you never set
 
 The agent sends mail from your Gmail. Every mail and every event waits for your tap on Approve.
 
-If you did Part A just before, the cards here may start with the "Careful:" line, because the chat still holds the web page and the photos. That is expected. It goes away after about 20 messages.
+If you did Part A just before, the cards here may start with the "Careful:" line, because the chat still holds the web page and the photos. That is expected. It goes away after about 6 messages.
 
 | # | Where | Do or send this | You should see | Spec | P/F |
 |---|-------|-----------------|----------------|------|-----|
