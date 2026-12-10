@@ -73,7 +73,7 @@ test('F1-4: a slow model gets a notice first, then the answer, with no second ca
   brain.delayMs = 80;
   const before = channel.sent.length;
   await app.enqueue(msg(OWNER, 'hi'));
-  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), [TEXT.brainRetry, 'echo: hi']);
+  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), [TEXT.working, 'echo: hi']);
   assert.equal(brain.calls.length, 1);
 });
 
@@ -200,10 +200,10 @@ test('F3-5 (part): the morning brief comes once, after its time, with the day\'s
   assert.ok((channel.sent.at(-1)?.text.split(/\s+/).length ?? 999) < 120);
 });
 
-test('F3-6: nothing is sent in quiet hours unless urgent; held ones arrive at 7 am', async () => {
+test('F3-6: a repeating reminder is not sent in quiet hours unless urgent; it arrives at 7 am', async () => {
   const { store, channel, scheduler, clock, app } = await paired();
   await app.enqueue(msg(OWNER, '/brief off'));
-  store.addJob(new Date('2026-12-10T17:30:00Z'), 'none', 'normal', false); // 11:00 pm
+  store.addJob(new Date('2026-12-10T17:30:00Z'), 'daily', 'normal', false); // 11:00 pm
   store.addJob(new Date('2026-12-10T17:30:00Z'), 'none', 'urgent one', true);
   const before = channel.sent.length;
   clock.set(new Date('2026-12-10T17:30:10Z'));
@@ -217,9 +217,9 @@ test('F3-6: nothing is sent in quiet hours unless urgent; held ones arrive at 7 
   assert.match(channel.sent.at(-1)?.text ?? '', /^Reminder \(held during quiet hours, was due Thu 10 Dec, 11:00 pm IST\): normal$/);
 });
 
-test('F3-6: setting a reminder inside quiet hours warns that it will be held', async () => {
+test('F3-6: setting a repeating reminder inside quiet hours warns that it will be held', async () => {
   const { app, channel, brain } = await paired();
-  brain.script.push(remind({ at: '2026-12-10T23:00', text: 'take medicine' }));
+  brain.script.push(remind({ at: '2026-12-10T23:00', repeat: 'daily', text: 'take medicine' }));
   await app.enqueue(msg(OWNER, 'remind me at 11 pm to take medicine'));
   assert.match(channel.sent.at(-1)?.text ?? '', /quiet hours.*7:00 am/s);
 });
@@ -367,4 +367,27 @@ test('law: the web reader can only search and fetch, and never gets a shell, fil
   assert.equal(after('--disallowedTools'), 'mcp__*');
   assert.ok(args.includes('--strict-mcp-config') && args.includes('--no-session-persistence'));
   for (const banned of ['--dangerously-skip-permissions', '--mcp-config', '--add-dir']) assert.ok(!args.includes(banned));
+});
+
+// Owner's live test, 11 Dec 2026 00:09 IST: "remind me in 5 minutes to drink water" was held until 7 am.
+test('F3-6: a one-off reminder he sets for tonight arrives on time, even in quiet hours', async () => {
+  const { app, channel, brain, scheduler, clock } = await paired();
+  await app.enqueue(msg(OWNER, '/brief off'));
+  clock.set(new Date('2026-12-10T18:39:00Z')); // 12:09 am
+  brain.script.push(remind({ at: '2026-12-11T00:14', repeat: 'none', text: 'drink water' }));
+  await app.enqueue(msg(OWNER, 'remind me in 5 minutes to drink water'));
+  assert.equal(channel.sent.at(-1)?.text, 'ok\nReminder set: Fri 11 Dec, 12:14 am IST: drink water');
+  clock.set(new Date('2026-12-10T18:44:05Z'));
+  await scheduler.tick();
+  assert.equal(channel.sent.at(-1)?.text, 'Reminder: drink water');
+});
+
+// Owner's live test: the "trouble" line came on almost every message, twice on a web lookup.
+test('F1-4: a slow lookup gets one "still working" line, not a trouble line per model call', async () => {
+  const { app, channel, brain } = await paired(15);
+  brain.delayMs = 40;
+  brain.script.push('[[SEARCH {"q":"x"}]]', 'answer');
+  const before = channel.sent.length;
+  await app.enqueue(msg(OWNER, 'weather?'));
+  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), [TEXT.working, 'answer']);
 });

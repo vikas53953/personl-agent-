@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
+import { ClaudeProc } from './claude-proc.js';
 import type { Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 
@@ -25,11 +25,16 @@ interface CliResult {
 export class ClaudeCodeBrain implements Brain {
   private cwd = mkdtempSync(join(tmpdir(), 'agent-brain-'));
 
+  private proc: ClaudeProc;
+
   constructor(
     private model: string | undefined,
     private effort: string = 'low',
     private bin: string = findClaude(),
-  ) {}
+    warm = false,
+  ) {
+    this.proc = new ClaudeProc(this.bin, () => this.args(), this.cwd, 'Claude Code', warm);
+  }
 
   args(): string[] {
     const a = [
@@ -52,7 +57,7 @@ export class ClaudeCodeBrain implements Brain {
   }
 
   async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
-    const out = await this.run(renderConversation(history, opts.note), opts);
+    const out = await this.proc.run(renderConversation(history, opts.note), opts.signal, TIMEOUT_MS);
     let parsed: CliResult;
     try {
       parsed = JSON.parse(out) as CliResult;
@@ -70,35 +75,13 @@ export class ClaudeCodeBrain implements Brain {
     };
   }
 
-  private run(stdin: string, opts: BrainOptions): Promise<string> {
-    return new Promise((resolve, reject) => {
-      // No shell: arguments are passed as-is, so chat text can never become a command.
-      const child = spawn(this.bin, this.args(), { cwd: this.cwd, shell: false, windowsHide: true });
-      const onAbort = () => {
-        child.kill();
-        reject(new Error('stopped'));
-      };
-      if (opts.signal?.aborted) onAbort();
-      opts.signal?.addEventListener('abort', onAbort, { once: true });
-      let stdout = '';
-      const timer = setTimeout(() => {
-        child.kill();
-        reject(new Error('claude -p timed out'));
-      }, TIMEOUT_MS);
-      child.stdout.on('data', (d: Buffer) => (stdout += d.toString('utf8')));
-      child.stderr.resume();
-      child.on('error', (e) => {
-        clearTimeout(timer);
-        reject(new Error(`could not start Claude Code (${this.bin}): ${e.message}`));
-      });
-      child.on('close', () => {
-        clearTimeout(timer);
-        resolve(stdout);
-      });
-      // If Claude Code exits before reading its input, the write fails. That must reject this call, not crash the agent.
-      child.stdin.on('error', () => undefined);
-      child.stdin.end(stdin);
-    });
+  /** Start a spare process now so the first message is fast too. Only with warm on. */
+  warmUp(): void {
+    this.proc.warmUp();
+  }
+
+  close(): void {
+    this.proc.close();
   }
 }
 

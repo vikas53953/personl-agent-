@@ -35,6 +35,13 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 - Found in that run: Claude Code not found by its default name on Windows (fixed, `src/agent/find-claude.ts`); replies took 16 to 20 s because Claude Code loads the PC's plugins at each start (change made, not yet measured); a web lookup took 70 to 114 s.
 - Code changed after 44f0c55 (checker fixes, F4), so the rows below stay UNVERIFIED until round 2 on the current commit reports.
 
+## Owner's live test and change requests
+
+- **11 Dec 2026, 00:09 IST, first live use on Telegram (his screenshot):** pairing, chat, reminder, memory, `/memory` and a Hinglish web lookup all answered correctly. His words: "its too slow", "agent keep on saying I'm having trouble reaching my brain, trying again".
+- **CR-01 (from that report):** a slow answer now gets one line, "Still working on it.", at most once per message. The "trouble" line is kept for a real failure only. Spec row F1-4 read "slow or fails" for the same line.
+- **CR-02 (from that report, awaiting his yes):** his "remind me in 5 minutes" at 00:09 was held until 7 am. Now a one-off reminder arrives at the time he set, even at night. Quiet hours hold repeating reminders and the morning brief unless urgent. Spec row F3-6 held every non-urgent reminder.
+- **Speed:** Claude Code is started ahead of time and waits for the next message (`src/agent/claude-proc.ts`), one process per message, nothing carried over. Effect on his PC not yet measured.
+
 ## Known gaps (open, low)
 
 - A repeating reminder set for a clock time that a daylight-saving change skips shifts by an hour and stays shifted. Cannot happen in India (no daylight saving).
@@ -63,7 +70,7 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 3. Name and personality of the agent.
 4. Daily spend cap. Built with a placeholder of $2 a day (he can change it any time with `/budget`). He has not picked the number yet.
 6. Google sign-in works by pasting the browser's final address into the chat, because the agent must never open a port (law 2). The pasted code is single-use and useless without a secret that stays on his PC. Confirm he is fine with this.
-5. A reminder he sets for a time inside quiet hours (10 pm to 7 am) is held until 7 am unless he says "urgent", as spec row F3-6 reads. The agent tells him this when he sets one. Confirm this is what he wants.
+5. CR-02 above: confirm one-off reminders should arrive on time at night.
 
 ## Owner setup items (only he can do these)
 

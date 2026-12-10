@@ -15,14 +15,15 @@ async function main(): Promise<void> {
   const brain =
     config.brain === 'api'
       ? new ClaudeBrain(config.model, config.effort)
-      : new ClaudeCodeBrain(config.model, config.effort);
+      : new ClaudeCodeBrain(config.model, config.effort, undefined, true);
   // Mail and calendar are read-only, and on only with the plan brain, like web search:
   // that brain is the one that fences outside text off from the owner's words.
   const google = config.brain === 'plan' ? new GoogleAuth(store, config.googleClientId, config.googleClientSecret) : undefined;
+  const reader = new ClaudeCodeReader(config.model, undefined, config.brain === 'plan');
   const app = new App(store, brain, telegram, () => new Date(), {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.
-    reader: config.brain === 'plan' ? new ClaudeCodeReader(config.model) : undefined,
+    reader: config.brain === 'plan' ? reader : undefined,
     google,
   });
   const scheduler = new Scheduler(store, telegram, config.timeZone, () => new Date(), google);
@@ -39,7 +40,13 @@ async function main(): Promise<void> {
   scheduler.start();
   console.log('Agent is running. Press Ctrl+C to stop.');
 
+  // Claude Code is slow to start, so one process is kept ready for the next message.
+  if (brain instanceof ClaudeCodeBrain) brain.warmUp();
+  reader.warmUp();
+
   const shutdown = () => {
+    if (brain instanceof ClaudeCodeBrain) brain.close();
+    reader.close();
     scheduler.stop();
     telegram.stop();
     store.close();

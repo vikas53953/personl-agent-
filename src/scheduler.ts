@@ -49,7 +49,9 @@ export class Scheduler {
 
       for (const job of this.store.dueJobs(now)) {
         const heldKey = `held:${job.id}`;
-        if (quiet && !job.urgent) {
+        // A one-off reminder is at a time the owner chose himself, so it goes out on time, even at night.
+        // Quiet hours hold what the agent sends on its own: repeating reminders and the brief.
+        if (quiet && !job.urgent && job.repeat !== 'none') {
           this.store.setKv(heldKey, '1'); // waits until quiet hours end
           continue;
         }

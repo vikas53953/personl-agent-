@@ -20,6 +20,7 @@ export const TEXT = {
   paired: 'Paired. Only you can talk to me now.',
   wrongCode: 'That code is not right. Try again.',
   locked: 'Too many wrong codes. Pairing is locked for 15 minutes.',
+  working: 'Still working on it.',
   brainRetry: "I'm having trouble reaching my brain, trying again.",
   brainDown: "I can't reach my brain right now. Please try again in a minute. Your reminders still work.",
   stopped: 'Stopped. Nothing is running now.',
@@ -51,7 +52,7 @@ export const TEXT = {
   help: [
     'What I can do now: chat, look things up on the web, remember what you tell me about yourself, set reminders in plain words ("remind me at 6 pm to call Sharma ji"), and read your mail and calendar once Google is connected. I can only read them: I cannot send, delete or change anything.',
     '/connect google  link Gmail and Calendar, read-only. /disconnect google unlinks',
-    '/memory  what I remember about you, forget with /memory forget 3',
+    '/memory  what I remember about you, forget with /memory forget 1',
     '/reminders  see reminders, cancel with /reminders cancel 2',
     '/brief  morning brief: /brief 07:30 or /brief off',
     '/budget  today\'s spend and cap: /budget 5 sets the cap',
@@ -188,6 +189,7 @@ export class App {
   /** Goes up on /stop. Work that started under an older number is dropped. */
   private epoch = 0;
   private inFlight: AbortController | undefined;
+  private noticed: { m: InboundMessage | undefined; texts: Set<string> } = { m: undefined, texts: new Set() };
 
   constructor(
     private store: Store,
@@ -422,18 +424,20 @@ export class App {
   private async ask(m: InboundMessage, epoch: number, extra: string): Promise<BrainReply | undefined> {
     const now = this.now();
     const note = `Current time for the owner: ${formatWhen(now, this.tz)} (${localIso(now, this.tz)}, time zone ${this.tz}).\n\n${memoryNote(this.store.facts())}\n\n${extra}`;
-    let told = false;
     let telling: Promise<void> | undefined;
-    const tell = async () => {
-      if (told || epoch !== this.epoch) return;
-      told = true;
-      await this.send(m, TEXT.brainRetry).catch(() => undefined);
+    // At most one "still working" and one "trouble" notice per message, however many model calls it takes.
+    const tell = async (text: string) => {
+      const key = `${text}`;
+      if (epoch !== this.epoch || (this.noticed.m === m && this.noticed.texts.has(key))) return;
+      if (this.noticed.m !== m) this.noticed = { m, texts: new Set() };
+      this.noticed.texts.add(key);
+      await this.send(m, text).catch(() => undefined);
     };
 
     for (let attempt = 1; attempt <= 2; attempt++) {
       const ctl = new AbortController();
       this.inFlight = ctl;
-      const slow = setTimeout(() => (telling = tell()), this.slowMs);
+      const slow = setTimeout(() => (telling = tell(TEXT.working)), this.slowMs);
       try {
         const reply = await this.brain.reply(this.store.recentMessages(HISTORY_TURNS), { note, signal: ctl.signal });
         await telling; // the notice, if one is on its way, must land before the answer
@@ -441,7 +445,7 @@ export class App {
       } catch (e) {
         if (epoch !== this.epoch) return undefined; // halted by /stop
         this.store.audit('error', `brain attempt ${attempt}: ${errText(e)}`);
-        if (attempt === 1) await tell();
+        if (attempt === 1) await tell(TEXT.brainRetry);
         if (epoch !== this.epoch) return undefined; // /stop arrived while the notice was going out
       } finally {
         clearTimeout(slow);
@@ -577,7 +581,7 @@ export class App {
 }
 
 const SAFE_ERRORS =
-  /^(could not start (Claude Code|the web reader)|claude -p (timed out|failed: empty reply|failed|returned something that is not JSON)|web reader (timed out|failed|returned something that is not JSON)|google (request failed|sign-in expired|is not connected)|stopped|model unreachable)/;
+  /^(could not start (Claude Code|the web reader)|(Claude Code|the web reader) timed out|claude -p (failed: empty reply|failed|returned something that is not JSON)|web reader (timed out|failed|returned something that is not JSON)|google (request failed|sign-in expired|is not connected)|stopped|model unreachable)/;
 
 /** What may go in the log about an error. Only known fixed phrases: an error message can carry chat or model text. */
 function errText(e: unknown): string {

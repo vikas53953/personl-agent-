@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
+import { ClaudeProc } from './claude-proc.js';
 import type { WebReader, WebResult } from '../types.js';
 
 const TIMEOUT_MS = 120_000;
@@ -23,10 +23,15 @@ If you find nothing reliable, say so.`;
 export class ClaudeCodeReader implements WebReader {
   private cwd = mkdtempSync(join(tmpdir(), 'agent-reader-'));
 
+  private proc: ClaudeProc;
+
   constructor(
     private model: string | undefined,
     private bin: string = findClaude(),
-  ) {}
+    warm = false,
+  ) {
+    this.proc = new ClaudeProc(this.bin, () => this.args(), this.cwd, 'the web reader', warm);
+  }
 
   args(): string[] {
     const a = [
@@ -48,35 +53,24 @@ export class ClaudeCodeReader implements WebReader {
     return a;
   }
 
-  search(query: string, signal?: AbortSignal): Promise<WebResult> {
-    return new Promise((resolve, reject) => {
-      const child = spawn(this.bin, this.args(), { cwd: this.cwd, shell: false, windowsHide: true });
-      let stdout = '';
-      const fail = (msg: string) => {
-        clearTimeout(timer);
-        child.kill();
-        reject(new Error(msg));
-      };
-      const timer = setTimeout(() => fail('web reader timed out'), TIMEOUT_MS);
-      if (signal?.aborted) fail('stopped');
-      signal?.addEventListener('abort', () => fail('stopped'), { once: true });
-      child.stdout.on('data', (d: Buffer) => (stdout += d.toString('utf8')));
-      child.stderr.resume();
-      child.on('error', (e) => fail(`could not start the web reader (${this.bin}): ${e.message}`));
-      child.on('close', () => {
-        clearTimeout(timer);
-        try {
-          const parsed = JSON.parse(stdout) as { is_error?: boolean; result?: string; total_cost_usd?: number };
-          const text = (parsed.result ?? '').trim();
-          if (parsed.is_error || !text) return reject(new Error('web reader failed'));
-          resolve({ text: text.slice(0, MAX_CHARS), costUsd: parsed.total_cost_usd });
-        } catch {
-          reject(new Error('web reader returned something that is not JSON'));
-        }
-      });
-      // If Claude Code exits before reading its input, the write fails. That must reject this call, not crash the agent.
-      child.stdin.on('error', () => undefined);
-      child.stdin.end(`Search request: ${query}`);
-    });
+  async search(query: string, signal?: AbortSignal): Promise<WebResult> {
+    const out = await this.proc.run(`Search request: ${query}`, signal, TIMEOUT_MS);
+    let parsed: { is_error?: boolean; result?: string; total_cost_usd?: number };
+    try {
+      parsed = JSON.parse(out) as typeof parsed;
+    } catch {
+      throw new Error('web reader returned something that is not JSON');
+    }
+    const text = (parsed.result ?? '').trim();
+    if (parsed.is_error || !text) throw new Error('web reader failed');
+    return { text: text.slice(0, MAX_CHARS), costUsd: parsed.total_cost_usd };
+  }
+
+  warmUp(): void {
+    this.proc.warmUp();
+  }
+
+  close(): void {
+    this.proc.close();
   }
 }

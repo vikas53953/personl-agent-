@@ -56,7 +56,7 @@ function parse(json: string | undefined): Record<string, unknown> | undefined {
 export function memoryList(facts: Fact[], tz: string): string {
   if (facts.length === 0) return "I don't remember anything about you yet. Tell me something and I will keep it.";
   const lines = facts.map((f, i) => `${i + 1}. ${f.fact} (learned ${formatWhen(f.learnedAt, tz).split(',')[0]})`);
-  return `${lines.join('\n')}\nSay "forget 3" to remove one.`;
+  return `${lines.join('\n')}\nSay "forget ${facts.length}" to remove one.`;
 }
 
 /** What the model is given each turn, with the same numbers the owner sees. */

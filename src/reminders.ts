@@ -97,8 +97,8 @@ const REPEAT_WORDS: Record<Repeat, string> = {
 export function confirmation(r: ReminderRequest, tz: string): string {
   let line = `Reminder set: ${formatWhen(r.at, tz)}${REPEAT_WORDS[r.repeat]}: ${r.text}`;
   if (r.urgent) line += ' (urgent)';
-  else if (inQuietHours(r.at, tz)) {
-    line += '\nThat is inside quiet hours (10 pm to 7 am), so it will reach you at 7:00 am. Say "urgent" if you want it on time.';
+  else if (r.repeat !== 'none' && inQuietHours(r.at, tz)) {
+    line += '\nThat is inside quiet hours (10 pm to 7 am), so each time it will reach you at 7:00 am. Say "urgent" if you want it on time.';
   }
   return line;
 }
