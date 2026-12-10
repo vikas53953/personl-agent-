@@ -283,8 +283,10 @@ test('warm start: a spare process is used for the next request, and each serves 
   const { mkdtempSync } = await import('node:fs');
   const proc = new ClaudeProc('/bin/cat', () => [], mkdtempSync('/tmp/warm-'), 'cat', true);
   proc.warmUp();
-  assert.equal(await proc.run('one', undefined, 5000), 'one');
-  assert.equal(await proc.run('two', undefined, 5000), 'two', 'the second answer must not contain the first');
+  assert.match(await proc.run('one', undefined, 5000), /"text":"one"/);
+  const second = await proc.run('two', undefined, 5000);
+  assert.match(second, /"text":"two"/);
+  assert.ok(!second.includes('one'), 'the second answer must not contain the first');
   const ctl = new AbortController();
   const slow = new ClaudeProc('/bin/sleep', () => ['5'], '/tmp', 'sleep', true);
   const p = slow.run('', ctl.signal, 5000);

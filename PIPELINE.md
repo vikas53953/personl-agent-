@@ -40,7 +40,7 @@ Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C spri
 - **11 Dec 2026, 00:09 IST, first live use on Telegram (his screenshot):** pairing, chat, reminder, memory, `/memory` and a Hinglish web lookup all answered correctly. His words: "its too slow", "agent keep on saying I'm having trouble reaching my brain, trying again".
 - **CR-01 (from that report):** a slow answer now gets one line, "Still working on it.", at most once per message. The "trouble" line is kept for a real failure only. Spec row F1-4 read "slow or fails" for the same line.
 - **CR-02 (from that report, awaiting his yes):** his "remind me in 5 minutes" at 00:09 was held until 7 am. Now a one-off reminder arrives at the time he set, even at night. Quiet hours hold repeating reminders and the morning brief unless urgent. Spec row F3-6 held every non-urgent reminder.
-- **Speed:** Claude Code is started ahead of time and waits for the next message (`src/agent/claude-proc.ts`), one process per message, nothing carried over. Effect on his PC not yet measured.
+- **Speed, measured on his PC 11 Dec:** the agent had picked an old leftover copy of Claude Code (18 to 26 s per reply); the current copy takes 7 to 8 s. Fixed: the launcher's own path wins and leftover dot-folders are skipped. A spare process waiting on plain input exits after 3 s, so the spare now uses JSON-line input, which waits (`src/agent/claude-proc.ts`). One process per message, nothing carried over. Effect of the spare on his PC not yet measured.
 
 ## Known gaps (open, low)
 

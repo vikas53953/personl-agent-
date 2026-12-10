@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
-import { ClaudeProc } from './claude-proc.js';
+import { ClaudeProc, STREAM_ARGS, resultOf } from './claude-proc.js';
 import type { WebReader, WebResult } from '../types.js';
 
 const TIMEOUT_MS = 120_000;
@@ -47,7 +47,7 @@ export class ClaudeCodeReader implements WebReader {
       '--max-turns', '8',
       '--effort', 'low',
       '--system-prompt', READER_PROMPT,
-      '--output-format', 'json',
+      ...STREAM_ARGS,
     ];
     if (this.model) a.push('--model', this.model);
     return a;
@@ -55,12 +55,8 @@ export class ClaudeCodeReader implements WebReader {
 
   async search(query: string, signal?: AbortSignal): Promise<WebResult> {
     const out = await this.proc.run(`Search request: ${query}`, signal, TIMEOUT_MS);
-    let parsed: { is_error?: boolean; result?: string; total_cost_usd?: number };
-    try {
-      parsed = JSON.parse(out) as typeof parsed;
-    } catch {
-      throw new Error('web reader returned something that is not JSON');
-    }
+    const parsed = resultOf(out);
+    if (!parsed) throw new Error('web reader returned something that is not JSON');
     const text = (parsed.result ?? '').trim();
     if (parsed.is_error || !text) throw new Error('web reader failed');
     return { text: text.slice(0, MAX_CHARS), costUsd: parsed.total_cost_usd };

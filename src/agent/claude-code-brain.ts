@@ -2,19 +2,11 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
-import { ClaudeProc } from './claude-proc.js';
+import { ClaudeProc, STREAM_ARGS, resultOf } from './claude-proc.js';
 import type { Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 
 const TIMEOUT_MS = 90_000;
-
-interface CliResult {
-  is_error?: boolean;
-  total_cost_usd?: number;
-  result?: string;
-  usage?: { input_tokens?: number; output_tokens?: number };
-  modelUsage?: Record<string, unknown>;
-}
 
 /**
  * Uses the owner's own Claude Code, signed in with his Claude plan, as the
@@ -50,7 +42,7 @@ export class ClaudeCodeBrain implements Brain {
       '--max-turns', '1',
       '--effort', this.effort,
       '--system-prompt', SYSTEM_PROMPT,
-      '--output-format', 'json',
+      ...STREAM_ARGS,
     ];
     if (this.model) a.push('--model', this.model);
     return a;
@@ -58,12 +50,8 @@ export class ClaudeCodeBrain implements Brain {
 
   async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
     const out = await this.proc.run(renderConversation(history, opts.note), opts.signal, TIMEOUT_MS);
-    let parsed: CliResult;
-    try {
-      parsed = JSON.parse(out) as CliResult;
-    } catch {
-      throw new Error('claude -p returned something that is not JSON');
-    }
+    const parsed = resultOf(out);
+    if (!parsed) throw new Error('claude -p returned something that is not JSON');
     const text = (parsed.result ?? '').trim();
     if (parsed.is_error || !text) throw new Error(text ? 'claude -p failed' : 'claude -p failed: empty reply'); // never carry model text into logs
     return {

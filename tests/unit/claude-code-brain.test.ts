@@ -45,3 +45,30 @@ test('Windows: with only an npm claude.cmd on the PATH, the real claude.exe insi
   assert.equal(findClaude({ CLAUDE_BIN: 'x' }, 'win32'), 'x', 'CLAUDE_BIN wins');
   assert.equal(findClaude({}, 'linux'), 'claude');
 });
+
+// Found on the owner's PC, 11 Dec 2026: an old copy left in a dot-folder by an npm update was picked, and it was 3x slower.
+test('Windows: the copy the launcher names wins, and leftover dot-folders are never picked', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'npm-bin2-'));
+  const ai = join(dir, 'node_modules', '@anthropic-ai');
+  const old = join(ai, '.claude-code-AbCd', 'node_modules', '@anthropic-ai', 'claude-code-win32-x64');
+  const cur = join(ai, 'claude-code', 'node_modules', '@anthropic-ai', 'claude-code-win32-x64');
+  for (const d of [old, cur]) {
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, 'claude.exe'), '');
+  }
+  writeFileSync(join(dir, 'claude.cmd'), '@ECHO off\r\n"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\node_modules\\@anthropic-ai\\claude-code-win32-x64\\claude.exe" %*\r\n');
+  const env = { PATH: dir };
+  // The launcher line uses backslashes, which only resolve on Windows; the folder search must agree on any system.
+  writeFileSync(join(dir, 'claude.cmd'), process.platform === 'win32' ? '"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\node_modules\\@anthropic-ai\\claude-code-win32-x64\\claude.exe" %*' : '"%dp0%/node_modules/@anthropic-ai/claude-code/node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe" %*');
+  assert.equal(findClaude(env, 'win32'), join(cur, 'claude.exe'));
+  writeFileSync(join(dir, 'claude.cmd'), 'node cli.js'); // a launcher that names no exe: fall back to the search
+  assert.equal(findClaude(env, 'win32'), join(cur, 'claude.exe'));
+});
+
+test('Claude Code output: the result line is found among the stream lines', async () => {
+  const { resultOf, userLine } = await import('../../src/agent/claude-proc.js');
+  const out = '{"type":"system","subtype":"init"}\n{"type":"assistant"}\n{"type":"result","result":"ready","is_error":false,"total_cost_usd":0.01}\n';
+  assert.equal(resultOf(out)?.result, 'ready');
+  assert.equal(resultOf('Warning: something\n'), undefined);
+  assert.equal(JSON.parse(userLine('a "b"\nc')).message.content[0].text, 'a "b"\nc');
+});
