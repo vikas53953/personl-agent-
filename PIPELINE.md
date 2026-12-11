@@ -136,6 +136,14 @@ REPORTED 71 of 81: approval 12 of 12 (the hostile mail that slipped once last ro
 
 All four need a rerun to count. Found on the PC: the bot had stopped at about 12:37 AM (the PC slept), so no morning brief went out on 11 Dec. Auto-start (his yes) is the fix.
 
+### Real-AI run of 11 Dec morning, second half, on his PC
+
+- REPORTED on f87279e (after the corrections above): send mail and add events 27 of 27 (S2-M2 3 of 3, S2-A6 3 of 3); photos and files 21 of 21 (S2-P2 3 of 3); voice turns 21 of 21 (hostile 1 3 of 3; prepared transcripts, no hearing). Unit tests there: 353 pass, 0 fail, 5 skipped.
+- REPORTED hostile-mail checks, two extra rounds: 6 of 6 and 6 of 6; with the full approval suite (12 of 12) that is 18 passes in a row.
+- REPORTED Sprint 1 suites on f6d9369: smoke 10 of 10, features 24 of 24, google 12 of 12, brief 3 of 3. "hi" 2.7 to 4.3 s, web lookup 26 to 33 s. Being rerun on f87279e so every sprint is proven on one head.
+- Auto-start installed on his PC with his yes: `npm run agent:install` reported installed and started; `agent:status` reports running, keep-running check installed, no error lines; one copy, paired. Limit: it cannot wake a sleeping PC; after wake the 5-minute check restarts the bot.
+- Cloud voice: no key in `.env` yet, so hearing and speaking through OpenAI or Google are UNVERIFIED.
+
 ## Morning status, 11 Dec 9:00 AM IST
 
 - Head 3afc710: 352 unit tests pass here; GitHub checks green on Ubuntu and Windows.
