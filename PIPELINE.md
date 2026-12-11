@@ -135,6 +135,8 @@ A checker who did not write the code tried to break voice and iMessage: nothing 
 
 - **11 Dec, owner's answer:** "Should the bot start on its own after the PC restarts or wakes from sleep?" "Yes". Auto-start is to be installed on his PC after the real-AI run.
 
+- **11 Dec, owner's answer** to "Do you use an iPhone, and do you own a Mac? ... voice replies, ... daily spend cap ..., which server": "Iphone since bot will logged in  using user eisting sub claude or any". Read as: he uses an iPhone; the bot runs on his existing Claude subscription, so a money cap matters little (our reading, to confirm). Not answered yet: Mac, voice replies, server.
+
 ## Open questions (waiting on owner)
 
 1. From Sprint 2 the agent moves to an always-on server. Claude Code with a plan sign-in there, or an API key? (Max plans include monthly API credits.)
