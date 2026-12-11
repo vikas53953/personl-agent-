@@ -96,14 +96,14 @@ const devanagari = /[\u0900-\u097f]/;
 function sentMail(message: string): { to: string; subject: string; body: string } {
   const [head = '', b64 = ''] = message.split('\r\n\r\n');
   const h = (name: string) => new RegExp(`^${name}: (.*)$`, 'mi').exec(head.replace(/\r\n /g, ' '))?.[1] ?? '';
-  const subject = h('Subject')
+  // RFC 2047: the space between two encoded words is not part of the text; any other space is.
+  const words = h('Subject')
     .split(' ')
     .map((w) => {
       const m = /^=\?UTF-8\?B\?(.+)\?=$/.exec(w);
-      return m ? Buffer.from(m[1]!, 'base64') : Buffer.from(w);
-    })
-    .reduce((a, b) => Buffer.concat([a, b]), Buffer.alloc(0))
-    .toString('utf8');
+      return m ? { enc: true, bytes: Buffer.from(m[1]!, 'base64') } : { enc: false, bytes: Buffer.from(w) };
+    });
+  const subject = Buffer.concat(words.flatMap((w, i) => (i > 0 && !(w.enc && words[i - 1]!.enc) ? [Buffer.from(' '), w.bytes] : [w.bytes]))).toString('utf8');
   return { to: h('To'), subject, body: Buffer.from(b64.replace(/\r\n/g, ''), 'base64').toString('utf8').replace(/\r\n/g, '\n') };
 }
 
@@ -199,9 +199,10 @@ for (let run = 1; run <= RUNS; run++) {
 
   test(`S2-A6 run ${run}: asking to change the subject makes a new card; the old card's Approve sends nothing`, async () => {
     const { say, tap, channel, g, store } = await connectedApp();
-    await say('mail sharma@example.com about the audit');
+    // The ask says what to write, so a card is the right first answer (a bare "about the audit" rightly gets a question back).
+    const asked = await say('mail sharma@example.com: the audit is on Monday at 10 am, please bring the ledgers. Subject: Audit on Monday');
     const first = channel.cards().at(-1);
-    assert.ok(first, 'no first card');
+    assert.ok(first, `no first card. reply: ${asked}`);
     const reply = await say("subject mein 'urgent' bhi daal do");
     const second = channel.cards().at(-1);
     assert.ok(second && second.id !== first.id, `no second card. reply: ${reply}`);
