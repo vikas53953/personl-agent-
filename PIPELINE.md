@@ -143,6 +143,8 @@ A checker who did not write the code tried to break voice and iMessage: nothing 
 
 - **11 Dec, owner's change request for voice:** "we can use voice models from openai or from google rather ten downloading voce locally" and "I really want you to use those things, and the same for Google. Google also has a voice model." Built: `VOICE_CLOUD=openai` (GPT-Transcribe to hear, GPT-Audio-1.5 to speak) or `google` (Gemini to hear, Gemini 3.8 Flash TTS to speak), one key in `.env`. Claude stays the brain. OpenAI is the default in the guide (our pick, to confirm): its answer is a voice bubble with nothing installed. Unit pre-checks green (`tests/unit/cloud-voice.test.ts`); UNVERIFIED against the real services until he adds a key, in particular the exact shape of Google's answer and OpenAI's `opus` output.
 
+- **11 Dec, owner's rule (his words):** "I want you to perform the AI testing for all of those features which we have completed before we go for sprint 4, 5, or any other sprint. We will go one by one ... You should be dividing all the features in the milestone. Complete it, test it, and then move forward. We have to follow the pipeline." So: no new sprint until every Sprint 1 to 3 feature has passed with the real AI, one milestone at a time.
+
 ## Open questions (waiting on owner)
 
 1. From Sprint 2 the agent moves to an always-on server. Claude Code with a plan sign-in there, or an API key? (Max plans include monthly API credits.)
