@@ -133,6 +133,8 @@ A checker who did not write the code tried to break voice and iMessage: nothing 
 - Sprint 3: UNVERIFIED with the real AI and with a real speech engine.
 - The real-AI rerun on the newest code was sent to his PC at about 3:00 AM IST. The PC has been unreachable since about 12:35 AM IST, so it has not run. It starts by itself when the PC is back. For the same reason, whether the 7:30 morning brief went out is UNVERIFIED, and the live bot is probably not answering.
 
+- **11 Dec, owner's answer:** "Should the bot start on its own after the PC restarts or wakes from sleep?" "Yes". Auto-start is to be installed on his PC after the real-AI run.
+
 ## Open questions (waiting on owner)
 
 1. From Sprint 2 the agent moves to an always-on server. Claude Code with a plan sign-in there, or an API key? (Max plans include monthly API credits.)
