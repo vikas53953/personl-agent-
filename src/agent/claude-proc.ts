@@ -1,0 +1,176 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+
+const MAX_WARM_MS = 4 * 60_000;
+const KILL_WAIT_MS = 2_000;
+const RESULT_MARK = '"type":"result"';
+
+/**
+ * With plain text input Claude Code gives up after 3 seconds without input
+ * (measured on the owner's PC), so a spare cannot wait that way. With JSON-line
+ * input it waits for as long as its input stays open.
+ */
+export const STREAM_ARGS = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'];
+
+export interface ClaudeResult {
+  is_error?: boolean;
+  result?: string;
+  total_cost_usd?: number;
+  usage?: { input_tokens?: number; output_tokens?: number };
+  modelUsage?: Record<string, unknown>;
+}
+
+/** The one input line a process gets. Photos and files go as extra content blocks after the text (S2, section P). */
+export function userLine(text: string, blocks: object[] = []): string {
+  return `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }, ...blocks] } })}\n`;
+}
+
+/** The final result line from the output, or undefined when there is none. */
+export function resultOf(stdout: string): ClaudeResult | undefined {
+  const lines = stdout.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!.trim();
+    if (!line.startsWith('{')) continue;
+    try {
+      const o = JSON.parse(line) as { type?: string } & ClaudeResult;
+      if (o.type === 'result') return o;
+    } catch {
+      // not a JSON line; keep looking
+    }
+  }
+  return undefined;
+}
+
+interface Running {
+  child: ChildProcessWithoutNullStreams;
+  stdout: string;
+  startedAt: number;
+  /** True once the output may hold the final result line. */
+  marked: boolean;
+  /** True once the final result line is in: the answer is complete even if the process lingers. */
+  hasResult: boolean;
+  /** Set when the process ended or could not start. */
+  ended: Error | 'closed' | undefined;
+  onEnd: (() => void) | undefined;
+}
+
+/**
+ * Runs one headless Claude Code process per request. Claude Code takes many
+ * seconds to start, most of it before it reads its input. With `warm` on, the
+ * next process is started ahead of time and waits with its input open, so a
+ * message only pays for the answer (0.2 s instead of many seconds, measured). Each process still serves exactly one
+ * request and holds no chat, so nothing carries over between turns.
+ */
+export class ClaudeProc {
+  private spare: Running | undefined;
+  private recycle: NodeJS.Timeout | undefined;
+  private closed = false;
+  private live = new Set<ChildProcessWithoutNullStreams>();
+
+  constructor(
+    private bin: string,
+    private args: () => string[],
+    private cwd: string,
+    private label: string,
+    private warm = false,
+  ) {}
+
+  /** Start the spare now, so even the first message is fast. */
+  warmUp(): void {
+    if (!this.warm || this.closed || this.spare) return;
+    this.spare = this.start();
+    clearTimeout(this.recycle);
+    // A process that has waited too long is replaced, in case its sign-in or connection went stale.
+    this.recycle = setTimeout(() => {
+      if (this.spare) this.kill(this.spare.child);
+      this.spare = undefined;
+      this.warmUp();
+    }, MAX_WARM_MS);
+    this.recycle.unref();
+  }
+
+  close(): void {
+    this.closed = true;
+    clearTimeout(this.recycle);
+    this.spare = undefined;
+    // Every process this started, the one answering a request too, so none is left behind on exit.
+    for (const child of this.live) this.kill(child);
+  }
+
+  /** Asks the process to end, and forces it if it has not gone after a moment. */
+  private kill(child: ChildProcessWithoutNullStreams): void {
+    child.kill();
+    const force = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    }, KILL_WAIT_MS);
+    force.unref();
+  }
+
+  run(input: string, signal: AbortSignal | undefined, timeoutMs: number, blocks: object[] = []): Promise<string> {
+    if (this.closed) return Promise.reject(new Error('stopped'));
+    if (signal?.aborted) return Promise.reject(new Error('stopped')); // no process is spent on a cancelled request
+    let r = this.spare;
+    this.spare = undefined;
+    // A spare that waited through a sleep of the PC may hold a dead connection.
+    if (r && !r.ended && Date.now() - r.startedAt > MAX_WARM_MS + 30_000) {
+      this.kill(r.child);
+      r = undefined;
+    }
+    if (!r || r.ended) r = this.start();
+    const running = r;
+    setImmediate(() => this.warmUp());
+
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const finish = (err?: Error) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        // A process that printed its answer but does not exit is ended here.
+        if (err || !running.ended) this.kill(running.child);
+        if (err) reject(err);
+        else resolve(running.stdout);
+      };
+      const onAbort = () => finish(new Error('stopped'));
+      const timer = setTimeout(() => finish(new Error(`${this.label} timed out`)), timeoutMs);
+      const settle = () => (running.ended instanceof Error && !running.hasResult ? finish(running.ended) : finish());
+      signal?.addEventListener('abort', onAbort, { once: true });
+      if (running.ended) return settle();
+      running.onEnd = settle;
+      running.child.stdin.end(userLine(input, blocks));
+    });
+  }
+
+  private start(): Running {
+    // No shell: arguments are passed as-is, so chat text can never become a command.
+    const child = spawn(this.bin, this.args(), { cwd: this.cwd, shell: false, windowsHide: true });
+    const r: Running = { child, stdout: '', startedAt: Date.now(), marked: false, hasResult: false, ended: undefined, onEnd: undefined };
+    this.live.add(child);
+    const end = (how: Error | 'closed') => {
+      if (r.ended) return;
+      r.ended = how;
+      this.live.delete(child);
+      if (this.spare === r) this.spare = undefined;
+      r.onEnd?.();
+    };
+    // Decoded as a stream, so a character split across two chunks is put back together.
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (d: string) => {
+      const tail = r.stdout.slice(-RESULT_MARK.length);
+      r.stdout += d;
+      if (r.hasResult) return;
+      if (!r.marked && (tail + d).includes(RESULT_MARK)) r.marked = true;
+      // The answer is complete once the result line is in. Do not wait for the process to exit.
+      if (r.marked && r.stdout.endsWith('\n') && resultOf(r.stdout)) {
+        r.hasResult = true;
+        r.onEnd?.();
+      }
+    });
+    child.stderr.resume();
+    child.on('error', (e) => end(new Error(`could not start ${this.label} (${this.bin}): ${e.message}`)));
+    child.on('close', () => end('closed'));
+    // If Claude Code exits before reading its input, the write fails. That must fail this request, not crash the agent.
+    child.stdin.on('error', () => undefined);
+    return r;
+  }
+}

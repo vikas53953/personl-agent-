@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+data/
+*.sqlite
+*.sqlite-*
+# WhatsApp session files are the account (S2 section W). They live in {AGENT_DATA_DIR}/whatsapp;
+# these lines also catch a data folder pointed at the repo root. Anchored, so src/channels/whatsapp stays tracked.
+/whatsapp/
+/whatsapp-auth/
+**/data/whatsapp/
+creds.json

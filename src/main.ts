@@ -1,0 +1,145 @@
+import { dataPaths, loadConfig, loadEnv } from './config.js';
+import { Store } from './store.js';
+import { App } from './app.js';
+import { ClaudeBrain } from './agent/brain.js';
+import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
+import { ClaudeCodeReader } from './agent/reader.js';
+import { Scheduler } from './scheduler.js';
+import { TelegramAdapter } from './channels/telegram.js';
+import { GoogleAuth } from './google/oauth.js';
+import { BriefWriter } from './brief.js';
+import { takeLock } from './lock.js';
+import { findClaude } from './agent/find-claude.js';
+import { DeadMan, HostWatch, runAuthStatus } from './host.js';
+import { ChannelRouter } from './channels/router.js';
+import { WhatsAppAdapter } from './channels/whatsapp/adapter.js';
+import { WhatsAppService, spareNumber } from './channels/whatsapp/service.js';
+import { baileysBackend } from './channels/whatsapp/baileys-socket.js';
+import { sweepVoiceTemp, voiceFromSettings, voiceSettings, voiceTmpDir } from './voice/voice.js';
+import { imessageRoute } from './channels/imessage/backend.js';
+
+async function main(): Promise<void> {
+  const upSince = new Date();
+  loadEnv(); // AGENT_DATA_DIR may be set in .env
+  const lock = takeLock(dataPaths().lockPath);
+  if (!lock.ok) {
+    console.error(`Another copy of the agent is already running (process ${lock.pid}). Not starting a second one.`);
+    process.exit(1);
+  }
+  process.on('exit', lock.release);
+  const config = loadConfig();
+  const store = new Store(config.dbPath);
+  // S3-V10: a voice note's WAV left by a crash is deleted at every start.
+  const tmpDir = voiceTmpDir(config.dataDir);
+  sweepVoiceTemp(tmpDir);
+  const voice = voiceFromSettings(voiceSettings(), tmpDir);
+  let watch: HostWatch | undefined;
+  const telegram = new TelegramAdapter(
+    config.telegramToken,
+    (line) => {
+      console.error(line);
+      watch?.onTelegramLog(line);
+    },
+    (detail) => store.audit('drop', detail),
+  );
+  const brain =
+    config.brain === 'api'
+      ? new ClaudeBrain(config.model, config.effort)
+      : new ClaudeCodeBrain(config.model, config.effort, undefined, true);
+  // Mail and calendar are read-only, and on only with the plan brain, like web search:
+  // that brain is the one that fences outside text off from the owner's words.
+  const google = config.brain === 'plan' ? new GoogleAuth(store, config.googleClientId, config.googleClientSecret) : undefined;
+  // WhatsApp (S2 section W) only with WHATSAPP_ENABLED=1. The library loads on its first use, not here.
+  const tellOwner = async (text: string) => {
+    const owner = store.getOwner('telegram');
+    if (!owner) return;
+    await telegram.send({ channel: 'telegram', to: owner, text });
+    store.audit('send', `telegram ${text.length} chars`);
+  };
+  const whatsapp = config.whatsappEnabled
+    ? new WhatsAppService(
+        new WhatsAppAdapter({ backend: baileysBackend, dir: dataPaths().whatsappDir, store, notify: tellOwner, log: (l) => console.error(l) }),
+        store,
+        spareNumber(config.whatsappNumber),
+        tellOwner,
+      )
+    : undefined;
+  // S3 section I: no iMessage route is built yet (I9 to I12 wait for the owner's choice), so iMessage stays off.
+  const route = imessageRoute();
+  if (route) console.error(`IMESSAGE_ENABLED=1 with route ${route}, but that route is not built yet. iMessage stays off.`);
+  const channels = new ChannelRouter(telegram, whatsapp ? [whatsapp.adapter] : [], (l) => console.error(l));
+  const reader = new ClaudeCodeReader(config.model, undefined, config.brain === 'plan');
+  // The model-written brief reads mail, calendar and the web, so it is on only with the plan
+  // brain too. With the API brain the brief stays plain code: reminders and counts.
+  const brief =
+    config.brain === 'plan'
+      ? new BriefWriter(store, brain, config.timeZone, () => new Date(), { reader, google })
+      : undefined;
+  const app = new App(store, brain, channels, () => new Date(), {
+    timeZone: config.timeZone,
+    // Web search runs through the owner's Claude Code. With the API brain it is off for now.
+    reader: config.brain === 'plan' ? reader : undefined,
+    google,
+    brief,
+    host: {
+      label: config.hostLabel,
+      upSince,
+      brainSignedIn: () => (config.brain === 'api' ? 'api' : watch?.signedIn()),
+      whatsappLinked: () => whatsapp?.linked() ?? false,
+    },
+    whatsapp,
+    voiceIn: voice.voiceIn,
+    voiceOut: voice.voiceOut,
+  });
+  watch = new HostWatch(store, telegram, {
+    timeZone: config.timeZone,
+    authStatus: config.brain === 'plan' ? () => runAuthStatus(findClaude()) : undefined,
+  });
+  const deadman = new DeadMan(config.deadmanUrl);
+  const scheduler = new Scheduler(store, channels, config.timeZone, () => new Date(), google, brief);
+
+  if (!app.gate.isPaired('telegram')) {
+    const code = app.gate.newPairingCode();
+    console.log('\nNot paired yet. Open your bot in Telegram, send /start, then send this code:');
+    console.log(`\n    ${code}\n`);
+  } else {
+    console.log('Paired. Listening for your messages.');
+  }
+
+  await app.start();
+  scheduler.start();
+  watch.start();
+  deadman.start();
+  console.log('Agent is running. Press Ctrl+C to stop.');
+
+  // Claude Code is slow to start, so one process is kept ready for the next message.
+  if (brain instanceof ClaudeCodeBrain) brain.warmUp();
+  reader.warmUp();
+
+  let stopping = false;
+  const shutdown = () => {
+    if (stopping) process.exit(0); // a second Ctrl+C does not wait
+    stopping = true;
+    channels.stop(); // take no new messages, on Telegram or WhatsApp
+    scheduler.stop();
+    watch?.stop();
+    deadman.stop();
+    // A message already taken from Telegram will not be sent again, so it is answered before leaving, within reason.
+    const wait = new Promise((r) => setTimeout(r, 20_000));
+    void Promise.race([app.idle(), wait]).finally(() => {
+      if (brain instanceof ClaudeCodeBrain) brain.close();
+      reader.close();
+      store.close();
+      process.exit(0);
+    });
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+  // One odd failure must not take the agent down. Only the kind of error is printed, never its text.
+  process.on('unhandledRejection', (e) => console.error(`unexpected failure (${e instanceof Error ? e.name : 'error'}), carrying on`));
+}
+
+main().catch((e) => {
+  console.error(e instanceof Error ? e.message : e);
+  process.exit(1);
+});

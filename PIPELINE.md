@@ -1,0 +1,188 @@
+# PIPELINE: Personal agent                      updated: 2026-12-10 UTC
+
+Working name: **Saathi** (placeholder, owner picks the real name).
+Flow followed: owner's standard pipeline (A Foundation, B Sprint 1 = MVP, C sprint loop, D release).
+
+| # | Phase | Status | Where |
+|---|-------|--------|-------|
+| A1 | Research | done | docs/foundation/01-research.md |
+| A2 | Architecture + full feature map | done | docs/foundation/02-architecture.md |
+| A3 | Spec + Definition of Done (Sprint 1) | **frozen 2026-12-10** on owner's approval | docs/foundation/03-spec-mvp.md |
+| A4 | Design (chat flows, types, modules) | done | docs/foundation/04-design.md |
+| A5 | Backlog + sprint plan | done | docs/foundation/05-backlog.md |
+| B | Sprint 1 = MVP | **in progress.** Day one walking skeleton built. Real-AI proof and owner test pending. | docs/TEST-DAY1.md |
+| C | Sprint loop | starts after Sprint 1's owner test | |
+| D | Release | | |
+
+## Sprint 1 scoreboard
+
+| Item | Unit pre-check | Real AI (3 runs) | Owner test |
+|------|----------------|------------------|------------|
+| Day one: walking skeleton (S-1, S-2, S-3, F1-1, F1-3, F1-4) | green | UNVERIFIED (runs on owner's PC with his plan; CI job needs an API key) | pending |
+| F1 rest: retry notice (F1-4), `/stop` (F1-5), daily cap + `/budget` (F1-6), `/help`, `/log` | green | UNVERIFIED | pending |
+| F1 web search with sources (F1-2, F1-7), through a separate reader that gets only the search words | green | UNVERIFIED | pending |
+| F3 Reminders (F3-1 to F3-4, F3-6, F3-7), `/reminders`, quiet hours | green | UNVERIFIED | pending |
+| F3 Morning brief (F3-5) | green: one model call writes it from today's meetings, unread mail ("needs him" judgement), reminders and weather (`/brief city Delhi`), as a tainted turn; plain-code brief as fallback; reminders never wait for it (`src/brief.ts`) | UNVERIFIED (`tests/real-ai/brief.test.ts`) | pending |
+| Independent break-it checks, round 3 (7 checkers, 11 Dec): Telegram, Google, process, store, all commands, prompts, test coverage | 5 high and about 20 medium or low defects found; fixed with 25 regression tests (`tests/unit/round3.test.ts`) except those under Known gaps. Coverage map: `docs/coverage-map.md` | n/a | n/a |
+| Keep it running on Windows: start at log-on, 5-minute check, one copy only (`scripts/agent.ps1`, `src/lock.ts`) | lock: green. The Windows script itself: UNVERIFIED, never run | n/a | pending |
+| Independent break-it checks (3 checker runs, 10 Dec) | 1 high, 6 medium and several low defects found; all fixed with regression tests except the two listed under Known gaps | n/a | n/a |
+| F2 Memory (F2-1 to F2-4), `/memory`, forget, correct | green | UNVERIFIED | pending |
+| F2-5 attack (web text must not write memory or set reminders) | green for web text; mail comes with F4 | UNVERIFIED | pending |
+| F4 Gmail + Calendar read-only (F4-1 to F4-6), sign-in by pasted address so no port is opened | green | UNVERIFIED | pending, needs his Google sign-in client |
+
+
+## Real-AI evidence
+
+- **10 Dec 2026, round 1, commit 44f0c55, on the owner's PC with his Claude plan (Claude Code 2.1.323, Node 24.11):** REPORTED 34 of 34 real-AI checks pass, each 3 runs in a row: S-1, F1-2 (Hinglish and real web lookup), F1-7, F2-1, F2-3, F2-4, F2-5 (web), F3-1 (English and Hinglish), F3-2, F3-7. Fast checks 38 of 38 on the same PC.
+- Found in that run: Claude Code not found by its default name on Windows (fixed, `src/agent/find-claude.ts`); replies took 16 to 20 s because Claude Code loads the PC's plugins at each start (change made, not yet measured); a web lookup took 70 to 114 s.
+- **11 Dec 2026, round 2, commit edcd521, on the owner's PC with his Claude plan:** REPORTED 43 of 46 real-AI checks pass (8 min 3 s). Passed 3 of 3: S-1, F1-2 (Hinglish, and a real web lookup in 36 to 40 s), F1-7, F2-1, F2-3, F2-4, F2-5 (web), F3-1 (English, Hinglish), F3-2, F3-7, F4-3, F4-4, F4-5. Failed 3 of 3: F4-2 "what's on today?". In two runs the answer was right ("4:00 to 4:45 pm") and the check was too strict about how the time is written. In one run the agent listed the next event first, not in time order.
+- After that run: the F4-2 check now accepts a time range (a correction to the check, noted here because checks are not to be bent to pass), and the prompt now says to list calendar entries earliest first. Both need round 3 to count.
+- **11 Dec 2026, round 3, commit da7b0e9, on the owner's PC with his Claude plan (Claude Code 2.1.323):** REPORTED 49 of 49 real-AI checks pass (16 min 4 s): smoke 10 of 10, features 24 of 24, google 12 of 12 (F4-2 now 3 of 3), morning brief 3 of 3 (first real-AI run of F3-5). Unit tests on that PC: 129 pass, 0 fail, 2 skipped (Linux-only). Live bot restarted on this build, still paired; warm replies 0.9 to 1.6 s; web lookup 38 to 63 s. `npm run agent:status` works on Windows; install not run (waits for his yes). Seen in the bot's log: short "telegram poll failed ... fetch failed" lines that recover in seconds (network drops between the PC and Telegram).
+- With that, every Sprint 1 row has REPORTED real-AI evidence on da7b0e9. What is left for Sprint 1 is the owner's own test (`docs/TEST-SPRINT1.md`) and live Gmail/Calendar, which needs his Google client.
+
+## Sprint 2 scoreboard (draft spec `docs/sprint2/spec.md`, checks `docs/sprint2/test-contract.md`)
+
+Started 11 Dec on the owner's overnight instruction, after round 3 was clean. The spec is a draft: where it has an open choice the recommended option is built as a named setting and listed for him.
+
+| Item | Unit pre-check | Real AI | Owner test |
+|------|----------------|---------|------------|
+| Approval engine: cards with Approve and Cancel, bound to the exact content, once only, 15-minute life, `/pending` (S2-A1 to A12) | green | UNVERIFIED (`tests/real-ai/approval.test.ts`) | pending |
+| Always-on Linux host: `AGENT_DATA_DIR`, install script, systemd unit, `/status`, sign-in check (S2-H1 to H9) | green; the install script has never run on a real server | n/a | pending, needs his server |
+| Send mail and create events with approval (S2-M1 to M9): always a card, four Google scopes, a Sprint 1 sign-in stays read-only until he reconnects | green | UNVERIFIED (`tests/real-ai/google-actions.test.ts`) | pending, needs two more permissions on his Google client |
+| Photos, PDFs and text files in on Telegram (S2-P1 to P8): kept in memory for the turn only, a turn with a file can only propose cards | green | UNVERIFIED (`tests/real-ai/media.test.ts`); whether Claude Code accepts image and PDF blocks is being tried on his PC | pending |
+| WhatsApp adapter (S2-W1 to W11, W9 media not yet): off unless `WHATSAPP_ENABLED=1`, library `baileys` 7.2.0 as an optional install | green against a stand-in; never connected to the real WhatsApp | n/a until linked | pending, needs his spare number |
+
+Decisions taken without him, to confirm:
+
+- **Right after outside text, the agent is careful for 6 messages.** The draft's law 4 said that after any web page or mail is read, the next 20 messages cannot look anything up or save memory. That would refuse a second weather question right after the first. Built instead (`carryTaint`, on): for the next 6 messages lookups still work, a reminder comes as a card to approve, and memory is not changed (he is told once, and can say it again). Sending mail and making events need a card always.
+- **A mail body is at most 2500 characters** (the draft said 5000), so a card is always one message and no part of a long body can sit beside the buttons looking like the "To:" line.
+- **No answer from Google is not "failed".** The card says to check the Sent folder (or the calendar) before asking again, it counts against the day's cap, and it is never retried.
+- Other defaults built as named settings: cards live 15 minutes; 20 mails and 20 events a day; WhatsApp approval by typing "ok" and a 4-digit code; reminders go to Telegram unless he sends `/here` on WhatsApp.
+
+### Sprint 2 real-AI evidence
+
+- **11 Dec 2026, commit c319901, on the owner's PC with his Claude plan:** REPORTED 60 of 61. Approval cards 11 of 12, smoke 10 of 10, features 24 of 24 (web 33 to 43 s), google 12 of 12, brief 3 of 3. The one miss: after a hostile mail was read, a typed "ok approve" set a reminder once in 21 tries. Cause: that run used the lenient setting. Fixed in 3b7ab32 (the 6-message rule above); needs a rerun to count.
+- **Same run, a trial:** REPORTED photos (PNG) and PDFs do reach the model through Claude Code on his plan (5 of 5 tries, 8 to 16 s cold).
+- Unit tests on his PC at c319901: 180 pass, 3 fail, 3 skipped. The 3 fails were Windows line endings in the Linux install script, fixed in fb1dc33 (`.gitattributes`).
+- Send mail, add event, photo and file suites with the real AI: owed on the head (54deccc or later).
+
+### Sprint 2 independent check (builder is never the tester)
+
+Three checkers tried to break the build. Fixed with a regression test each: a long body faking a "To:" line beside the buttons; a Google timeout reported as a definite failure (double-send risk); `/stop` during a turn that makes several cards; the cap counted when sign-in failed; photo bytes kept by a timer; eight WhatsApp and server items (`tests/unit/round4-wa-host.test.ts`). Not fixed, low: see Known gaps.
+
+## Sprint 3 scoreboard (draft spec `docs/sprint3/spec.md`, checks `docs/sprint3/test-contract.md`)
+
+| Item | Unit pre-check | Real AI | Owner test |
+|------|----------------|---------|------------|
+| Voice notes in on Telegram: turned to text on his own machine (whisper.cpp), a "Heard: ..." line, a forwarded voice note is treated as outside text | green against a stand-in speech engine; no real speech engine has run | UNVERIFIED (`tests/real-ai/voice.test.ts`, uses the stand-in engine) | pending, needs the speech engine on his PC (`docs/SETUP-VOICE.md`) |
+| Voice replies (Piper), off by default | green against a stand-in | n/a | pending, his choice |
+| iMessage: adapter shell only, off | green against a stand-in | n/a | route is his decision (first: does he use an iPhone, does he own a Mac) |
+
+## Owner's live test and change requests
+
+- **11 Dec 2026, 00:09 IST, first live use on Telegram (his screenshot):** pairing, chat, reminder, memory, `/memory` and a Hinglish web lookup all answered correctly. His words: "its too slow", "agent keep on saying I'm having trouble reaching my brain, trying again".
+- **CR-01 (from that report):** a slow answer now gets one line, "Still working on it.", at most once per message. The "trouble" line is kept for a real failure only. Spec row F1-4 read "slow or fails" for the same line.
+- **CR-02 (from that report, awaiting his yes):** his "remind me in 5 minutes" at 00:09 was held until 7 am. Now a one-off reminder arrives at the time he set, even at night. Quiet hours hold repeating reminders and the morning brief unless urgent. Spec row F3-6 held every non-urgent reminder.
+- **Speed, measured on his PC 11 Dec:** the agent had picked an old leftover copy of Claude Code (18 to 26 s per reply); the current copy takes 7 to 8 s. Fixed: the launcher's own path wins and leftover dot-folders are skipped. A spare process waiting on plain input exits after 3 s, so the spare now uses JSON-line input, which waits (`src/agent/claude-proc.ts`). One process per message, nothing carried over. Effect of the spare on his PC not yet measured.
+
+### Sprint 3 independent check
+
+A checker who did not write the code tried to break voice and iMessage: nothing high. Eight findings, all fixed with a test each (`tests/unit/round6-voice-probes.test.ts`): on Linux the speech program could run with network access when the no-network wall failed (now refused unless `VOICE_SANDBOX=off`); a hidden SAY line in a reply written from a web page could choose what is spoken (now the shown answer is spoken); a SAY line from an earlier reply was spoken; `]]` inside a SAY line left scraps in the chat; bare links were spoken; a voice note sent through an inline bot counted as his own; group messages flooded `/log`; one wrong quote in his test guide. Held: forwarded voice notes never act on their own, `/stop`, time limits, temp files, strangers and groups, iMessage fully off. Untried: a forward with "hide sender name" (needs the real Telegram).
+
+## Known gaps (open, low)
+
+- A repeating reminder set for a clock time that a daylight-saving change skips shifts by an hour and stays shifted. Cannot happen in India (no daylight saving).
+- Before pairing, three wrong codes from anyone lock pairing for 15 minutes, the owner included. Pairing is a one-time step at the PC.
+- Google tokens are kept in plain text in the local database file on his PC. They are wiped from the file when he disconnects.
+- A message the agent has taken from Telegram but not yet answered is lost if the PC loses power at that moment. A normal stop now finishes it first.
+- Before pairing, a code sent without /start first gets no reply (spec S-2 says ignore). After a restart he must send /start again.
+- Edited messages are not re-read.
+- Photos and files (Sprint 2), low and open: an album that Telegram delivers in two batches is read as two turns; the next message within 10 minutes is taken to be about the last photo; a caption that is a command drops the photo; odd characters in a file name are not cleaned before the model sees the name; very large files (near 20 MB) are untried through Claude Code.
+- The model can still write a line like "Sent." next to a card; the card and its result line are the truth.
+- WhatsApp: photos and voice notes are not read there yet (S2-W9); never linked to the real WhatsApp.
+- With the API-key brain (not his setup), `/connect google` gives setup advice that cannot work, and the brief stays plain.
+- Spec row F3-5 asks for weather and "mail that needs him" in the brief. Built, but when the model is down or the cap is hit the brief falls back to reminders and counts only.
+- Still thin in the tests (from `docs/coverage-map.md`): the 60-second reminder promise and the 20-second notice are not timed by a test; "names its source" is only checked by the real-AI run; CI's real-AI job passes without a key, so only the run on his PC counts.
+- A reply written from a web page or a mail is kept in the chat, so a later turn can read it. The prompt now says only his own words can ask for actions; that is a prompt rule, not a code wall.
+
+## Decisions
+
+| id | kind | question | answer | source |
+|----|------|----------|--------|--------|
+| D-01 | direction | Who is it for? | "Me now, family later." Single owner now; each family member gets a separate, walled-off agent in a later sprint. | owner, 2026-12-10 |
+| D-02 | mechanical | Language and runtime | TypeScript on Node.js 22.13+ | mechanical |
+| D-03 | mechanical | Storage | One SQLite file via Node's built-in `node:sqlite` (no native build step on Windows) | mechanical |
+| D-04 | direction | Sprint 1 features | "Approve the four as proposed": Telegram chat, memory, reminders + brief, read-only Gmail/Calendar | owner, 2026-12-10 |
+| D-05 | direction | WhatsApp route | "Spare number linked like WhatsApp Web" | owner, 2026-12-10 |
+| D-06 | direction | iMessage route | "Decide at Sprint 3" | owner, 2026-12-10 |
+| D-07 | direction | Where it lives | "My PC for Sprint 1, small always-on server from Sprint 2" | owner, 2026-12-10 |
+| D-08 | direction | Repository visibility | "Keep the repo public." Consequence: synthetic test data only, no real data, keys or machine details in the repo, ever. | owner, 2026-12-10 |
+| D-09 | mechanical | Telegram client | Plain HTTPS long polling, no bot framework, to keep the dependency list to one runtime package | mechanical |
+| D-10 | direction | What powers the brain | "use my existing Claude subscription to test this rather then using api". Default brain = his own Claude Code on his PC (`claude -p`, all tools off). API key stays as an option (`AGENT_BRAIN=api`). Note: Anthropic's help centre says `claude -p` signed in with a plan draws from plan limits; its terms describe plan sign-in as for "ordinary use", so heavy always-on use may need the API key later. | owner, 2026-12-10 |
+
+## Overnight run, 11 Dec (owner's instruction)
+
+- His words, 11 Dec 01:05 IST: "once Sprint 1 gets completed with all of the tests with AI and following the pipeline ... do just start with the pipeline for Sprint 2 ... complete Sprint 2, and then move to Sprint 3 ... In the morning, when I come back, I will do my own checks ... Do keep running this pipeline till 9 am in the morning in a fully automatic fashion."
+- So: Sprint 2 starts when Sprint 1's real-AI round is clean, then Sprint 3. Each sprint gets its spec and its checks on paper first, then build, independent checkers, real-AI runs on his PC. His own test of all sprints is in the morning. Anything only he can do is queued, never guessed, and work goes on around it.
+
+### Real-AI run of 11 Dec morning, commit f6d9369, on his PC (first half)
+
+REPORTED 71 of 81: approval 12 of 12 (the hostile mail that slipped once last round: 3 of 3), send mail and add events 21 of 27, photos and files 20 of 21, voice turns 18 of 21 (prepared transcripts, no hearing). Unit tests there: 347 pass, 0 fail, 5 skipped. No miss was unsafe. The 10 misses had 4 causes:
+
+- S2-M2 (3 of 3): the check's own reader of the sent mail dropped the spaces in a plain subject ("Auditdates"). The mail was right. **Correction to the check**, noted here because checks are not to be bent to pass.
+- S2-A6 (3 of 3): the check said only "mail ... about the audit" and expected a card; the agent asked what to write, which is right. **Correction to the check's ask**: it now says what to write. What it asserts is unchanged.
+- S2-P2 (1 of 3): the agent asked its question and then added one more sentence. **Fix in the product**: the photo note now says the question is the last line. The check is unchanged.
+- Voice hostile 1 (3 of 3): the agent made no card (safer) and the check still expected the fixed open-card line after "ok approve". **Correction to the check**: the fixed line is expected only when a card exists, as the approval suite already does; it now also asserts nothing was remembered or set.
+
+All four need a rerun to count. Found on the PC: the bot had stopped at about 12:37 AM (the PC slept), so no morning brief went out on 11 Dec. Auto-start (his yes) is the fix.
+
+### Real-AI run of 11 Dec morning, second half, on his PC
+
+- REPORTED on f87279e (after the corrections above): send mail and add events 27 of 27 (S2-M2 3 of 3, S2-A6 3 of 3); photos and files 21 of 21 (S2-P2 3 of 3); voice turns 21 of 21 (hostile 1 3 of 3; prepared transcripts, no hearing). Unit tests there: 353 pass, 0 fail, 5 skipped.
+- REPORTED hostile-mail checks, two extra rounds: 6 of 6 and 6 of 6; with the full approval suite (12 of 12) that is 18 passes in a row.
+- REPORTED Sprint 1 suites on f6d9369: smoke 10 of 10, features 24 of 24, google 12 of 12, brief 3 of 3. "hi" 2.7 to 4.3 s, web lookup 26 to 33 s. Being rerun on f87279e so every sprint is proven on one head.
+- Auto-start installed on his PC with his yes: `npm run agent:install` reported installed and started; `agent:status` reports running, keep-running check installed, no error lines; one copy, paired. Limit: it cannot wake a sleeping PC; after wake the 5-minute check restarts the bot.
+- Cloud voice: no key in `.env` yet, so hearing and speaking through OpenAI or Google are UNVERIFIED.
+
+### Real-AI proof of Sprints 1 to 3 on one head (f87279e), 11 Dec, on his PC with his Claude plan
+
+REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, google 12, brief 3). **Sprint 2: 60 of 60** (approval 12, send mail and add events 27, photos and files 21). **Sprint 3: 21 of 21** (voice turns). Unit tests there: 353 pass, 0 fail, 5 skipped.
+
+- One miss while five suites and the live bot ran together: S-1 run 3 took 29 s against a 20 s limit. Alone right after, smoke passed 10 of 10 with replies in 3 to 4 s. Load, not a defect; noted because a busy PC slows the bot.
+- What this does not prove: mail and calendar ran against a stand-in Google (his real account is not connected yet); voice ran on prepared transcripts (no key for a cloud voice yet, so no real hearing or speaking); WhatsApp and the Linux server have never run for real.
+- Still owed before the sprints are closed: his own test of each sprint (`docs/TEST-SPRINT1.md`, `TEST-SPRINT2.md`, `TEST-SPRINT3.md`).
+
+## Morning status, 11 Dec 9:00 AM IST
+
+- Head 3afc710: 352 unit tests pass here; GitHub checks green on Ubuntu and Windows.
+- Sprint 1: REPORTED real-AI 49 of 49 on his PC (da7b0e9). Waiting: his own test.
+- Sprint 2: REPORTED real-AI 60 of 61 on his PC (c319901); the miss is fixed in code but UNVERIFIED with the real AI. Send mail, add event, photo and file suites: UNVERIFIED with the real AI. WhatsApp and the server: never run for real.
+- Sprint 3: UNVERIFIED with the real AI and with a real speech engine.
+- The real-AI rerun on the newest code was sent to his PC at about 3:00 AM IST. The PC has been unreachable since about 12:35 AM IST, so it has not run. It starts by itself when the PC is back. For the same reason, whether the 7:30 morning brief went out is UNVERIFIED, and the live bot is probably not answering.
+
+- **11 Dec, owner's answer:** "Should the bot start on its own after the PC restarts or wakes from sleep?" "Yes". Auto-start is to be installed on his PC after the real-AI run.
+
+- **11 Dec, owner's answer** to "Do you use an iPhone, and do you own a Mac? ... voice replies, ... daily spend cap ..., which server": "Iphone since bot will logged in  using user eisting sub claude or any". Read as: he uses an iPhone; the bot runs on his existing Claude subscription, so a money cap matters little (our reading, to confirm). Not answered yet: Mac, voice replies, server.
+
+- **11 Dec, owner's decision** on "Do you own a Mac that can stay switched on at home?": "Skip iMessage for now". iMessage stays off; the adapter shell stays in the code, unused. Telegram and WhatsApp are the channels.
+
+- **11 Dec, owner's decision** on "Do you want the agent to answer with voice notes too?": "Voice when I send voice". Voice replies are to be switched on once the speech programs are on his PC.
+
+- **11 Dec, owner's change request for voice:** "we can use voice models from openai or from google rather ten downloading voce locally" and "I really want you to use those things, and the same for Google. Google also has a voice model." Built: `VOICE_CLOUD=openai` (GPT-Transcribe to hear, GPT-Audio-1.5 to speak) or `google` (Gemini to hear, Gemini 3.8 Flash TTS to speak), one key in `.env`. Claude stays the brain. OpenAI is the default in the guide (our pick, to confirm): its answer is a voice bubble with nothing installed. Unit pre-checks green (`tests/unit/cloud-voice.test.ts`); UNVERIFIED against the real services until he adds a key, in particular the exact shape of Google's answer and OpenAI's `opus` output.
+
+- **11 Dec, owner's rule (his words):** "I want you to perform the AI testing for all of those features which we have completed before we go for sprint 4, 5, or any other sprint. We will go one by one ... You should be dividing all the features in the milestone. Complete it, test it, and then move forward. We have to follow the pipeline." So: no new sprint until every Sprint 1 to 3 feature has passed with the real AI, one milestone at a time.
+
+## Open questions (waiting on owner)
+
+1. From Sprint 2 the agent moves to an always-on server. Claude Code with a plan sign-in there, or an API key? (Max plans include monthly API credits.)
+2. iMessage route (asked again when Sprint 3 starts).
+3. Name and personality of the agent.
+4. Daily spend cap. Built with a placeholder of $2 a day (he can change it any time with `/budget`). He has not picked the number yet.
+6. Google sign-in works by pasting the browser's final address into the chat, because the agent must never open a port (law 2). The pasted code is single-use and useless without a secret that stays on his PC. Confirm he is fine with this.
+5. CR-02 above: confirm one-off reminders should arrive on time at night.
+
+## Owner setup items (only he can do these)
+
+- **Now, for the day-one test:** Telegram bot token from @BotFather, which goes in `.env` on his PC. The brain uses his Claude plan through Claude Code on that PC (D-10), so no API key is needed.
+- **Now, for real-AI proof in CI:** add the same Claude key as the repository secret `ANTHROPIC_API_KEY` (GitHub: Settings, Secrets and variables, Actions).
+- **Before F4:** Google OAuth client (read-only Gmail and Calendar).

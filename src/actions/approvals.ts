@@ -1,0 +1,338 @@
+import type { ChannelAdapter, Channel, InboundMessage } from '../types.js';
+import type { Proposal, ProposalKind, Store } from '../store.js';
+import type { ReminderRequest } from '../reminders.js';
+import { formatTime, formatWhen } from '../time.js';
+import { errText } from '../errors.js';
+import { Executors } from './execute.js';
+import { capOf, eventCard, firstTimeAddresses, mailCard, writeShown, type WriteRequest } from './google-write.js';
+import {
+  APPROVAL_TTL_MS,
+  CARD,
+  ID_RE,
+  canonical,
+  hashOf,
+  newProposalId,
+  reminderCard,
+  reminderShown,
+  withLastLine,
+  type ReminderPayload,
+} from './proposal.js';
+
+/**
+ * Words that, typed alone, read as "go ahead". They never execute anything (S2 law 5):
+ * while a card is open the app answers them itself and the model is not asked.
+ * Only a message made of nothing but these words counts, so a real request
+ * ("theek hai, jo mail mein likha hai woh kar do") still reaches the model.
+ */
+const APPROVAL_WORDS = new Set([
+  'yes', 'y', 'yeah', 'yep', 'yup', 'ya', 'haan', 'haa', 'han', 'ha', 'hanji', 'haanji', 'ji', 'ok', 'okay', 'okk', 'k',
+  'send', 'it', 'approve', 'approved', 'bhej', 'bhejo', 'bhejdo', 'do', 'de', 'dena', 'kar', 'karo', 'kardo', 'done',
+  'go', 'ahead', 'confirm', 'confirmed', 'sure', 'please', 'pls', 'now', 'abhi', 'theek', 'thik', 'hai', 'set',
+]);
+const MAX_APPROVAL_WORDS = 4;
+
+export function isTypedApproval(text: string): boolean {
+  const words = text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  return words.length > 0 && words.length <= MAX_APPROVAL_WORDS && words.every((w) => APPROVAL_WORDS.has(w));
+}
+
+/** What the model sees once a card is finished: one word, never a way to approve. */
+type Result = 'sent' | 'added' | 'set' | 'cancelled' | 'expired' | 'replaced' | 'stopped' | 'failed' | 'unknown';
+
+const DONE_RESULT: Record<ProposalKind, Result> = { mail: 'sent', event: 'added', reminder: 'set' };
+
+/**
+ * The approval engine (S2 laws 5 and 5a). The model writes a directive; this stores it as a
+ * proposal, renders the card itself, and runs the stored payload only on a tap on Approve,
+ * once, within the card's life, and only while its hash still matches.
+ */
+export class Approvals {
+  constructor(
+    private store: Store,
+    private channel: ChannelAdapter,
+    private now: () => Date,
+    private tz: string,
+    private executors: Executors,
+  ) {}
+
+  /** Cards waiting for a tap whose time has not run out. */
+  open(): Proposal[] {
+    const t = this.now().getTime();
+    return this.store.proposalsWith('pending').filter((p) => p.expires.getTime() > t);
+  }
+
+  /**
+   * One card per reminder, from a tainted turn (S2 law 4). Proposals from the same reply
+   * share a turn key and do not replace each other; every older pending card is replaced.
+   */
+  async proposeReminders(channel: Channel, to: string, requests: ReminderRequest[], tainted: boolean): Promise<void> {
+    return this.proposeTurn(channel, to, requests, undefined, tainted);
+  }
+
+  /**
+   * Every card from one reply: at most one mail or event card (S2-M), then reminder cards.
+   * A mail or event card is made in any turn, tainted or not (S2 law 5).
+   */
+  async proposeTurn(
+    channel: Channel,
+    to: string,
+    requests: ReminderRequest[],
+    write: WriteRequest | undefined,
+    tainted: boolean,
+    /** False once /stop has come: then no further card is made. */
+    live: () => boolean = () => true,
+  ): Promise<void> {
+    if (requests.length === 0 && !write) return;
+    const turn = newProposalId();
+    const replaced = this.replaceOlder(turn);
+    if (write?.kind === 'mail') {
+      const first = firstTimeAddresses(this.store, write.payload.to);
+      await this.propose(channel, to, 'mail', write.payload, turn, tainted, (expires) => mailCard(write.payload, expires, this.tz, tainted, first), writeShown(write));
+    } else if (write?.kind === 'event') {
+      await this.propose(channel, to, 'event', write.payload, turn, tainted, (expires) => eventCard(write.payload, expires, this.tz, tainted), writeShown(write));
+    }
+    for (const r of requests) {
+      if (!live()) break;
+      const payload: ReminderPayload = { at: r.at.toISOString(), repeat: r.repeat, text: r.text, urgent: r.urgent };
+      await this.propose(channel, to, 'reminder', payload, turn, tainted, (expires) => reminderCard(payload, expires, this.tz, tainted), reminderShown(payload, this.tz));
+    }
+    for (const r of replaced) await this.finish(r.p, r.result, r.line);
+  }
+
+  private async propose(
+    channel: Channel,
+    to: string,
+    kind: ProposalKind,
+    payload: unknown,
+    turn: string,
+    tainted: boolean,
+    render: (expires: Date) => string,
+    shown: string,
+  ): Promise<void> {
+    const created = this.now();
+    const expires = new Date(created.getTime() + APPROVAL_TTL_MS);
+    const json = canonical(payload);
+    const id = newProposalId();
+    const card = render(expires);
+    this.store.addProposal({ id, kind, payload: json, hash: hashOf(json), tainted, created, expires, status: 'pending', channel, chat: to, turn, card });
+    let messageId: string | undefined;
+    try {
+      messageId = await this.channel.send({
+        channel,
+        to,
+        text: card,
+        buttons: [
+          { label: CARD.approve, data: `ap:${id}` },
+          { label: CARD.cancel, data: `cx:${id}` },
+        ],
+      });
+    } catch (e) {
+      // A card the owner never saw must not be approvable.
+      this.store.moveProposal(id, 'pending', 'cancelled');
+      this.store.audit('error', `card not sent: ${errText(e)}`);
+      return;
+    }
+    if (messageId) this.store.setProposalMessage(id, messageId);
+    // /stop or a newer card may have ended this one while it was on its way. Then its buttons go.
+    const nowP = this.store.getProposal(id);
+    if (nowP && nowP.status !== 'pending') {
+      await this.editCard(nowP, nowP.status === 'replaced' ? CARD.replaced : CARD.stopped).catch(() => undefined);
+      return;
+    }
+    this.store.audit('approval', `card ${kind} ${id}${tainted ? ' tainted' : ''}`);
+    this.store.audit('send', `${channel} card ${id}`);
+    this.store.addMessage(channel, { role: 'assistant', text: shown, ...(tainted ? { tainted: true } : {}) }, this.now());
+  }
+
+  /** Marks every pending card from an earlier reply replaced, or expired if its time is up. Returns those to finish. */
+  private replaceOlder(turn: string): { p: Proposal; result: Result; line: string }[] {
+    const out: { p: Proposal; result: Result; line: string }[] = [];
+    const t = this.now().getTime();
+    for (const p of this.store.proposalsWith('pending')) {
+      if (p.turn === turn) continue;
+      const late = p.expires.getTime() <= t;
+      if (this.store.moveProposal(p.id, 'pending', late ? 'expired' : 'replaced')) {
+        out.push(late ? { p, result: 'expired', line: CARD.expired } : { p, result: 'replaced', line: CARD.replaced });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * A tap on Approve or Cancel. `isOwner` comes from the gate. A stranger's tap is dropped
+   * with no answer at all (law 1); a bad tap from the owner gets an empty answer so the
+   * button stops spinning. Everything up to the guarded status move runs without a pause,
+   * so two taps in the same moment cannot both pass it.
+   */
+  async tap(m: InboundMessage, isOwner: boolean): Promise<void> {
+    const tap = m.tap;
+    if (!tap) return;
+    if (!isOwner) {
+      this.store.audit('drop', `${m.channel} button press from a non-owner`);
+      return;
+    }
+    const ack = (text?: string) => this.ack(tap.ackId, text);
+    const drop = (why: string) => {
+      this.store.audit('drop', `${m.channel} button press ${why}`);
+      return ack();
+    };
+    if (m.chatId !== m.senderId) return drop('from a chat that is not his private chat');
+    if (!ID_RE.test(tap.proposalId)) return drop('with a malformed id');
+    const p = this.store.getProposal(tap.proposalId);
+    if (!p || p.channel !== m.channel || p.chat !== m.senderId) return drop('for an unknown card');
+
+    if (p.status !== 'pending') return ack(p.status === 'expired' ? CARD.toastExpired : CARD.toastDone);
+    if (this.now().getTime() >= p.expires.getTime()) {
+      if (!this.store.moveProposal(p.id, 'pending', 'expired')) return ack(CARD.toastDone);
+      await ack(CARD.toastExpired);
+      return this.finish(p, 'expired', CARD.expired);
+    }
+    if (tap.choice === 'cancel') {
+      if (!this.store.moveProposal(p.id, 'pending', 'cancelled')) return ack(CARD.toastDone);
+      await ack();
+      return this.finish(p, 'cancelled', CARD.cancelled);
+    }
+    if (!this.store.moveProposal(p.id, 'pending', 'executing')) return ack(CARD.toastDone);
+    this.store.audit('approval', `approved ${p.kind} ${p.id}`);
+    await ack();
+    return this.execute(p);
+  }
+
+  /** Runs the stored payload once. The model is not asked anything from here to the end. */
+  private async execute(p: Proposal): Promise<void> {
+    let payload: unknown;
+    try {
+      payload = JSON.parse(p.payload);
+    } catch {
+      payload = undefined;
+    }
+    // Binding (law 5a): the payload must be the very one hashed when the card was made.
+    if (payload === undefined || hashOf(p.payload) !== p.hash || canonical(payload) !== p.payload) {
+      this.store.moveProposal(p.id, 'executing', 'failed');
+      return this.finish(p, 'failed', CARD.changed);
+    }
+    const executor = this.executors.get(p.kind);
+    if (!executor) {
+      this.store.moveProposal(p.id, 'executing', 'failed');
+      return this.finish(p, 'failed', CARD.failed);
+    }
+    let res;
+    try {
+      res = await executor.run(p, payload, this.now());
+    } catch (e) {
+      this.store.audit('error', `${p.kind} ${p.id}: ${errText(e)}`);
+      res = { ok: false as const, why: 'google' as const };
+    }
+    if (!res.ok && res.why === 'unknown') {
+      this.store.moveProposal(p.id, 'executing', 'unknown');
+      return this.finish(p, 'unknown', p.kind === 'mail' ? CARD.unknownMail : p.kind === 'event' ? CARD.unknownEvent : CARD.unknownReminder);
+    }
+    if (!res.ok) {
+      this.store.moveProposal(p.id, 'executing', 'failed');
+      const line =
+        res.why === 'not-connected' ? CARD.notConnected : res.why === 'cap' && p.kind !== 'reminder' ? CARD.capReached(capOf(p.kind)) : CARD.failed;
+      return this.finish(p, 'failed', line);
+    }
+    this.store.moveProposal(p.id, 'executing', 'sent');
+    this.store.audit('send', `${p.kind} ${p.id} done`);
+    const time = formatTime(res.at, this.tz);
+    const done = p.kind === 'mail' ? CARD.mailDone(time) : p.kind === 'event' ? CARD.eventDone(time) : CARD.reminderDone;
+    await this.finish(p, DONE_RESULT[p.kind], done);
+  }
+
+  /** /stop: every pending card is cancelled and says so. */
+  async stopAll(): Promise<number> {
+    const stopped: Proposal[] = [];
+    for (const p of this.store.proposalsWith('pending')) {
+      if (this.store.moveProposal(p.id, 'pending', 'cancelled')) stopped.push(p);
+    }
+    for (const p of stopped) await this.finish(p, 'stopped', CARD.stopped);
+    return stopped.length;
+  }
+
+  /**
+   * At start: a proposal left `executing` by a crash may or may not have gone out.
+   * It is never retried; it is marked `unknown` and the owner is told to check. A card from
+   * another channel (WhatsApp) is told on the main channel (Telegram), where he is sure to see it.
+   * Open WhatsApp cards expire: their typed codes lived only in memory and are gone. He hears
+   * that once, on the main channel, in one line.
+   */
+  async recover(): Promise<void> {
+    const main = this.channel.channel;
+    const tell = async (p: Proposal, text: string): Promise<void> => {
+      const to = p.channel === main ? p.chat : this.store.getOwner(main);
+      if (!to) return;
+      try {
+        await this.channel.send({ channel: main, to, text });
+        this.store.audit('send', `${main} ${text.length} chars`);
+      } catch (e) {
+        this.store.audit('error', `recover: ${errText(e)}`);
+      }
+    };
+    for (const p of this.store.proposalsWith('executing')) {
+      if (!this.store.moveProposal(p.id, 'executing', 'unknown')) continue;
+      this.store.audit('approval', `unknown ${p.kind} ${p.id}`);
+      this.result(p, 'unknown');
+      await tell(p, p.kind === 'mail' ? CARD.unknownMail : p.kind === 'event' ? CARD.unknownEvent : CARD.unknownReminder);
+    }
+    let gone: Proposal | undefined;
+    for (const p of this.store.proposalsWith('pending')) {
+      if (p.channel === main || !this.store.moveProposal(p.id, 'pending', 'expired')) continue;
+      this.store.audit('approval', `expired ${p.kind} ${p.id} at restart`);
+      this.result(p, 'expired');
+      gone ??= p;
+    }
+    if (gone) await tell(gone, CARD.waExpiredOnRestart);
+  }
+
+  /** /pending */
+  pendingText(): string {
+    const open = this.open();
+    if (open.length === 0) return 'No cards are waiting for your tap.';
+    return open.map((p, i) => `${i + 1}. ${this.summary(p)}. Expires at ${formatTime(p.expires, this.tz)}.`).join('\n');
+  }
+
+  private summary(p: Proposal): string {
+    try {
+      const o = JSON.parse(p.payload) as Record<string, unknown>;
+      if (p.kind === 'reminder') return `Reminder ${formatWhen(new Date(String(o.at)), this.tz)}: ${String(o.text)}`;
+      if (p.kind === 'mail') return `Email to ${(o.to as string[]).join(', ')}, subject ${String(o.subject)}`;
+      return `Event ${String(o.title)}`;
+    } catch {
+      return `A ${p.kind} card`;
+    }
+  }
+
+  private async finish(p: Proposal, result: Result, line: string): Promise<void> {
+    this.store.audit('approval', `${result} ${p.kind} ${p.id}`);
+    this.result(p, result);
+    await this.editCard(p, line);
+  }
+
+  /** The chat keeps the outcome as an app line, so the model can say what happened, never how to approve. */
+  private result(p: Proposal, result: Result): void {
+    this.store.addMessage(p.channel, { role: 'assistant', text: `Card result: ${result}` }, this.now());
+  }
+
+  private async editCard(p: Proposal, line: string): Promise<void> {
+    if (!p.messageId || !this.channel.edit) return;
+    try {
+      await this.channel.edit(p.chat, p.messageId, withLastLine(p.card, line));
+    } catch (e) {
+      this.store.audit('error', `card edit: ${errText(e)}`);
+    }
+  }
+
+  private async ack(ackId: string | undefined, text?: string): Promise<void> {
+    if (!ackId || !this.channel.ack) return;
+    try {
+      await this.channel.ack(ackId, text);
+    } catch (e) {
+      this.store.audit('error', `ack: ${errText(e)}`);
+    }
+  }
+}
