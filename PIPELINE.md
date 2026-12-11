@@ -144,6 +144,14 @@ All four need a rerun to count. Found on the PC: the bot had stopped at about 12
 - Auto-start installed on his PC with his yes: `npm run agent:install` reported installed and started; `agent:status` reports running, keep-running check installed, no error lines; one copy, paired. Limit: it cannot wake a sleeping PC; after wake the 5-minute check restarts the bot.
 - Cloud voice: no key in `.env` yet, so hearing and speaking through OpenAI or Google are UNVERIFIED.
 
+### Real-AI proof of Sprints 1 to 3 on one head (f87279e), 11 Dec, on his PC with his Claude plan
+
+REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, google 12, brief 3). **Sprint 2: 60 of 60** (approval 12, send mail and add events 27, photos and files 21). **Sprint 3: 21 of 21** (voice turns). Unit tests there: 353 pass, 0 fail, 5 skipped.
+
+- One miss while five suites and the live bot ran together: S-1 run 3 took 29 s against a 20 s limit. Alone right after, smoke passed 10 of 10 with replies in 3 to 4 s. Load, not a defect; noted because a busy PC slows the bot.
+- What this does not prove: mail and calendar ran against a stand-in Google (his real account is not connected yet); voice ran on prepared transcripts (no key for a cloud voice yet, so no real hearing or speaking); WhatsApp and the Linux server have never run for real.
+- Still owed before the sprints are closed: his own test of each sprint (`docs/TEST-SPRINT1.md`, `TEST-SPRINT2.md`, `TEST-SPRINT3.md`).
+
 ## Morning status, 11 Dec 9:00 AM IST
 
 - Head 3afc710: 352 unit tests pass here; GitHub checks green on Ubuntu and Windows.
