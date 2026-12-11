@@ -125,6 +125,14 @@ A checker who did not write the code tried to break voice and iMessage: nothing 
 - His words, 11 Dec 01:05 IST: "once Sprint 1 gets completed with all of the tests with AI and following the pipeline ... do just start with the pipeline for Sprint 2 ... complete Sprint 2, and then move to Sprint 3 ... In the morning, when I come back, I will do my own checks ... Do keep running this pipeline till 9 am in the morning in a fully automatic fashion."
 - So: Sprint 2 starts when Sprint 1's real-AI round is clean, then Sprint 3. Each sprint gets its spec and its checks on paper first, then build, independent checkers, real-AI runs on his PC. His own test of all sprints is in the morning. Anything only he can do is queued, never guessed, and work goes on around it.
 
+## Morning status, 11 Dec 9:00 AM IST
+
+- Head 3afc710: 352 unit tests pass here; GitHub checks green on Ubuntu and Windows.
+- Sprint 1: REPORTED real-AI 49 of 49 on his PC (da7b0e9). Waiting: his own test.
+- Sprint 2: REPORTED real-AI 60 of 61 on his PC (c319901); the miss is fixed in code but UNVERIFIED with the real AI. Send mail, add event, photo and file suites: UNVERIFIED with the real AI. WhatsApp and the server: never run for real.
+- Sprint 3: UNVERIFIED with the real AI and with a real speech engine.
+- The real-AI rerun on the newest code was sent to his PC at about 3:00 AM IST. The PC has been unreachable since about 12:35 AM IST, so it has not run. It starts by itself when the PC is back. For the same reason, whether the 7:30 morning brief went out is UNVERIFIED, and the live bot is probably not answering.
+
 ## Open questions (waiting on owner)
 
 1. From Sprint 2 the agent moves to an always-on server. Claude Code with a plan sign-in there, or an API key? (Max plans include monthly API credits.)
