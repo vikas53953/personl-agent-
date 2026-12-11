@@ -32,6 +32,7 @@ interface TgSound {
 interface TgUpdate {
   update_id: number;
   message?: {
+    message_id?: number;
     date: number;
     text?: string;
     caption?: string;
@@ -89,6 +90,9 @@ export function parseTapData(data: string | undefined): Tap {
   if (!m) return { proposalId: '', choice: 'cancel' };
   return { proposalId: m[2] ?? '', choice: m[1] === 'ap' ? 'approve' : 'cancel' };
 }
+
+/** The reactions this agent uses, all from Telegram's allowed list. A tick and a clock are not on that list. */
+export const TELEGRAM_REACTIONS: ReadonlySet<string> = new Set(['👀', '👍', '✍', '🙏', '🎉', '❤', '👌', '🤝']);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -162,6 +166,10 @@ export class TelegramAdapter implements ChannelAdapter {
     let id: string | undefined;
     for (const [i, text] of pieces.entries()) {
       const body: Record<string, unknown> = { chat_id: m.to, text, link_preview_options: { is_disabled: true } };
+      // S4-C3: the first piece is attached to the message it answers. If that message is gone, it is sent plain.
+      if (i === 0 && m.replyTo && /^\d{1,15}$/.test(m.replyTo)) {
+        body.reply_parameters = { message_id: Number(m.replyTo), allow_sending_without_reply: true };
+      }
       if (m.buttons?.length && i === pieces.length - 1) {
         body.reply_markup = { inline_keyboard: [m.buttons.map((b) => ({ text: b.label, callback_data: b.data }))] };
       }
@@ -185,6 +193,20 @@ export class TelegramAdapter implements ChannelAdapter {
       link_preview_options: { is_disabled: true },
       reply_markup: { inline_keyboard: [] },
     });
+  }
+
+  /**
+   * S4-C1: one emoji on the owner's message. Telegram takes only emoji from its own list
+   * [verified: core.telegram.org/bots/api#reactiontypeemoji, 11 Dec 2026]; anything else is not sent.
+   */
+  async react(to: string, messageId: string, emoji: string): Promise<void> {
+    if (!TELEGRAM_REACTIONS.has(emoji) || !/^\d{1,15}$/.test(messageId)) return;
+    await this.call('setMessageReaction', { chat_id: to, message_id: Number(messageId), reaction: [{ type: 'emoji', emoji }] });
+  }
+
+  /** S4-C1: "typing" for 5 seconds or until a message goes out [verified: core.telegram.org/bots/api#sendchataction, 11 Dec 2026]. */
+  async typing(to: string): Promise<void> {
+    await this.call('sendChatAction', { chat_id: to, action: 'typing' });
   }
 
   /** Stops the button's spinner, with a short toast when there is text. */
@@ -268,6 +290,7 @@ export class TelegramAdapter implements ChannelAdapter {
             at: new Date(msg.date * 1000),
             chatId: String(msg.chat.id),
           };
+          if (typeof msg.message_id === 'number' && msg.message_id > 0) m.messageId = String(msg.message_id);
           if (files.length > 0) m.files = files;
           else if (!text) m.unsupported = true;
           if (msg.media_group_id && files.length > 0) album = { group: msg.media_group_id, m };

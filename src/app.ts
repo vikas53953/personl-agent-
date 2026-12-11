@@ -1,4 +1,4 @@
-import type { Attachment, Brain, BrainReply, ChannelAdapter, InboundFile, InboundMessage, WebReader } from './types.js';
+import type { Attachment, Brain, BrainReply, ChannelAdapter, InboundFile, InboundMessage, OutboundMessage, WebReader } from './types.js';
 import type { Store } from './store.js';
 import { Gate } from './gate.js';
 import { Budget, costOf } from './agent/policy.js';
@@ -139,6 +139,65 @@ export interface AppOptions {
   voiceOut?: VoiceOut;
   /** iMessage (S3 section I), when IMESSAGE_ENABLED=1 and its route is built. */
   imessage?: IMessageAdapter;
+  /** Sprint 4, texting like a person. All off when left out, so the app behaves as in Sprints 1 to 3. */
+  feel?: Feel;
+}
+
+/** Sprint 4 (docs/sprint4/spec.md). */
+export interface Feel {
+  /** S4-C4: typed messages that arrive within this many ms of each other are read as one request. 0 = off. */
+  burstMs?: number;
+  /** S4-C1: show "typing" while a turn runs. */
+  typing?: boolean;
+  /** S4-C1: put an eyes reaction on his message when no answer has gone out after this many ms. 0 = off. */
+  eyesAfterMs?: number;
+  /** S4-C2: a model answer with blank lines in it goes out as up to three short messages. */
+  bubbles?: boolean;
+  /** S4-C2: the pause between two such messages. */
+  bubbleGapMs?: number;
+  /** S4-C3: the first message of an answer is attached to the message it answers. */
+  replyTo?: boolean;
+}
+
+export const FEEL_ON: Feel = { burstMs: 2000, typing: true, eyesAfterMs: 3000, bubbles: true, bubbleGapMs: 700, replyTo: true };
+
+const TYPING_EVERY_MS = 4000;
+const MAX_BUBBLES = 3;
+const BURST_MAX = 8;
+
+/** S4-C2: an answer cut at its blank lines into at most three messages; what is left over stays in the last one. */
+export function bubblesOf(text: string): string[] {
+  const parts = text
+    .split(/\n[ \t]*\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length <= MAX_BUBBLES) return parts;
+  return [...parts.slice(0, MAX_BUBBLES - 1), parts.slice(MAX_BUBBLES - 1).join('\n\n')];
+}
+
+const REACT_ONLY = /^\s*\[\[REACT\s*\{\s*"emoji"\s*:\s*"([^"\\]{1,8})"\s*\}\s*\]\]\s*$/;
+/** What the model may react with. All are on Telegram's list. */
+const REACTIONS: ReadonlySet<string> = new Set(['👍', '🙏', '🎉', '❤', '👌']);
+
+/** S4-C1: a reply that is nothing but one reaction. Any other text beside it, and it is not one. */
+export function reactOnly(text: string): string | undefined {
+  const emoji = REACT_ONLY.exec(text)?.[1];
+  return emoji && REACTIONS.has(emoji) ? emoji : undefined;
+}
+
+/**
+ * S4-C6: a few everyday sentences that mean a command. Only short, whole messages match, so
+ * "remind me to show the reminders slide" is never taken for one. Everything else goes to the model.
+ */
+export function plainCommand(text: string): string | undefined {
+  const t = text.trim().toLowerCase().replace(/[?.!]+$/, '').replace(/\s+/g, ' ');
+  if (t.length > 48) return undefined;
+  if (/^(show|list|see|tell)( me)?( all)?( my| the)? (pending |open )?reminders( list)?( please)?$/.test(t)) return '/reminders';
+  if (/^what( are|'s| is)? (my |the )?(pending |open )?reminders( do i have)?$/.test(t)) return '/reminders';
+  if (/^(mere|meri|mera) reminders? (dikhao|dikha do|batao|bata do)$/.test(t)) return '/reminders';
+  if (/^(show|list|see)( me)?( my| the)? (pending|open) (cards?|approvals?)$/.test(t)) return '/pending';
+  if (/^(brief me|give me my brief|my brief( please)?|aaj ka brief( do| bhejo)?|what'?s my day( like)?)$/.test(t)) return '/brief';
+  return undefined;
 }
 
 /** S3 section T: what one turn said, for the voice reply after it. */
@@ -264,6 +323,11 @@ export class App {
   readonly budget: Budget;
   readonly approvals: Approvals;
   private queue: Promise<void> = Promise.resolve();
+  private feel: Feel;
+  /** S4-C4: typed messages waiting a moment for the rest of the burst. */
+  private burst: { msgs: InboundMessage[]; timer: NodeJS.Timeout; done: Promise<void>; go: () => void } | undefined;
+  /** S4-C1, C3: what the turn running now has sent, and whether its first message is still to be attached. */
+  private live: { sent: number; replyTo: string | undefined } | undefined;
   private awaitingCode = new Set<string>();
   private tz: string;
   private slowMs: number;
@@ -307,6 +371,7 @@ export class App {
     this.voiceIn = opts.voiceIn;
     this.voiceOut = opts.voiceOut;
     this.imessage = opts.imessage;
+    this.feel = opts.feel ?? {};
     this.budget = new Budget(store, this.tz, now);
     const executors = opts.executors ?? new Executors().register(new ReminderExecutor(store));
     if (!opts.executors && this.google) {
@@ -323,6 +388,7 @@ export class App {
 
   /** Resolves when every message taken so far has been handled. For shutdown. */
   idle(): Promise<void> {
+    this.flushBurst();
     return this.queue;
   }
 
@@ -336,6 +402,7 @@ export class App {
     if (/^\/stop(@\w+)?(\s|$)/i.test(m.text.trim()) && this.gate.isOwner(m.channel, m.senderId)) {
       this.epoch++;
       this.inFlight?.abort();
+      this.dropBurst();
       this.lastMedia = undefined;
       clearTimeout(this.mediaTimer);
       this.briefWriter?.stop(); // a brief being written, by the scheduler too, falls back to the plain one
@@ -346,6 +413,14 @@ export class App {
         .then(() => this.send(m, TEXT.stopped))
         .catch((e) => this.store.audit('error', `stop: ${errText(e)}`));
     }
+    // S4-C4: typed lines sent seconds apart are one thought. They wait a moment and go in as one message.
+    if (this.burstable(m)) return this.addToBurst(m);
+    // Anything else keeps its place in line behind the lines that came before it.
+    this.flushBurst();
+    return this.line(m);
+  }
+
+  private line(m: InboundMessage): Promise<void> {
     const epoch = this.epoch;
     this.queue = this.queue
       .then(() => (epoch === this.epoch ? this.turn(m, epoch) : this.store.audit('stop', 'queued message dropped')))
@@ -353,6 +428,54 @@ export class App {
         this.store.audit('error', `handler: ${errText(e)}`);
       });
     return this.queue;
+  }
+
+  /** Only the paired owner's plain typed text waits for a burst. Commands, codes, files and voice notes never wait. */
+  private burstable(m: InboundMessage): boolean {
+    if (!this.feel.burstMs || m.unsupported || m.files?.length || m.attachments?.length) return false;
+    if (!this.gate.isPaired(m.channel) || !this.gate.isOwner(m.channel, m.senderId)) return false;
+    const text = m.text.trim();
+    if (!text || text.startsWith('/') || isRedirect(text) || isBareCode(text) || isCodeReply(text) || isTypedApproval(text)) return false;
+    // A different channel never joins a burst.
+    return !this.burst || this.burst.msgs[0]!.channel === m.channel;
+  }
+
+  private addToBurst(m: InboundMessage): Promise<void> {
+    if (this.burst && this.burst.msgs.length >= BURST_MAX) this.flushBurst();
+    if (!this.burst) {
+      let go!: () => void;
+      const done = new Promise<void>((r) => (go = r));
+      this.burst = { msgs: [], timer: setTimeout(() => this.flushBurst(), this.feel.burstMs), done, go };
+    } else {
+      this.burst.timer.refresh();
+    }
+    this.burst.msgs.push(m);
+    return this.burst.done;
+  }
+
+  /** The waiting lines become one message: his lines in order, one per line. */
+  private flushBurst(): void {
+    const b = this.burst;
+    if (!b) return;
+    this.burst = undefined;
+    clearTimeout(b.timer);
+    const first = b.msgs[0]!;
+    const last = b.msgs.at(-1)!;
+    const one: InboundMessage = { ...first, text: b.msgs.map((x) => x.text.trim()).join('\n') };
+    if (last.messageId !== undefined) one.messageId = last.messageId;
+    const ids = b.msgs.map((x) => x.messageId).filter((x): x is string => x !== undefined);
+    if (ids.length > 1) one.burstIds = ids;
+    void this.line(one).then(b.go);
+  }
+
+  /** /stop: lines still waiting are dropped, like queued work. */
+  private dropBurst(): void {
+    const b = this.burst;
+    if (!b) return;
+    this.burst = undefined;
+    clearTimeout(b.timer);
+    this.store.audit('stop', 'queued message dropped');
+    b.go();
   }
 
   private async handle(m: InboundMessage, epoch: number): Promise<void> {
@@ -384,6 +507,9 @@ export class App {
     if (isRedirect(text) || isBareCode(text)) return this.finishSignIn(m, text, epoch);
     // "/reminders" is a command. "/ what is this" and "/home/notes.txt" are just text.
     if (/^\/[a-z]+(@\w+)?(\s|$)/i.test(text)) return this.command(m, text, epoch);
+    // S4-C6: a few everyday sentences mean a command. Code decides, not the model.
+    const plain = plainCommand(text);
+    if (plain) return this.command(m, plain, epoch);
     // Typed words never approve (S2 law 5). The model is not asked, so it cannot be talked into it.
     // On WhatsApp the typed code is the button (S2-W6): a code the adapter did not match, or bare words, run nothing.
     const typedCodes = m.channel === 'whatsapp' || m.channel === 'imessage';
@@ -420,6 +546,9 @@ export class App {
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
 
     reply.text = reply.text.slice(0, MAX_REPLY);
+    // S4-C1: when no words are needed, the answer is one reaction on his message. It carries no directive.
+    const emoji = reactOnly(reply.text);
+    if (emoji) return this.reactReply(m, emoji);
     const query = this.reader ? searchQuery(reply.text) : undefined;
     const asked = query ? undefined : googleAsk(reply.text);
     if (tainted) this.store.audit('approval', 'turn right after outside text: memory off, reminders as cards');
@@ -600,7 +729,29 @@ export class App {
   private async say(m: InboundMessage, text: string, tainted = false): Promise<void> {
     this.speech?.said.push(text);
     this.store.addMessage(m.channel, { role: 'assistant', text, ...(tainted ? { tainted: true } : {}) }, this.now());
-    await this.send(m, text);
+    const parts = this.feel.bubbles ? bubblesOf(text) : [text];
+    if (parts.length < 2) return this.send(m, text);
+    // S4-C2: short messages, a breath apart. The chat keeps them as the one answer they are.
+    for (const [i, part] of parts.entries()) {
+      if (i > 0 && this.feel.bubbleGapMs) await new Promise((r) => setTimeout(r, this.feel.bubbleGapMs));
+      await this.send(m, part);
+    }
+  }
+
+  /** S4-C1: the whole answer is a reaction. Where the chat app has none, the emoji goes as a message. */
+  private async reactReply(m: InboundMessage, emoji: string): Promise<void> {
+    this.store.addMessage(m.channel, { role: 'assistant', text: `Reacted: ${emoji}` }, this.now());
+    if (this.channel.react && m.messageId) {
+      try {
+        await this.channel.react(m.senderId, m.messageId, emoji, m.channel);
+        if (this.live) this.live.sent++;
+        this.store.audit('send', `${m.channel} reaction`);
+        return;
+      } catch {
+        // falls through to a plain message
+      }
+    }
+    await this.send(m, emoji);
   }
 
   /**
@@ -974,6 +1125,35 @@ export class App {
    * also go as a voice note afterwards (S3 section T). Otherwise it is just handle().
    */
   private async turn(m: InboundMessage, epoch: number): Promise<void> {
+    const owner = !m.tap && this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId);
+    if (!owner) return this.turnInner(m, epoch);
+    // S4-C1, C3: while the owner's turn runs he sees "typing"; a slow one gets an eyes reaction; the answer is attached to his message.
+    const live = { sent: 0, replyTo: this.feel.replyTo ? m.messageId : undefined };
+    this.live = live;
+    const quiet = () => undefined;
+    const typing = () => void this.channel.typing?.(m.senderId, m.channel).catch(quiet);
+    let ticker: NodeJS.Timeout | undefined;
+    let eyes: NodeJS.Timeout | undefined;
+    if (this.feel.typing && this.channel.typing) {
+      typing();
+      ticker = setInterval(typing, TYPING_EVERY_MS);
+    }
+    if (this.feel.eyesAfterMs && this.channel.react && m.messageId) {
+      const id = m.messageId;
+      eyes = setTimeout(() => {
+        if (live.sent === 0) void this.channel.react!(m.senderId, id, '👀', m.channel).catch(quiet);
+      }, this.feel.eyesAfterMs);
+    }
+    try {
+      await this.turnInner(m, epoch);
+    } finally {
+      clearInterval(ticker);
+      clearTimeout(eyes);
+      this.live = undefined;
+    }
+  }
+
+  private async turnInner(m: InboundMessage, epoch: number): Promise<void> {
     if (m.tap || m.channel !== 'telegram' || !this.voiceOut?.ready()) return this.handle(m, epoch);
     const owner = this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId);
     const typed = !m.files?.length && !m.attachments?.length && !m.text.trim().startsWith('/');
@@ -1031,7 +1211,7 @@ export class App {
       return VOICE_TEXT.repliesOn;
     }
     if (args[0] === 'off') {
-      this.store.deleteKv(VOICE_REPLIES_KEY);
+      this.store.setKv(VOICE_REPLIES_KEY, 'off');
       return VOICE_TEXT.repliesOff;
     }
     return VOICE_TEXT.usage;
@@ -1101,11 +1281,12 @@ export class App {
     await this.send(m, forwarded ? VOICE_TEXT.heardForwarded(line) : VOICE_TEXT.heard(line));
     if (epoch !== this.epoch) return;
     if (forwarded) return this.forwardedVoiceTurn(m, epoch, heard.text);
-    if (this.speech) this.speech.wanted ||= this.store.getKv(VOICE_REPLIES_KEY) === 'on' || asksForVoice(heard.text);
+    if (this.speech) this.speech.wanted ||= this.store.getKv(VOICE_REPLIES_KEY) !== 'off' || asksForVoice(heard.text);
     // His own voice note is his words: the normal turn, with the transcript as his message.
     // The prefix starts with "[", so a transcript is never read as a command, a code or a typed approval.
     const own: InboundMessage = { channel: m.channel, senderId: m.senderId, text: `${VOICE_PREFIX} ${heard.text.trim()}`, at: m.at };
     if (m.chatId !== undefined) own.chatId = m.chatId;
+    if (m.messageId !== undefined) own.messageId = m.messageId;
     this.turnNote = OWN_VOICE_NOTE;
     try {
       await this.handle(own, epoch);
@@ -1127,7 +1308,14 @@ export class App {
   }
 
   private async send(m: InboundMessage, text: string): Promise<void> {
-    await this.channel.send({ channel: m.channel, to: m.senderId, text });
+    const out: OutboundMessage = { channel: m.channel, to: m.senderId, text };
+    // S4-C3: the first message of an answer is attached to the message it answers.
+    if (this.live?.replyTo) {
+      out.replyTo = this.live.replyTo;
+      this.live.replyTo = undefined;
+    }
+    await this.channel.send(out);
+    if (this.live) this.live.sent++;
     this.store.audit('send', `${m.channel} ${text.length} chars`);
   }
 }

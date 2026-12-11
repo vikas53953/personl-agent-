@@ -11,6 +11,10 @@ export interface InboundMessage {
   tap?: Tap;
   /** The chat the message or tap came from, when the adapter knows it. For Telegram a private chat has the sender's id. */
   chatId?: string;
+  /** The chat app's id of this message, when it has one. Used to react to it and to answer it (S4-C1, C3). */
+  messageId?: string;
+  /** The ids of every message read together as one burst, oldest first (S4-C4). */
+  burstIds?: string[];
   /** Photos and documents (Sprint 2, P rows). Bytes stay in memory for the one turn (law 12). */
   attachments?: Attachment[];
   /**
@@ -64,6 +68,8 @@ export interface OutboundMessage {
   text: string;
   /** One row of buttons under the message. An adapter without buttons ignores them. */
   buttons?: Button[];
+  /** The owner's message this one answers; shown attached to it where the chat app can (S4-C3). */
+  replyTo?: string;
 }
 
 /** One per chat app. All app-specific rules stay inside the adapter. */
@@ -78,6 +84,10 @@ export interface ChannelAdapter {
   sendVoice?(to: string, ogg: Uint8Array): Promise<void>;
   /** Answers a tap so the button stops spinning, with an optional short toast. */
   ack?(ackId: string, text?: string): Promise<void>;
+  /** Puts one emoji reaction on the owner's message (S4-C1). Best effort: a failure is never an error for the turn. */
+  react?(to: string, messageId: string, emoji: string, channel?: Channel): Promise<void>;
+  /** Shows "typing" for a few seconds (S4-C1). The app repeats it while it works. */
+  typing?(to: string, channel?: Channel): Promise<void>;
   stop(): void;
 }
 

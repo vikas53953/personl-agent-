@@ -60,6 +60,15 @@ export class ChannelRouter implements ChannelAdapter {
     await this.pick(channel).sendVoice?.(to, ogg);
   }
 
+  /** S4-C1: a reaction or a typing sign, on a channel that has one. Others are skipped quietly. */
+  async react(to: string, messageId: string, emoji: string, channel: Channel = this.main.channel): Promise<void> {
+    await this.pick(channel).react?.(to, messageId, emoji);
+  }
+
+  async typing(to: string, channel: Channel = this.main.channel): Promise<void> {
+    await this.pick(channel).typing?.(to);
+  }
+
   async edit(to: string, messageId: string, text: string): Promise<void> {
     const [a, id] = this.split(messageId);
     await a.edit?.(to, id, text);
