@@ -346,10 +346,15 @@ export class TelegramAdapter implements ChannelAdapter {
   async sendVoice(to: string, ogg: Uint8Array): Promise<void> {
     const form = new FormData();
     form.append('chat_id', to);
-    form.append('voice', new Blob([new Uint8Array(ogg)], { type: 'audio/ogg' }), 'voice.ogg');
+    // Telegram shows a voice bubble only for Ogg Opus. Anything else (a WAV from the cloud voice
+    // when no converter is installed) goes as a sound file he taps to play.
+    const isOgg = ogg.length > 4 && ogg[0] === 0x4f && ogg[1] === 0x67 && ogg[2] === 0x67 && ogg[3] === 0x53;
+    const method = isOgg ? 'sendVoice' : 'sendDocument';
+    if (isOgg) form.append('voice', new Blob([new Uint8Array(ogg)], { type: 'audio/ogg' }), 'voice.ogg');
+    else form.append('document', new Blob([new Uint8Array(ogg)], { type: 'audio/wav' }), 'answer.wav');
     let json: TgReply;
     try {
-      const res = await fetch(`${API}/bot${this.token}/sendVoice`, {
+      const res = await fetch(`${API}/bot${this.token}/${method}`, {
         method: 'POST',
         body: form,
         signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(DOWNLOAD_MS)]),

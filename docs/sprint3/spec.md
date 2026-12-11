@@ -166,3 +166,8 @@ Whatever the route, iMessage is useful only if he uses an iPhone. Telegram alrea
 5. Voice out behind `/voice`, Piper runner, Opus encoder, `sendVoice` multipart. T1 to T6.
 6. After his route choice: the chosen backend. I9 to I12.
 7. Setup guide `docs/SETUP-VOICE.md` and the owner's Sprint 3 test script `docs/TEST-SPRINT3.md`.
+
+
+## Change, 11 Dec 2026: cloud voice models (owner's request)
+
+Owner's words: "we can use voice models from openai or from google rather ten downloading voce locally" and "I really want you to use those things, and the same for Google." This draft said the sound never leaves the machine. With `VOICE_CLOUD=openai` or `google` it now does: the Ogg clip is sent to that company to be heard (GPT-Transcribe, or Gemini audio understanding), and the answer text is sent to be spoken (GPT-Audio-1.5, or Gemini 3.8 Flash TTS). Claude stays the brain, so every other law holds as tested: a forwarded voice note is still outside text, cards are never spoken, nothing is written to disk here, and no error carries the key. The on-machine route stays for anyone who leaves `VOICE_CLOUD` out. Live call models (GPT-Live, Gemini Live) are out of scope: Telegram voice notes are recorded clips.

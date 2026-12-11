@@ -2,13 +2,13 @@
 
 Sprint 3 adds voice. You can send the agent a voice note and it answers as if you had typed it. It can also answer with a voice note, if you turn that on. iMessage is not in this test: the way to connect it is your choice and is still open.
 
-The sound is turned into text on your own computer. Nothing is sent to a speech service, and only the text is kept, never the sound.
+By your choice (11 Dec) a cloud voice model at OpenAI or Google does the listening and speaking, so your voice notes are sent to that company. Only the text is kept here, never the sound. Claude still decides the answers.
 
 | Part | What it tests | What it needs | Time |
 |------|---------------|---------------|------|
 | A | With no setup: the agent says clearly that it cannot listen yet | Only your phone | 2 minutes |
-| B | Voice notes in | [SETUP-VOICE.md](SETUP-VOICE.md) first (about 20 minutes at the PC, three downloads) | About 15 minutes |
-| C | Voice replies (optional) | The last part of SETUP-VOICE.md | About 5 minutes |
+| B | Voice notes in | The quick way in [SETUP-VOICE.md](SETUP-VOICE.md) first (about 5 minutes: one key, three lines in `.env`) | About 15 minutes |
+| C | Voice replies (optional) | Nothing more with a cloud voice | About 5 minutes |
 
 If something looks wrong, or just feels wrong: take a screenshot, write the row number and what you saw, and send both to me.
 

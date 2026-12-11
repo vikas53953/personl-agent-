@@ -1,3 +1,4 @@
+import { GeminiListener, GeminiSpeaker, OpenAiListener, OpenAiSpeaker, type CloudListener } from './cloud.js';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -72,9 +73,22 @@ export interface VoiceSettings {
   tts: string | undefined;
   ttsHi: string | undefined;
   ttsEn: string | undefined;
+  /** VOICE_CLOUD=openai with OPENAI_API_KEY, or google with GEMINI_API_KEY: nothing installed here. */
+  cloud: 'google' | 'openai' | undefined;
+  cloudKey: string | undefined;
+  /** VOICE_CLOUD_MODEL, VOICE_CLOUD_TTS_MODEL, VOICE_CLOUD_VOICE: optional, plain names only. */
+  cloudModel: string | undefined;
+  cloudTtsModel: string | undefined;
+  cloudVoice: string | undefined;
 }
 
 const path = (v: string | undefined) => v?.trim() || undefined;
+const cloudOf = (v: string | undefined): 'google' | 'openai' | undefined => {
+  const c = v?.trim().toLowerCase();
+  return c === 'google' || c === 'openai' ? c : undefined;
+};
+/** A model or voice name goes into a request body: letters, digits, dot, dash only. */
+const plain = (v: string | undefined) => (v && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(v.trim()) ? v.trim() : undefined);
 
 export function voiceSettings(env: NodeJS.ProcessEnv = process.env): VoiceSettings {
   const lang = env.VOICE_LANG?.trim().toLowerCase() || 'auto';
@@ -91,6 +105,11 @@ export function voiceSettings(env: NodeJS.ProcessEnv = process.env): VoiceSettin
     tts: path(env.VOICE_TTS),
     ttsHi: path(env.VOICE_TTS_HI),
     ttsEn: path(env.VOICE_TTS_EN),
+    cloud: cloudOf(env.VOICE_CLOUD),
+    cloudKey: path(cloudOf(env.VOICE_CLOUD) === 'openai' ? env.OPENAI_API_KEY : env.GEMINI_API_KEY),
+    cloudModel: plain(env.VOICE_CLOUD_MODEL),
+    cloudTtsModel: plain(env.VOICE_CLOUD_TTS_MODEL),
+    cloudVoice: plain(env.VOICE_CLOUD_VOICE),
   };
 }
 
@@ -196,6 +215,8 @@ export interface VoiceInOptions {
   needs: string[];
   tmpDir: string;
   minP: number;
+  /** Cloud listening: the Ogg bytes go straight to it; no converter, no temp file. */
+  cloud?: CloudListener | undefined;
 }
 
 /**
@@ -207,15 +228,17 @@ export class VoiceIn {
 
   /** 'off': not turned on or not configured. 'missing': configured, but a file is not there. */
   state(): 'ok' | 'off' | 'missing' {
+    if (this.o.enabled && this.o.cloud) return 'ok';
     if (!this.o.enabled || !this.o.stt || !this.o.converter) return 'off';
     return this.o.needs.every((p) => existsSync(p)) ? 'ok' : 'missing';
   }
 
   get engineName(): string {
-    return this.o.stt?.name ?? 'none';
+    return this.o.cloud?.name ?? this.o.stt?.name ?? 'none';
   }
 
   async transcribe(ogg: Uint8Array, signal?: AbortSignal): Promise<Heard> {
+    if (this.o.cloud) return this.viaCloud(this.o.cloud, ogg, signal);
     const stt = this.o.stt;
     const converter = this.o.converter;
     if (!stt || !converter) return { kind: 'refuse', text: VOICE_TEXT.missing };
@@ -252,9 +275,28 @@ export class VoiceIn {
     if (isNotSure(heard.text, heard.meanP, this.o.minP)) return { kind: 'unsure', text: heard.text, seconds };
     return { kind: 'heard', text: heard.text, seconds };
   }
+
+  /** The same checks, then the bytes go to the cloud listener. Nothing is written to disk. */
+  private async viaCloud(cloud: CloudListener, ogg: Uint8Array, signal?: AbortSignal): Promise<Heard> {
+    const c = checkOggOpus(ogg);
+    if (!c.ok) return { kind: 'refuse', text: VOICE_TEXT.notAudio };
+    const seconds = Math.round(c.seconds);
+    if (c.seconds > VOICE_MAX_SECONDS) return { kind: 'refuse', text: VOICE_TEXT.tooLong, seconds };
+    let heard: { text: string; meanP: number | undefined };
+    try {
+      heard = await cloud.hear(ogg, signal);
+    } catch (e) {
+      if (e instanceof SpeechChildError && e.why === 'stopped') return { kind: 'stopped' };
+      return { kind: 'refuse', text: VOICE_TEXT.failed, seconds, failed: true };
+    }
+    if (isNoWords(heard.text)) return { kind: 'refuse', text: VOICE_TEXT.noWords, seconds };
+    if (isNotSure(heard.text, heard.meanP, this.o.minP)) return { kind: 'unsure', text: heard.text, seconds };
+    return { kind: 'heard', text: heard.text, seconds };
+  }
 }
 
 // ---------- voice out (section T, nice) ----------
+
 
 /** Spec T1: his own words asking for a spoken answer. */
 const TRIGGER = /(^|[^\p{L}])(bol ?ke batao|sunao|voice mein batao|voice note bhejo|say it out loud)($|[^\p{L}])/iu;
@@ -311,6 +353,8 @@ export interface VoiceOutOptions {
   tts: TextToSpeech | undefined;
   converter: AudioConverter | undefined;
   needs: string[];
+  /** Cloud speaking with no converter here: the answer goes out as a WAV sound file, not a voice bubble. */
+  plainWav?: boolean;
 }
 
 /** Voice replies. Off unless Piper and the converter are configured; then only when asked or /voice on. */
@@ -318,12 +362,13 @@ export class VoiceOut {
   constructor(readonly o: VoiceOutOptions) {}
 
   ready(): boolean {
-    return !!this.o.tts && !!this.o.converter && this.o.needs.every((p) => existsSync(p));
+    return !!this.o.tts && (!!this.o.converter || this.o.plainWav === true) && this.o.needs.every((p) => existsSync(p));
   }
 
   /** The voice note's Ogg Opus bytes. Throws SpeechChildError when the engine or the encoder fails. */
   async make(text: string, lang: 'hi' | 'en', signal?: AbortSignal): Promise<Uint8Array> {
     const wav = await this.o.tts!.speak(text, lang, signal);
+    if (!this.o.converter) return wav;
     const ogg = await this.o.converter!.toOggOpus(wav, signal);
     if (!looksOggOpus(ogg)) throw new SpeechChildError('exit');
     return ogg;
@@ -333,6 +378,15 @@ export class VoiceOut {
 /** Builds voice in and out from the settings. Nothing is started here. */
 export function voiceFromSettings(s: VoiceSettings, tmpDir: string): { voiceIn: VoiceIn; voiceOut: VoiceOut } {
   const converter = s.ffmpeg ? new FfmpegConverter(s.ffmpeg) : undefined;
+  if (s.cloud && s.cloudKey) {
+    const openai = s.cloud === 'openai';
+    const cloud = openai ? new OpenAiListener(s.cloudKey, s.cloudModel) : new GeminiListener(s.cloudKey, s.cloudModel);
+    const voiceIn = new VoiceIn({ enabled: s.enabled, stt: undefined, converter: undefined, needs: [], tmpDir, minP: s.minP, cloud });
+    const tts = !s.enabled ? undefined : openai ? new OpenAiSpeaker(s.cloudKey, s.cloudTtsModel, s.cloudVoice) : new GeminiSpeaker(s.cloudKey, s.cloudTtsModel, s.cloudVoice);
+    // OpenAI answers in Ogg Opus already. Google answers in WAV: a voice bubble with the converter, a sound file without.
+    const out = openai ? { tts, converter: undefined, needs: [], plainWav: true } : { tts, converter, needs: s.ffmpeg ? [s.ffmpeg] : [], plainWav: true };
+    return { voiceIn, voiceOut: new VoiceOut(out) };
+  }
   const stt =
     s.engine && s.model && s.vadModel ? new WhisperCli({ bin: s.engine, model: s.model, vadModel: s.vadModel, lang: s.lang }) : undefined;
   const needs = [s.engine, s.model, s.vadModel, s.ffmpeg].filter((x): x is string => !!x);
