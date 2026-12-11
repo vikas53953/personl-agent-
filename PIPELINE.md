@@ -139,6 +139,8 @@ A checker who did not write the code tried to break voice and iMessage: nothing 
 
 - **11 Dec, owner's decision** on "Do you own a Mac that can stay switched on at home?": "Skip iMessage for now". iMessage stays off; the adapter shell stays in the code, unused. Telegram and WhatsApp are the channels.
 
+- **11 Dec, owner's decision** on "Do you want the agent to answer with voice notes too?": "Voice when I send voice". Voice replies are to be switched on once the speech programs are on his PC.
+
 ## Open questions (waiting on owner)
 
 1. From Sprint 2 the agent moves to an always-on server. Claude Code with a plan sign-in there, or an API key? (Max plans include monthly API credits.)
