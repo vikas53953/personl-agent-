@@ -5,6 +5,7 @@ import { FEEL_ON } from './feel.js';
 import { ClaudeBrain } from './agent/brain.js';
 import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
 import { ClaudeCodeReader } from './agent/reader.js';
+import { ClaudeCodeReactor } from './agent/reactor.js';
 import { Scheduler } from './scheduler.js';
 import { TelegramAdapter } from './channels/telegram.js';
 import { GoogleAuth } from './google/oauth.js';
@@ -78,6 +79,8 @@ async function main(): Promise<void> {
       ? new BriefWriter(store, brain, config.timeZone, () => new Date(), { reader, google })
       : undefined;
   // M5: follow-ups, the daily check-in and open loops. The app and the scheduler share the one object.
+  // The emoji on his message at arrival is picked by a small fast model on his own Claude Code. With the API brain it is a plain "seen".
+  const reactor = config.brain === 'plan' ? new ClaudeCodeReactor(process.env.AGENT_REACT_MODEL?.trim() || 'haiku', undefined, true) : undefined;
   const friend = new Friend(store, config.timeZone, () => new Date(), brain);
   const app = new App(store, brain, channels, () => new Date(), {
     timeZone: config.timeZone,
@@ -95,6 +98,7 @@ async function main(): Promise<void> {
     voiceIn: voice.voiceIn,
     voiceOut: voice.voiceOut,
     feel: FEEL_ON,
+    reactor,
     friend,
   });
   watch = new HostWatch(store, telegram, {
@@ -120,6 +124,7 @@ async function main(): Promise<void> {
 
   // Claude Code is slow to start, so one process is kept ready for the next message.
   if (brain instanceof ClaudeCodeBrain) brain.warmUp();
+  reactor?.warmUp();
   reader.warmUp();
 
   let stopping = false;
@@ -135,6 +140,7 @@ async function main(): Promise<void> {
     const wait = new Promise((r) => setTimeout(r, 20_000));
     void Promise.race([app.idle(), wait]).finally(() => {
       if (brain instanceof ClaudeCodeBrain) brain.close();
+      reactor?.close();
       reader.close();
       store.close();
       process.exit(0);

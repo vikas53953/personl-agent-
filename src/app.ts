@@ -1,7 +1,8 @@
 import type { Attachment, Brain, BrainReply, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, WebReader } from './types.js';
 import type { Store } from './store.js';
 import { Gate } from './gate.js';
-import { TYPING_EVERY_MS, reactionFor, reactAsk, reactEcho, reactPick, reactedLine, toneFit, withoutReact, type Feel } from './feel.js';
+import { SEEN, TYPING_EVERY_MS, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
+import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
 import { Burst } from './burst.js';
 import { StatusLine } from './status-line.js';
 import { stopSays } from './stop-says.js';
@@ -52,6 +53,8 @@ import {
 } from './voice/voice.js';
 
 const HISTORY_TURNS = 20;
+/** How many recent chat lines the reaction picker sees. */
+const REACTOR_CONTEXT = 6;
 const SLOW_MS = 20_000;
 
 export const TEXT = {
@@ -149,6 +152,8 @@ export interface AppOptions {
   imessage?: IMessageAdapter;
   /** Feel switches, each off unless set here. */
   feel?: Feel;
+  /** M2-11: picks the emoji put on his message at arrival. Without one, a neutral "seen" is put. */
+  reactor?: Reactor;
   /** M5: follow-ups, check-ins and open loops. Used only with feel.friend; the scheduler is given the same object. */
   friend?: Friend;
 }
@@ -342,6 +347,9 @@ export class App {
   /** Set while a turn that may get a voice reply runs (S3 section T). */
   private speech: Speech | undefined;
   private feel: Feel;
+  private reactor: Reactor | undefined;
+  /** Message ids whose answer has put its own emoji. */
+  private answerReacted = new Set<string>();
   /** M3: taps on reminder buttons and choices. Undefined when both are off. */
   private taps: ReminderTaps | undefined;
   private choices: Choices | undefined;
@@ -374,6 +382,7 @@ export class App {
     this.imessage = opts.imessage;
     this.sources = opts.feel?.sources ?? false;
     this.feel = opts.feel ?? {};
+    this.reactor = opts.reactor;
     this.feelSetup();
     this.friend = opts.feel?.friend ? opts.friend : undefined;
     if (this.friend) this.friend.busy = () => this.queued > 0;
@@ -461,7 +470,7 @@ export class App {
     this.markWaited(m);
     const epoch = this.epoch;
     // The reaction goes out now, before the message waits its turn, so he sees at once that it landed.
-    if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId) && !/^\s*\//.test(m.text)) this.react(m, reactionFor(m));
+    if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId) && !/^\s*\//.test(m.text)) this.instantReact(m);
     this.lined.add(m);
     this.queue = this.queue
       .then(() => (this.lined.delete(m), epoch === this.epoch ? this.turn(m, epoch) : this.store.audit('stop', 'queued message dropped')))
@@ -511,7 +520,7 @@ export class App {
       this.burst = new Burst(this.feel.burstMs, {
         owner: (m) => this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId),
         cardOpen: () => this.approvals.open().length > 0 || this.running !== undefined,
-        arrived: (m) => (this.markOvertaken(m), this.markWaited(m), this.react(m, reactionFor(m))),
+        arrived: (m) => (this.markOvertaken(m), this.markWaited(m), this.instantReact(m)),
         line: (m) => this.line(m),
         dropped: () => this.store.audit('stop', 'queued message dropped'),
       });
@@ -1290,7 +1299,8 @@ export class App {
    * when the chat app refuses it, the emoji goes as a one-character message instead.
    */
   private async reactReply(m: InboundMessage, picked: string, tainted = false): Promise<void> {
-    const emoji = toneFit(m.text, picked); // M2-10
+    const emoji = picked;
+    this.answerPicked(m);
     // Law 5: with a card waiting, a bare emoji on "theek hai bhej do" would read as done. He is told to tap.
     if (this.approvals.open().length > 0) {
       this.react(m, emoji);
@@ -1311,10 +1321,48 @@ export class App {
     await this.send(m, emoji);
   }
 
+  /**
+   * M2-11: the reaction that lands when his message arrives. A small fast model picks it from
+   * the message and the last few chat lines; no word rules. It is never waited for. When the
+   * picker fails or is too slow, or there is none, a neutral "seen" goes on instead. The
+   * answer's own REACT line wins: a pick that comes back after it is dropped.
+   */
+  private instantReact(m: InboundMessage): void {
+    if (!m.messageId || !this.channel.react) return;
+    const text = m.text.trim();
+    // A photo, file or voice note has nothing to read yet.
+    if (!this.reactor || !text || m.files?.length || m.attachments?.length || m.unsupported) return this.react(m, SEEN);
+    const id = m.messageId;
+    const epoch = this.epoch;
+    const ctl = new AbortController();
+    const late = setTimeout(() => ctl.abort(), REACTOR_TIMEOUT_MS);
+    late.unref();
+    // Law 4: the picker never sees a line written from outside text. It can only answer with an emoji from the fixed list anyway.
+    const recent = this.store.recentMessages(REACTOR_CONTEXT).filter((t) => !t.tainted);
+    const reactor = this.reactor;
+    void (async () => reactor.pick(text, recent, ctl.signal))()
+      .catch(() => undefined)
+      .then((emoji) => {
+        clearTimeout(late);
+        // /stop came in between: its own salute and "Stopped" speak for themselves.
+        if (this.answerReacted.has(id) || epoch !== this.epoch) return;
+        this.react(m, emoji ?? SEEN);
+      });
+  }
+
+  /** The answer has put, or is putting, its own emoji on this message: an instant pick still on its way must not overwrite it. */
+  private answerPicked(m: InboundMessage): void {
+    if (!m.messageId) return;
+    this.answerReacted.add(m.messageId);
+    if (this.answerReacted.size > 200) this.answerReacted.delete(this.answerReacted.values().next().value!);
+  }
+
   /** M2-8: beside words, a REACT line only changes the emoji on his message. Nothing is stored or sent for it. */
   private reactBeside(m: InboundMessage, replyText: string): void {
     const emoji = reactPick(replyText);
-    if (emoji) this.react(m, toneFit(m.text, emoji)); // M2-10: never a grin on an insult or on bad news
+    if (!emoji) return;
+    this.answerPicked(m);
+    this.react(m, emoji);
   }
 
   private async spokenTurn(m: InboundMessage, epoch: number, owner: boolean): Promise<void> {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { App, FORWARDED_TEXT_LABEL, STOPPED_CARD_NOTE, STOPPED_NOTE, STOPPED_PART_NOTE, TEXT } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { Friend } from '../../src/followups.js';
-import { FEEL_ON, reactionFor } from '../../src/feel.js';
+import { FEEL_ON } from '../../src/feel.js';
 import { asksToKeep, memoryList, memoryNote, tidyFact } from '../../src/memory.js';
 import { chosenLine } from '../../src/choices.js';
 import { SYSTEM_PROMPT } from '../../src/agent/prompt.js';
@@ -62,27 +62,6 @@ async function setup(o: { reader?: boolean; feel?: typeof FEEL_ON } = {}) {
   };
   return { store, brain, channel, app, say, turn, inbound };
 }
-
-test('retest 2: an insult gets a raised eyebrow at once, also behind a greeting; a bad day still gets a hug', () => {
-  const r = (text: string) => reactionFor({ text });
-  assert.equal(r('hey asshole'), '🤨');
-  assert.equal(r('Hey Asshole!'), '🤨');
-  assert.equal(r('hi you idiot'), '🤨');
-  assert.equal(r('you are useless'), '🤨');
-  assert.equal(r('shut up'), '🤨');
-  assert.equal(r('tu pagal hai kya'), '🤨');
-  assert.equal(r('hey'), '🤗');
-  assert.equal(r('hello ji'), '🤗');
-  assert.equal(r('worst day ever, feeling low'), '🤗');
-  // The model's own pick follows the same rule.
-  // Venting about someone else, family words and pets are not insults at the agent.
-  assert.equal(r('hey, aaj ka din bekaar tha'), '🤗');
-  assert.equal(r('hi, mera saala Toronto se aa raha hai'), '🤗');
-  assert.notEqual(r('mere saale ki shaadi hai agle mahine'), '🤨');
-  assert.notEqual(r('naya kutta liya hai, naam Sheru'), '🤨');
-  assert.notEqual(r("I'm such a loser"), '🤨');
-  assert.equal(r('hey, I feel stupid'), '🤗');
-});
 
 test('retest 1: the model is told that a cancelled or removed reminder is gone and not to ask about it', () => {
   assert.match(SYSTEM_PROMPT, /A reminder followed by "Cancelled: \.\.\." or "Removed: \.\.\." is gone/);

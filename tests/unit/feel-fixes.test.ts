@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { App, STOPPED_NOTE, TEXT } from '../../src/app.js';
 import { Store } from '../../src/store.js';
-import { reactionFor } from '../../src/feel.js';
 import { TelegramAdapter } from '../../src/channels/telegram.js';
 import { CARD } from '../../src/actions/proposal.js';
 import type { InboundMessage, WebReader } from '../../src/types.js';
@@ -41,31 +40,14 @@ const withId = (text: string, id: string): InboundMessage => ({ ...msg(OWNER, te
 const SEARCH = '[[SEARCH {"q":"business news"}]]';
 const REMIND = '[[REMIND {"at":"2026-12-13T18:00","repeat":"none","text":"call the plumber","urgent":false}]]';
 
-test('reaction: the emoji fits the message, in English, Hinglish and Punjabi', () => {
-  const r = (text: string) => reactionFor({ text });
-  assert.equal(r('remind me at 6 pm to call the plumber'), '✍');
-  assert.equal(r('kal subah 9 baje yaad dilana ki doodh lana hai'), '✍');
-  assert.equal(r('hello'), '🤗');
-  assert.equal(r('ki haal chaal? mainu chaah banaun da saukha tarika dasso'), '🤗');
-  assert.equal(r('thanks yaar'), '🙏');
-  assert.equal(r('aaj Delhi ka mausam kaisa hai'), '👀');
-  assert.equal(r("search the web for today's top business news"), '👀');
-  assert.equal(r('mujhe neend nahi aati, koi tips do'), '🤗');
-  assert.equal(r('give me three tips for a long drive'), '🤔');
-  assert.equal(r('got promotion today'), '🎉');
-  assert.equal(r('Wait 2 minutes. Do not reply.'), '🫡');
-  assert.equal(r('theek hai'), '👌');
-  assert.equal(r('47'), '👍');
-  assert.equal(reactionFor({ text: '', files: [{ kind: 'image' }] }), '👀');
-});
-
 test('reaction and typing: his message gets an emoji at once and "typing" while the model works', async () => {
   const { app, channel, brain } = await paired();
   brain.delayMs = 60;
   const done = app.enqueue(withId('remind me at 6 pm to call the plumber', '77'));
   // The reaction is on its way before the model has answered.
   await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(channel.reactions, [{ messageId: '77', emoji: '✍' }]);
+  // No picker model in this test: the neutral "seen" goes on. Which emoji fits is the model's call (tests/unit/reactor.test.ts).
+  assert.deepEqual(channel.reactions, [{ messageId: '77', emoji: '👀' }]);
   assert.ok(channel.typings >= 1, 'no typing sign while working');
   await done;
 });

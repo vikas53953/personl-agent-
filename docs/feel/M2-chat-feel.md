@@ -19,23 +19,32 @@ Unit tests are a pre-check with a scripted brain. A row is proven only when its 
 | M2-8a | The owner is paired | The model answers in words and ends with a REACT line | The words go out as usual; the emoji replaces the instant one on his message. Nothing is stored or sent for it, and no `[[` reaches him | chat-feel M2-8a | chat-feel-react M2-8v |
 | M2-8b | As M2-8a | The reply holds a REMIND, REMEMBER or FORGET and a REACT line | The reminder or memory change works as before and the emoji lands on his message | chat-feel M2-8b | M2-8v |
 | M2-8c | A lookup turn | The first reply (the lookup line) carries a REACT line | The emoji lands while the lookup runs; the answer's own REACT may change it again | break-security "HOLDS" tests | M2-8v |
-| M2-8d | Any message | It arrives | The instant emoji is picked by rules about the topic and the mood, bad news before good news: a loss gets 💔, a death 😢, a scam or crash 😱, feeling low 🤗, a fact question 🤓, tech 👨‍💻, a plan 🤩, a jab 🤨, and so on. Over 108 test lines in his style, 🤔 and 👍 together fell from 31% to 8% | feel-fixes "reaction" table; chat-feel | M2-8v |
+| M2-8d | Any message | It arrives | Replaced by M2-11: no rules pick the instant emoji any more | - | - |
 | M2-8e | The model's emoji is not on Telegram's list, or the line is broken | Beside words | The instant emoji simply stays; nothing leaks | chat-feel "M2-2 reactAsk"; break-security parsing tests | - |
-| M2-8v | Real model, nine kinds of message in one chat (greeting, joke, good news, worry, tech, a loss, a reminder, a comparison with typos, thanks) | Each is answered | Every final emoji is in that message's own allowed set; at least 5 different emoji; 🤔 on at most 2 and 👍 on at most 2; the model wrote a usable REACT line on at least 6 of 9 turns | - | chat-feel-react M2-8v |
+| M2-8v | - | - | Replaced by M2-11v: a model judges the fit, there are no fixed expected emoji | - | chat-feel-react M2-11v |
 
 The model can pick from 33 emoji (`TELEGRAM_REACTIONS` in `src/channels/telegram.ts`), all on Telegram's reaction list.
 
-## M2-10: the emoji follows the tone, not only the words
+## M2-11: the model picks every emoji, there are no rules
 
-The owner's retest on the evening of 13 Dec 2026 (his words): "I said, 'hey, same emoji, hey, asshole, same emoji.' I'm not saying it should be different for every message, but according to the context of the message." Both got 😁: the model picked a grin for the insult ("a joke at your cost") and the app put it on.
+The owner's decision on 13 Dec 2026 (his words): "LLM should be applying the emoji, rather than we just writing some rules, because those rules, at the end of a day, get failed." Chats are not predictable, so no table of words or tones decides an emoji. The earlier rule table (M2-8d) and the tone rules and guard (M2-10) were removed.
+
+How it works: when a message arrives, a small fast model call (`src/agent/reactor.ts`, `claude -p --model haiku` on his subscription, model name in `AGENT_REACT_MODEL`) reads the message and the last six chat lines and returns one emoji from Telegram's list. The main reply ends with its own REACT line, which replaces the instant emoji. 👀 is put only when the small call fails, takes over 8 seconds, or the message has no text (a photo, a file). 👀 is a neutral "seen", not a rule about words.
 
 | Id | Given | When | Then | Unit test | Real-AI test |
 |----|-------|------|------|-----------|--------------|
-| M2-10a | Any message | It arrives | The instant emoji is picked by tone before topic. Pairs that share a word get different emoji: "hey" 🤗 and "hey asshole" 🤨; "thanks" 🙏 and "thanks for nothing" 🙈; "lol" 🤣 and "lol you are useless" 🤨; "ok" 👌 and "ok whatever" 🤷; "love you bro" ❤ and "i hate you" 💔. A complaint about the bot's work gets 🙈, anger or worry 🤗, never a thumbs-up or a thank-you | chat-feel M2-10a (13 pairs) | M2-10v |
-| M2-10b | His words are an insult, a complaint, bad news or low spirits | The model's REACT emoji is a cheerful one (grin, laugh, party, thumbs-up and the like) | The rule's own emoji is put instead. Any other pick of the model stands, and a message with nothing wrong in it is never touched. When he is laughing himself ("haha", 😂) the model's laugh stands | chat-feel M2-10b, M2-10c | M2-10v |
-| M2-10c | As M2-10b | The answer is a reaction only | The same guard applies, and the "Reacted: ..." line in the chat names the emoji that was really put | chat-feel M2-10c | - |
-| M2-10d | The prompt | Every reply | The model is told to read the tone before the words, with three pairs as examples, and has an emoji for a complaint, for anger and for giving up | prompt checks in chat-feel | M2-10v |
-| M2-10v | Real model, five pairs, each message in a fresh chat: greeting and insult, thanks and sarcasm, good news and a lost job, a joke and a plain question, a plan and a worry | Each is answered | Each final emoji is in that message's own allowed set, and the two of a pair are never the same | - | chat-feel-react M2-10v (5 pairs, 3 runs) |
+| M2-11a | The code | Always | `src/feel.ts` holds no rule table, no tone lists and no guard | reactor M2-11a | - |
+| M2-11b | The owner is paired, a picker is set | A text message arrives | The picker gets the message and the recent chat; its emoji lands on his message at once | reactor M2-11b | M2-11v |
+| M2-11c | As M2-11b | The answer carries a REACT line | The answer's emoji replaces the instant one. An instant pick that comes back after the answer is dropped | reactor M2-11c | M2-11v |
+| M2-11d | As M2-11b | The picker fails, returns nothing usable, or hangs | 👀 is put; the answer is never held back by the picker | reactor M2-11d | - |
+| M2-11e | A stranger, a command, a photo | It arrives | Nothing is sent to the picker. A stranger gets nothing; a photo gets 👀 | reactor M2-11e | - |
+| M2-11f | Law 4: chat lines written from web, mail, photo or file text | The picker is asked | Those lines are left out, and his text cannot break out of its tags | reactor M2-11f | - |
+| M2-11g | The picker answers with words, a list or an emoji Telegram does not allow | The answer is read | Only the first allowed emoji is used, else 👀 | reactor M2-11g | - |
+| M2-11h | Both prompts | Always | Neither maps words to emoji. The model is told to decide fresh from the meaning, tone, mood and the chat so far | reactor M2-11h | M2-11v |
+| M2-11i | Several quick lines read as one | Each arrives | Each line gets its own pick on arrival | reactor M2-11i | - |
+| M2-11v | Real model and real picker, one chat of 12 messages with mood turns (greeting, insult, a bad day, a joke, good news, sarcasm, a reminder, a comparison, bad news, thanks, a plan, good night) | Each is answered | A grader model (`tests/real-ai/grader.ts`) judges each emoji as fit or misfit in its context. Final emoji: at most 1 misfit in 12 and none on the four hard messages (insult, bad day, sarcasm, bad news). Instant emoji: at most 2 misfits and none on the hard four. "hey" and "hey asshole" do not get the same final emoji | - | chat-feel-react M2-11v (3 runs) |
+
+Known limits: the instant pick costs one small model call per message. With `AGENT_BRAIN=api` there is no picker, so the instant emoji is 👀 until the answer's own emoji arrives. The grader is a model too, so M2-11v can differ slightly between runs; that is why it runs three times.
 
 ## M2-9: stacked answers can be told apart
 
@@ -57,7 +66,7 @@ The owner's retest on the evening of 13 Dec 2026 (his words): "I said, 'hey, sam
 | M2-F4 | Approval words typed as two lines ("ok theek hai", "bhej do abhi") while a card was being made merged into one message that reached the model (spec row S2-A8) | Approval words never join a burst while a card is open or a turn is running; each is answered "Tap Approve on the card above." | break-security "BREAK law 5" |
 | M2-F5 | With a card open, longer approval words could be answered with a bare 👍, which reads as done | With a card open a reaction is never the whole answer: he is told to tap | break-security "SUSPECT law 5" |
 | M2-F6 | A reply written from web or mail text could be only an emoji, so a page could swallow his answer | Such a reply always carries words | chat-feel M2-2j, BRK-19 |
-| M2-F7 | The instant rules put 🎉 on "didn't get the promotion", 🤩 on a cancelled flight, 💯 on a failed exam | Bad news is checked before good news; see M2-8d | feel-fixes table, chat-feel |
+| M2-F7 | The instant rules put 🎉 on "didn't get the promotion", 🤩 on a cancelled flight, 💯 on a failed exam | First fixed by rule order; the rules are now gone, see M2-11 | reactor |
 | M2-F8 | `/stop` could cut a joined emoji or a flag in half | Cut by what he sees as one character | M2-4b |
 | M2-F9 | The model could copy the app's "Reacted: 👍" line as plain text | Read as the reaction it meant, never shown | chat-feel |
 

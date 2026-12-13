@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { App, TEXT } from '../../src/app.js';
 import { Store } from '../../src/store.js';
-import { REACT_FALLBACK, reactAsk, reactedLine, reactionFor, toneFit } from '../../src/feel.js';
+import { REACT_FALLBACK, reactAsk, reactedLine } from '../../src/feel.js';
 import { TELEGRAM_REACTIONS } from '../../src/channels/telegram.js';
 import { clean, findDirectives } from '../../src/agent/directives.js';
 import { SYSTEM_PROMPT } from '../../src/agent/prompt.js';
@@ -350,74 +350,4 @@ test('M2-2, M2-5, M2-7 the prompt holds the new rules, and every emoji it offers
   const offered = /One emoji from: (.*)$/m.exec(SYSTEM_PROMPT)?.[1]?.split(' ') ?? [];
   assert.deepEqual(offered, [...TELEGRAM_REACTIONS]);
   assert.ok(!SYSTEM_PROMPT.includes('${'), 'an unfilled template slot');
-});
-
-// ---------- M2-10: the emoji follows the tone, not only the words (owner's retest, 13 Dec 2026 evening) ----------
-
-test('M2-10a tone pairs: the same word in another tone gets another instant emoji', () => {
-  const r = (text: string) => reactionFor({ text });
-  const pairs: [string, string, string, string][] = [
-    ['hey', '🤗', 'hey asshole', '🤨'],
-    ['hi', '🤗', 'hi stupid bot', '🤨'],
-    ['thanks', '🙏', 'thanks for nothing', '🙈'],
-    ['nice', '👌', 'nice, you broke it again', '🙈'],
-    ['lol', '🤣', 'lol you are useless', '🤨'],
-    ['you are the best', '❤', 'you are the worst', '🤨'],
-    ['love you bro', '❤', 'i hate you', '💔'],
-    ['ok', '👌', 'ok whatever', '🤷'],
-    ['exam clear ho gaya', '💯', 'i failed the exam', '💔'],
-    ['made 20k profit today', '🎉', 'lost 20k in options today yaar', '💔'],
-    ['i am so excited for tomorrow', '🤩', 'i am so angry right now', '🤗'],
-    ['tell me a joke', '🤣', 'who is modi', '🤓'],
-    ['good morning', '🤗', 'good night', '😴'],
-  ];
-  for (const [a, ea, b, eb] of pairs) {
-    assert.equal(r(a), ea, a);
-    assert.equal(r(b), eb, b);
-    assert.notEqual(r(a), r(b), `"${a}" and "${b}" got the same emoji`);
-  }
-  // A complaint or bad news never gets a thumbs-up, a thank-you or a party.
-  for (const t of ['wrong answer', 'you never listen', 'galat hai ye', 'tune phir galat reminder lagaya', 'mom is in hospital', 'boss ne phir daant diya', 'bahut gussa aa raha hai', 'wow great, you forgot again']) {
-    assert.ok(!['👍', '🙏', '🎉', '❤', '👌', '🤣', '😁', '✍'].includes(r(t)), `${t}: ${r(t)}`);
-  }
-});
-
-test('M2-10b tone guard: a cheerful pick of the model never lands on an insult, a complaint, bad news or low spirits', () => {
-  assert.equal(toneFit('hey asshole', '😁'), '🤨');
-  assert.equal(toneFit('hey asshole', '🤣'), '🤨');
-  assert.equal(toneFit('thanks for nothing', '👍'), '🙈');
-  assert.equal(toneFit('lost 20k in options today yaar', '🎉'), '💔');
-  assert.equal(toneFit('dadi guzar gayi', '👍'), '😢');
-  assert.equal(toneFit('bahut gussa aa raha hai', '😎'), '🤗');
-  assert.equal(toneFit('hey, bad day yaar', '😁'), '🤗');
-  // Any pick that is not cheerful stands: the model reads tone better than the rules.
-  assert.equal(toneFit('hey asshole', '🙈'), '🙈');
-  assert.equal(toneFit('lost 20k in options today yaar', '🤗'), '🤗');
-  assert.equal(toneFit('dadi guzar gayi', '🙏'), '🙏');
-  // A message with nothing wrong in it is never touched.
-  assert.equal(toneFit('hey', '😁'), '😁');
-  assert.equal(toneFit('got the job!!', '🎉'), '🎉');
-  assert.equal(toneFit('who is modi', '👍'), '👍');
-  // He is laughing himself: rough words between friends may be laughed at.
-  assert.equal(toneFit('haha saale tu pagal hai 😂', '🤣'), '🤣');
-});
-
-test('M2-10c "hey" then "hey asshole": the model grins at both, and only the greeting keeps the grin', async () => {
-  const { app, brain, channel, store, texts } = await paired();
-  brain.script.push(`hey. kya chal raha hai?\n${REACT('😁')}`);
-  const a = withId('hey');
-  await app.enqueue(a);
-  brain.script.push(`fair. taking that as a no.\n${REACT('😁')}`);
-  const b = withId('hey asshole');
-  await app.enqueue(b);
-  const final = (id: string) => channel.reactions.filter((r) => r.messageId === id).at(-1)!.emoji;
-  assert.equal(final(a.messageId!), '😁');
-  assert.equal(final(b.messageId!), '🤨');
-  // A reaction-only answer goes through the same guard, and the chat line says what was really put.
-  brain.script.push(REACT('👍'));
-  const c = withId('thanks for nothing');
-  await app.enqueue(c);
-  assert.equal(final(c.messageId!), '🙈');
-  assert.equal(store.recentMessages(1)[0]!.text, reactedLine('🙈'));
-  noLeak(store, texts());
 });
