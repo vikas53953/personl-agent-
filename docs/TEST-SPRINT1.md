@@ -71,7 +71,7 @@ Feel (added 13 Dec 2026): every message you send should get an emoji reaction wi
 | D7 | `/reminders` | A numbered list of the reminders from D3, D4 and D5, each with day, date, time and zone. Last line: "To cancel one, send: /reminders cancel 2" | F3-3 | |
 | D8 | `/reminders cancel 1` (the number of the plumber reminder) | "Cancelled: call the plumber" (its own words) | F3-3 | |
 | D9 | `/reminders cancel 99` | "There is no reminder with that number." and the list again. | F3-3 | |
-| D10 | `remind me every day at 11 pm to lock the main door` | "Reminder set:" at 11:00 pm, ", every day", then: "That is inside quiet hours (10 pm to 7 am), so each time it will reach you at 7:00 am. Say "urgent" if you want it on time." | F3-6 | |
+| D10 | `remind me every day at 11 pm to lock the main door` | "Reminder set:" at 11:00 pm, ", every day". One line, with no quiet-hours note (changed 13 Dec: reminders you set come on time at night). | F3-6 (changed 13 Dec) | |
 
 Keep D4, D5 and D10 for now. Part I uses D10. Cancel the others when you are done with Part I.
 
@@ -135,10 +135,10 @@ Tap Publish and copy the page's address. Do not put anything personal on it: any
 
 | # | Do this | You should see | Spec | P/F |
 |---|---------|----------------|------|-----|
-| I1 | Between 10 pm and 11 pm, send `remind me in 10 minutes to switch off the geyser` | "Reminder set:" at that time. No quiet-hours line. | F3-6 (CR-02) | |
-| I2 | Wait 10 minutes. | "Reminder: switch off the geyser", on time, even though it is night. | F3-6 (CR-02) | |
-| I3 | At 11 pm, check: the D10 reminder does not arrive. | Nothing at 11 pm. | F3-6 | |
-| I4 | Next morning at 7:00 am. | "Reminder (held during quiet hours, was due" then last night's date and 11:00 pm, then "): lock the main door". | F3-6 | |
+| I1 | Between 10 pm and 11 pm, send `remind me in 10 minutes to switch off the geyser` | "Reminder set:" at that time. No quiet-hours line. | F3-6 (changed 13 Dec) | |
+| I2 | Wait 10 minutes. | "Reminder: switch off the geyser", on time, even though it is night. | F3-6 (changed 13 Dec) | |
+| I3 | At 11 pm, check: the D10 reminder arrives. | "Reminder: lock the main door" at 11 pm, on time, even though it is night and it repeats. | F3-6 (changed 13 Dec) | |
+| I4 | Next morning at 7:00 am. | Nothing from D10: it already came at 11 pm. No "held during quiet hours" message any more. | F3-6 (changed 13 Dec) | |
 | I5 | Next morning at 7:30 am. | One message starting "Good morning." with the reminders due today (the D5 one if it is a weekday, D4's milk reminder at 9:00 am). Under 120 words. | F3-5 | |
 | I6 | At 8:00 am, if it is a weekday. | "Reminder: check the change calendar". | F3-2 | |
 | I7 | `/reminders`, then cancel D5 and D10 by number. | Each gives "Cancelled:" and its text. | F3-3 | |

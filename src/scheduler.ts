@@ -1,20 +1,28 @@
-import type { ChannelAdapter } from './types.js';
-import type { Store } from './store.js';
+import type { Button, Channel, ChannelAdapter } from './types.js';
+import type { Job, Store } from './store.js';
 import { briefText, nextDue } from './reminders.js';
 import { dayKey, formatWhen, inQuietHours, wall } from './time.js';
 import type { GoogleAuth } from './google/oauth.js';
 import { googleBrief, type GoogleBrief } from './google/brief.js';
 import type { Brief, BriefWriter } from './brief.js';
 import { deliveryChannel } from './channels/whatsapp/service.js';
+import { ONE_MESSAGE, dropFired, expireFired, firedButtons, newToken, noteFired, noteFiredMessage } from './reminder-taps.js';
 
 const TICK_MS = 20_000;
 const LATE_MS = 120_000;
 const BRIEF_LATEST_H = 12;
 export const DEFAULT_BRIEF = '07:30';
 
+export interface SchedulerOptions {
+  /** M3: a reminder that goes out on Telegram carries [Done] [10 min] [1 hour]. Off by default, on in src/main.ts. */
+  buttons?: boolean;
+}
+
 /**
  * Sends what is due: reminders and the morning brief. Reminders never wait on
  * the model, so they keep working when the brain is down.
+ * A reminder the owner set goes out at its time, day or night (his decision of 13 Dec 2026).
+ * Quiet hours hold only what the agent sends on its own: the morning brief.
  * With a BriefWriter the brief is written by the model, off to the side: a
  * tick does not wait for it, and later ticks keep sending reminders.
  */
@@ -38,6 +46,7 @@ export class Scheduler {
     private google?: GoogleAuth,
     /** With one, the brief is written by the model. Without, it is plain code, as before. */
     private writer?: BriefWriter,
+    private opts: SchedulerOptions = {},
   ) {}
 
   start(): void {
@@ -65,22 +74,15 @@ export class Scheduler {
       const quiet = inQuietHours(now, this.tz);
 
       for (const job of this.store.dueJobs(now)) {
-        const heldKey = `held:${job.id}`;
-        // A one-off reminder is at a time the owner chose himself, so it goes out on time, even at night.
-        // Quiet hours hold what the agent sends on its own: repeating reminders and the brief.
-        if (quiet && !job.urgent && job.repeat !== 'none') {
-          this.store.setKv(heldKey, '1'); // waits until quiet hours end
-          continue;
-        }
+        // Every reminder is at a time the owner chose himself, one-off or repeating, so it goes out
+        // on time, even at night. Nothing is held for quiet hours any more.
         const lateBy = now.getTime() - job.dueAt.getTime();
-        const held = this.store.getKv(heldKey) === '1';
         let text = `Reminder: ${job.text}`;
-        if (held) text = `Reminder (held during quiet hours, was due ${formatWhen(job.dueAt, this.tz)}): ${job.text}`;
-        else if (lateBy > LATE_MS) text = `Reminder (late, was due ${formatWhen(job.dueAt, this.tz)}): ${job.text}`;
+        if (lateBy > LATE_MS) text = `Reminder (late, was due ${formatWhen(job.dueAt, this.tz)}): ${job.text}`;
         const sentKey = `${job.id}:${job.dueAt.getTime()}`;
         if (!this.sent.has(sentKey)) {
           try {
-            await this.send(owner, text);
+            await this.remind(owner, text, job, now);
           } catch (e) {
             // It stays pending and is tried again next tick. Other jobs still go out.
             this.noteFailure(e);
@@ -88,17 +90,61 @@ export class Scheduler {
           }
           this.sent.add(sentKey);
         }
-        if (held) this.store.deleteKv(heldKey);
+        // Left by a version that held repeating reminders at night. Harmless when there is none.
+        this.store.deleteKv(`held:${job.id}`);
         if (job.repeat === 'none') this.store.deleteJob(job.id);
         else this.store.setJobDue(job.id, nextDue(job.dueAt, job.repeat, this.tz, now));
         this.sent.delete(sentKey);
       }
 
+      if (this.opts.buttons) await this.expireButtons(owner, now);
       await this.maybeBrief(owner, now, quiet);
     } catch (e) {
       this.store.audit('error', `scheduler: ${e instanceof Error ? e.name : 'error'}`);
     } finally {
       this.running = false;
+    }
+  }
+
+  /**
+   * One reminder goes out. With buttons on it carries [Done] [10 min] [1 hour] when it lands
+   * on Telegram, and what the tap needs is kept in kv: a one-off job is deleted right after
+   * this, and a repeating one fires many times, so each firing gets its own name.
+   */
+  private async remind(owner: string, text: string, job: Job, now: Date): Promise<void> {
+    // A text too long for one message goes out as before: buttons can only sit under one message.
+    if (!this.opts.buttons || text.length > ONE_MESSAGE) {
+      await this.send(owner, text);
+      return;
+    }
+    const token = newToken();
+    // Written before it goes out, so a tap can never arrive ahead of its record.
+    noteFired(this.store, token, { text: job.text, shown: text, at: now.getTime(), urgent: job.urgent, state: 'open' });
+    let went: { channel: Channel; id: string | undefined; buttons: boolean };
+    try {
+      went = await this.send(owner, text, text, firedButtons(token));
+    } catch (e) {
+      dropFired(this.store, token);
+      throw e;
+    }
+    try {
+      // WhatsApp and iMessage have no buttons: there he answers a reminder in typed words.
+      if (went.buttons) noteFiredMessage(this.store, token, went.id);
+      else dropFired(this.store, token);
+    } catch {
+      // It went out. A store that is busy must not make it go out a second time.
+    }
+  }
+
+  /** Fired reminders older than 48 hours are forgotten, and the buttons nobody tapped are taken off. Best effort. */
+  private async expireButtons(owner: string, now: Date): Promise<void> {
+    try {
+      for (const old of expireFired(this.store, now)) {
+        if (old.messageId === undefined || !this.channel.edit) continue;
+        await this.channel.edit(owner, old.messageId, old.shown).catch(() => undefined);
+      }
+    } catch (e) {
+      this.store.audit('error', `scheduler: old reminder buttons not cleared (${e instanceof Error ? e.name : 'error'})`);
     }
   }
 
@@ -167,16 +213,19 @@ export class Scheduler {
    * `kept` is what goes in the chat history when it must differ from what was sent.
    * It goes where /here points (S2-W11, Telegram by default). When WhatsApp is down it
    * falls back to the main channel, so a reminder never waits on WhatsApp.
+   * `rows` are buttons for Telegram only: on any other channel the message goes out without them.
+   * Returns where it went, the id of the message there, and whether it carried the buttons.
    */
-  private async send(owner: string, text: string, kept = text): Promise<void> {
+  private async send(owner: string, text: string, kept = text, rows?: Button[][]): Promise<{ channel: Channel; id: string | undefined; buttons: boolean }> {
     let channel = this.channel.channel;
     let to = owner;
     const here = deliveryChannel(this.store);
     const hereOwner = here === channel ? undefined : this.store.getOwner(here);
     let sent = false;
+    let id: string | undefined;
     if (hereOwner) {
       try {
-        await this.channel.send({ channel: here, to: hereOwner, text });
+        id = await this.channel.send({ channel: here, to: hereOwner, text });
         channel = here;
         to = hereOwner;
         sent = true;
@@ -184,12 +233,14 @@ export class Scheduler {
         this.noteFailure(e, `${here} delivery`);
       }
     }
-    if (!sent) await this.channel.send({ channel, to, text });
+    const buttons = !sent && channel === 'telegram' && rows !== undefined;
+    if (!sent) id = await this.channel.send({ channel, to, text, ...(buttons ? { buttonRows: rows } : {}) });
     try {
       this.store.addMessage(channel, { role: 'assistant', text: kept }, this.now());
     } catch {
       // It went out. A store that is busy must not make it go out a second time.
     }
     this.store.audit('job', `${channel} ${text.length} chars`);
+    return { channel, id, buttons };
   }
 }

@@ -1,5 +1,5 @@
 import type { Job, Repeat, Store } from './store.js';
-import { formatTime, formatWhen, inQuietHours, parseLocal, wall, wallToUtc } from './time.js';
+import { formatTime, formatWhen, parseLocal, wall, wallToUtc } from './time.js';
 
 const REPEATS: Repeat[] = ['none', 'daily', 'weekdays', 'weekly'];
 const DIRECTIVE = /\[\[REMIND\s+(\{.*?\})\s*\]\]/gs;
@@ -94,12 +94,13 @@ const REPEAT_WORDS: Record<Repeat, string> = {
   weekly: ', every week',
 };
 
+/**
+ * One line, always. A reminder he set goes out at its time, also at night (owner's decision,
+ * 13 Dec 2026), so there is no quiet-hours note any more.
+ */
 export function confirmation(r: ReminderRequest, tz: string): string {
   let line = `Reminder set: ${formatWhen(r.at, tz)}${REPEAT_WORDS[r.repeat]}: ${r.text}`;
   if (r.urgent) line += ' (urgent)';
-  else if (r.repeat !== 'none' && inQuietHours(r.at, tz)) {
-    line += '\nThat is inside quiet hours (10 pm to 7 am), so each time it will reach you at 7:00 am. Say "urgent" if you want it on time.';
-  }
   return line;
 }
 
@@ -109,6 +110,46 @@ export function listText(jobs: Job[], tz: string): string {
     (j, i) => `${i + 1}. ${formatWhen(j.dueAt, tz)}${REPEAT_WORDS[j.repeat]}: ${j.text}${j.urgent ? ' (urgent)' : ''}`,
   );
   return `${lines.join('\n')}\nTo cancel one, send: /reminders cancel ${jobs.length}`;
+}
+
+const POLITE = '(?:\\s+(?:please|pls|plz|na|yaar|ji))?';
+const MINE = '(?:(?:my|the|all|all my|all the|my pending|pending)\\s+)?';
+const MERE = '(?:(?:mujhe|mainu|menu|zara|jara)\\s+)?(?:(?:mere|mera|meri|apne|saare|sare|saari|sari|sab|sabhi)\\s+){0,2}';
+const DIKHAO =
+  '(?:dikhao|dikha|dikhana|dikhado|dikha\\s+(?:do|de|dena|dijiye)|dikhaiye|batao|bata|batana|bata\\s+(?:do|de|dena)|btao|dasso|daso|dass|das|dass?\\s+(?:do|de|deo)|sunao|suna\\s+do)';
+const LIST_WORDS = [
+  // show my reminders, list reminders, show me all my reminders, can you show my reminders
+  `(?:(?:can|could)\\s+you\\s+)?(?:please\\s+)?(?:show|list|see|view|display)(?:\\s+me)?\\s+${MINE}reminders?(?:\\s+list)?`,
+  // my reminders, pending reminders, reminders, reminder list
+  `${MINE}(?:reminders(?:\\s+list)?|reminder\\s+list)`,
+  // what are my reminders, what reminders do i have
+  `(?:what|which)\\s+(?:are|r)\\s+(?:my|the)\\s+(?:pending\\s+)?reminders`,
+  `what(?:'s|s|\\s+is)\\s+(?:in\\s+|on\\s+)?my\\s+reminders?(?:\\s+list)?`,
+  `(?:what|which)\\s+reminders\\s+(?:do\\s+i\\s+have|have\\s+i\\s+set|are\\s+(?:set|pending|there))`,
+  `do\\s+i\\s+have\\s+any\\s+reminders?(?:\\s+(?:set|pending))?`,
+  // mere reminders dikhao, reminders dikha do, reminders batao, mere reminders dasso
+  `${MERE}reminders?(?:\\s+(?:ki|di)\\s+list)?\\s+${DIKHAO}`,
+  `${DIKHAO}\\s+${MERE}reminders?`,
+  `${MERE}reminders`,
+  // mere reminders kya hain, mere reminders ki ne
+  `${MERE}reminders?\\s+(?:kya\\s+(?:hai|hain|h)|kaun\\s+se\\s+(?:hai|hain)|ki\\s+(?:ne|han|hain)|kehde\\s+(?:ne|han))`,
+];
+const LIST_ASK = new RegExp(`^(?:${LIST_WORDS.join('|')})${POLITE}$`);
+
+/**
+ * True when the WHOLE message asks to see the reminder list, in plain words: "show my reminders",
+ * "mere reminders dikhao", "reminders dasso". The app then answers with the list itself, with no
+ * model call. It is tight on purpose: a longer sentence that only mentions reminders ("remind me
+ * to show my reminders list to Raj") is not a list request and goes to the model as before.
+ */
+export function asksForReminderList(message: string): boolean {
+  const text = message
+    .toLowerCase()
+    .replace(/[\u2019`]/g, "'")
+    .replace(/[\s.!?]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.length <= 60 && LIST_ASK.test(text);
 }
 
 /** "Under 120 words" (spec F3-5), for every brief, plain or written by the model. */

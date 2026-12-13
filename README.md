@@ -12,7 +12,8 @@ Sprint 1 is in progress. "Built" means the code is written and the machine check
 | Web questions that name their source | yes | Same as above. Web answers are slow (often over a minute). |
 | "Still working on it" for slow answers, `/stop`, emoji reaction and "typing" sign | yes | Not yet |
 | Memory you can see, correct and delete | yes | Real-AI round 1 reported passing on an older version. Not yet re-run. |
-| Reminders in plain words, repeating reminders, quiet hours | yes | Real-AI round 1 reported passing on an older version. Not yet re-run. |
+| Reminders in plain words, repeating reminders, on time day or night | yes | Real-AI round 1 reported passing on an older version. Not yet re-run. |
+| Reminder buttons on Telegram: Done and snooze under a reminder, Undo after "Reminder set", Cancel under `/reminders`; "show my reminders" in plain words | yes | Not yet. Rows in [docs/feel/M3-reminder-loop.md](docs/feel/M3-reminder-loop.md). |
 | Morning brief | part: reminders due today, plus today's meetings and unread mail count once Google is connected. No weather, and it does not pick out which mail needs you. | Not yet |
 | Gmail and Calendar, read-only | yes | Not yet. Needs your Google setup first. |
 
@@ -59,7 +60,7 @@ You can also just talk to it in plain words, for example "remind me at 6 pm to c
 |---------|--------------|
 | `/help` | Shows what it can do and the commands. `/start` does the same once you are paired. |
 | `/stop` | Halts whatever it is working on right now. |
-| `/reminders` | Lists your pending reminders, numbered. |
+| `/reminders` | Lists your pending reminders, numbered. On Telegram each has a Cancel button. "show my reminders" or "mere reminders dikhao" does the same. |
 | `/reminders cancel 2` | Cancels reminder number 2. |
 | `/memory` | Lists what it remembers about you, numbered, with the date it learned each. |
 | `/memory forget 2` | Deletes memory number 2. |
@@ -89,11 +90,11 @@ One per line. Lines starting with `#` are switched off.
 - `AGENT_DB`: where its database file is kept, used only when `AGENT_DATA_DIR` is not set. Default `agent.sqlite` inside the data folder.
 - `AGENT_HOST_LABEL`: your own short name for the machine it runs on, shown by `/status`. Optional.
 - `AGENT_DEADMAN_URL`: optional, off when empty. An `https://` address from an uptime check service you signed up for. The agent opens it every 5 minutes, so the service can warn you when the whole machine is down.
-- `AGENT_TZ`: your time zone, for reminders and quiet hours, for example `Asia/Kolkata`. Default: the PC's own zone.
+- `AGENT_TZ`: your time zone, for reminders and the morning brief, for example `Asia/Kolkata`. Default: the PC's own zone.
 - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: your own Google sign-in client, for mail and calendar. See [docs/SETUP-GOOGLE.md](docs/SETUP-GOOGLE.md).
 - `WHATSAPP_ENABLED` and `WHATSAPP_NUMBER`: `1` and the spare number with its country code, digits only, to turn WhatsApp on. Off when missing. See [docs/SETUP-WHATSAPP.md](docs/SETUP-WHATSAPP.md).
 
-Quiet hours are fixed at 10 pm to 7 am. Repeating reminders and the morning brief wait until 7 am. A one-off reminder you set yourself comes on time, even at night.
+Quiet hours are fixed at 10 pm to 7 am. Only the morning brief waits for them. Every reminder you set yourself, one-off or repeating, comes at its time, even at night.
 
 ## Where the logs are
 

@@ -4,7 +4,7 @@ import { Gate } from './gate.js';
 import { TYPING_EVERY_MS, reactionFor, type Feel } from './feel.js';
 import { ReminderTaps } from './reminder-taps.js';
 import { Choices } from './choices.js';
-import { addAll, confirmation, extractReminders, listText, briefText, type ReminderRequest } from './reminders.js';
+import { addAll, asksForReminderList, confirmation, extractReminders, listText, briefText, type ReminderRequest } from './reminders.js';
 import { extractMemory, memoryList, memoryNote, MAX_FACTS } from './memory.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives } from './agent/directives.js';
@@ -413,6 +413,8 @@ export class App {
     if (isRedirect(text) || isBareCode(text)) return this.finishSignIn(m, text, epoch);
     // "/reminders" is a command. "/ what is this" and "/home/notes.txt" are just text.
     if (/^\/[a-z]+(@\w+)?(\s|$)/i.test(text)) return this.command(m, text, epoch);
+    // M3: "show my reminders" and the like are answered with the list itself, with no model call.
+    if (this.feel.reminderButtons && files.length === 0 && asksForReminderList(text)) return this.command(m, '/reminders', epoch);
     // Typed words never approve (S2 law 5). The model is not asked, so it cannot be talked into it.
     // On WhatsApp the typed code is the button (S2-W6): a code the adapter did not match, or bare words, run nothing.
     const typedCodes = m.channel === 'whatsapp' || m.channel === 'imessage';
@@ -471,14 +473,15 @@ export class App {
     // also when it asks for a lookup in the same breath. Right after outside text it may not:
     // the lookup still runs (it only reads), and anything else it asked for is named, not done.
     const own = tainted
-      ? { text: '', lines: /\[\[(REMIND|REMEMBER|FORGET)\b/.test(reply.text) ? [TEXT.taintedOff] : [], set: [] }
+      ? { text: '', lines: /\[\[(REMIND|REMEMBER|FORGET)\b/.test(reply.text) ? [TEXT.taintedOff] : [], set: [], ids: [] }
       : this.applyOwnDirectives(reply.text);
     const setByOwn = own.set;
     if (!query && !asked) {
       // A mail or event is only ever a card (S2 law 5). It warns when the chat it was written from holds outside text.
       const w = this.prepareWrite(reply.text);
       const out = [own.text, ...own.lines, ...w.lines].filter(Boolean).join('\n');
-      if (out || !w.write) await this.say(m, out || TEXT.noAnswer);
+      // M3: reminders he set directly in this reply get an Undo button each.
+      if (out || !w.write) await this.say(m, out || TEXT.noAnswer, false, own);
       if (w.write && epoch === this.epoch) await this.approvals.proposeTurn(m.channel, m.senderId, [], w.write, this.historyTainted());
       return;
     }
@@ -627,9 +630,10 @@ export class App {
   }
 
   /** Stores the reply in the chat and sends it. */
-  private async say(m: InboundMessage, text: string, tainted = false): Promise<void> {
+  private async say(m: InboundMessage, text: string, tainted = false, undo?: { set: ReminderRequest[]; ids: number[] }): Promise<void> {
     this.speech?.said.push(text);
     this.store.addMessage(m.channel, { role: 'assistant', text, ...(tainted ? { tainted: true } : {}) }, this.now());
+    if (undo?.ids.length && this.feel.reminderButtons && this.taps && m.channel === 'telegram') return this.taps.sendSet(m, text, undo.set, undo.ids);
     await this.send(m, text);
   }
 
@@ -637,10 +641,10 @@ export class App {
    * Acts on the reminders and memory changes in a reply that was written from the owner's own
    * words only. Returns what is left of the text and the app's own confirmation lines.
    */
-  private applyOwnDirectives(replyText: string): { text: string; lines: string[]; set: ReminderRequest[] } {
+  private applyOwnDirectives(replyText: string): { text: string; lines: string[]; set: ReminderRequest[]; ids: number[] } {
     const now = this.now();
     const found = extractReminders(replyText, this.tz, now);
-    addAll(this.store, found.requests);
+    const ids = addAll(this.store, found.requests);
     const facts = this.store.facts();
     const mem = extractMemory(found.text, facts);
     for (const f of mem.forget) this.store.deleteFact(f.id);
@@ -663,7 +667,7 @@ export class App {
     if (mem.rejected > 0 || saved.length < mem.remember.length || left.some((d) => /^\[\[(REMEMBER|FORGET)/.test(d))) {
       lines.push(TEXT.memoryRejected);
     }
-    return { text: clean(mem.text), lines, set: found.requests };
+    return { text: clean(mem.text), lines, set: found.requests, ids };
   }
 
   /** The quarantined reader gets the search words only. Undefined means the search failed. */
@@ -824,6 +828,8 @@ export class App {
       case '/start':
         return this.send(m, TEXT.help);
       case '/reminders':
+        // M3: on Telegram the list comes with a Cancel button per reminder. Typed "/reminders cancel 2" is unchanged.
+        if (args[0] !== 'cancel' && this.feel.reminderButtons && this.taps && m.channel === 'telegram') return this.taps.sendList(m);
         return this.send(m, this.reminders(args));
       case '/brief': {
         const out = await this.brief(m, args, text, epoch);

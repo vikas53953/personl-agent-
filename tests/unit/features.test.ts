@@ -178,7 +178,8 @@ test('F3-5 (part): the morning brief comes once, after its time, with the day\'s
   assert.ok((channel.sent.at(-1)?.text.split(/\s+/).length ?? 999) < 120);
 });
 
-test('F3-6: a repeating reminder is not sent in quiet hours unless urgent; it arrives at 7 am', async () => {
+// Changed on 13 Dec 2026 by the owner: a reminder he set arrives at its time, also at night.
+test('F3-6: a repeating reminder he set arrives on time in quiet hours, urgent or not, and nothing more comes at 7 am', async () => {
   const { store, channel, scheduler, clock, app } = await paired();
   await app.enqueue(msg(OWNER, '/brief off'));
   store.addJob(new Date('2026-12-10T17:30:00Z'), 'daily', 'normal', false); // 11:00 pm
@@ -186,20 +187,22 @@ test('F3-6: a repeating reminder is not sent in quiet hours unless urgent; it ar
   const before = channel.sent.length;
   clock.set(new Date('2026-12-10T17:30:10Z'));
   await scheduler.tick();
-  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), ['Reminder: urgent one']);
+  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), ['Reminder: normal', 'Reminder: urgent one']);
+  assert.equal(store.getKv(`held:${store.pendingJobs()[0]!.id}`), undefined);
   clock.set(new Date('2026-12-11T01:29:00Z')); // 6:59 am
   await scheduler.tick();
-  assert.equal(channel.sent.length, before + 1);
   clock.set(new Date('2026-12-11T01:30:10Z')); // 7:00 am
   await scheduler.tick();
-  assert.match(channel.sent.at(-1)?.text ?? '', /^Reminder \(held during quiet hours, was due Thu 10 Dec, 11:00 pm IST\): normal$/);
+  assert.equal(channel.sent.length, before + 2, 'nothing was held for the morning');
+  // The repeating one comes again the next night, at its own time.
+  assert.equal(store.pendingJobs()[0]!.dueAt.toISOString(), '2026-12-11T17:30:00.000Z');
 });
 
-test('F3-6: setting a repeating reminder inside quiet hours warns that it will be held', async () => {
+test('F3-6: setting a repeating reminder inside quiet hours gives one plain line, with no quiet-hours note', async () => {
   const { app, channel, brain } = await paired();
   brain.script.push(remind({ at: '2026-12-10T23:00', repeat: 'daily', text: 'take medicine' }));
   await app.enqueue(msg(OWNER, 'remind me at 11 pm to take medicine'));
-  assert.match(channel.sent.at(-1)?.text ?? '', /quiet hours.*7:00 am/s);
+  assert.equal(channel.sent.at(-1)?.text, 'ok\nReminder set: Thu 10 Dec, 11:00 pm IST, every day: take medicine');
 });
 
 test('F3-7: with no clear time the model asks, and nothing is stored', async () => {
