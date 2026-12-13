@@ -68,7 +68,7 @@ async function main(): Promise<void> {
   const route = imessageRoute();
   if (route) console.error(`IMESSAGE_ENABLED=1 with route ${route}, but that route is not built yet. iMessage stays off.`);
   const channels = new ChannelRouter(telegram, whatsapp ? [whatsapp.adapter] : [], (l) => console.error(l));
-  const reader = new ClaudeCodeReader(config.model, undefined, config.brain === 'plan');
+  const reader = new ClaudeCodeReader(config.model, undefined, config.brain === 'plan', config.timeZone);
   // The model-written brief reads mail, calendar and the web, so it is on only with the plan
   // brain too. With the API brain the brief stays plain code: reminders and counts.
   const brief =
@@ -90,6 +90,7 @@ async function main(): Promise<void> {
     whatsapp,
     voiceIn: voice.voiceIn,
     voiceOut: voice.voiceOut,
+    feel: { sources: true },
   });
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,

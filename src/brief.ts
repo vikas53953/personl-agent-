@@ -1,4 +1,5 @@
 import type { Brain, WebReader } from './types.js';
+import { withoutLinks } from './links.js';
 import type { Store } from './store.js';
 import type { GoogleAuth } from './google/oauth.js';
 import { escapeTags } from './agent/claude-code-brain.js';
@@ -181,7 +182,8 @@ export class BriefWriter {
     try {
       const r = await within(this.readerMs, signal, (s) => this.reader!.search(`weather today in ${city}`, s));
       this.store.audit('web', `brief: weather looked up, ${r.text.length} chars back`);
-      return r.text.slice(0, WEATHER_CHARS);
+      // The brief shows no links: the reader's source addresses are taken out, its dates stay.
+      return withoutLinks(r.text).slice(0, WEATHER_CHARS);
     } catch (e) {
       this.store.audit('error', `brief: weather left out (${e instanceof Error ? e.name : 'error'})`);
       return undefined;

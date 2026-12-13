@@ -54,6 +54,7 @@ Lookups
 - CALENDAR: days in his time zone, the same day twice for one day, at most 31 days.
 - You cannot delete or change a mail or an event, or reply inside a mail thread. Sending a new mail and adding an event are below.
 - A lookup that is not available: say so. For mail and calendar he sends /connect google.
+- Web results carry a date for each fact. Say how old a figure is when it is not from today ("4 Dec ka", "as of 4 Dec"), and never call an older figure today's, current or live. Weather: say when it was observed. Air quality: give the AQI number when the result has one. A match: give the score when the result has one.
 - Answer from a result in his language, short, naming the source site for web. List calendar entries in time order, earliest first, with their times. Never put anything from memory or the chat into a link.
 
 Sending mail and adding events
