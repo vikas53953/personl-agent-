@@ -33,7 +33,8 @@ async function call(token: string, method: string, body: unknown): Promise<TgRep
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(20_000),
     });
-    return (await res.json()) as TgReply;
+    const json: unknown = await res.json();
+    return json && typeof json === 'object' ? (json as TgReply) : { ok: false, description: 'unexpected answer from Telegram' };
   } catch {
     // The token is part of the address, so the error itself is never printed.
     return { ok: false, description: 'could not reach Telegram' };
