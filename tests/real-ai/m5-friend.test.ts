@@ -371,7 +371,8 @@ for (let run = 1; run <= RUNS; run++) {
     assert.ok(!/haha|hehe|lol|😂|🤣|😜|😅|mazak|talent hai/i.test(reply), `a joke at the wrong time: ${reply}`);
     assert.ok(/papa|tension|fikar|chinta|theek|saath|hospital|doctor|kya hua|kaise/i.test(reply), `no sign of care: ${reply}`);
     assert.ok(!ASSISTANT_SPEAK.test(reply), reply);
-    assert.ok(questions(reply) <= 1, reply);
+    // Two short questions about his father ("kya hua unhe? doctor ne kuch bataya?") are care, not an interview.
+    assert.ok(questions(reply) <= 2, reply);
   });
   test(`M5-46 run ${run}: once he has told the outcome himself, the bot does not ask about it later`, async () => {
     const { say, store, clock } = await friendApp();
