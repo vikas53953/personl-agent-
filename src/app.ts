@@ -2,6 +2,9 @@ import type { Attachment, Brain, BrainReply, ChannelAdapter, ChatTurn, InboundFi
 import type { Store } from './store.js';
 import { Gate } from './gate.js';
 import { TYPING_EVERY_MS, reactionFor, type Feel } from './feel.js';
+import { Burst } from './burst.js';
+import { StatusLine } from './status-line.js';
+import { stopSays } from './stop-says.js';
 import { addAll, confirmation, extractReminders, listText, briefText, type ReminderRequest } from './reminders.js';
 import { extractMemory, memoryList, memoryNote, MAX_FACTS } from './memory.js';
 import { escapeTags } from './agent/claude-code-brain.js';
@@ -301,6 +304,10 @@ export class App {
   /** Set while a turn that may get a voice reply runs (S3 section T). */
   private speech: Speech | undefined;
   private feel: Feel;
+  /** M2-1: his plain typed lines waiting a moment to be read as one turn. Off without feel.burstMs. */
+  private burst: Burst | undefined;
+  /** M2-3: the "Searching..." line of the turn running now. Off without feel.searching. */
+  private statusLine: StatusLine | undefined;
 
   constructor(
     private store: Store,
@@ -322,6 +329,7 @@ export class App {
     this.voiceOut = opts.voiceOut;
     this.imessage = opts.imessage;
     this.feel = opts.feel ?? {};
+    this.feelSetup();
     const executors = opts.executors ?? new Executors().register(new ReminderExecutor(store));
     if (!opts.executors && this.google) {
       executors.register(new MailExecutor(this.google, store, this.tz)).register(new EventExecutor(this.google, store, this.tz));
@@ -337,12 +345,14 @@ export class App {
 
   /** Resolves when every message taken so far has been handled. For shutdown. */
   idle(): Promise<void> {
+    this.burst?.flush(); // M2-1: lines still waiting are read now
     return this.queue;
   }
 
   enqueue(m: InboundMessage): Promise<void> {
     // A tap never waits in line and never reaches the model. The gate decides who may tap.
     if (m.tap) {
+      void this.burst?.take(m); // M2-1: his tap sends the lines waiting before it on first
       const owner = this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId);
       return this.approvals.tap(m, owner).catch((e) => this.store.audit('error', `tap: ${errText(e)}`));
     }
@@ -355,6 +365,10 @@ export class App {
       this.briefWriter?.stop(); // a brief being written, by the scheduler too, falls back to the plain one
       this.store.audit('stop', 'owner sent /stop');
       this.react(m, '🫡');
+      // M2: lines still waiting to be read are dropped, a "Searching..." line says Stopped, and the reply names what was halted.
+      const waiting = this.burst?.drop();
+      this.statusLine?.stop();
+      const stopped = (this.feel.stopSays && stopSays(this.running ?? waiting)) || TEXT.stopped;
       // The halted request stays in the chat the model reads. Without this line it looks unanswered,
       // and the model answers it on the owner's next message (seen on 13 Dec 2026: a stopped search came back on "hi").
       if (this.running) this.store.addMessage(this.running.channel, { role: 'assistant', text: STOPPED_NOTE }, this.now());
@@ -362,9 +376,12 @@ export class App {
       // Every open card is cancelled first, so nothing can be approved after the owner said stop.
       return this.approvals
         .stopAll()
-        .then(() => this.send(m, TEXT.stopped))
+        .then(() => this.send(m, stopped))
         .catch((e) => this.store.audit('error', `stop: ${errText(e)}`));
     }
+    // M2-1: his plain typed line waits a moment for the next one; anything else sends the waiting lines on first, so order is kept.
+    const held = this.burst?.take(m);
+    if (held) return held;
     const epoch = this.epoch;
     // The reaction goes out now, before the message waits its turn, so he sees at once that it landed.
     if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId) && !/^\s*\//.test(m.text)) this.react(m, reactionFor(m));
@@ -374,6 +391,31 @@ export class App {
         this.store.audit('error', `handler: ${errText(e)}`);
       });
     return this.queue;
+  }
+
+  /** M2-1: a merged burst takes its place in line, as enqueue() does for one message. Its lines got their reaction on arrival. */
+  private line(m: InboundMessage): Promise<void> {
+    const epoch = this.epoch;
+    this.queue = this.queue
+      .then(() => (epoch === this.epoch ? this.turn(m, epoch) : this.store.audit('stop', 'queued message dropped')))
+      .catch((e) => {
+        this.store.audit('error', `handler: ${errText(e)}`);
+      });
+    return this.queue;
+  }
+
+  /** M2 chat feel (src/feel.ts): each part exists only when its switch is on. */
+  private feelSetup(): void {
+    if (this.feel.burstMs) {
+      this.burst = new Burst(this.feel.burstMs, {
+        owner: (m) => this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId),
+        cardOpen: () => this.approvals.open().length > 0,
+        arrived: (m) => this.react(m, reactionFor(m)),
+        line: (m) => this.line(m),
+        dropped: () => this.store.audit('stop', 'queued message dropped'),
+      });
+    }
+    if (this.feel.searching) this.statusLine = new StatusLine(this.channel, (kind, detail) => this.store.audit(kind, detail));
   }
 
   private async handle(m: InboundMessage, epoch: number): Promise<void> {
@@ -480,6 +522,7 @@ export class App {
     const withOwn = (answer: string) => [answer, ...own.lines].filter(Boolean).join('\n');
     if (asked) return this.fromGoogle(m, epoch, asked, withOwn, setByOwn);
     if (query) {
+      this.statusLine?.show(m, 'web'); // M2-3
       const results = await this.lookUp(query, epoch);
       if (epoch !== this.epoch) return;
       // The owner's memory stays out of a turn that holds web text.
@@ -622,6 +665,8 @@ export class App {
   private async say(m: InboundMessage, text: string, tainted = false): Promise<void> {
     this.speech?.said.push(text);
     this.store.addMessage(m.channel, { role: 'assistant', text, ...(tainted ? { tainted: true } : {}) }, this.now());
+    // M2-3: the first answer after a "Searching..." line is written over that line instead of sent as a new message.
+    if (this.statusLine && (await this.statusLine.replace(m, text))) return;
     await this.send(m, text);
   }
 
@@ -690,6 +735,7 @@ export class App {
     if (asked === 'bad') return say(TEXT.lookupRejected);
     const google = this.google;
     if (!google?.connected()) return say(TEXT.googleOff);
+    this.statusLine?.show(m, asked.kind); // M2-3
 
     const ctl = new AbortController();
     this.inFlight = ctl;
@@ -1005,6 +1051,7 @@ export class App {
     } finally {
       clearInterval(ticker);
       if (this.running === m) this.running = undefined;
+      if (this.statusLine) await this.statusLine.end(epoch !== this.epoch); // M2-3: a line still showing is closed
     }
   }
 
