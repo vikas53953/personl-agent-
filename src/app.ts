@@ -2,7 +2,7 @@ import type { Attachment, Brain, BrainReply, ChannelAdapter, ChatTurn, InboundFi
 import type { Store } from './store.js';
 import { Gate } from './gate.js';
 import { TYPING_EVERY_MS, reactionFor, type Feel } from './feel.js';
-import { guardLinks, guardRawReply, plainLinksIn, readerLinks, sourcesBlock } from './links.js';
+import { guardLinks, guardRawReply, readerLinks, sourcesBlock } from './links.js';
 import { ReminderTaps } from './reminder-taps.js';
 import { Choices } from './choices.js';
 import { addAll, asksForReminderList, confirmation, extractReminders, listText, briefText, type ReminderRequest } from './reminders.js';
@@ -482,8 +482,6 @@ export class App {
     if (tainted && !query && !asked) {
       // It may propose, never execute: reminders become cards, memory changes are dropped.
       const off = TAINT_DROPPED.test(reply.text) ? TEXT.taintedOff : '';
-      // M4: right after outside text only a link already in the chat (typed by him, or shown and checked) stays a link.
-      if (this.sources) reply.text = guardRawReply(reply.text, plainLinksIn(this.store.recentMessages(HISTORY_TURNS).map((t) => t.text).join('\n')), true);
       return this.taintedReply(m, reply.text, [], false, (answer) => [answer, off].filter(Boolean).join('\n'), off !== '');
     }
     // This first reply saw only the owner's own words, so it may set reminders and change memory,
@@ -606,11 +604,11 @@ export class App {
     webText?: string,
   ): Promise<void> {
     const epoch = this.epoch;
-    // M4: the app, not the model, decides which links the owner can tap (src/links.ts).
-    const web = webText !== undefined;
-    const guard = this.sources && (fromUntrusted || web);
-    const allowed = guard && web ? readerLinks(webText) : [];
-    if (guard) replyText = guardRawReply(replyText, allowed, !web);
+    // M4: under a web answer the app, not the model, decides which links are shown (src/links.ts).
+    // Links in replies about his own mail, calendar, photos and files stay as written (his choice, 13 Dec 2026).
+    const guard = this.sources && webText !== undefined;
+    const allowed = guard ? readerLinks(webText) : [];
+    if (guard) replyText = guardRawReply(replyText, allowed);
     // Law 4: a reply written from outside text never picks what is spoken; the shown answer is.
     if (this.speech) this.speech.say = undefined;
     const found = extractReminders(replyText, this.tz, this.now());
@@ -618,7 +616,7 @@ export class App {
       a.at.getTime() === b.at.getTime() && a.repeat === b.repeat && a.text === b.text && a.urgent === b.urgent;
     const cards = found.requests.filter((r) => !setByOwn.some((o) => same(o, r)));
     const w = this.prepareWrite(replyText);
-    const g = guard ? guardLinks(clean(found.text), allowed, !web) : { text: clean(found.text), cited: [] };
+    const g = guard ? guardLinks(clean(found.text), allowed) : { text: clean(found.text), cited: [] };
     // The Sources block goes last, under the app's own lines, and only under an answer.
     const block = g.text || g.cited.length > 0 ? sourcesBlock(allowed) : '';
     const answer = [g.text, ...w.lines].filter(Boolean).join('\n') || (cards.length > 0 || w.write || told || block ? '' : TEXT.noAnswer);

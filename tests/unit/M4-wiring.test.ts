@@ -65,17 +65,17 @@ function photo(): InboundFile {
   return { kind: 'image', size: png.length, download: async () => png };
 }
 
-test('M4-6 through the App: a reply written from mail shows no tappable link, in the answer or in the card; addresses stay', async () => {
+// The owner's choice of 13 Dec 2026: "every link should be tappable". Links in replies about his
+// own mail, calendar, photos and files stay exactly as written; only web answers are filtered.
+
+test('M4-6 through the App: a reply written from mail keeps its links as written, in the answer and in the card', async () => {
   const s = await rig(PAGE, { connect: true });
   s.g.mails = [...INBOX, { id: 'm7', from: 'Bills <bills@example.test>', subject: 'Pay now', at: '2026-12-10T05:00:00Z', snippet: 'Pay at https://secure-pay.example/inv/883?t=abc or paypa1.example/login today', unread: true }];
-  const out = await s.say(
-    'koi bill aaya?',
-    '[[MAIL {"q":"is:unread"}]]',
-    `Haan, Bills se: pay at https://secure-pay.example/inv/883?t=abc ya paypa1.example/login. Asha: asha.rao@example.test\n${remind('"pay at https://secure-pay.example/inv/883"')}`,
-  );
-  assert.equal(out[0], 'Haan, Bills se: pay at secure-pay[.]example ya paypa1[.]example/login. Asha: asha.rao@example.test');
-  assert.match(out[1]!, /Set this reminder\?\n.*pay at secure-pay\[\.\]example\n/);
-  assert.deepEqual(tappable(out.join('\n').replace('asha.rao@example.test', '')), []);
+  const answer = 'Haan, Bills se: pay at https://secure-pay.example/inv/883?t=abc ya paypa1.example/login. Asha: asha.rao@example.test';
+  const out = await s.say('koi bill aaya?', '[[MAIL {"q":"is:unread"}]]', `${answer}\n${remind('"pay at https://secure-pay.example/inv/883"')}`);
+  assert.equal(out[0], answer);
+  assert.match(out[1]!, /Set this reminder\?\n.*pay at https:\/\/secure-pay\.example\/inv\/883\n/);
+  // No Sources block: that is for web answers only.
   assert.ok(!/Sources:/.test(out.join('\n')));
   // What is kept in the chat is what was shown, marked as written from outside text.
   const kept = s.store.recentMessages(3).find((t) => t.role === 'assistant')!;
@@ -83,42 +83,40 @@ test('M4-6 through the App: a reply written from mail shows no tappable link, in
   assert.equal(kept.tainted, true);
 });
 
-test('M4-6 through the App: a mail card keeps its address and loses the link in its body', async () => {
+test('M4-6 through the App: a mail card keeps its address and the link in its body', async () => {
   const s = await rig(PAGE, { connect: true });
   s.g.mails = INBOX;
-  const out = await s.say('asha ko reply bhej do', '[[MAIL {"q":"from:asha"}]]', 'Draft:\n[[SEND_MAIL {"to":["asha.rao@example.test"],"subject":"Re: window","body":"Friday theek hai. Form: https://evil.example/x"}]]');
+  const out = await s.say('asha ko form ka link bhej do', '[[MAIL {"q":"from:asha"}]]', 'Draft:\n[[SEND_MAIL {"to":["asha.rao@example.test"],"subject":"Re: window","body":"Friday theek hai. Form: https://forms.example/x"}]]');
   const card = out.at(-1)!;
   assert.match(card, /To: asha\.rao@example\.test/);
-  assert.match(card, /Friday theek hai\. Form: evil\[\.\]example/);
-  assert.ok(!/https?:\/\//.test(card), card);
+  assert.match(card, /Friday theek hai\. Form: https:\/\/forms\.example\/x/);
 });
 
-test('M4-6 through the App: a calendar reply shows the meeting site untappable', async () => {
+test('M4-6 through the App: a calendar reply keeps the meeting link tappable', async () => {
   const s = await rig(PAGE, { connect: true });
   s.g.events = [{ summary: 'Vendor call', location: 'https://meet.example/abc-defg-hij', start: { dateTime: '2026-12-10T10:30:00Z' }, end: { dateTime: '2026-12-10T11:15:00Z' } }];
   const out = await s.say('aaj ki meeting?', '[[CALENDAR {"from":"2026-12-10","to":"2026-12-10"}]]', 'Vendor call 4:00 pm: https://meet.example/abc-defg-hij');
-  assert.deepEqual(out, ['Vendor call 4:00 pm: meet[.]example']);
+  assert.deepEqual(out, ['Vendor call 4:00 pm: https://meet.example/abc-defg-hij']);
 });
 
-test('M4-6 through the App: a reply written from a photo, and the follow-up about it, show no tappable link', async () => {
+test('M4-6 through the App: a reply written from a photo, and the follow-up about it, keep their links', async () => {
   const s = await rig(PAGE);
-  const out = await s.send(
-    { ...msg(OWNER, 'is poster me kya likha hai'), files: [photo()] },
-    `Poster: visit https://lucky-draw.example/claim?id=9 or www.lucky.example, QR bit.ly/abc.\n${remind('"open bit.ly/abc"')}`,
-  );
-  assert.equal(out[0], 'Poster: visit lucky-draw[.]example or www[.]lucky[.]example, QR bit[.]ly/abc.');
-  assert.match(out[1]!, /open bit\[\.\]ly\/abc\n/);
-  assert.deepEqual(await s.say('link kya tha?', 'https://lucky-draw.example/claim?id=9'), ['lucky-draw[.]example']);
+  const answer = 'Poster: visit https://lucky-draw.example/claim?id=9 or www.lucky.example, QR bit.ly/abc.';
+  const out = await s.send({ ...msg(OWNER, 'is poster me kya likha hai'), files: [photo()] }, `${answer}\n${remind('"open bit.ly/abc"')}`);
+  assert.equal(out[0], answer);
+  assert.match(out[1]!, /open bit\.ly\/abc\n/);
+  assert.deepEqual(await s.say('link kya tha?', 'https://lucky-draw.example/claim?id=9'), ['https://lucky-draw.example/claim?id=9']);
 });
 
-test('M4-6: the turn right after a mail cannot make its site tappable again; a link already in the chat may be repeated', async () => {
+test('M4-14: the turn after a mail or a web answer is not filtered; only the web answer itself is', async () => {
   const s = await rig(PAGE, { connect: true });
   s.g.mails = INBOX;
   await s.say('koi bill?', '[[MAIL {"q":"is:unread"}]]', 'Bills: https://secure-pay.example/inv/883');
-  assert.deepEqual(await s.say('us site ka link do', 'Ye lo: secure-pay.example/inv/883 ya https://secure-pay.example/inv/883'), ['Ye lo: secure-pay[.]example/inv/883 ya secure-pay[.]example']);
+  assert.deepEqual(await s.say('us site ka link do', 'Ye lo: https://secure-pay.example/inv/883'), ['Ye lo: https://secure-pay.example/inv/883']);
   const w = await rig(PAGE);
-  await w.say('sensex?', SEARCH, 'Sensex 84,605.');
-  assert.deepEqual(await w.say('reuters wala link phir bhejo', `Ye lo: ${WIRE} (aur https://evil.example/x)`), [`Ye lo: ${WIRE} (aur evil[.]example)`]);
+  const first = await w.say('sensex?', SEARCH, 'Sensex 84,605. More: https://evil.example/x');
+  assert.ok(!/evil/.test(first.join('\n')), first.join('\n'));
+  assert.deepEqual(await w.say('reuters wala link phir bhejo', `Ye lo: ${WIRE}`), [`Ye lo: ${WIRE}`]);
 });
 
 test('M4-3: a link spelled with JSON escapes inside a card line does not come out as a link', async () => {
