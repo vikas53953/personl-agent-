@@ -125,3 +125,27 @@ Not copied: the onboarding "bouncer" that roasts and haggles (reviews say it put
 - The check-in call does not see tainted lines nor the bot's own replies within 6 messages after one.
 - A follow-up or check-in line is refused when it holds a link, a bare domain, an @handle, a /command, a word like PIN, OTP, password or UPI, or starts like an app line ("Reminder set:", "Card result:").
 - A quiet save that looks like a secret is dropped; a quiet save next to a FORGET is shown.
+
+## Rework of 13 Dec, evening: his prompt is the personality
+
+His words after the retest: "Seems like you are just wiring the rules ... LLM should be applying the thinking and thought ... according to the context, LLM should be replying, or LLM should be applying the emoji, rather than we just writing some rules, because those rules, at the end of a day, get failed."
+
+What changed:
+
+- The top of `SYSTEM_PROMPT` is now his own Sharp Friend prompt, section by section and close to word for word (identity, learning him, voice, never say, attitude 5 of 5, drop the act, push back, real work, how the text is sent, texting first, continuity, his five examples). It comes before the app's mechanics. Only the names changed to fit this app: "the user" is "he", a reaction and silence are the REACT line.
+- A line under the identity says nothing below is a script and there is no fixed reply to any message.
+- Removed: my own "Asking" rule list, the extra examples (they were being sent back word for word), the stock reminder lines, the word lists for "be serious".
+- Kept as rules, on purpose: the security laws, approvals, what is never saved, and how each directive line is written. Those are safety and mechanics, not voice.
+- Bubbles (`src/bubbles.ts`, switch `feel.bubbles`, pause `feel.bubbleMs`): each chat line is its own message, at most four; a `<block>`, a list or a run of "label: value" lines stays whole; the app's own lines are one message after the model's words. The app tells the splitter which lines are its own, so wording is never guessed. A question with buttons sends its lead line first.
+
+Rows:
+
+| Row | What | Check |
+|---|---|---|
+| M5-50 | casual chat: at most four short bubbles, his casing, no tags, no help-desk talk | real AI, fresh messages |
+| M5-51 | a long answer stays together; "ok thanks" gets no words | real AI |
+| M5-52 | an eight-message chat is printed for a person to judge against his prompt | real AI, read by a person |
+
+The count checks in the older rows (exactly no question, exactly one question) were loosened to "at most one": the reply is the model's call.
+
+Not done here, told to the integrator: the app's own lines ("Reminder set: ...") are still sentence case; an emoji put beside words is not kept in the chat the model reads, so it cannot see its own last reactions; a web answer is one message with its Sources block.

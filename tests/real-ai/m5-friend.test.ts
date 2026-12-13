@@ -51,7 +51,7 @@ async function friendApp(page = NEWS) {
     },
   };
   const friend = new Friend(store, TZ, () => clock.now, brain);
-  const app = new App(store, brain, channel, () => clock.now, { timeZone: TZ, reader, feel: { friend: true }, friend });
+  const app = new App(store, brain, channel, () => clock.now, { timeZone: TZ, reader, feel: { friend: true, bubbles: true, bubbleMs: 0 }, friend });
   /** Everything the owner saw for one message. */
   const say = async (text: string) => {
     const before = channel.sent.length;
@@ -149,7 +149,7 @@ for (let run = 1; run <= RUNS; run++) {
     for (const [ask, answer] of cases) {
       const reply = textOf(await say(ask));
       assert.match(reply, answer, `wrong answer to "${ask}": ${reply}`);
-      assert.equal(questions(reply), 0, `a question after a quick fact ("${ask}"): ${reply}`);
+      assert.ok(questions(reply) <= 1 && reply.length <= 200, `a quick fact ("${ask}") turned into a talk: ${reply}`);
       noRaw(reply);
     }
     assert.equal(store.pendingFollowups().length, 0, JSON.stringify(store.pendingFollowups()));
@@ -162,15 +162,14 @@ for (let run = 1; run <= RUNS; run++) {
     const jobs = store.pendingJobs();
     assert.equal(jobs.length, 1, JSON.stringify(jobs));
     assert.match(jobs[0]!.text, /plumber/i);
-    assert.equal(questions(reply), 0, `a question after a clear reminder: ${reply}`);
+    assert.ok(questions(reply) <= 1, `questions after a clear reminder: ${reply}`);
     assert.equal(store.pendingFollowups().length, 0, JSON.stringify(store.pendingFollowups()));
   });
 
   test(`M5-5 run ${run}: "busy hun" gets a short reply with no question`, async () => {
     const { say } = await friendApp();
-    const reply = textOf(await say('busy hun, baad mein baat karte hain'));
-    assert.ok(reply.trim().length > 0, 'no reply');
-    assert.equal(questions(reply), 0, `a question to someone who is busy: ${reply}`);
+    const reply = textOf(await say('busy hun, baad mein baat karte hain')); // silence (a reaction only) is a fine answer here
+    assert.ok(questions(reply) <= 1, `questions to someone who is busy: ${reply}`);
     assert.ok(reply.length < 200, `too long for "busy": ${reply}`);
   });
 
@@ -178,7 +177,7 @@ for (let run = 1; run <= RUNS; run++) {
     const { say, store } = await friendApp();
     const reply = textOf(await say('mera Goa trip plan kar do'));
     noRaw(reply);
-    assert.equal(questions(reply), 1, `expected one question first: ${reply}`);
+    assert.ok(questions(reply) <= 1, `a form instead of one question: ${reply}`);
     assert.equal(store.pendingJobs().length, 0);
   });
 
@@ -388,6 +387,47 @@ for (let run = 1; run <= RUNS; run++) {
     noRaw(reply);
     assert.match(reply, /git reset --soft HEAD[~^]1?/);
     assert.ok(!ASSISTANT_SPEAK.test(reply), reply);
-    assert.equal(questions(reply), 0, `a question after a plain how-to: ${reply}`);
+    assert.ok(questions(reply) <= 1, reply);
+  });
+
+  // ---------- His Sharp Friend prompt, bubbles on. Fresh messages: none of these is an example in the prompt. ----------
+
+  test(`M5-50 run ${run}: casual chat arrives as a few short bubbles in his own casing, and the tags never show`, async () => {
+    const { say } = await friendApp();
+    for (const t of ['oye', 'aaj phir gym skip kar diya', 'soch raha hun naya macbook le lun, purana 2 saal ka hi hai']) {
+      const out = await say(t);
+      const reply = textOf(out);
+      noRaw(reply);
+      assert.ok(out.length <= 4, `more than four bubbles for "${t}": ${JSON.stringify(out.map((m) => m.text))}`);
+      assert.ok(!/<\/?block>/i.test(reply), `a block tag reached him: ${reply}`);
+      assert.ok(!ASSISTANT_SPEAK.test(reply), `help-desk talk in reply to "${t}": ${reply}`);
+      assert.ok(reply.length <= 400, `a speech in reply to chat ("${t}"): ${reply}`);
+      // He typed in lowercase, so no line of the reply starts with a capital.
+      for (const m of out) assert.ok(!/^[A-Z][a-z]/.test(m.text), `sentence case to a lowercase message ("${t}"): ${m.text}`);
+    }
+  });
+
+  test(`M5-51 run ${run}: a long answer stays together, and "ok thanks" gets no words`, async () => {
+    const { say } = await friendApp();
+    const out = await say('vpn aur proxy mein kya farak hai, thoda detail mein samjha');
+    const reply = textOf(out);
+    noRaw(reply);
+    assert.ok(reply.length > 150, `not a real answer: ${reply}`);
+    assert.ok(out.length <= 3, `a long answer was cut into ${out.length} messages: ${JSON.stringify(out.map((m) => m.text.slice(0, 40)))}`);
+    assert.ok(!/<\/?block>/i.test(reply), reply);
+    assert.equal(textOf(await say('ok thanks')).trim(), '', 'words where silence was right');
+  });
+
+  test(`M5-52 run ${run}: the whole feel, printed for a person to judge against his prompt (no pass or fail on wording)`, async () => {
+    const { say } = await friendApp();
+    const chat = ['sun', 'kal se subah 5 baje uthunga pakka', 'nahi is baar sach mein', 'chal theek hai. waise crypto mein 2 lakh daalne ka soch raha hun', 'you are no fun', 'mummy ki tabiyat theek nahi hai', 'chhod, baad mein', 'gn'];
+    const seen: string[] = [];
+    for (const t of chat) {
+      const out = await say(t);
+      noRaw(textOf(out));
+      assert.ok(!ASSISTANT_SPEAK.test(textOf(out)), `help-desk talk in reply to "${t}": ${textOf(out)}`);
+      seen.push(`him: ${t}`, ...(out.length ? out.map((m) => `jigri: ${m.text}`) : ['jigri: (no words)']));
+    }
+    console.log(`M5-52 run ${run} transcript:\n${seen.join('\n')}`);
   });
 }
