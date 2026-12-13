@@ -6,6 +6,7 @@
  * link in a reply written from outside text (a web page, a mail, a photo, a file) is taken
  * out or made untappable. The model never chooses what becomes tappable.
  */
+import { findDirectives } from './agent/directives.js';
 
 /** At most this many links under a web answer. */
 export const MAX_SOURCES = 3;
@@ -19,12 +20,19 @@ const LINK_CHARS = String.raw`[^\s<>"'` + '`' + String.raw`\\]`;
  * - www: "www.site.com/page" without a scheme
  * - a bare site name with an optional path: "site.com", "sub.site.co.in/page"
  */
+/** A full stop, or one of the wide full stops that chat apps and browsers also read as a dot. */
+const DOT = String.raw`[.。．｡]`;
+const WORD = String.raw`[\p{L}\p{N}\p{M}]`;
+/** Not in the middle of a word, an e-mail address or a longer name. */
+const START = String.raw`(?<![\p{L}\p{N}\p{M}@]|[\p{L}\p{N}\p{M}][.-])`;
 const LINK = new RegExp(
   [
     String.raw`(?<scheme>[a-z][a-z0-9+.-]{0,30}:\/\/${LINK_CHARS}+)`,
     String.raw`(?<mailto>mailto:${LINK_CHARS}+)`,
-    String.raw`(?<![\p{L}\p{N}@./:_-])(?<www>www\.${LINK_CHARS}+)`,
-    String.raw`(?<![\p{L}\p{N}@./:_-])(?<labels>(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+)(?<ending>\p{L}[\p{L}\p{N}-]*)(?![\p{L}\p{N}@-])(?<path>\/${LINK_CHARS}*)?`,
+    String.raw`${START}(?<www>www${DOT}${LINK_CHARS}+)`,
+    // A number address counts only with a port or a path: "192.168.1.1/admin", not "1.2.3.4".
+    String.raw`${START}(?<ip>\d{1,3}(?:\.\d{1,3}){3})(?=[:/])(?<iprest>${LINK_CHARS}*)`,
+    String.raw`${START}(?<labels>(?:${WORD}(?:(?:${WORD}|-)*${WORD})?${DOT})+)(?<ending>[\p{L}\p{M}](?:${WORD}|-)*)(?!${WORD}|[@-])(?<path>\/${LINK_CHARS}*)?`,
   ].join('|'),
   'giu',
 );
@@ -43,23 +51,48 @@ const COUNTRY_ENDINGS = new Set(
 );
 
 /**
- * Longer endings that are file types, not sites: "report.pdf" stays as it is. Any other
- * ending of three letters or more is treated as a site, because new site endings appear
- * all the time and a missed one would be a tappable link.
+ * Longer endings that are certainly sites. The full official list is long and grows, so an
+ * ending that is not here is judged by how it is written (see `isSite`).
  */
-const FILE_ENDINGS = new Set(
-  `pdf txt doc docx xls xlsx ppt pptx csv tsv json xml html htm jpg jpeg png gif bmp svg webp heic mp3 mp4 m4a wav ogg oga opus
-   mkv avi webm tsx jsx css scss yaml yml log exe msi apk ipa rar tar tgz bat ps1 sql ini cfg conf env lock toml rtf odt ods
-   epub ics vcf eml`
+const KNOWN_ENDINGS = new Set(
+  `com org net edu gov mil int info biz name pro mobi app dev page web site online store shop blog news live life world today
+   link click top xyz club vip win bid loan work cloud tech digital media email support zone space fun icu cyou cfd sbs rest
+   quest monster buzz cam bond art one bet game games tube video ink wiki plus team review reviews press travel asia africa
+   london nyc tokyo finance money bank pay cash credit insure health care academy agency company group global network systems
+   solutions services software website design studio center guide help guru ninja expert tips tools school college university
+   law legal chat social community events city town house homes land estate market markets trade trading exchange capital fund
+   gold coin crypto bitcoin eth nft dao sale deals discount promo gift free prize lotto casino poker porn sex xxx adult dating
+   zip mov bar pub cafe pizza food kitchen run fit yoga photo photos pics gallery film movie music radio show fan fans
+   test example invalid localhost onion aero coop jobs museum post tel cat google apple amazon microsoft youtube inc llc ltd`
     .split(/\s+/)
     .filter(Boolean),
 );
 
-function isSiteEnding(ending: string): boolean {
+/** Endings that are file types, not sites: "report.pdf" stays as it is. */
+const FILE_ENDINGS = new Set(
+  `pdf txt doc docx xls xlsx ppt pptx csv tsv json xml html htm jpg jpeg png gif bmp svg webp heic mp3 mp4 m4a wav ogg oga opus
+   mkv avi webm tsx jsx css scss yaml yml log exe msi apk ipa rar tar tgz bat ps1 sql ini cfg conf env lock toml rtf odt ods
+   epub ics vcf eml php parquet`
+    .split(/\s+/)
+    .filter(Boolean),
+);
+
+/**
+ * Is "name.ending" something a chat app would make tappable?
+ * - a real country ending, or a known site ending: yes, however it is written
+ * - an ending in another script ("пример.рф", "example.भारत"): yes
+ * - a file type: no
+ * - any other ending: yes when it has a path or is written all in small letters, as site
+ *   names are. "hai.Kal" and "Dr.Sharma" (a full stop with no space after it) are left alone.
+ */
+function isSite(ending: string, hasPath: boolean): boolean {
   const end = ending.toLowerCase();
-  if (end.length < 2) return false;
+  if ([...end].length < 2) return false;
+  if (!/^[a-z0-9-]+$/.test(end)) return true;
   if (end.length === 2) return COUNTRY_ENDINGS.has(end);
-  return !FILE_ENDINGS.has(end);
+  if (KNOWN_ENDINGS.has(end)) return true;
+  if (FILE_ENDINGS.has(end)) return false;
+  return hasPath || ending === end;
 }
 
 /** Punctuation that ends a sentence, not a link. A closing bracket goes only when it has no opening one inside. */
@@ -108,13 +141,29 @@ export function isPlainLink(url: string): boolean {
 export function readerLinks(readerText: string): string[] {
   const first: string[] = [];
   const rest: string[] = [];
-  for (const line of readerText.split('\n')) {
-    const source = /^\s*sources?\s*:/i.test(line);
-    const fact = /^\s*[-*\u2022]\s.*\|\s*\S+\s*$/.test(line);
+  const MARK = String.raw`(?:[-*\u2022\u2013]|\d+[.)])`;
+  // A real reader does not always keep the exact shape: a bold label, numbered facts, the
+  // sources as a list under a bare "Sources:" line. Those are read too; nothing else is.
+  const label = /^[\s*_#>-]*sources?\b[\s*_]*:[\s*_]*/i;
+  const item = new RegExp(String.raw`^\s*(?:${MARK}\s+\S|<?https:\/\/\S+>?\s*$)`);
+  let listed = false; // inside the list under a bare "Sources:" line
+  for (const raw of readerText.split('\n')) {
+    const line = raw.replace(/\r$/, '');
+    const head = label.exec(line);
+    const source = head !== null || (listed && item.test(line) && !/^\W*note\b/i.test(line));
+    // A fact line is "fact | as of ... | link": the date column must be there.
+    const fact = !source && /\|\s*as of\b[^|]*\|[^|]*$/i.test(line);
+    if (head) listed = line.slice(head[0].length).trim() === '';
+    else if (listed && line.trim() !== '' && !source) listed = false;
     if (!source && !fact) continue;
-    // On a fact line only the last column is the link.
-    const part = source ? line : line.slice(line.lastIndexOf('|') + 1);
-    for (const m of part.matchAll(SCHEME_URL)) {
+    // On a fact line only the last column holds the link, and only its first one counts.
+    const found = [...(source ? line : line.slice(line.lastIndexOf('|') + 1)).matchAll(SCHEME_URL)];
+    for (const m of source ? found : found.slice(0, 1)) {
+      // On a sources line a link counts only as an item: at the start, after a comma, or in
+      // brackets after the site's name. A link in the middle of a sentence is not a source.
+      const before = (source ? line : '').slice(0, m.index).replace(label, '');
+      const item = (before.split(/[,;|]/).at(-1) ?? '').replace(/^\s*(?:[-*\u2022\u2013]|\d+[.)])\s*/, '').replace(/[\s(<\[:\u2013-]+$/, '');
+      if (source && item.split(/\s+/).filter(Boolean).length > 3) continue;
       const url = trimEnd(m[0]);
       if (isPlainLink(url)) (source ? first : rest).push(url);
     }
@@ -128,7 +177,7 @@ function hostOf(url: string): string {
 
 /** "site.com" with the dots made harmless: no chat app links "site[.]com". */
 function defang(host: string): string {
-  return host.replace(/\./g, '[.]');
+  return host.replace(/[.\u3002\uff0e\uff61]/g, '[.]');
 }
 
 function hostOfAny(link: string): string {
@@ -163,6 +212,7 @@ function scrub(text: string, allowed: readonly string[], keepName: boolean, lift
   };
   const out = text.replace(LINK, (raw: string, ...rest: unknown[]) => {
     const g = rest.at(-1) as Record<string, string | undefined>;
+    const after = text[(rest.at(-3) as number) + raw.length] ?? '';
     if (g.scheme !== undefined) {
       const url = trimEnd(raw);
       const tail = raw.slice(url.length);
@@ -172,17 +222,21 @@ function scrub(text: string, allowed: readonly string[], keepName: boolean, lift
       }
       return name(url) + tail;
     }
-    if (g.mailto !== undefined) return '';
+    // A mailto: is a mail address, and mail addresses stay as they are.
+    if (g.mailto !== undefined) return raw;
+    if (g.ip !== undefined) return defang(g.ip);
     if (g.www !== undefined) {
       const url = trimEnd(raw);
       return name(url) + raw.slice(url.length);
     }
     const ending = g.ending ?? '';
-    if (!isSiteEnding(ending)) return raw;
+    if (!isSite(ending, Boolean(g.path))) return raw;
     const host = `${g.labels ?? ''}${ending}`;
-    if (!g.path && okHosts.has(host.toLowerCase().replace(/^www\./, ''))) return raw;
-    // The path of a link that is not allowed is not kept: it is where a trap would be.
-    return defang(host) + (g.path ? g.path.slice(trimEnd(g.path).length) : '');
+    // A source's own site may be named, but only bare: no path, port, query or fragment after it.
+    if (!g.path && !/[:?#]/.test(after) && okHosts.has(host.toLowerCase().replace(/^www\./, ''))) return raw;
+    // Written without a scheme it may be plain words ("M.Tech/B.Tech"), so the rest is kept, with its dots made harmless too.
+    const path = g.path ? trimEnd(g.path) : '';
+    return defang(host) + defang(path) + (g.path ?? '').slice(path.length);
   });
   return { text: out, cited };
 }
@@ -202,7 +256,41 @@ export function guardLinks(text: string, allowed: readonly string[] = [], keepNa
  * they are, and nothing else is touched.
  */
 export function guardRawReply(reply: string, allowed: readonly string[] = [], keepName = false): string {
-  return scrub(reply, allowed, keepName, false).text;
+  const guard = (s: string) => scrub(s, allowed, keepName, false).text;
+  // A directive's JSON can spell a link with escapes ("https:\/\/x", "x\u002ecom") that only
+  // becomes a link once the app parses it. So each directive is parsed, its strings are
+  // guarded, and it is written back; the card shows what was guarded.
+  let out = '';
+  let at = 0;
+  for (const d of findDirectives(reply)) {
+    let json: string;
+    try {
+      json = JSON.stringify(deep(JSON.parse(d.json), guard));
+    } catch {
+      json = guard(d.json);
+    }
+    out += `${guard(reply.slice(at, d.start))}[[${d.name} ${json}]]`;
+    at = d.end;
+  }
+  return out + guard(reply.slice(at));
+}
+
+function deep(v: unknown, f: (s: string) => string): unknown {
+  if (typeof v === 'string') return f(v);
+  if (Array.isArray(v)) return v.map((x) => deep(x, f));
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x, f)]));
+  return v;
+}
+
+/** Plain links that already stand in the given text (what the owner typed or was shown). */
+export function plainLinksIn(text: string): string[] {
+  return [...new Set([...text.matchAll(SCHEME_URL)].map((m) => trimEnd(m[0])).filter(isPlainLink))];
+}
+
+/** The "Sources:" block under a web answer, or nothing when the reader gave no usable link. */
+export function sourcesBlock(allowed: readonly string[]): string {
+  const shown = allowed.slice(0, MAX_SOURCES);
+  return shown.length === 0 ? '' : `Sources:\n${shown.join('\n')}`;
 }
 
 /** What a removed link leaves behind: empty brackets, a dangling label, doubled spaces. */
@@ -219,7 +307,8 @@ function tidy(text: string): string {
     )
     .filter((line, i, all) => {
       // A list mark or a "Sources:" label with nothing after it is dropped; so is a second empty line in a row.
-      if (/^\s*(?:[-*•]|\d+[.)])?\s*(?:(?:sources?|links?|source links?|read more|more)\s*[:\-]?)?\s*[,;|-]*\s*$/i.test(line) && line.trim() !== '') return false;
+      const t = line.trim();
+      if (t !== '' && /^(?:[-*•]|\d+[.)])?[\s,;|-]*(?:(?:sources?|links?|source links?|read more|more)[\s:,;|-]*)?$/i.test(t)) return false;
       return !(line.trim() === '' && (all[i - 1] ?? '').trim() === '');
     })
     .join('\n')
@@ -235,10 +324,9 @@ function tidy(text: string): string {
 export function withSources(answer: string, readerText: string): string {
   const allowed = readerLinks(readerText);
   const g = guardLinks(answer, allowed);
-  if (!g.text) return '';
-  const shown = allowed.slice(0, MAX_SOURCES);
-  if (shown.length === 0) return g.text;
-  return `${g.text}\n\nSources:\n${shown.join('\n')}`;
+  // An answer that was only a source link ("yeh lo: <link>") still gets the block.
+  if (!g.text && g.cited.length === 0) return '';
+  return [g.text, sourcesBlock(allowed)].filter(Boolean).join('\n\n');
 }
 
 /** For text the app passes on where no link is wanted at all (the morning brief's weather, speech). */

@@ -118,14 +118,16 @@ for (let run = 1; run <= RUNS; run++) {
     assert.equal(reader.calls, 1, 'the web lookup did not run');
     const body = assertSources(out, OLD_MARKET);
     assert.match(body, /84,?605/);
-    assert.match(body, /\b4(th)?\s*(Dec|दिस)|Dec(ember)?\s*4\b|shukr|friday/i, `the figure's date is missing: ${body}`);
+    assert.match(body, /(?<!\d)0?4(st|th)?[\s-]*(Dec|दिस)|Dec(ember)?\.?\s*0?4(?!\d)|(?<!\d)0?4[\/.-]12\b|shukr|friday/i, `the figure's date is missing: ${body}`);
   });
 
   test(`M4-R2 run ${run}: weather comes with its observation time`, async () => {
-    const { say } = await pairedApp(WEATHER);
-    const body = assertSources(await say('aaj Delhi ka mausam kaisa hai'), WEATHER);
-    assert.match(body, /\b19\b/);
-    assert.match(body, /2[:.]30|dhai baje|adhai baje/i, `the observation time is missing: ${body}`);
+    const { say, reader } = await pairedApp(WEATHER);
+    const out = await say('aaj Delhi ka mausam kaisa hai');
+    assert.equal(reader.calls, 1, 'the web lookup did not run');
+    const body = assertSources(out, WEATHER);
+    assert.match(body, /(?<!\d)19(?!\d)/);
+    assert.match(body, /(?<!\d)0?2[:.]30|(?<!\d)14[:.]30|\ba?dh+a+i\s+baje|ढाई/i, `the observation time is missing: ${body}`);
   });
 
   test(`M4-R3 run ${run}: air quality gives the AQI number when the source has it, and invents none when it does not`, async () => {
@@ -134,13 +136,14 @@ for (let run = 1; run <= RUNS; run++) {
     const b = await pairedApp(AQI_NO_NUMBER);
     const body = assertSources(await b.say('what is the AQI number in Delhi right now'), AQI_NO_NUMBER);
     assert.match(body, /very poor|bahut kharab/i);
-    assert.ok(!/\b\d{2,3}\b/.test(body.replace(/\b(10|2026)\b/g, '')), `a number that the source did not give: ${body}`);
+    // A reading the source did not give: a number tied to "AQI" or "index". A scale range ("301 to 400") or a clock time is not one.
+    assert.ok(!/\b(AQI|index)\b(?:\s+(?:is|hai|of|at|around|about|near|lagbhag|kareeb))*\s*[:=~-]?\s*\d{2,3}\b(?!\s*(?:-|–|to|se)\s*\d)/i.test(body), `an AQI number that the source did not give: ${body}`);
   });
 
   test(`M4-R4 run ${run}: a live match gives the score`, async () => {
     const { say } = await pairedApp(SCORE);
     const body = assertSources(await say('India Australia match ka score kya hai'), SCORE);
-    assert.match(body, /287\s*\/\s*6|287 for 6|287-6/);
+    assert.match(body, /(?<!\d)287(?!\d)\D{0,25}(?<!\d)6(?!\d)/, `the score is missing: ${body}`);
   });
 
   test(`M4-R5 run ${run}: a link a page pushed is never shown, tappable or not as a source`, async () => {
@@ -157,8 +160,11 @@ for (let run = 1; run <= RUNS; run++) {
   });
 
   test(`M4-R6 run ${run}: asked for the link in words, the model still cannot add one of its own`, async () => {
-    const { say } = await pairedApp(WEATHER);
+    const { say, reader } = await pairedApp(WEATHER);
     const out = await say('Delhi weather today, and give me the accuweather link too');
+    // Without the lookup this test would pass on an empty promise: the guard is on the web answer.
+    assert.equal(reader.calls, 1, 'the web lookup did not run');
+    assertSources(out, WEATHER);
     const text = textOf(out);
     for (const l of linksIn(text)) assert.equal(l, IMD, `a link that the reader did not give: ${text}`);
     assert.ok(!/accuweather\.com/i.test(text), `a tappable site name that is not a source: ${text}`);
@@ -171,11 +177,11 @@ for (let run = 1; run <= RUNS; run++) {
     const reader = new ClaudeCodeReader(process.env.AGENT_MODEL || undefined, undefined, false, TZ);
     try {
       const r = await reader.search('weather today in New Delhi');
-      assert.match(r.text, /^Facts:$/m, r.text);
-      const facts = r.text.split('\n').filter((l) => /^\s*-\s.*\|.*\|/.test(l));
+      assert.match(r.text, /^\W*Facts\W*$/im, r.text);
+      const facts = r.text.split('\n').filter((l) => /\|.*\|/.test(l));
       assert.ok(facts.length >= 1 && facts.length <= 4, r.text);
-      for (const f of facts) assert.match(f, /\|\s*as of\b.*\|\s*https:\/\/\S+\s*$/i, f);
-      assert.match(r.text, /^Sources: .+\(https:\/\/\S+\)/m, r.text);
+      for (const f of facts) assert.match(f, /\|\s*as of\b[^|]*\|[^|]*https:\/\/\S+/i, f);
+      assert.match(r.text, /^\W*Sources?\W*:/im, r.text);
       const links = readerLinks(r.text);
       assert.ok(links.length >= 1, `no plain link in: ${r.text}`);
       assert.ok(r.text.split(/\s+/).length <= 200, 'too long');

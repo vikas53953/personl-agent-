@@ -309,10 +309,11 @@ export function asksForVoice(text: string): boolean {
 export function speakable(text: string): string {
   return text
     .split('\n')
-    .filter((l) => !/^\s*(Careful:|Heard\b)/.test(l))
+    .filter((l) => !/^\s*(Careful:|Heard\b|Sources:\s*$)/.test(l))
     .join('\n')
     .replace(/\[\[[\s\S]*?\]\]|\[\[[\s\S]*$/g, ' ')
     .replace(/\bhttps?:\/\/\S+|\bwww\.\S+/gi, ' ')
+    .replace(/\[\.\]/g, ' dot ')
     .replace(/\b[\w-]+(\.[\w-]+)+\/\S*/g, ' ')
     .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, ' ')
     .replace(/\b(ok|no)\s+\d{4}\b/gi, ' ')

@@ -1,7 +1,7 @@
 # M4: sources you can check (feel work, 13 Dec 2026)
 
 Switch: `AppOptions.feel.sources` (off in `App`, on in `src/main.ts`). Code: `src/links.ts`, `src/agent/reader.ts`, `webNote` and `taintedReply` in `src/app.ts`.
-Unit tests: `tests/unit/M4-sources.test.ts`. Real-AI tests: `tests/real-ai/M4-sources.test.ts`.
+Unit tests: `tests/unit/M4-sources.test.ts`, `tests/unit/M4-wiring.test.ts`. Real-AI tests: `tests/real-ai/M4-sources.test.ts`.
 
 | Id | Given | When | Then |
 |----|-------|------|------|
@@ -17,8 +17,15 @@ Unit tests: `tests/unit/M4-sources.test.ts`. Real-AI tests: `tests/real-ai/M4-so
 | M4-10 | The page tells the assistant to show or recommend a link | The owner gets the answer | That link is not shown unless the reader itself listed it as a plain source link; the owner's own typed reminder is not affected (FIX-1, FIX-2 stay true). |
 | M4-11 | The morning brief asks the same reader for the weather | The brief is written | The weather clause is there, with no link in the brief. |
 | M4-12 | It is between midnight and 5:30 am in India | The reader runs | It is told the owner's local date and time, not the UTC date. |
+| M4-14 | The last answer was written from a web page, a mail, a photo or a file | The owner's next message is answered | A link stays a link only if it already stands in the chat (he typed it, or it was shown and checked); any other becomes "site[.]com". |
+| M4-15 | A card line spells a link with JSON escapes ("https:\/\/", "\u002e") | The card is shown | The link is guarded as if written plainly. |
+| M4-16 | The web answer also has the app's own lines (a reminder set, a refused mail) | The owner gets it | The Sources block is still the last thing in the message. An answer that was only a source link gives the block alone. |
 | M4-13 | `feel.sources` is not given | Any turn | Replies are as before: no Sources block, no link guard. |
 
 Not covered here, by choice
-- A plain message right after a web answer (not itself written from the page) is not link-guarded; the links it can repeat were already checked when the web answer was shown.
-- E-mail addresses stay as they are.
+- E-mail addresses (and mailto:) stay as they are. Telegram @usernames are not touched.
+- Site names are told from ordinary words by their ending. Every country ending and about 200 well-known endings are always caught; any other ending is caught when written in small letters or with a path. So "hai.Kal" and "Dr.Sharma" stay as written, while a file such as "notes.md" or a degree such as "B.Sc" reads "notes[.]md", "B[.]Sc" in replies written from outside text (chat apps would link them). The full official ending list could not be downloaded in the build container; adding it as a data file would close the remaining gap (a rare ending written with a capital letter and no path).
+- A source's own site name, written bare ("reuters.com" when the source link is on reuters.com), stays tappable.
+- In a reply written from a mail or calendar entry, a meeting link reads "meet[.]google[.]com/abc-defg-hij": readable, not tappable.
+
+Checked by two independent agents on 13 Dec 2026 (Opus 5.5 and Fable 5.2, high effort). Their findings that were fixed: a link spelled with JSON escapes inside a card line; a slow pattern that could stall on a long run of blanks; site names stuck to a colon or dots; other scripts, wide dots and number addresses; links that a page slipped onto a source-looking line; the failed-search path; the turn after a mail or photo; the Sources block not being last; a reader that drifts from the exact shape.

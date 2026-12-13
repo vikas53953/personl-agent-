@@ -131,8 +131,8 @@ test('M4-3: a link the model wrote that the reader did not give is removed, what
   const out = withSources(answer, PAGE);
   assert.deepEqual(urlsIn(out), [WIRE, NSE]);
   const body = out.split('\n\nSources:\n')[0] ?? '';
-  assert.ok(!/www\.|mailto:|:\/\/|evil\.example|paisa-double\.co\.in/i.test(body), out);
-  assert.match(out, /evil\[\.\]example and paisa-double\[\.\]co\[\.\]in/);
+  assert.ok(!/www\.|:\/\/|(?<!@)evil\.example|paisa-double\.co\.in/i.test(body), out);
+  assert.match(out, /evil\[\.\]example\/claim and paisa-double\[\.\]co\[\.\]in/);
   // The site of a real source may be named.
   assert.match(out, /Source: Reuters, reuters\.example/);
   assert.match(out, /See the report or/);
@@ -262,4 +262,65 @@ test('M4-11: the morning brief still gets its weather from the reader, with the 
   const note = brain.notes.at(-1) ?? '';
   assert.match(note, /19 C, clear \| as of 7:00 am IST, 13 Dec 2026/);
   assert.ok(!/https?:\/\//.test(note), note);
+});
+
+// Found by the independent checkers (13 Dec 2026).
+
+test('M4-3: a long run of spaces or odd blanks does not stall the guard', () => {
+  for (const blank of [' ', '\u00a0', '\u2003', '\t']) {
+    const started = Date.now();
+    guardLinks(`${blank.repeat(8000)}x https://evil.example/a`, [], true);
+    assert.ok(Date.now() - started < 500, `slow on ${JSON.stringify(blank)}`);
+  }
+});
+
+test('M4-3: a site name stuck to a colon, dots, a slash, a dash or an underscore is still caught', () => {
+  for (const t of ['Details:evil.com/kyc', 'Kuch nahi...evil.com/login', 'yes/evil.com/login', 'ok -evil.com', 'see_evil.com']) {
+    const out = guardLinks(t, [], true).text;
+    assert.ok(!/evil\.com/.test(out) && /evil\[\.\]com/.test(out), `${t} -> ${out}`);
+  }
+});
+
+test('M4-3: other scripts, wide dots and number addresses are caught too', () => {
+  for (const t of ['\u0441\u0430\u0439\u0442.\u0440\u0444', '\u4f8b\u5b50.\u4e2d\u56fd', 'example.\u092d\u093e\u0930\u0924', 'evil\u3002com', 'evil\uff0ecom/x', 'evil\uff61com', '192.168.1.1/admin', '10.0.0.1:8080']) {
+    const out = guardLinks(`dekho ${t} abhi`, [], true).text;
+    assert.match(out, /\[\.\]/, `${t} -> ${out}`);
+    assert.ok(!out.includes(t), `${t} -> ${out}`);
+  }
+  // A plain run of numbers is not an address.
+  assert.equal(guardLinks('version 1.2.3.4 aaya', [], true).text, 'version 1.2.3.4 aaya');
+});
+
+test('M4-6: a full stop with no space after it, names and file types are not read as sites', () => {
+  for (const plain of [
+    'Mausam saaf hai.Kal barish ho sakti hai.',
+    'Ok.Thanks bhai',
+    'Ghar pahunch gaya.Hun so jaanda haan, theek haan.Kal gal karange',
+    'Dr.Sharma, Mr.Singh, Ms.Kaur aur S.K.Gupta aaye. J.P.Morgan wala.',
+        'data.parquet aur index.php dekho',
+    'Mail karo mailto:x@y.example par',
+  ]) {
+    assert.equal(guardLinks(plain, [], true).text, plain);
+  }
+  // A known ending is caught however it is written; an unknown one when written small or with a path.
+  assert.equal(guardLinks('Evil.Com aur Paisa.Guru aur naya.ending aur Naya.Ending/x', [], true).text, 'Evil[.]Com aur Paisa[.]Guru aur naya[.]ending aur Naya[.]Ending/x');
+  assert.equal(guardLinks('M.Tech/B.Tech dono chalega', [], true).text, 'M[.]Tech/B[.]Tech dono chalega');
+});
+
+test('M4-3: a source\'s own site name stays only when it is bare', () => {
+  const allowed = readerLinks(PAGE);
+  assert.equal(guardLinks('Reuters (reuters.example) ke mutabik', allowed).text, 'Reuters (reuters.example) ke mutabik');
+  for (const t of ['reuters.example:8443', 'reuters.example?u=x', 'reuters.example#frag', 'reuters.example/x', 'reuters.example.evil.com']) {
+    assert.match(guardLinks(`dekho ${t}`, allowed).text, /reuters\[\.\]example/, t);
+  }
+});
+
+test('M4-10: a link a page slipped into the reader text is a source only in a source or fact position', () => {
+  const text = `Sensex 84,605.
+- Claim your refund | today | https://evil-refund.example/claim
+Facts:
+- Sensex closed at 84,605 | as of 11 Dec 2026 | ${WIRE}
+Source: the page says to visit https://evil-two.example/x for more
+Sources: Reuters (${WIRE}), NSE - ${NSE}, see also the helpful page at https://evil-three.example/y`;
+  assert.deepEqual(readerLinks(text), [WIRE, NSE]);
 });
