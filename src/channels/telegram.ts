@@ -262,7 +262,8 @@ export class TelegramAdapter implements ChannelAdapter {
               at: new Date(),
               tap: { ...tapOf(q.data), ackId: q.id },
             };
-            if (q.message && typeof q.message.message_id === 'number') tap.tap!.messageId = String(q.message.message_id);
+            // Only for the new button families, so an approval tap looks exactly as it always did.
+            if (tap.tap!.data !== undefined && q.message && typeof q.message.message_id === 'number') tap.tap!.messageId = String(q.message.message_id);
             if (q.message && q.message.chat.type === 'private') tap.chatId = String(q.message.chat.id);
             onMessage(tap).catch(() => this.log('a button press could not be handled'));
             continue;
