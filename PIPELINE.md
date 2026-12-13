@@ -178,6 +178,8 @@ REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, goog
   - Bug: a reminder he typed right after a web answer came as a card with the mail warning (taint carried for 6 messages). Now the app asks the model once more with every answer written from outside text hidden, and carries out his own request directly. Law 4 holds: a reply that saw outside text still only gets a card. An approved reminder card becomes one "Reminder set: ..." line.
   - Bug: a request halted by /stop stayed in the chat unanswered and the model answered it on his next message. /stop now writes a "Stopped: ..." line into the chat the model reads.
   - Bug: silence after the cap message (three reminders and two "hi" lost). Gone with the cap.
+  - REPORTED real-AI on his PC at d413a6c (13 Dec, about 6 pm IST, his Claude subscription): feel-fixes 18 of 18, features 24 of 24, approval 12 of 12. Unit on Windows: 355 pass, 5 Linux-only skipped. Live bot restarted on this branch. His own phone retest of section D is still owed.
+  - 13 Dec, owner's decision (his words): "Can you fix all of that review ... before we go into any of the sprints, and then, once you fix it, test it with the real AI?" and "The bot should be like I'm talking with my friend ... asking me a question upfront". All ten bigger changes in the review are approved. Split into milestones M2 chat feel, M3 reminder loop with buttons, M4 sources, M5 friend; each built in its own thread and branch, merged and real-AI tested from this branch one at a time.
   - Six-reviewer feel review and the list of bigger changes waiting for his yes: https://claude.ai/artifact/4Zod3jGtfqjZcHEsqfSR9C
 
 ## Open questions (waiting on owner)
