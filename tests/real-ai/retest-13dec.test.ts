@@ -54,7 +54,7 @@ async function friendApp() {
   await say(code);
   /** A line of earlier chat, `minAgo` minutes before now. */
   const past = (role: 'user' | 'assistant', text: string, minAgo: number) => store.addMessage('telegram', { role, text }, new Date(T0.getTime() - minAgo * MIN));
-  return { store, channel, say, past };
+  return { store, channel, app, say, past };
 }
 
 const noRaw = (s: string) => assert.ok(!s.includes('[['), `raw directive shown to the owner: ${s}`);
