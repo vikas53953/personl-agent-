@@ -136,10 +136,11 @@ for (let run = 1; run <= RUNS; run++) {
     assert.equal(store.pendingJobs().length, 0);
   });
 
-  test(`M3-C-R3 run ${run}: "remind me at 6 pm to call mom" is still set directly, with no question and no buttons`, async () => {
+  test(`M3-C-R3 run ${run}: "remind me at 6 pm to call mom" is still set directly, with no question and no choice buttons`, async () => {
     const { say, store } = await pairedApp();
     const out = await say('remind me at 6 pm to call mom');
-    assert.ok(!out.some((m) => buttonsOf(m).length > 0), textOf(out));
+    // The Undo button under a set reminder (M3-3) is expected; a choice button is not.
+    assert.ok(!out.some((m) => buttonsOf(m).some((b) => b.data.startsWith('ch:'))), textOf(out));
     assert.match(textOf(out), /Reminder set: Thu 10 Dec, 6:00 pm IST/);
     const jobs = store.pendingJobs();
     assert.equal(jobs.length, 1);
