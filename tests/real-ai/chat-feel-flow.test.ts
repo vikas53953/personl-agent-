@@ -104,10 +104,11 @@ for (let run = 1; run <= RUNS; run++) {
     const users = store.recentMessages(10).filter((t) => t.role === 'user');
     assert.deepEqual(users.map((t) => t.text), ['hii\nhi']);
     // Each line got its reaction, on its own message.
+    // /start and the pairing code took ids 101 and 102, so the two lines are 103 and 104.
     const ids = channel.reactions.map((r) => r.messageId);
-    assert.deepEqual(ids.slice(0, 2), ['101', '102']);
+    assert.deepEqual(ids.slice(0, 2), ['103', '104']);
     // The answer's own emoji, when the model writes one, goes on the last line only.
-    assert.ok(ids.length <= 3 && ids.slice(2).every((id) => id === '102'), JSON.stringify(channel.reactions));
+    assert.ok(ids.length <= 3 && ids.slice(2).every((id) => id === '104'), JSON.stringify(channel.reactions));
   });
 
   test(`FLOW-2 run ${run} (M2-1e): a command sent right after a line is answered in order and neither is lost`, async () => {
