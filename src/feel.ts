@@ -80,10 +80,14 @@ export interface Feel {
   sources?: boolean;
   /** M5: follow-ups, daily check-in, open loops, quiet saves. */
   friend?: boolean;
+  /** A chat reply written from his own words goes out as several short messages, one per line (`src/bubbles.ts`). */
+  bubbles?: boolean;
+  /** The pause after each bubble but the last, in ms. */
+  bubbleMs?: number;
 }
 
 /** What the live bot runs with. */
-export const FEEL_ON: Feel = { burstMs: 2000, searching: true, stopSays: true, replyTo: true, sources: true, reminderButtons: true, choices: true, friend: true };
+export const FEEL_ON: Feel = { burstMs: 2000, searching: true, stopSays: true, replyTo: true, sources: true, reminderButtons: true, choices: true, friend: true, bubbles: true, bubbleMs: 700 };
 
 /**
  * M2-2: the model may answer with only [[REACT {"emoji":"👍"}]] when no words are needed.

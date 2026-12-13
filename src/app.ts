@@ -1,6 +1,7 @@
 import type { Attachment, Brain, BrainReply, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, WebReader } from './types.js';
 import type { Store } from './store.js';
 import { Gate } from './gate.js';
+import { bubbles, unblock } from './bubbles.js';
 import { TYPING_EVERY_MS, reactionFor, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { Burst } from './burst.js';
 import { StatusLine } from './status-line.js';
@@ -339,6 +340,9 @@ export class App {
   private burst: Burst | undefined;
   /** M2-3: the "Searching..." line of the turn running now. Off without feel.searching. */
   private statusLine: StatusLine | undefined;
+  /** Bubbles: set while a reply goes out in several messages; /stop waits for it and cuts its pauses. */
+  private bubbling: Promise<void> | undefined;
+  private skipPause: (() => void) | undefined;
 
   constructor(
     private store: Store,
@@ -419,8 +423,10 @@ export class App {
       if (halted) this.store.addMessage(halted.channel, { role: 'assistant', text: STOPPED_NOTE }, this.now());
       this.running = undefined;
       // Every open card is cancelled first, so nothing can be approved after the owner said stop.
+      this.skipPause?.(); // a reply going out bubble by bubble finishes now, and "Stopped" comes after it
       return this.approvals
         .stopAll()
+        .then(() => this.bubbling)
         .then(() => this.send(m, stopped))
         .catch((e) => this.store.audit('error', `stop: ${errText(e)}`));
     }
@@ -620,7 +626,7 @@ export class App {
         this.reactBeside(m, reply.text);
         // M5: a question left open by buttons is an open loop too (no outside text here: checked above).
         if (this.friend && !m.forwarded) this.friend.afterReply(m.text, reply.text, own.set.length);
-        return this.choices!.ask(m, own.text, options);
+        return this.choices!.ask(m, unblock(own.text), options);
       }
       // A mail or event is only ever a card (S2 law 5). It warns when the chat it was written from holds outside text.
       const w = this.prepareWrite(reply.text);
@@ -801,16 +807,36 @@ export class App {
 
   /** Stores the reply in the chat and sends it. */
   private async say(m: InboundMessage, text: string, tainted = false, undo?: { set: ReminderRequest[]; ids: number[] }): Promise<void> {
+    // Bubbles: a chat reply written from his own words goes out line by line; the history keeps it as one reply.
+    const parts = this.feel.bubbles && undo && !tainted && !this.statusLine?.showing ? bubbles(text) : [unblock(text)];
+    text = parts.join('\n');
     this.speech?.said.push(text);
     this.answered = m;
     this.store.addMessage(m.channel, { role: 'assistant', text, ...(tainted ? { tainted: true } : {}) }, this.now());
+    if (parts.length > 1) {
+      let done = () => {};
+      this.bubbling = new Promise<void>((r) => (done = r));
+      try {
+        await this.sendBubbles(m, parts.slice(0, -1));
+        text = parts[parts.length - 1]!;
+        return await this.sayLast(m, text, undo);
+      } finally {
+        this.bubbling = undefined;
+        done();
+      }
+    }
+    return this.sayLast(m, text, undo, true);
+  }
+
+  /** The last (or only) message of a reply: with its Undo buttons, or over the "Searching..." line, or plainly. */
+  private async sayLast(m: InboundMessage, text: string, undo?: { set: ReminderRequest[]; ids: number[] }, quote = false): Promise<void> {
     if (undo?.ids.length && this.feel.reminderButtons && this.taps && m.channel === 'telegram') return this.taps.sendSet(m, text, undo.set, undo.ids);
     // M2-3: the first answer after a "Searching..." line is written over that line instead of sent as a new message.
     const epoch = this.epoch;
     if (this.statusLine && (await this.statusLine.replace(m, text))) return;
     // /stop came while the line was still going out: it reads "Stopped." now, and no answer follows it.
     if (this.statusLine && epoch !== this.epoch) return;
-    this.quoting = this.quoteFor(m);
+    if (quote) this.quoting = this.quoteFor(m); // with bubbles the first one carried the quote
     await this.send(m, text);
   }
 
@@ -1402,6 +1428,27 @@ export class App {
     this.store.audit('approval', 'forwarded voice turn: lookups and memory off, reminders as cards');
     const off = TAINT_DROPPED.test(this.loud(reply.text)) ? TEXT.taintedOff : '';
     return this.taintedReply(m, reply.text.slice(0, MAX_REPLY), [], true, (answer) => [answer, off].filter(Boolean).join('\n'), off !== '');
+  }
+
+  /**
+   * All but the last bubble of a reply, with a short "typing" pause after each. The reply is already
+   * decided and stored, and what it set is set, so /stop does not cut it in half: the pause is skipped.
+   */
+  private async sendBubbles(m: InboundMessage, parts: string[]): Promise<void> {
+    const epoch = this.epoch;
+    this.quoting = this.quoteFor(m);
+    for (const part of parts) {
+      await this.send(m, part);
+      const pause = epoch === this.epoch ? Math.min(this.feel.bubbleMs ?? 0, 3000) : 0;
+      if (pause > 0) {
+        void this.channel.typing?.(m.senderId, m.channel).catch(() => undefined);
+        await new Promise<void>((r) => {
+          const t = setTimeout(r, pause);
+          this.skipPause = () => (clearTimeout(t), r());
+        });
+        this.skipPause = undefined;
+      }
+    }
   }
 
   private async send(m: InboundMessage, text: string): Promise<void> {

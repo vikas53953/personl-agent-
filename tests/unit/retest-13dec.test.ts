@@ -170,7 +170,8 @@ test('retest 5: /stop while the answer is already going out halts nothing, so it
   await a;
   await s.app.idle();
   const out = s.channel.sent.slice(before).map((m) => m.text);
-  assert.ok(out[0]!.includes('Reminder set:'), out.join(' | '));
+  // With bubbles the model's line and the app's line are two messages; /stop's answer comes after both.
+  assert.ok(out.slice(0, -1).join('\n').includes('Reminder set:'), out.join(' | '));
   assert.equal(out.at(-1), TEXT.stopped);
   assert.ok(!out.some((t) => /^Stopped: /.test(t)), out.join(' | '));
   // The reminder stays, and the chat the model reads does not call that request cancelled.

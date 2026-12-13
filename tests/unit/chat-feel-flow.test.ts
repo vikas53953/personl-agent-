@@ -388,7 +388,8 @@ test('M2-1q: a stranger never enters a burst, never flushes the owner\'s, and ge
   await app.idle();
   await Promise.all([held, held2]);
   assert.equal(brain.calls.length, 1);
-  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), ['echo: hii\nhi']);
+  // One reply; with bubbles on (FEEL_ON) its two lines go out as two messages.
+  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), ['echo: hii', 'hi']);
   assert.deepEqual(channel.reactions.map((r) => r.messageId), ['11', '12']);
   assert.ok(!history().some((t) => t.text.includes('let me in')));
   assert.ok(channel.sent.every((m) => m.to === OWNER));
