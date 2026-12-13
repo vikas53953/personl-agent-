@@ -1,6 +1,7 @@
 import { dataPaths, loadConfig, loadEnv } from './config.js';
 import { Store } from './store.js';
 import { App } from './app.js';
+import { FEEL_ON } from './feel.js';
 import { ClaudeBrain } from './agent/brain.js';
 import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
 import { ClaudeCodeReader } from './agent/reader.js';
@@ -90,7 +91,7 @@ async function main(): Promise<void> {
     whatsapp,
     voiceIn: voice.voiceIn,
     voiceOut: voice.voiceOut,
-    feel: { sources: true, reminderButtons: true, choices: true },
+    feel: FEEL_ON,
   });
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,

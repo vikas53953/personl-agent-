@@ -65,7 +65,7 @@ Set this reminder?
 {Fri 12 Dec, 9:00 am IST}: {text}
 Nothing is set until you tap Approve. This expires at {h:mm am/pm}.
 ```
-Warning line, first line of any card from a tainted turn: `Careful: I wrote this after reading a mail, web page, photo or file. Check the address and every word.`
+Warning line, first line of any card from a tainted turn: `Careful: I wrote this after reading a mail, web page, photo or file. Check the address and every word.` A reminder card has no address, so from 13 Dec 2026 (M2-6) its warning line is: `This reminder came out of a web page, mail, photo or file I just read, not only from your words. Check it before you approve.`
 
 Buttons: `Approve` and `Cancel`, one row, in that order. Done texts, replacing the last line: mail `Sent at {time}.`, event `Added at {time}.`, reminder `Reminder set.`. Failure: `Google did not accept it, so nothing was sent. Try again in a minute.` If Google is no longer connected: `Google is not connected, so nothing was sent. Send /connect google.` If the stored payload no longer matches its hash: `This card changed after I showed it, so nothing was sent.` (status `failed`).
 

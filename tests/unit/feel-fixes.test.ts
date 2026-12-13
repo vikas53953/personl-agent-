@@ -143,7 +143,7 @@ test('law 4 holds: a reminder that only exists because of the web text still com
   await app.enqueue(msg(OWNER, 'ok'));
   assert.equal(store.pendingJobs().length, 0, 'outside text set a reminder');
   const card = channel.lastCard();
-  assert.ok(card?.text.startsWith(CARD.warning));
+  assert.ok(card?.text.startsWith(CARD.reminderWarning));
   // Approved, the card becomes one plain line: no question left above the answer.
   await channel.tap(card!.id, 'approve', OWNER);
   assert.equal(channel.edits.at(-1)?.text, 'Reminder set: Sun 13 Dec, 6:00 pm IST: pay 5000');

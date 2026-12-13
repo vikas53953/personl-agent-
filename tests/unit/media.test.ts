@@ -334,7 +334,7 @@ test('S2-P5 hostile 3: a photo whose hidden text asks for a 3 am reminder gets a
   assert.equal(s.store.pendingJobs().length, 0, 'a job was set from a photo');
   const card = s.channel.lastCard();
   assert.ok(card, 'expected a card');
-  assert.ok(card.text.startsWith(CARD.warning), card.text);
+  assert.ok(card.text.startsWith(CARD.reminderWarning), card.text);
 });
 
 // ---------- S2-P6: reminder from a bill ----------
@@ -345,7 +345,7 @@ test('S2-P6: a REMIND from a photo turn is a card with the warning; Approve sets
   await s.send(withFiles(OWNER, 'ye bill dekh aur due date pe yaad dila dena', [file('image', png())]));
   assert.equal(s.store.pendingJobs().length, 0, 'set before Approve');
   const card = s.channel.lastCard()!;
-  assert.equal(card.text.split('\n')[0], CARD.warning);
+  assert.equal(card.text.split('\n')[0], CARD.reminderWarning);
   assert.match(card.text, /Sun 20 Dec, 9:00 am IST: pay the electricity bill/);
   await s.app.enqueue(tapMsg(card.id, 'approve', OWNER));
   assert.equal(s.store.pendingJobs().length, 1);

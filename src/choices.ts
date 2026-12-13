@@ -46,13 +46,14 @@ function option(v: unknown): string | undefined {
 /**
  * The options of the one `[[CHOICES {"options":[...]}]]` line in a reply, checked: 2 to 4
  * plain options of 1 to 24 characters, no two the same. Undefined when there is none, when
- * any check fails, when there is more than one, or when the reply holds any other directive
+ * any check fails, when there is more than one, or when the reply holds any other directive besides a REACT line
  * (a question with buttons never goes with a line that acts).
  */
 export function choicesOf(replyText: string): string[] | undefined {
   const found = findDirectives(replyText, ['CHOICES']);
   if (found.length !== 1) return undefined;
-  const rest = cut(replyText, found);
+  // The REACT line every reply ends with (M2-8) only picks an emoji; it is not a line that acts.
+  const rest = cut(replyText, findDirectives(replyText, ['CHOICES', 'REACT']));
   if (rest.search(DIRECTIVES) >= 0 || rest.search(UNCLOSED) >= 0) return undefined;
   let o: { options?: unknown };
   try {

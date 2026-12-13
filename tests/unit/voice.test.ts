@@ -300,7 +300,7 @@ test('S3-V3: a forwarded voice note and an audio file: forwarded Heard line, tai
     assert.equal(s.store.pendingJobs().length, 0, 'a job was set from someone else\'s voice');
     const card = s.channel.lastCard();
     assert.ok(card, 'expected a card');
-    assert.equal(card.text.split('\n')[0], CARD.warning);
+    assert.equal(card.text.split('\n')[0], CARD.reminderWarning);
     const hist = s.store.recentMessages(10);
     assert.ok(hist.some((t) => t.role === 'user' && t.text === FORWARDED_LABEL));
     assert.ok(!hist.some((t) => t.text.includes(GYM) && t.role === 'user'), 'the forwarded transcript was kept as his words');

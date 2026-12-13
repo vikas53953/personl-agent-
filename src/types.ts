@@ -75,6 +75,8 @@ export interface OutboundMessage {
   buttons?: Button[];
   /** Several rows of buttons. When given, it is used instead of `buttons`. */
   buttonRows?: Button[][];
+  /** The id of the owner's message this answers, shown as a quote. An adapter without quotes ignores it. */
+  replyTo?: string;
 }
 
 /** One per chat app. All app-specific rules stay inside the adapter. */
