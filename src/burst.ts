@@ -26,7 +26,7 @@ export interface BurstHooks {
  * a photo, file or voice note, a message with nothing to read and a tap are not.
  */
 export function plainTyped(m: InboundMessage, cardOpen: boolean): boolean {
-  if (m.tap || m.unsupported || m.files?.length || m.attachments?.length) return false;
+  if (m.tap || m.viaTap || m.unsupported || m.files?.length || m.attachments?.length) return false;
   const text = m.text.trim();
   if (!text || text.startsWith('/')) return false;
   if (isRedirect(text) || isBareCode(text) || isCodeReply(text)) return false;
@@ -37,7 +37,9 @@ export function plainTyped(m: InboundMessage, cardOpen: boolean): boolean {
 export function mergeLines(lines: InboundMessage[]): InboundMessage {
   const last = lines.at(-1)!;
   if (lines.length === 1) return last;
-  return { ...last, text: lines.map((l) => l.text.trim()).join('\n') };
+  // Law 4: one forwarded line makes the whole turn someone else's words.
+  const forwarded = lines.some((l) => l.forwarded) ? { forwarded: true } : {};
+  return { ...last, ...forwarded, text: lines.map((l) => l.text.trim()).join('\n') };
 }
 
 interface Held {

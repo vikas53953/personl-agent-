@@ -21,8 +21,6 @@ export interface MemoryChanges {
   rejected: number;
   /** M5: how many of `rejected` were REMEMBER lines marked quiet. */
   rejectedQuiet: number;
-  /** How many of `rejected` were REMEMBER lines of any kind. */
-  rejectedRemember: number;
 }
 
 /** M5: a REMEMBER line the model marked as noticed in passing. Read from the raw line, so a broken one counts too. */
@@ -41,7 +39,6 @@ export function extractMemory(reply: string, facts: Fact[]): MemoryChanges {
   const loud = new Set<string>();
   let rejected = 0;
   let rejectedQuiet = 0;
-  let rejectedRemember = 0;
 
   for (const m of reply.matchAll(FORGET)) {
     const n = parse(m[1])?.n;
@@ -60,28 +57,34 @@ export function extractMemory(reply: string, facts: Fact[]): MemoryChanges {
       else if (!quiet.includes(fact)) quiet.push(fact);
     } else {
       rejected++;
-      rejectedRemember++;
       if (marked) rejectedQuiet++;
     }
   }
   const text = reply.replace(REMEMBER, '').replace(FORGET, '').replace(/\n{3,}/g, '\n\n').trim();
-  return { text, remember, quiet: quiet.filter((f) => !loud.has(f)), forget, rejected, rejectedQuiet, rejectedRemember };
+  return { text, remember, quiet: quiet.filter((f) => !loud.has(f)), forget, rejected, rejectedQuiet };
 }
+
+/** What usually follows "The owner" when the model writes a fact about him in the third person. */
+const FACT_VERB =
+  "is|was|has|had|lives|lived|works|worked|likes|loves|hates|dislikes|prefers|wants|owns|uses|speaks|plays|drinks|eats|goes|does|doesn't|cannot|can|will|plans|studies|drives|wakes|sleeps|takes|needs|knows|feels|said|told|mentioned|keeps|runs|leads|manages|travels|lost|got|bought|sold|moved|married";
+const OWNERS = /^\s*(?:the\s+)?(?:owner|user)(?:'s|\u2019s)\s+(?=\S)/i;
+const OWNER_DOES = new RegExp(`^\\s*(?:the\\s+)?(?:owner|user)\\s+(?=(?:${FACT_VERB})\\b)`, 'i');
 
 /**
- * A fact as it is kept and shown: without "Owner's", "The owner" or "The user" in front, first
- * letter in upper case. "Owner's favourite number is 47." reads "Favourite number is 47."
+ * A fact as it is kept and shown: without "Owner's" or "The owner is/has/lives ..." in front,
+ * first letter in upper case. "Owner's favourite number is 47." reads "Favourite number is 47."
  * Facts stored before this rule are shown the same way, so /memory never talks about "Owner".
+ * "Owner of a bakery in Pune." and "User interface designer." are his own words and stay.
  */
 export function tidyFact(fact: string): string {
-  const rest = fact.replace(/^\s*(the\s+)?(owner|user)(['\u2019]s)?\s+/i, '');
-  if (!rest) return fact;
-  return rest === fact ? fact : rest.charAt(0).toUpperCase() + rest.slice(1);
+  const rest = fact.replace(OWNERS, '').replace(OWNER_DOES, '');
+  if (!rest || rest === fact) return fact;
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
 }
 
-/** His own words ask for it to be kept ("yaad rakhna", "remember that", "note kar lo"). Anything else the model saves is a quiet save. */
+/** His own words ask for it to be kept ("yaad rakhna", "remember that", "note kar lo"). */
 const ASKS_TO_KEEP =
-  /\b(remember|don'?t forget|do not forget|never forget|note (this|that|it|down|kar\w*)|save (this|that|it)|keep (this|that|it) in mind|yaad (rakh|rakkh)\w*|bhool\w*\s+mat|mat\s+bhool\w*|likh (l[oe]|lena|lo)|note kar\w*|save kar\w*|chete rakh\w*)/i;
+  /\b(remember|memori[sz]e|don'?t forget|do not forget|never forget|note (this|that|it|down|kar\w*|kr\w*)|make a note|jot (this|that|it)|save (this|that|it|kar\w*|rakh\w*)|store (this|that|it)|keep (this|that|it)?\s*in mind|(add|put) (this|that|it) (to|in) (your )?memory|yaad (rakh|rakkh|rkh|kar|kr)\w*|dhyan (rakh|rkh|mein rakh)\w*|bhool\w*\s+mat|mat\s+bhool\w*|likh (l[oe]|lena|lo)|chete rakh\w*)|\u092f\u093e\u0926 (\u0930\u0916|\u0915\u0930)|\u0927\u094d\u092f\u093e\u0928 \u0930\u0916|\u0928\u094b\u091f \u0915\u0930|\u092d\u0942\u0932\u0928\u093e \u092e\u0924/i;
 
 export function asksToKeep(ownerText: string): boolean {
   return ASKS_TO_KEEP.test(ownerText.replace(/[\u2019`]/g, "'"));
@@ -116,24 +119,25 @@ export interface QuietSaves {
  */
 export function quietSaves(mem: MemoryChanges, stored: Fact[], on: boolean, asked = true): QuietSaves {
   const once = [...new Set(mem.remember)];
-  // He did not ask for anything to be kept, and nothing is forgotten (so it is no correction):
-  // every save in this reply is a quiet one, whether or not the model marked it.
-  const all = !asked && mem.forget.length === 0;
+  const quiet = new Set(mem.quiet);
+  const quietLine = (x: string) => quiet.has(x) || (/^\[\[REMEMBER\b/.test(x) && QUIET_MARK.test(x));
   if (!on) {
-    if (!all) return { remember: once, hidden: [], silent: () => false, rejected: mem.rejected };
-    // Outside text is in the chat the model read, so nothing is saved unseen (law 4), and he did
-    // not ask for a save: the noticed facts are dropped without a word.
-    return { remember: [], hidden: [], silent: (x) => !/^\[\[FORGET\b/.test(x), rejected: mem.rejected - mem.rejectedRemember };
+    // Outside text is in the chat the model read, or the message was forwarded: nothing is saved
+    // unseen (law 4). A fact the model only noticed is dropped without a word; any other fact is
+    // an ordinary one, saved with its line.
+    return { remember: once.filter((f) => !quiet.has(f)), hidden: [], silent: quietLine, rejected: mem.rejected - mem.rejectedQuiet };
   }
   const same = (s: string) => s.trim().toLowerCase();
   const known = new Set(stored.filter((f) => !mem.forget.includes(f)).map((f) => same(tidyFact(f.fact))));
-  const quiet = new Set(all ? once : mem.quiet);
   const remember = once.filter((f) => !quiet.has(f) || (!SECRET.test(f) && !known.has(same(f))));
+  // He did not ask for anything to be kept: a save shows no line, marked quiet by the model or not
+  // (his retest, 13 Dec 2026). Never a secret: that one keeps its line, so it is not stored unseen.
+  const unasked = !asked;
   return {
     remember,
-    hidden: mem.forget.length > 0 ? [] : remember.filter((f) => quiet.has(f)),
-    silent: (x) => quiet.has(x) || (/^\[\[REMEMBER\b/.test(x) && (all || QUIET_MARK.test(x))),
-    rejected: mem.rejected - (all ? mem.rejectedRemember : mem.rejectedQuiet),
+    hidden: mem.forget.length > 0 ? [] : remember.filter((f) => quiet.has(f) || (unasked && !SECRET.test(f))),
+    silent: quietLine,
+    rejected: mem.rejected - mem.rejectedQuiet,
   };
 }
 

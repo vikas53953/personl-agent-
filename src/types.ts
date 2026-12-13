@@ -22,6 +22,8 @@ export interface InboundMessage {
   files?: InboundFile[];
   /** M5 law 4: the chat app marks the message as forwarded, so its text or caption is not the owner's own words. */
   forwarded?: boolean;
+  /** Made by the app from his tap on a choice button: it is his answer, and never waits to be merged with what he types next. */
+  viaTap?: boolean;
 }
 
 export interface InboundFile {

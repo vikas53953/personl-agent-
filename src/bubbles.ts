@@ -2,21 +2,21 @@
  * Several short chat bubbles per reply (the owner's "Sharp Friend" prompt, 13 Dec 2026).
  * Each line the model writes for a chat reply goes out as its own message, the way a person
  * texts. A long answer, a list, code or steps stay in ONE message: the model wraps them in
- * <block>...</block>, and anything that looks like one is kept together even without the tags.
+ * <block>...</block>, and a run of list lines is kept together even without the tags.
  * The app's own lines ("Reminder set: ...") are one bubble of their own, after the model's words.
+ * The caller says which lines are the app's; nothing here guesses that from the wording.
  */
 
 export const MAX_BUBBLES = 4;
-/** Chat lines together longer than this are an answer, not banter: one message. */
+/** Chat lines together longer than this, written without the tags, are an answer, not banter: one message. */
 const MAX_CHAT_CHARS = 600;
 
 const BLOCK = /<block>([\s\S]*?)<\/block>/gi;
 const STRAY_TAG = /<\/?block>/gi;
-/** Lines the app writes itself. They stay together, under the model's words. */
-const APP_LINE =
-  /^(Reminder set|Reminder|Saved|Forgot|Removed|Cancelled|Done|Snoozed to [^:]*|Card shown|Card result|You chose|Stopped|Sources|Careful)\b[^\n]{0,40}?:|^(I could not |To cancel |To remove |There is no )/;
-/** A numbered or dashed item, a code line, or a table row: part of a block, never a bubble. */
+/** A numbered or dashed item, a code line, or a table row. Two or more in a row are one list. */
 const LISTY = /^\s*(\d{1,2}[.)]\s|[-*•]\s|```|\||\$ |> )/;
+/** A short "label: value" line ("din 1: beach"). Three or more in a row are one list. */
+const LABEL = /^[^:\n]{1,20}:\s+\S/;
 
 /** The reply with the block tags taken out. What the chat history and a single message hold. */
 export function unblock(text: string): string {
@@ -26,42 +26,76 @@ export function unblock(text: string): string {
     .trim();
 }
 
+type Piece = { text: string; whole: boolean };
+
+/** Runs of list lines become one piece each. */
+function lines(part: string): Piece[] {
+  const rows = part
+    .replace(STRAY_TAG, '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const out: Piece[] = [];
+  for (let i = 0; i < rows.length; ) {
+    let j = i;
+    while (j < rows.length && LISTY.test(rows[j]!)) j++;
+    if (j - i < 2) {
+      j = i;
+      while (j < rows.length && LABEL.test(rows[j]!)) j++;
+      if (j - i < 3) j = i;
+    }
+    if (j > i) {
+      // The line that leads into a list ("three things:") stays with it.
+      const lead = out[out.length - 1];
+      const head = lead && !lead.whole && lead.text.endsWith(':') ? `${out.pop()!.text}\n` : '';
+      out.push({ text: head + rows.slice(i, j).join('\n'), whole: true });
+    }
+    else out.push({ text: rows[i]!, whole: false });
+    i = Math.max(j, i + 1);
+  }
+  return out;
+}
+
 /**
  * The messages one reply goes out as, in order. Never empty for non-empty text; joined with
  * a line break they are the reply itself (with the tags gone), so nothing is lost or reordered.
+ * `app` are the app's own lines the text ends with.
  */
-export function bubbles(text: string): string[] {
-  const chat: string[] = [];
-  const app: string[] = [];
-  let blocks = 0;
-  let listy = false;
+export function bubbles(text: string, app: string[] = []): string[] {
+  const tail = app.filter(Boolean).join('\n');
+  if (tail && text.endsWith(tail)) text = text.slice(0, text.length - tail.length);
+  // A block he never closed runs to the end.
+  if ((text.match(/<block>/gi)?.length ?? 0) > (text.match(/<\/block>/gi)?.length ?? 0)) text += '</block>';
+
+  let pieces: Piece[] = [];
+  let tagged = false;
   let at = 0;
-  const plain = (part: string) => {
-    for (const raw of part.replace(STRAY_TAG, '').split('\n')) {
-      const line = raw.trim();
-      if (!line) continue;
-      if (app.length > 0 || APP_LINE.test(line)) app.push(line); // once the app's lines start, the rest is theirs
-      else {
-        if (LISTY.test(line)) listy = true;
-        chat.push(line);
-      }
-    }
-  };
   for (const m of text.matchAll(BLOCK)) {
-    plain(text.slice(at, m.index));
+    pieces.push(...lines(text.slice(at, m.index)));
     const inner = (m[1] ?? '').replace(STRAY_TAG, '').trim();
     if (inner) {
-      if (app.length > 0) app.push(inner);
-      else chat.push(inner);
-      blocks++;
+      pieces.push({ text: inner, whole: true });
+      tagged = true;
     }
     at = m.index + m[0].length;
   }
-  plain(text.slice(at));
+  pieces.push(...lines(text.slice(at)));
 
-  // More than four pieces, a list or a long answer written without the tags: one message, as before.
-  const long = chat.reduce((n, c) => n + c.length, 0) > MAX_CHAT_CHARS && blocks === 0;
-  const out = chat.length > MAX_BUBBLES || (listy && blocks === 0) || long ? [chat.join('\n')] : chat;
-  if (app.length > 0) out.push(app.join('\n'));
+  const loose = pieces.filter((p) => !p.whole);
+  const long = !tagged && loose.reduce((n, p) => n + p.text.length, 0) > MAX_CHAT_CHARS;
+  if (long || (pieces.length > MAX_BUBBLES && !pieces.some((p) => p.whole))) {
+    pieces = [{ text: pieces.map((p) => p.text).join('\n'), whole: true }];
+  } else if (pieces.length > MAX_BUBBLES) {
+    // Too many pieces around a block: the chat lines on each side of it go together, the block stays alone.
+    const merged: Piece[] = [];
+    for (const p of pieces) {
+      const last = merged[merged.length - 1];
+      if (!p.whole && last && !last.whole) last.text += `\n${p.text}`;
+      else merged.push({ ...p });
+    }
+    pieces = merged;
+  }
+  const out = pieces.map((p) => p.text);
+  if (tail) out.push(tail);
   return out.filter(Boolean);
 }

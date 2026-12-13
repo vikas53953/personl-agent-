@@ -41,13 +41,29 @@ test('bubbles: a list or a long answer without the tags is not chopped up', () =
   assert.deepEqual(bubbles(long), [long]);
 });
 
-test('bubbles: the app\'s own lines are one message, after the model\'s words', () => {
-  assert.deepEqual(bubbles('ho jayega. bill pehle, neend baad mein\nReminder set: Sun 13 Dec, 10:00 pm IST: pay the electricity bill'), [
-    'ho jayega. bill pehle, neend baad mein',
-    'Reminder set: Sun 13 Dec, 10:00 pm IST: pay the electricity bill',
-  ]);
-  assert.deepEqual(bubbles('done\nReminder set: a\nReminder set: b\nSaved: Lives in Pune.'), ['done', 'Reminder set: a\nReminder set: b\nSaved: Lives in Pune.']);
-  assert.deepEqual(bubbles('Reminder set: a'), ['Reminder set: a']);
+test('bubbles: the app\'s own lines are one message, after the model\'s words, and only the lines the app names', () => {
+  const set = 'Reminder set: Sun 13 Dec, 10:00 pm IST: pay the electricity bill';
+  assert.deepEqual(bubbles(`bill first, excuses later\n${set}`, [set]), ['bill first, excuses later', set]);
+  const three = ['Reminder set: a', 'Reminder set: b', 'Saved: Lives in Pune.'];
+  assert.deepEqual(bubbles(`done\n${three.join('\n')}`, three), ['done', three.join('\n')]);
+  assert.deepEqual(bubbles('Reminder set: a', ['Reminder set: a']), ['Reminder set: a']);
+  // A chat line that only looks like an app line is a bubble like any other (reviewers, 13 Dec).
+  assert.deepEqual(bubbles(`Done. One rule: bill first, then sleep.\n${set}`, [set]), ['Done. One rule: bill first, then sleep.', set]);
+  assert.deepEqual(bubbles('Reminder for you: nobody has paid yet.\nstill bold though'), ['Reminder for you: nobody has paid yet.', 'still bold though']);
+});
+
+test('bubbles: lists, labels and blocks hold together (reviewers, 13 Dec)', () => {
+  // A numbered list after a block is one message, not one per item.
+  assert.deepEqual(bubbles('<block>git reset --soft HEAD~1</block>\n1. check status\n2. commit again\n3. push'), ['git reset --soft HEAD~1', '1. check status\n2. commit again\n3. push']);
+  // Three or more short "label: value" lines are a list.
+  const days = 'din 1: beach\ndin 2: fort\ndin 3: old goa\ndin 4: wapsi';
+  assert.deepEqual(bubbles(days), [days]);
+  // A block he never closed runs to the end.
+  assert.deepEqual(bubbles('easy one\n<block>git reset --soft HEAD~1\ngit status'), ['easy one', 'git reset --soft HEAD~1\ngit status']);
+  // Too many pieces around a block: each side is one message and the block stays alone.
+  assert.deepEqual(bubbles('a\nb\n<block>x\ny</block>\nc\nd'), ['a\nb', 'x\ny', 'c\nd']);
+  // One line that starts with a number is not a list.
+  assert.deepEqual(bubbles('56. calculator bhi free hai\nagla sawaal'), ['56. calculator bhi free hai', 'agla sawaal']);
 });
 
 test('bubbles: joined with a line break they are the reply itself, so nothing is lost or reordered', () => {
@@ -129,4 +145,13 @@ test('bubbles in the app: a reply written from a web page is never split (its So
   const before = channel.sent.length;
   await app.enqueue(msg(OWNER, 'sensex kahan band hua'));
   assert.deepEqual(channel.sent.slice(before).map((m) => m.text), ['sensex 84,605 pe band hua\nsource: example-markets.test']);
+});
+
+test('bubbles in the app: a question with buttons sends its lead line first, and the buttons sit under the question', async () => {
+  const on = await paired({ bubbles: true, choices: true } as never);
+  const out = await on.say('remind me later to pay the bill', 'not a time, that\naaj raat ya kal subah?\n[[CHOICES {"options":["tonight 10 pm","tomorrow 8 am"]}]]');
+  assert.deepEqual(out, ['not a time, that', 'aaj raat ya kal subah?']);
+  assert.equal(on.channel.buttonsOf(on.channel.sent.at(-2)).length, 0);
+  assert.equal(on.channel.buttonsOf(on.channel.sent.at(-1)).length, 2);
+  assert.deepEqual(on.store.recentMessages(2).map((m) => m.text), ['not a time, that', 'aaj raat ya kal subah?']);
 });

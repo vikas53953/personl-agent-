@@ -299,7 +299,7 @@ export class ReminderTaps {
    * directly in a plain turn, on Telegram. A text too long for one message goes out as
    * before, without buttons.
    */
-  async sendSet(m: InboundMessage, text: string, set: ReminderRequest[], ids: number[]): Promise<void> {
+  async sendSet(m: InboundMessage, text: string, set: ReminderRequest[], ids: number[], replyTo?: string): Promise<void> {
     const now = this.now();
     const items: UndoItem[] = [];
     // The app's own lines stand after the model's words, so they are looked for from the end.
@@ -323,7 +323,7 @@ export class ReminderTaps {
     if (withButtons) this.saveUndo([...this.undoGroups(now), group]);
     let messageId: string | undefined;
     try {
-      messageId = await this.channel.send({ channel: m.channel, to: m.senderId, text, ...(withButtons ? { buttonRows: undoRows(group) } : {}) });
+      messageId = await this.channel.send({ channel: m.channel, to: m.senderId, text, ...(withButtons ? { buttonRows: undoRows(group) } : {}), ...(replyTo ? { replyTo } : {}) });
     } catch (e) {
       if (withButtons) this.saveUndo(this.undoGroups(now).filter((g) => !mine(g)));
       throw e;

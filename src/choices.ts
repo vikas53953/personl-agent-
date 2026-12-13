@@ -252,7 +252,7 @@ export class Choices {
     set.chosen = chosen;
     this.save(sets);
     this.store.audit('command', 'choice tapped');
-    const typed: InboundMessage = { channel: set.channel, senderId: m.senderId, text: chosen, at: this.now() };
+    const typed: InboundMessage = { channel: set.channel, senderId: m.senderId, text: chosen, at: this.now(), viaTap: true };
     if (m.chatId !== undefined) typed.chatId = m.chatId;
     // It takes its place in line now, before anything is awaited, so a /stop or a message sent after the tap comes after it.
     const handled = this.asOwner(typed);

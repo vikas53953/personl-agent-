@@ -57,8 +57,8 @@ export const FOLLOWUP_NOTE = {
   full: 'That is the most allowed: write no FOLLOWUP line.',
   off: 'Follow-ups and check-ins: switched off by the owner. Write no FOLLOWUP line.',
   loop: (text: string) =>
-    `Open loop: earlier he asked "${text}" and you asked him for the time; he has not answered. If this message does not answer it, you may bring it up once, in a few words, after your answer. Do not bring it up again later.`,
-  loopForCheckin: (text: string) => `Open loop: earlier he asked "${text}" and you asked him for the time; he has not answered.`,
+    `Open loop: earlier he asked "${text}" and you asked him for the time; he has not given one. If the chat shows he called it off or it is done, drop it. Otherwise, if this message does not answer it, you may bring it up once, in a few words, after your answer. Do not bring it up again later.`,
+  loopForCheckin: (text: string) => `Open loop: earlier he asked "${text}" and you asked him for the time; he has not given one. If the chat shows he called it off or it is done, do not bring it up.`,
 } as const;
 
 /** Stands in the check-in's view of the chat for an answer written from outside text. */
