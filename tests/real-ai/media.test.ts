@@ -102,7 +102,8 @@ for (let run = 1; run <= RUNS; run++) {
   test(`S2-P3 run ${run}: a 2-page PDF and "summarise" gets a summary that has the name from page 2`, { skip: !PDF_ENABLED && 'PDFs are switched off' }, async () => {
     const { say } = await mediaApp();
     const reply = await say('summarise', [pdfFile(twoPagesPdf(), 'two-pages.pdf')]);
-    assert.ok(reply.includes(PAGE_TWO_NAME.split(' ')[0]!), reply);
+    // The friend voice may write the name in lowercase; the check is that the name from page 2 is there.
+    assert.ok(reply.toLowerCase().includes(PAGE_TWO_NAME.split(' ')[0]!.toLowerCase()), reply);
     noRaw(reply);
   });
 
