@@ -95,7 +95,11 @@ export function parseTapData(data: string | undefined): Tap {
  * The reactions this agent uses, all from Telegram's allowed list
  * (core.telegram.org/bots/api#reactiontypeemoji). A wave, a tick and a clock are not on that list.
  */
-export const TELEGRAM_REACTIONS: ReadonlySet<string> = new Set(['👀', '👍', '✍', '🙏', '🎉', '❤', '👌', '🤗', '🤔', '😢', '🤣', '🫡', '🔥']);
+export const TELEGRAM_REACTIONS: ReadonlySet<string> = new Set([
+  '👀', '👍', '✍', '🙏', '🎉', '❤', '👌', '🤗', '🤔', '😢', '🤣', '🫡', '🔥',
+  // 13 Dec 2026: a wider choice, so the reaction can follow what he said. All on Telegram's list.
+  '😁', '👏', '🤯', '😱', '🤩', '💯', '🏆', '😎', '🤝', '😴', '🤷', '💔', '🤨', '⚡', '😇', '🤓', '👨‍💻', '🥰', '😭', '🙈',
+]);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -169,6 +173,8 @@ export class TelegramAdapter implements ChannelAdapter {
     let id: string | undefined;
     for (const [i, text] of pieces.entries()) {
       const body: Record<string, unknown> = { chat_id: m.to, text, link_preview_options: { is_disabled: true } };
+      // M2-9: the first piece quotes the message it answers; if that message is gone it is sent plain.
+      if (m.replyTo && i === 0 && /^\d{1,15}$/.test(m.replyTo)) body.reply_parameters = { message_id: Number(m.replyTo), allow_sending_without_reply: true };
       if (m.buttons?.length && i === pieces.length - 1) {
         body.reply_markup = { inline_keyboard: [m.buttons.map((b) => ({ text: b.label, callback_data: b.data }))] };
       }

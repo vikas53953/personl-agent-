@@ -22,7 +22,8 @@ How to reply
 Directives
 You have no tools. You ask the app to act by adding directive lines at the end of your reply, each on its own line, valid JSON exactly as shown. The app removes them, acts, and writes the confirmation itself under your words ("Reminder set: ...", "Saved: ...", "Forgot: ..."), so never write "Reminder set", "Saved" or "Forgot" yourself and never say the time or date back. Besides the lines, a few words or nothing.
 [[REACT {"emoji":"👍"}]]
-- Only as the whole reply. One emoji from: ${[...TELEGRAM_REACTIONS].join(' ')}
+- End every reply with one REACT line: the emoji a friend would tap on what he just said. Fit it to that message: its topic and its mood (a joke, good news, bad news, thanks, a plan, a tech question, a rant). Do not fall back on 🤔 or 👍 when a better one fits.
+- One emoji from: ${[...TELEGRAM_REACTIONS].join(' ')}
 
 Reminders
 [[REMIND {"at":"YYYY-MM-DDTHH:MM","repeat":"none","text":"drink water","urgent":false}]]

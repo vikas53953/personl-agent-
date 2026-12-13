@@ -566,7 +566,7 @@ test('M2-3j: when only a card comes, the line closes as "Searched the web." and 
   const screen = channel.screen().slice(before);
   assert.equal(screen.length, 2);
   assert.equal(screen[0], 'Searched the web.');
-  assert.ok(screen[1]!.startsWith(CARD.warning), screen[1]);
+  assert.ok(screen[1]!.startsWith(CARD.reminderWarning), screen[1]);
   assert.ok(channel.lastCard(), 'no card was shown');
   assert.equal(store.pendingJobs().length, 0, 'law 4: a reply written from web text set a reminder');
 });

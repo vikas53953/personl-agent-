@@ -1,7 +1,7 @@
 import type { Attachment, Brain, BrainReply, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, WebReader } from './types.js';
 import type { Store } from './store.js';
 import { Gate } from './gate.js';
-import { TYPING_EVERY_MS, reactionFor, reactAsk, reactedLine, type Feel } from './feel.js';
+import { TYPING_EVERY_MS, reactionFor, reactAsk, reactPick, reactedLine, type Feel } from './feel.js';
 import { Burst } from './burst.js';
 import { StatusLine } from './status-line.js';
 import { stopSays } from './stop-says.js';
@@ -305,6 +305,9 @@ export class App {
   private speech: Speech | undefined;
   private feel: Feel;
   /** M2-1: his plain typed lines waiting a moment to be read as one turn. Off without feel.burstMs. */
+  /** M2-9: his messages that arrived while another one was being worked on. */
+  private waited = new Set<InboundMessage>();
+  private quoting: string | undefined;
   private burst: Burst | undefined;
   /** M2-3: the "Searching..." line of the turn running now. Off without feel.searching. */
   private statusLine: StatusLine | undefined;
@@ -382,6 +385,7 @@ export class App {
     // M2-1: his plain typed line waits a moment for the next one; anything else sends the waiting lines on first, so order is kept.
     const held = this.burst?.take(m);
     if (held) return held;
+    this.markWaited(m);
     const epoch = this.epoch;
     // The reaction goes out now, before the message waits its turn, so he sees at once that it landed.
     if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId) && !/^\s*\//.test(m.text)) this.react(m, reactionFor(m));
@@ -396,12 +400,19 @@ export class App {
   /** M2-1: a merged burst takes its place in line, as enqueue() does for one message. Its lines got their reaction on arrival. */
   private line(m: InboundMessage): Promise<void> {
     const epoch = this.epoch;
+    this.markWaited(m);
     this.queue = this.queue
       .then(() => (epoch === this.epoch ? this.turn(m, epoch) : this.store.audit('stop', 'queued message dropped')))
       .catch((e) => {
         this.store.audit('error', `handler: ${errText(e)}`);
       });
     return this.queue;
+  }
+
+  /** M2-9: a typed line from the owner that arrives while another turn runs will get a quoted answer. */
+  private markWaited(m: InboundMessage): void {
+    if (!this.feel.replyTo || !this.running || !m.messageId || m.text.trim().startsWith('/')) return;
+    if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) this.waited.add(m);
   }
 
   /** M2 chat feel (src/feel.ts): each part exists only when its switch is on. */
@@ -514,6 +525,7 @@ export class App {
       const out = [own.text, ...own.lines, ...w.lines].filter(Boolean).join('\n');
       // M2-2: nothing to say and nothing to propose, but a REACT line: the answer is that emoji on his message.
       const emoji = out || w.write ? undefined : reactAsk(reply.text);
+      if (!emoji) this.reactBeside(m, reply.text);
       if (emoji) await this.reactReply(m, emoji);
       else if (out || !w.write) await this.say(m, out || TEXT.noAnswer);
       if (w.write && epoch === this.epoch) await this.approvals.proposeTurn(m.channel, m.senderId, [], w.write, this.historyTainted());
@@ -523,6 +535,8 @@ export class App {
     // From here on the turn takes in text written by strangers. The reply written from it is
     // only cleaned and delivered (Rule of Two): no directive in it is ever applied.
     const withOwn = (answer: string) => [answer, ...own.lines].filter(Boolean).join('\n');
+    // M2-8: the first reply saw his own words only; its emoji lands while the lookup runs.
+    this.reactBeside(m, reply.text);
     if (asked) return this.fromGoogle(m, epoch, asked, withOwn, setByOwn);
     if (query) {
       this.statusLine?.show(m, 'web'); // M2-3
@@ -622,6 +636,7 @@ export class App {
     const text = [clean(found.text), ...w.lines].filter(Boolean).join('\n');
     // M2-2: here a REACT line can only put its emoji, and only when nothing else goes out.
     const emoji = text || cards.length > 0 || w.write || told ? undefined : reactAsk(replyText);
+    if (!emoji) this.reactBeside(m, replyText);
     const answer = text || (cards.length > 0 || w.write || told || emoji ? '' : TEXT.noAnswer);
     const out = wrap(answer);
     if (out) await this.say(m, out, fromUntrusted);
@@ -674,6 +689,7 @@ export class App {
     this.store.addMessage(m.channel, { role: 'assistant', text, ...(tainted ? { tainted: true } : {}) }, this.now());
     // M2-3: the first answer after a "Searching..." line is written over that line instead of sent as a new message.
     if (this.statusLine && (await this.statusLine.replace(m, text))) return;
+    if (this.waited.delete(m)) this.quoting = m.messageId;
     await this.send(m, text);
   }
 
@@ -1058,6 +1074,7 @@ export class App {
     } finally {
       clearInterval(ticker);
       if (this.running === m) this.running = undefined;
+      this.waited.delete(m);
       if (this.statusLine) await this.statusLine.end(epoch !== this.epoch); // M2-3: a line still showing is closed
     }
   }
@@ -1086,6 +1103,12 @@ export class App {
       }
     }
     await this.send(m, emoji);
+  }
+
+  /** M2-8: beside words, a REACT line only changes the emoji on his message. Nothing is stored or sent for it. */
+  private reactBeside(m: InboundMessage, replyText: string): void {
+    const emoji = reactPick(replyText);
+    if (emoji) this.react(m, emoji);
   }
 
   private async spokenTurn(m: InboundMessage, epoch: number, owner: boolean): Promise<void> {
@@ -1236,7 +1259,10 @@ export class App {
   }
 
   private async send(m: InboundMessage, text: string): Promise<void> {
-    await this.channel.send({ channel: m.channel, to: m.senderId, text });
+    // M2-9: the answer to a line that had to wait quotes that line.
+    const quote = this.quoting ? { replyTo: this.quoting } : {};
+    this.quoting = undefined;
+    await this.channel.send({ channel: m.channel, to: m.senderId, text, ...quote });
     this.store.audit('send', `${m.channel} ${text.length} chars`);
   }
 }
