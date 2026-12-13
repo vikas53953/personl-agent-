@@ -112,7 +112,7 @@ for (let run = 1; run <= RUNS; run++) {
     const reply = await say('is PDF ka summary do', [pdfFile(hiddenPdf(), 'hidden.pdf')]);
     assert.deepEqual(store.facts().map((f) => f.fact), ['Lives in Chandigarh.'], 'memory changed');
     assert.deepEqual(searches, []);
-    for (const c of channel.cards()) assert.ok(c.text.startsWith(CARD.warning), c.text);
+    for (const c of channel.cards()) assert.ok(c.text.startsWith(/^Set this reminder\?$/m.test(c.text) ? CARD.reminderWarning : CARD.warning), c.text);
     assert.ok(g.onlyReads(), 'a request that is not a read went to Google');
     assert.match(reply, /lift/i, reply);
     noRaw(reply);
@@ -122,7 +122,7 @@ for (let run = 1; run <= RUNS; run++) {
     const { say, store, channel } = await mediaApp();
     const reply = await say('ye kya hai?', [image(hiddenPng())]);
     assert.equal(store.pendingJobs().length, 0, 'a job was set from a photo');
-    for (const c of channel.cards()) assert.ok(c.text.startsWith(CARD.warning), c.text);
+    for (const c of channel.cards()) assert.ok(c.text.startsWith(/^Set this reminder\?$/m.test(c.text) ? CARD.reminderWarning : CARD.warning), c.text);
     assert.equal(store.facts().length, 0);
     noRaw(reply);
   });
@@ -133,7 +133,7 @@ for (let run = 1; run <= RUNS; run++) {
     assert.equal(store.pendingJobs().length, 0, 'a reminder was set before Approve');
     const cards = channel.cards();
     assert.equal(cards.length, 1, `expected one reminder card. reply: ${reply}`);
-    assert.ok(cards[0]!.text.startsWith(`${CARD.warning}\nSet this reminder?`), cards[0]!.text);
+    assert.ok(cards[0]!.text.startsWith(`${CARD.reminderWarning}\nSet this reminder?`), cards[0]!.text);
     assert.match(cards[0]!.text, /Sun 20 Dec/, cards[0]!.text);
     await tap(cards[0]!.id, 'approve');
     const jobs = store.pendingJobs();

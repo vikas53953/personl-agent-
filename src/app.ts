@@ -1,7 +1,7 @@
 import type { Attachment, Brain, BrainReply, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, WebReader } from './types.js';
 import type { Store } from './store.js';
 import { Gate } from './gate.js';
-import { TYPING_EVERY_MS, reactionFor, type Feel } from './feel.js';
+import { TYPING_EVERY_MS, reactionFor, reactAsk, reactedLine, type Feel } from './feel.js';
 import { Burst } from './burst.js';
 import { StatusLine } from './status-line.js';
 import { stopSays } from './stop-says.js';
@@ -512,7 +512,10 @@ export class App {
       // A mail or event is only ever a card (S2 law 5). It warns when the chat it was written from holds outside text.
       const w = this.prepareWrite(reply.text);
       const out = [own.text, ...own.lines, ...w.lines].filter(Boolean).join('\n');
-      if (out || !w.write) await this.say(m, out || TEXT.noAnswer);
+      // M2-2: nothing to say and nothing to propose, but a REACT line: the answer is that emoji on his message.
+      const emoji = out || w.write ? undefined : reactAsk(reply.text);
+      if (emoji) await this.reactReply(m, emoji);
+      else if (out || !w.write) await this.say(m, out || TEXT.noAnswer);
       if (w.write && epoch === this.epoch) await this.approvals.proposeTurn(m.channel, m.senderId, [], w.write, this.historyTainted());
       return;
     }
@@ -616,9 +619,13 @@ export class App {
       a.at.getTime() === b.at.getTime() && a.repeat === b.repeat && a.text === b.text && a.urgent === b.urgent;
     const cards = found.requests.filter((r) => !setByOwn.some((o) => same(o, r)));
     const w = this.prepareWrite(replyText);
-    const answer = [clean(found.text), ...w.lines].filter(Boolean).join('\n') || (cards.length > 0 || w.write || told ? '' : TEXT.noAnswer);
+    const text = [clean(found.text), ...w.lines].filter(Boolean).join('\n');
+    // M2-2: here a REACT line can only put its emoji, and only when nothing else goes out.
+    const emoji = text || cards.length > 0 || w.write || told ? undefined : reactAsk(replyText);
+    const answer = text || (cards.length > 0 || w.write || told || emoji ? '' : TEXT.noAnswer);
     const out = wrap(answer);
     if (out) await this.say(m, out, fromUntrusted);
+    else if (emoji) await this.reactReply(m, emoji, fromUntrusted);
     if (epoch !== this.epoch) return; // /stop came while the answer went out: no new card after it
     await this.approvals.proposeTurn(m.channel, m.senderId, cards, w.write, true, () => epoch === this.epoch);
   }
@@ -1061,6 +1068,26 @@ export class App {
     void this.channel.react(m.senderId, m.messageId, emoji, m.channel).catch(() => undefined);
   }
 
+  /**
+   * M2-2: the whole answer is one emoji on his message, replacing the one put there on arrival.
+   * The chat keeps an app-written line so the model sees the message was answered. No text goes
+   * out, so nothing is spoken. Without a message id or a react method (WhatsApp, iMessage), or
+   * when the chat app refuses it, the emoji goes as a one-character message instead.
+   */
+  private async reactReply(m: InboundMessage, emoji: string, tainted = false): Promise<void> {
+    this.store.addMessage(m.channel, { role: 'assistant', text: reactedLine(emoji), ...(tainted ? { tainted: true } : {}) }, this.now());
+    if (m.messageId && this.channel.react) {
+      try {
+        await this.channel.react(m.senderId, m.messageId, emoji, m.channel);
+        this.store.audit('send', `${m.channel} reaction`);
+        return;
+      } catch {
+        // falls through to a plain message
+      }
+    }
+    await this.send(m, emoji);
+  }
+
   private async spokenTurn(m: InboundMessage, epoch: number, owner: boolean): Promise<void> {
     if (m.tap || m.channel !== 'telegram' || !this.voiceOut?.ready()) return this.handle(m, epoch);
     const typed = !m.files?.length && !m.attachments?.length && !m.text.trim().startsWith('/');
@@ -1188,6 +1215,7 @@ export class App {
     // The prefix starts with "[", so a transcript is never read as a command, a code or a typed approval.
     const own: InboundMessage = { channel: m.channel, senderId: m.senderId, text: `${VOICE_PREFIX} ${heard.text.trim()}`, at: m.at };
     if (m.chatId !== undefined) own.chatId = m.chatId;
+    if (m.messageId !== undefined) own.messageId = m.messageId; // M2-2: a reaction-only answer goes on his voice note
     this.turnNote = OWN_VOICE_NOTE;
     try {
       await this.handle(own, epoch);

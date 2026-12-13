@@ -44,6 +44,8 @@ export interface ReminderPayload {
 
 export const CARD = {
   warning: 'Careful: I wrote this after reading a mail, web page, photo or file. Check the address and every word.',
+  /** M2-6: a reminder has no address, so its card gets its own warning line. */
+  reminderWarning: 'This reminder came out of a web page, mail, photo or file I just read, not only from your words. Check it before you approve.',
   approve: 'Approve',
   cancel: 'Cancel',
   cancelled: 'Cancelled. Nothing was sent.',
@@ -84,7 +86,7 @@ const REPEAT_WORDS: Record<Repeat, string> = {
 export function reminderCard(p: ReminderPayload, expires: Date, tz: string, tainted: boolean): string {
   const when = `${formatWhen(new Date(p.at), tz)}${REPEAT_WORDS[p.repeat]}`;
   return [
-    ...(tainted ? [CARD.warning] : []),
+    ...(tainted ? [CARD.reminderWarning] : []),
     'Set this reminder?',
     `${when}: ${p.text}${p.urgent ? ' (urgent)' : ''}`,
     `Nothing is set until you tap Approve. This expires at ${formatTime(expires, tz)}.`,

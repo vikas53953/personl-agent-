@@ -324,7 +324,7 @@ test('S2-W6: a WhatsApp card ends with the code line; "ok {code}" approves once;
   const t = await linkedAndPaired();
   const { card, code } = await cardOnWhatsApp(t);
   assert.equal(card.split('\n').at(-1), `Nothing is set until you reply ok ${code}. This expires at 3:15 pm.`);
-  assert.ok(card.startsWith(CARD.warning));
+  assert.ok(card.startsWith(CARD.reminderWarning));
   assert.equal(t.store.pendingJobs().length, 0, 'nothing set before approval');
   await t.wa({ chat: OWNER_PN, text: `ok ${code}` });
   assert.equal(t.store.pendingJobs().length, 1);

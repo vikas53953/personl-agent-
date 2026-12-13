@@ -1,4 +1,6 @@
 import type { InboundMessage } from './types.js';
+import { TELEGRAM_REACTIONS } from './channels/telegram.js';
+import { findDirectives } from './agent/directives.js';
 
 /**
  * The emoji put on the owner's message the moment it arrives, picked from his own words by
@@ -49,3 +51,45 @@ export interface Feel {
 
 /** What the live bot runs with. */
 export const FEEL_ON: Feel = { burstMs: 2000, searching: true, stopSays: true };
+
+/**
+ * M2-2: the model may answer with only [[REACT {"emoji":"👍"}]] when no words are needed.
+ * Used when a REACT line is all that is usable in a reply that holds one: no text and
+ * nothing else for the app to do. An emoji off Telegram's list, or a line that is not
+ * valid JSON, gives a thumbs-up rather than nothing, so his message is never left looking
+ * unread and never gets "could not put an answer together" for a plain "ok".
+ */
+export const REACT_FALLBACK = '👍';
+
+/** What the chat the model reads keeps for a turn answered with a reaction only. Written by the app. */
+export function reactedLine(emoji: string): string {
+  return `Reacted: ${emoji}`;
+}
+
+/** The emoji a REACT line asks for, if it is one Telegram allows. "❤️" and "👍🏽" are read as "❤" and "👍". */
+function allowedEmoji(json: string): string | undefined {
+  let o: unknown;
+  try {
+    o = JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+  const e = o && typeof o === 'object' ? (o as { emoji?: unknown }).emoji : undefined;
+  if (typeof e !== 'string') return undefined;
+  const bare = e.trim().replace(/\uFE0F/g, '').replace(/[\u{1F3FB}-\u{1F3FF}]/gu, '');
+  return TELEGRAM_REACTIONS.has(bare) ? bare : undefined;
+}
+
+/**
+ * The reaction a reply asks for, or undefined when it has no REACT line. The first allowed
+ * emoji wins; when no line holds one (bad emoji, broken JSON, cut off), REACT_FALLBACK.
+ * The caller removes the lines themselves with clean(), which knows REACT.
+ */
+export function reactAsk(reply: string): string | undefined {
+  if (!/\[\[REACT\b/.test(reply)) return undefined;
+  for (const d of findDirectives(reply, ['REACT'])) {
+    const e = allowedEmoji(d.json);
+    if (e) return e;
+  }
+  return REACT_FALLBACK;
+}

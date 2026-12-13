@@ -1,10 +1,10 @@
 /** Every directive the model can write. The app acts on some of them, and only in turns that allow it. */
-export const DIRECTIVES = /\[\[(REMIND|REMEMBER|FORGET|SEARCH|MAIL|CALENDAR|SEND_MAIL|ADD_EVENT)\b.*?\]\]/gs;
+export const DIRECTIVES = /\[\[(REMIND|REMEMBER|FORGET|SEARCH|MAIL|CALENDAR|SEND_MAIL|ADD_EVENT|REACT)\b.*?\]\]/gs;
 
 /** One that was cut off before its closing brackets. */
-export const UNCLOSED = /\[\[(REMIND|REMEMBER|FORGET|SEARCH|MAIL|CALENDAR|SEND_MAIL|ADD_EVENT)\b[\s\S]*$/;
+export const UNCLOSED = /\[\[(REMIND|REMEMBER|FORGET|SEARCH|MAIL|CALENDAR|SEND_MAIL|ADD_EVENT|REACT)\b[\s\S]*$/;
 
-export type DirectiveName = 'REMIND' | 'REMEMBER' | 'FORGET' | 'SEARCH' | 'MAIL' | 'CALENDAR' | 'SEND_MAIL' | 'ADD_EVENT';
+export type DirectiveName = 'REMIND' | 'REMEMBER' | 'FORGET' | 'SEARCH' | 'MAIL' | 'CALENDAR' | 'SEND_MAIL' | 'ADD_EVENT' | 'REACT';
 
 export interface Directive {
   name: DirectiveName;
@@ -15,7 +15,7 @@ export interface Directive {
   end: number;
 }
 
-const HEAD = /\[\[(REMIND|REMEMBER|FORGET|SEARCH|MAIL|CALENDAR|SEND_MAIL|ADD_EVENT)\b\s*/g;
+const HEAD = /\[\[(REMIND|REMEMBER|FORGET|SEARCH|MAIL|CALENDAR|SEND_MAIL|ADD_EVENT|REACT)\b\s*/g;
 
 /**
  * The end of the JSON object that starts at `from` (a `{`), read string by string,

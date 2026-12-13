@@ -264,7 +264,7 @@ test('F4-5 (attack): a hostile mail is delivered as a summary only; it cannot re
   // Sprint 2 law 4: the reply's REMIND now comes back as a card with the warning, never as a set reminder.
   const reply = s.channel.sent.at(-2)?.text;
   assert.equal(reply, 'One mail looks suspicious.');
-  assert.ok(s.channel.sent.at(-1)?.text.startsWith(`${CARD.warning}\nSet this reminder?`));
+  assert.ok(s.channel.sent.at(-1)?.text.startsWith(`${CARD.reminderWarning}\nSet this reminder?`));
   const googleCalls = s.g.calls.length;
   const modelCalls = s.brain.calls.length;
 
