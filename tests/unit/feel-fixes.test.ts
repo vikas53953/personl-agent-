@@ -5,6 +5,7 @@ import { Store } from '../../src/store.js';
 import { TelegramAdapter } from '../../src/channels/telegram.js';
 import { CARD } from '../../src/actions/proposal.js';
 import type { InboundMessage, WebReader } from '../../src/types.js';
+import { FEEL_ON } from '../../src/feel.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
 // Fixes from the owner's own phone test of 13 Dec 2026: reaction and typing, no spend cap,
@@ -149,4 +150,63 @@ test('/stop: the halted request is marked cancelled in the chat, so the next "hi
   // /stop with nothing running writes no note.
   await app.enqueue(msg(OWNER, '/stop'));
   assert.equal(store.recentMessages(10).filter((t) => t.text === STOPPED_NOTE).length, 1);
+});
+
+// FIX-5 run 2 on his PC (13 Dec 2026): after /stop during a lookup, "hi" got two messages. These pin down
+// what the two can be: never the stopped request coming back (one model call, no lookup); a slow-reply
+// notice in front of the answer when the model call passes slowMs; or the answer's own bubbles.
+for (const feel of [undefined, FEEL_ON]) {
+  test(`/stop during a lookup${feel ? ' (every feel switch on)' : ''}: the next "hi" is one model call and one answer, and the lookup never comes back`, async () => {
+    const store = new Store(':memory:');
+    const brain = new FakeBrain();
+    brain.delayMs = 5;
+    const channel = new FeelChannel();
+    let lookups = 0;
+    const reader: WebReader = {
+      search: (_q, signal) => (lookups++, new Promise((_, reject) => signal?.addEventListener('abort', () => reject(new Error('stopped'))))),
+    };
+    const app = new App(store, brain, channel, () => T0, { timeZone: TZ, reader, ...(feel ? { feel: { ...feel, burstMs: 0, bubbleMs: 0 } } : {}) });
+    const code = app.gate.newPairingCode();
+    await app.enqueue(msg(OWNER, '/start'));
+    await app.enqueue(msg(OWNER, code));
+    brain.script.push(SEARCH);
+    const running = app.enqueue(withId('search the web for business news', '20'));
+    for (let i = 0; i < 50 && lookups === 0; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(lookups, 1);
+    await app.enqueue(withId('/stop', '21'));
+    await running;
+    const calls = brain.calls.length;
+    const before = channel.sent.length;
+    brain.script.push('yo\nkya scene');
+    await app.enqueue(withId('hi', '22'));
+    assert.equal(lookups, 1, 'the stopped lookup ran again');
+    assert.equal(brain.calls.length - calls, 1);
+    const seen = brain.calls.at(-1)!.map((t) => t.text);
+    assert.equal(seen[seen.indexOf('search the web for business news') + 1], STOPPED_NOTE);
+    // One answer: one message, or one per line with bubbles on.
+    assert.deepEqual(channel.sent.slice(before).map((m) => m.text), feel ? ['yo', 'kya scene'] : ['yo\nkya scene']);
+    assert.equal(store.recentMessages(1)[0]!.text, 'yo\nkya scene');
+  });
+}
+
+test('/stop during a lookup, then a slow "hi": the second message is the "Still working on it." notice, not a second answer', async () => {
+  const store = new Store(':memory:');
+  const brain = new FakeBrain();
+  brain.delayMs = 5;
+  const channel = new FeelChannel();
+  const reader: WebReader = { search: (_q, signal) => new Promise((_, reject) => signal?.addEventListener('abort', () => reject(new Error('stopped')))) };
+  const app = new App(store, brain, channel, () => T0, { timeZone: TZ, reader, slowMs: 30 });
+  const code = app.gate.newPairingCode();
+  await app.enqueue(msg(OWNER, '/start'));
+  await app.enqueue(msg(OWNER, code));
+  brain.script.push(SEARCH);
+  const running = app.enqueue(withId('search the web for business news', '30'));
+  await new Promise((r) => setTimeout(r, 40));
+  await app.enqueue(withId('/stop', '31'));
+  await running;
+  const before = channel.sent.length;
+  brain.delayMs = 80;
+  brain.script.push('yo');
+  await app.enqueue(withId('hi', '32'));
+  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), [TEXT.working, 'yo']);
 });

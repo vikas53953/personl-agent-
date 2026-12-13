@@ -61,7 +61,7 @@ async function mediaApp() {
     },
   };
   const google = new GoogleAuth(store, 'test-client-id', 'test-client-secret', g.fetch, () => T0);
-  const app = new App(store, realBrain(), channel, () => T0, { timeZone: TZ, reader, google });
+  const app = new App(store, realBrain(), channel, () => T0, { timeZone: TZ, slowMs: 600_000, reader, google });
   await app.start();
   const plain = () => channel.sent.filter((m) => !m.buttons).at(-1)?.text ?? '';
   const say = async (text: string, attachments?: Attachment[]) => {

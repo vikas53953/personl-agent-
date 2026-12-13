@@ -74,9 +74,10 @@ export class ClaudeProc {
     private warm = false,
   ) {}
 
-  /** Start the spare now, so even the first message is fast. */
+  /** Start the spare now, so even the first message is fast. A spare that went stale (a sleep of the PC) is replaced. */
   warmUp(): void {
-    if (!this.warm || this.closed || this.spare) return;
+    if (!this.warm || this.closed || (this.spare && this.fresh(this.spare))) return;
+    if (this.spare) this.kill(this.spare.child);
     this.spare = this.start();
     clearTimeout(this.recycle);
     // A process that has waited too long is replaced, in case its sign-in or connection went stale.
@@ -86,6 +87,19 @@ export class ClaudeProc {
       this.warmUp();
     }, MAX_WARM_MS);
     this.recycle.unref();
+  }
+
+  /**
+   * True when a started process waits for the next request. It may still be starting; it is
+   * not one left over from before a sleep of the PC. Without `warm` there is never one.
+   */
+  hasSpare(): boolean {
+    return this.spare !== undefined && !this.spare.ended && this.fresh(this.spare);
+  }
+
+  /** A spare that has waited longer than this may hold a dead connection (the PC slept: timers did not run). */
+  private fresh(r: Running): boolean {
+    return Date.now() - r.startedAt <= MAX_WARM_MS + 30_000;
   }
 
   close(): void {
@@ -111,7 +125,7 @@ export class ClaudeProc {
     let r = this.spare;
     this.spare = undefined;
     // A spare that waited through a sleep of the PC may hold a dead connection.
-    if (r && !r.ended && Date.now() - r.startedAt > MAX_WARM_MS + 30_000) {
+    if (r && !r.ended && !this.fresh(r)) {
       this.kill(r.child);
       r = undefined;
     }

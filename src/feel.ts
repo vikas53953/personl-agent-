@@ -2,11 +2,13 @@ import { TELEGRAM_REACTIONS } from './channels/telegram.js';
 import { cut, findDirectives } from './agent/directives.js';
 
 /**
- * What goes on his message when no model has picked a reaction: a photo, file or voice note
- * (nothing to read yet), the picker model failing or being too slow, or no picker at all.
- * It only says "seen". There are no word rules any more: the owner's decision of 13 Dec 2026
- * is that the model decides every reaction from the context (src/agent/reactor.ts for the
- * instant one, the REACT line of the answer for the final one).
+ * What goes on his message at once when there is nothing for a model to read or nobody to ask:
+ * a photo, file or voice note, or no picker at all (the API brain). It only says "seen".
+ * It is NOT put when the picker fails or is too slow: then the message gets no instant emoji,
+ * because a stand-in that lands seconds late on every message is one emoji on everything.
+ * There are no word rules any more: the owner's decision of 13 Dec 2026 is that the model
+ * decides every reaction from the context (src/agent/reactor.ts for the instant one, the
+ * REACT line of the answer for the final one).
  */
 export const SEEN = '👀';
 

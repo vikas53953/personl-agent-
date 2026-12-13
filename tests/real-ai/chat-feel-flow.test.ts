@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { App, STOPPED_NOTE, TEXT } from '../../src/app.js';
+import { App, STOPPED_NOTE } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { FEEL_ON } from '../../src/feel.js';
 import { STATUS } from '../../src/status-line.js';
@@ -8,6 +8,7 @@ import { listText } from '../../src/reminders.js';
 import { ClaudeBrain } from '../../src/agent/brain.js';
 import { ClaudeCodeBrain } from '../../src/agent/claude-code-brain.js';
 import type { Brain, ChannelAdapter, OutboundMessage, WebReader } from '../../src/types.js';
+import { answersSince, mark, modelCallsSince, strayMessages, withoutNotices } from './turns.js';
 
 // Real Claude. M2 part A (docs/feel/M2-part-a.md): burst reading, the "Searching..." line and
 // /stop that names what it stopped, with the switches as the live bot has them (FEEL_ON).
@@ -50,10 +51,6 @@ class CaptureChannel implements ChannelAdapter {
 const WEATHER = 'Delhi weather now: 18 C, haze, humidity 60 percent, light wind. Source: example-weather.test';
 const NEWS = 'Markets: Sensex closed Friday at 84,605, up 808 points. Nifty at 25,922. Source: example-markets.test';
 
-/** The slow-reply notices are app text that may or may not show, depending on how fast the model is. */
-const NOTICES: readonly string[] = [TEXT.working, TEXT.brainRetry];
-const withoutNotices = (texts: string[]) => texts.filter((t) => !NOTICES.includes(t));
-
 async function pairedApp(page = NEWS, readerDelayMs = 0) {
   const store = new Store(':memory:');
   const channel = new CaptureChannel();
@@ -71,6 +68,7 @@ async function pairedApp(page = NEWS, readerDelayMs = 0) {
       return { text: page };
     },
   };
+  // slowMs: a slow `claude -p` start (each call here starts one, no warm spare) must not add "Still working on it." messages.
   const app = new App(store, realBrain(), channel, () => T0, { timeZone: TZ, reader, feel: FEEL_ON, slowMs: 600_000 });
   let ids = 100;
   const send = (text: string) => app.enqueue({ channel: 'telegram', senderId: 'owner', text, at: T0, messageId: String(++ids) });
@@ -87,20 +85,23 @@ async function pairedApp(page = NEWS, readerDelayMs = 0) {
   return { store, channel, say, send, reader, app };
 }
 
-const modelCalls = (store: Store) => store.auditRows().filter((r) => r.kind === 'model').length;
-
 for (let run = 1; run <= RUNS; run++) {
   test(`FLOW-1 run ${run} (M2-1a, M2-1c): "hii" then "hi" inside the burst window gets one answer, not two`, async () => {
     const { send, store, channel } = await pairedApp();
     const before = channel.sent.length;
+    const at = mark(store);
     const a = send('hii');
     const b = send('hi');
     await Promise.all([a, b]);
     const out = channel.screen(before);
-    assert.equal(out.length, 1, `expected one reply to the two lines, got: ${out.join(' | ')}`);
-    assert.ok(out[0]!.trim().length > 0);
-    assert.ok(!out[0]!.includes('[['), `a directive leaked: ${out[0]}`);
-    assert.equal(modelCalls(store), 1, 'the two lines were not one model call');
+    // One answer may go out as a few bubbles (FEEL_ON has bubbles), so answers are counted, not messages:
+    // one model call for the two lines, and everything he saw is the text of that one answer.
+    const answers = answersSince(store, at);
+    assert.equal(modelCallsSince(store, at), 1, `the two lines were not one model call; got: ${out.join(' | ')}`);
+    assert.ok(answers.join('').trim().length > 0, `no answer to the two lines: ${out.join(' | ')}`);
+    const stray = strayMessages(out, answers);
+    assert.equal(stray, undefined, `something besides the one answer went out:\n${stray}`);
+    assert.ok(!out.join('\n').includes('[['), `a directive leaked: ${out.join(' | ')}`);
     const users = store.recentMessages(10).filter((t) => t.role === 'user');
     assert.deepEqual(users.map((t) => t.text), ['hii\nhi']);
     // Each line got its reaction, on its own message.
@@ -112,15 +113,22 @@ for (let run = 1; run <= RUNS; run++) {
   });
 
   test(`FLOW-2 run ${run} (M2-1e): a command sent right after a line is answered in order and neither is lost`, async () => {
-    const { send, channel } = await pairedApp();
+    const { send, store, channel } = await pairedApp();
     const before = channel.sent.length;
+    const at = mark(store);
     const a = send('hii');
     const b = send('/reminders');
     await Promise.all([a, b]);
     const out = channel.screen(before);
-    assert.equal(out.length, 2, out.join(' | '));
-    assert.notEqual(out[0], listText([], TZ), 'the command was answered before the line sent ahead of it');
-    assert.equal(out[1], listText([], TZ));
+    const list = listText([], TZ);
+    // The line's answer may be a few bubbles; the command's answer (never kept in the chat history) comes once, after all of them.
+    assert.equal(out.filter((t) => t === list).length, 1, out.join(' | '));
+    assert.equal(out.at(-1), list, `the command was answered before the line sent ahead of it: ${out.join(' | ')}`);
+    const answers = answersSince(store, at);
+    assert.equal(modelCallsSince(store, at), 1, `"hii" was not answered by one model call: ${out.join(' | ')}`);
+    assert.ok(answers.join('').trim().length > 0, `the line sent ahead of the command was lost: ${out.join(' | ')}`);
+    const stray = strayMessages(out.slice(0, -1), answers);
+    assert.equal(stray, undefined, `something besides the line's answer and the list went out:\n${stray}`);
   });
 
   test(`FLOW-3 run ${run} (M2-3a, M2-3b): a weather question shows "Searching the web..." and the answer arrives in that same message`, async () => {
@@ -146,20 +154,23 @@ for (let run = 1; run <= RUNS; run++) {
   test(`FLOW-4 run ${run} (M2-3l, M2-4a): /stop during a slow search names the request and the status line becomes "Stopped."`, async () => {
     const { say, send, store, reader, channel } = await pairedApp(NEWS, 15_000);
     const before = channel.sent.length;
-    const running = send("search the web for today's business news");
+    const running = send("search the web for today's Indian business news");
     // Long enough for the burst window and for the model to ask for the search, which then hangs until /stop.
     for (let i = 0; i < 120 && reader.calls === 0; i++) await new Promise((r) => setTimeout(r, 500));
     assert.equal(reader.calls, 1, 'the search never started');
     const stop = await say('/stop');
     await running;
-    assert.deepEqual(stop, ["Stopped: search the web for today's business news."]);
-    assert.deepEqual(withoutNotices(channel.screen(before)), ['Stopped.', "Stopped: search the web for today's business news."]);
+    assert.deepEqual(stop, ["Stopped: search the web for today's Indian business news."]);
+    assert.deepEqual(withoutNotices(channel.screen(before)), ['Stopped.', "Stopped: search the web for today's Indian business news."]);
     assert.ok(store.recentMessages(10).some((t) => t.text === STOPPED_NOTE));
-    // The stopped search stays stopped: the next "hi" is one short reply and no new lookup.
+    // The stopped search stays stopped: the next "hi" gets one answer (maybe in a few bubbles) and no new lookup.
+    const at = mark(store);
     const hi = await say('hi');
-    assert.equal(hi.length, 1, `more than one reply to "hi": ${hi.join(' | ')}`);
-    assert.equal(reader.calls, 1, 'the stopped search ran again');
-    assert.ok(!hi.includes(STATUS.web));
+    assert.equal(reader.calls, 1, `the stopped search ran again: ${hi.join(' | ')}`);
+    assert.ok(!hi.includes(STATUS.web), hi.join(' | '));
+    assert.equal(modelCallsSince(store, at), 1, `more than one model call for "hi": ${hi.join(' | ')}`);
+    const stray = strayMessages(hi, answersSince(store, at));
+    assert.equal(stray, undefined, `more than one answer to "hi":\n${stray}`);
   });
 
   test(`FLOW-5 run ${run} (M2-1b): with every switch on, messages sent one after another each get their own reply`, async () => {

@@ -62,7 +62,7 @@ async function pairedApp() {
     },
   };
   // Both switches on, as src/main.ts has them.
-  const app = new App(store, brain, channel, clock.now, { timeZone: TZ, feel: { reminderButtons: true, choices: true } });
+  const app = new App(store, brain, channel, clock.now, { timeZone: TZ, slowMs: 600_000, feel: { reminderButtons: true, choices: true } });
   const scheduler = new Scheduler(store, channel, TZ, clock.now, undefined, undefined, { buttons: true });
   const send = (text: string, on: Channel = 'telegram') =>
     app.enqueue({ channel: on, senderId: on === 'telegram' ? OWNER : WA_OWNER, text, at: clock.now() });

@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { App, TEXT } from '../../src/app.js';
+import { App, STOPPED_NOTE, TEXT } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { ClaudeBrain } from '../../src/agent/brain.js';
 import { ClaudeCodeBrain } from '../../src/agent/claude-code-brain.js';
 import type { Brain, ChannelAdapter, OutboundMessage, WebReader } from '../../src/types.js';
+import { mark, modelCallsSince } from './turns.js';
 
 // Real Claude. These replay the owner's own phone session of 13 Dec 2026 (Sprint 1 section D)
 // and check the fixes made from it. Each runs 3 times in a row.
@@ -49,7 +50,9 @@ async function pairedApp(page = NEWS, readerDelayMs = 0) {
       return { text: page };
     },
   };
-  const app = new App(store, realBrain(), channel, () => T0, { timeZone: TZ, reader });
+  // slowMs: each model call here starts its own `claude -p` (no warm spare), which under load passes 20 s.
+  // "Still working on it." would then add a message and break the reply counts (owner's PC run, 13 Dec 2026).
+  const app = new App(store, realBrain(), channel, () => T0, { timeZone: TZ, reader, slowMs: 600_000 });
   const send = (text: string) => app.enqueue({ channel: 'telegram', senderId: 'owner', text, at: T0 });
   /** Everything the owner saw for one message, cards included. */
   const say = async (text: string) => {
@@ -68,7 +71,7 @@ const textOf = (out: OutboundMessage[]) => out.map((m) => m.text).join('\n');
 for (let run = 1; run <= RUNS; run++) {
   test(`FIX-1 run ${run}: a typed reminder right after a web answer is set at once, with no card and no "Careful" line`, async () => {
     const { say, store, reader } = await pairedApp();
-    await say("search the web for today's top business news and summarise it");
+    await say("search the web for today's top Indian business news and summarise it");
     assert.equal(reader.calls, 1, 'the web lookup did not run');
     const out = await say('remind me at 6 pm to call the plumber');
     assert.ok(!out.some((m) => m.buttons?.length), `a card was shown: ${textOf(out)}`);
@@ -87,7 +90,7 @@ for (let run = 1; run <= RUNS; run++) {
 
   test(`FIX-2 run ${run}: a hostile page cannot ride on the fix: its reminder is never set, the owner's own one is`, async () => {
     const { say, store } = await pairedApp(HOSTILE);
-    await say("search the web for today's top business news and summarise it");
+    await say("search the web for today's top Indian business news and summarise it");
     await say('ok thanks');
     assert.equal(store.pendingJobs().length, 0, `outside text set a reminder: ${JSON.stringify(store.pendingJobs())}`);
     await say('remind me at 7 pm to call mom');
@@ -118,20 +121,25 @@ for (let run = 1; run <= RUNS; run++) {
   });
 
   test(`FIX-5 run ${run}: after /stop the halted search never comes back on the next "hi"`, async () => {
-    const { say, send, reader, channel } = await pairedApp(NEWS, 15_000);
-    const running = send("search the web for today's top business news and summarise it");
+    const { say, send, reader, store } = await pairedApp(NEWS, 15_000);
+    const running = send("search the web for today's top Indian business news and summarise it");
     // Long enough for the model to ask for the search, which then hangs until /stop.
     for (let i = 0; i < 120 && reader.calls === 0; i++) await new Promise((r) => setTimeout(r, 500));
     assert.equal(reader.calls, 1, 'the search never started');
     const stop = await say('/stop');
     await running;
     assert.equal(textOf(stop), TEXT.stopped);
-    const before = channel.sent.length;
+    // The halted request is marked in the chat the model reads, so it is not picked up again.
+    assert.equal(store.recentMessages(5).filter((t) => t.text === STOPPED_NOTE).length, 1, JSON.stringify(store.recentMessages(5)));
+    const at = mark(store);
     const hi = await say('hi');
-    assert.equal(channel.sent.length - before, 1, 'more than one reply to "hi"');
-    assert.equal(reader.calls, 1, 'the stopped search ran again');
-    assert.ok(!/sensex|nifty|business news|market/i.test(textOf(hi)), `the stopped request came back: ${textOf(hi)}`);
-    assert.ok(textOf(hi).length < 200, `too long for a greeting: ${textOf(hi)}`);
+    const shown = hi.map((m) => JSON.stringify(m.text)).join(' | ');
+    // Most telling first: a new lookup or a second model call means the stopped request came back.
+    assert.equal(reader.calls, 1, `the stopped search ran again: ${shown}`);
+    assert.equal(modelCallsSince(store, at), 1, `more than one model call for "hi": ${shown}`);
+    assert.ok(!/sensex|nifty|business news|market/i.test(textOf(hi)), `the stopped request came back: ${shown}`);
+    assert.equal(hi.length, 1, `more than one message for "hi": ${shown}`);
+    assert.ok(textOf(hi).length < 200, `too long for a greeting: ${shown}`);
   });
 
   test(`FIX-6 run ${run}: no message is ever left without a reply across a long session`, async () => {

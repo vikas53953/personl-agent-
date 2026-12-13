@@ -56,6 +56,8 @@ import {
 const HISTORY_TURNS = 20;
 /** How many recent chat lines the reaction picker sees. */
 const REACTOR_CONTEXT = 6;
+/** How many instant picks may run at the same time. Each is a model process; the lines of a burst over this get no instant emoji. */
+const REACTOR_AT_ONCE = 2;
 const SLOW_MS = 20_000;
 
 export const TEXT = {
@@ -155,6 +157,8 @@ export interface AppOptions {
   feel?: Feel;
   /** M2-11: picks the emoji put on his message at arrival. Without one, a neutral "seen" is put. */
   reactor?: Reactor;
+  /** How long that pick may take; after it the message gets no instant emoji. Tests shorten it. */
+  reactorMs?: number;
   /** M5: follow-ups, check-ins and open loops. Used only with feel.friend; the scheduler is given the same object. */
   friend?: Friend;
 }
@@ -349,8 +353,13 @@ export class App {
   private speech: Speech | undefined;
   private feel: Feel;
   private reactor: Reactor | undefined;
+  private reactorMs: number;
+  /** How many instant picks are being made right now (at most REACTOR_AT_ONCE). */
+  private picking = 0;
   /** Message ids whose answer has put its own emoji. */
   private answerReacted = new Set<string>();
+  /** Per message id, the reaction call on its way to the chat app. The next one for that message waits for it. */
+  private reacting = new Map<string, Promise<void>>();
   /** M3: taps on reminder buttons and choices. Undefined when both are off. */
   private taps: ReminderTaps | undefined;
   private choices: Choices | undefined;
@@ -387,6 +396,7 @@ export class App {
     this.sources = opts.feel?.sources ?? false;
     this.feel = opts.feel ?? {};
     this.reactor = opts.reactor;
+    this.reactorMs = opts.reactorMs ?? REACTOR_TIMEOUT_MS;
     this.feelSetup();
     this.friend = opts.feel?.friend ? opts.friend : undefined;
     if (this.friend) this.friend.busy = () => this.queued > 0;
@@ -1320,7 +1330,24 @@ export class App {
   /** Puts one emoji on his message. Best effort and never waited for: a failed reaction must not slow or break a turn. */
   private react(m: InboundMessage, emoji: string): void {
     if (!m.messageId || !this.channel.react) return;
-    void this.channel.react(m.senderId, m.messageId, emoji, m.channel).catch(() => undefined);
+    void this.putReaction(m, emoji).catch(() => undefined);
+  }
+
+  /**
+   * Sends one reaction to the chat app. Two reactions for the same message go one after the
+   * other, in the order they were asked for, so the last one asked for is the one that stays:
+   * an instant pick still on the wire can never land on top of the answer's own emoji.
+   */
+  private putReaction(m: InboundMessage, emoji: string): Promise<void> {
+    const id = m.messageId!;
+    const before = this.reacting.get(id) ?? Promise.resolve();
+    const sent = before.then(() => this.channel.react!(m.senderId, id, emoji, m.channel));
+    const settled = sent.catch(() => undefined);
+    this.reacting.set(id, settled);
+    void settled.then(() => {
+      if (this.reacting.get(id) === settled) this.reacting.delete(id);
+    });
+    return sent;
   }
 
   /**
@@ -1342,7 +1369,7 @@ export class App {
     this.store.addMessage(m.channel, { role: 'assistant', text: reactedLine(emoji), ...(tainted ? { tainted: true } : {}) }, this.now());
     if (m.messageId && this.channel.react) {
       try {
-        await this.channel.react(m.senderId, m.messageId, emoji, m.channel);
+        await this.putReaction(m, emoji);
         this.store.audit('send', `${m.channel} reaction`);
         return;
       } catch {
@@ -1354,31 +1381,54 @@ export class App {
 
   /**
    * M2-11: the reaction that lands when his message arrives. A small fast model picks it from
-   * the message and the last few chat lines; no word rules. It is never waited for. When the
-   * picker fails or is too slow, or there is none, a neutral "seen" goes on instead. The
-   * answer's own REACT line wins: a pick that comes back after it is dropped.
+   * the message and the last few chat lines; no word rules. It is never waited for, and nothing
+   * it does can hold up or break the turn. When the picker fails, answers nothing usable or is
+   * too slow, NOTHING is put: a stand-in emoji that shows up seconds late on every message is
+   * the "same emoji on everything" he complained about, "typing" already shows that the message
+   * landed, and the answer's own REACT line is on its way. The answer's REACT line always wins:
+   * a pick that comes back after it is dropped. Only a few picks run at once, so a burst of
+   * lines cannot start a crowd of model processes; the lines over that get no instant emoji.
    */
   private instantReact(m: InboundMessage): void {
-    if (!m.messageId || !this.channel.react) return;
-    const text = m.text.trim();
-    // A photo, file or voice note has nothing to read yet.
-    if (!this.reactor || !text || m.files?.length || m.attachments?.length || m.unsupported) return this.react(m, SEEN);
-    const id = m.messageId;
-    const epoch = this.epoch;
-    const ctl = new AbortController();
-    const late = setTimeout(() => ctl.abort(), REACTOR_TIMEOUT_MS);
-    late.unref();
-    // Law 4: the picker never sees a line written from outside text. It can only answer with an emoji from the fixed list anyway.
-    const recent = this.store.recentMessages(REACTOR_CONTEXT).filter((t) => !t.tainted);
-    const reactor = this.reactor;
-    void (async () => reactor.pick(text, recent, ctl.signal))()
-      .catch(() => undefined)
-      .then((emoji) => {
+    try {
+      if (!m.messageId || !this.channel.react) return;
+      const text = m.text.trim();
+      // A photo, file or voice note has nothing to read yet; with no picker at all there is nobody to ask. "Seen" goes on at once.
+      if (!this.reactor || !text || m.files?.length || m.attachments?.length || m.unsupported) return this.react(m, SEEN);
+      if (this.picking >= REACTOR_AT_ONCE) return;
+      const id = m.messageId;
+      const epoch = this.epoch;
+      // Law 4: the picker never sees a line written from outside text. It can only answer with an emoji from the fixed list anyway.
+      const recent = this.store.recentMessages(REACTOR_CONTEXT).filter((t) => !t.tainted);
+      const reactor = this.reactor;
+      const ctl = new AbortController();
+      // The pick is over when it comes back or when its time is up, whichever is first. After that its answer is not used.
+      let open = true;
+      const over = (): boolean => {
+        if (!open) return false;
+        open = false;
         clearTimeout(late);
-        // /stop came in between: its own salute and "Stopped" speak for themselves.
-        if (this.answerReacted.has(id) || epoch !== this.epoch) return;
-        this.react(m, emoji ?? SEEN);
-      });
+        this.picking--;
+        return true;
+      };
+      const late = setTimeout(() => {
+        over();
+        ctl.abort(); // the picker ends its model process
+      }, this.reactorMs);
+      late.unref();
+      this.picking++;
+      void (async () => reactor.pick(text, recent, ctl.signal))()
+        .catch(() => undefined)
+        .then((emoji) => {
+          if (!over() || !emoji) return;
+          // The answer already put its own emoji, or /stop came in between (its salute and "Stopped" speak for themselves).
+          if (this.answerReacted.has(id) || epoch !== this.epoch) return;
+          this.react(m, emoji);
+        });
+    } catch (e) {
+      // The reaction is a nicety. Whatever goes wrong here, his message still gets its turn.
+      this.store.audit('error', `instant reaction: ${errText(e)}`);
+    }
   }
 
   /** The answer has put, or is putting, its own emoji on this message: an instant pick still on its way must not overwrite it. */

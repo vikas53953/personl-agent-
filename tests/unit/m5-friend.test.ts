@@ -1029,6 +1029,61 @@ test('M5 open loop: a reminder asked for with no time is offered to the model ex
   }
 });
 
+test('M5 open loop (M5-32): once the one offer is used the model is told so, for as long as his request is in the chat it reads', async () => {
+  const s = await setup();
+  await s.turn('remind me later to pay the electricity bill', '"later" is how bills go unpaid. when exactly?');
+  await s.turn('what is 7 times 8', '56\nstill waiting on a time for that electricity bill btw');
+  assert.ok(s.brain.notes.at(-1)!.includes('Open loop:'));
+  assert.ok(!s.brain.notes.at(-1)!.includes('Nudge used'));
+  const used =
+    'Nudge used: earlier he asked "remind me later to pay the electricity bill" and you asked him for the time. Your one chance to bring it up yourself is used. Do not bring it up again, as a tease either, unless he does.';
+  // Every later turn while the request is among the 20 messages the model reads: 2 messages a turn, so 8 more turns still see it.
+  for (let i = 0; i < 8; i++) {
+    await s.turn(`capital of Japan? ${i}`, 'tokyo');
+    const note = s.brain.notes.at(-1)!;
+    assert.ok(note.includes(used), `turn ${i}: ${note}`);
+    assert.ok(!note.includes('Open loop'), `offered a second time on turn ${i}`);
+  }
+  // The request has left the chat the model reads: nothing brings it back.
+  await s.turn('aur bata', 'bas chal raha hai');
+  assert.ok(!/Nudge used|Open loop|electricity/.test(s.brain.notes.at(-1)!), s.brain.notes.at(-1));
+  // Two turns on, the model's own nudge has left the chat too: the bill is nowhere in what it reads.
+  await s.turn('hmm', 'haan');
+  await s.turn('accha', 'haan');
+  assert.ok(!/Nudge used|Open loop|electricity/.test(s.brain.notes.at(-1)!), s.brain.notes.at(-1));
+  assert.ok(!JSON.stringify(s.brain.calls.at(-1)).includes('electricity'));
+});
+
+test('M5 open loop (M5-32): the "used" line goes when a reminder is set, with follow-ups off, and a new request gets a new offer', async () => {
+  const s = await setup();
+  await s.turn('remind me to call the plumber', 'Kab yaad dilaun?');
+  // An answer that is only a reaction uses up the offer like any other reply.
+  await s.turn('ok', '[[REACT {"emoji":"👍"}]]');
+  assert.ok(s.brain.notes.at(-1)!.includes('Open loop:'));
+  await s.turn('accha', 'Haan.');
+  assert.ok(s.brain.notes.at(-1)!.includes('Nudge used: earlier he asked "remind me to call the plumber"'), s.brain.notes.at(-1));
+  // He asks again and gets a question back: a fresh loop, shown as open once more.
+  await s.turn('remind me to call the plumber', 'Kab?');
+  assert.equal((JSON.parse(s.store.getKv('open_loop')!) as { offered: boolean }).offered, false);
+  await s.turn('ek minute', 'Theek.');
+  assert.ok(s.brain.notes.at(-1)!.includes('Open loop:') && !s.brain.notes.at(-1)!.includes('Nudge used'), s.brain.notes.at(-1));
+  await s.turn('hmm', 'Haan.');
+  assert.ok(s.brain.notes.at(-1)!.includes('Nudge used'));
+  // He gives the time: the reminder is set, the loop is closed, the line is gone.
+  await s.turn('6 baje', `Ho gaya.\n${REMIND}`);
+  assert.ok(s.brain.notes.at(-1)!.includes('Nudge used'), 'the turn that answers it still knows the nudge is used');
+  await s.turn('ok', 'Haan.');
+  assert.ok(!/Nudge used|Open loop/.test(s.brain.notes.at(-1)!));
+
+  // Switched off: no line of either kind.
+  const off = await setup();
+  await off.turn('remind me to call the plumber', 'Kab yaad dilaun?');
+  await off.turn('accha', 'Haan.');
+  off.store.setKv('followups_off', '1');
+  await off.turn('hmm', 'Haan.');
+  assert.ok(!/Nudge used|Open loop/.test(off.brain.notes.at(-1)!));
+});
+
 test('M5 open loop: opened only by a reminder request answered with a question, closed by a reminder being set, gone after 48 hours', async () => {
   const s = await setup();
   await s.turn('kal long drive pe ja raha hun', 'Kitne baje nikal rahe ho?');

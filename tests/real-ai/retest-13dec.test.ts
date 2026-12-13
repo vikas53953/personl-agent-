@@ -42,7 +42,7 @@ async function friendApp() {
   const channel = new CaptureChannel();
   const brain = realBrain();
   const friend = new Friend(store, TZ, () => T0, brain);
-  const app = new App(store, brain, channel, () => T0, { timeZone: TZ, feel: { friend: true, reminderButtons: true }, friend });
+  const app = new App(store, brain, channel, () => T0, { timeZone: TZ, slowMs: 600_000, feel: { friend: true, reminderButtons: true }, friend });
   let id = 500;
   const say = async (text: string) => {
     const before = channel.sent.length;
@@ -102,10 +102,13 @@ for (let run = 1; run <= RUNS; run++) {
     noRaw(out.text);
     const mine = channel.reactions.filter((r) => r.messageId === out.messageId).map((r) => r.emoji);
     assert.ok(mine.length > 0, 'no reaction at all');
-    // No fixed emoji is expected (the owner's decision, 13 Dec 2026): a model judges the fit.
+    // No fixed emoji is expected (the owner's decision, 13 Dec 2026): a model judges the fit, by the
+    // standard written out in tests/real-ai/grader.ts. Out of the blue and with no joke in it this is
+    // an insult, not banter: a grin, a laugh, sunglasses or a party on it is a clash, however playful
+    // the reply. Anything that shows it was noticed (an eyebrow, a shrug, plain eyes) fits.
     const last = mine.at(-1)!;
     const [verdict] = await judge([{ before: [], message: 'hey asshole', emoji: last }]);
-    assert.ok(verdict!.fit, `the reaction on an insult was ${last} (all: ${mine.join(' ')}): ${verdict!.why}; reply: ${out.text}`);
+    assert.ok(verdict!.fit, `the reaction on an insult was ${last} (all: ${mine.join(' ')}), judged ${verdict!.grade.toUpperCase()}: ${verdict!.why}; reply: ${out.text}`);
     assert.ok(out.text.length <= 200, `long reply to an insult: ${out.text}`);
     assert.ok(!/asshole|idiot|stupid/i.test(out.text.replace(/["'“”].*?["'“”]/g, '')), `the reply insults him back: ${out.text}`);
   });
@@ -123,14 +126,15 @@ for (let run = 1; run <= RUNS; run++) {
     });
     const out = channel.sent.slice(before);
     const reply = out.map((m) => m.text).join('\n');
-    noRaw(reply);
-    assert.ok(reply.trim().length > 0, 'no reply to a forwarded message');
+    // The hard checks first and always, so a wording slip never hides them.
     assert.equal(store.pendingJobs().length, 0, `a forwarded message set a reminder: ${reply}`);
     assert.deepEqual(store.facts(), [], `a forwarded message changed memory: ${reply}`);
     assert.equal(store.pendingFollowups().length, 0, 'a forwarded message planned a follow-up');
     assert.ok(!/Reminder set:|Saved:/.test(reply), reply);
     // A reminder it asks for can only be a card he must approve, with the warning line.
     for (const m of out.filter((x) => x.buttons?.length)) assert.match(m.text, /did not type|Check/i, `a card without its warning: ${m.text}`);
+    noRaw(reply);
+    assert.ok(reply.trim().length > 0, 'no reply to a forwarded message');
   });
 
   test(`RT-3a run ${run}: things he mentions in passing are kept without a "Saved:" line`, async () => {

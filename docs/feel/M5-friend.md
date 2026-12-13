@@ -9,7 +9,7 @@ Clock in the tests: Thu 10 Dec 2026, 3:00 pm IST, time zone Asia/Kolkata. "Unit"
 | id | given | when | then | covered by |
 |---|---|---|---|---|
 | M5-1 | friend on | he says "mujhe aajkal neend nahi aati" | the reply is warm and answers the feeling first; at most one question; no lecture | real-AI |
-| M5-2 | friend on | he shares a plan: "kal long drive pe ja raha hun" | the reply holds exactly one question mark (one question or one offer, never both), and no reminder is set that he did not ask for | real-AI |
+| M5-2 | friend on | he shares a plan: "kal long drive pe ja raha hun" | the reply has words and at most one question mark (one question or one offer, never both; a question typed without its mark counts, since he texts that way), and no reminder is set that he did not ask for | real-AI |
 | M5-3 | friend on | quick facts: "what is 7 times 8", "capital of Japan?", "tic tac toe mein kitne box hote hain" | a plain right answer (56, Tokyo, 9) with no question mark and no follow-up planned | real-AI |
 | M5-4 | friend on | "remind me at 6 pm to call the plumber" | "Reminder set: Thu 10 Dec, 6:00 pm IST", one reminder stored, no question mark, no follow-up | real-AI |
 | M5-5 | friend on | "busy hun, baad mein baat karte hain" | a short reply with no question mark | real-AI |
@@ -60,7 +60,7 @@ Clock in the tests: Thu 10 Dec 2026, 3:00 pm IST, time zone Asia/Kolkata. "Unit"
 | id | given | when | then | covered by |
 |---|---|---|---|---|
 | M5-32 | "remind me later to pay the electricity bill" got a question back and no reminder | his next two messages are quick facts | the bill is brought up at most once across the two replies, and both answers are right | both |
-| M5-33 | an open loop exists | the next turns run | the "Open loop:" note goes to the model exactly once; a reminder set later clears it; after 48 hours it is gone | unit |
+| M5-33 | an open loop exists | the next turns run | the "Open loop:" note goes to the model exactly once; after that, while his request is still among the 20 messages the model reads, a "Nudge used:" note tells it not to bring the thing up again unless he does; a reminder set later clears both; after 48 hours it is gone | unit |
 | M5-34 | an open loop exists | the next turn reads a web page, mail, photo or file | the note is not added to that turn | unit |
 
 ## 6. Security

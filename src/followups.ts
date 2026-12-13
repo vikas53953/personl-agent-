@@ -58,6 +58,9 @@ export const FOLLOWUP_NOTE = {
   off: 'Follow-ups and check-ins: switched off by the owner. Write no FOLLOWUP line.',
   loop: (text: string) =>
     `Open loop: earlier he asked "${text}" and you asked him for the time; he has not given one. If the chat shows he called it off or it is done, drop it. Otherwise, if this message does not answer it, you may bring it up once, in a few words, after your answer. Do not bring it up again later.`,
+  /** After the one offer is used, while his request is still in the chat the model reads: the app's count, in words. */
+  loopUsed: (text: string) =>
+    `Nudge used: earlier he asked "${text}" and you asked him for the time. Your one chance to bring it up yourself is used. Do not bring it up again, as a tease either, unless he does.`,
   loopForCheckin: (text: string) => `Open loop: earlier he asked "${text}" and you asked him for the time; he has not given one. If the chat shows he called it off or it is done, do not bring it up.`,
 } as const;
 
@@ -300,7 +303,8 @@ export class Friend {
   /**
    * Lines for the model's <context> on an own-words turn: what is planned, so it is not planned
    * twice, and an open loop. '' when there is nothing. The loop's one offer is used up in
-   * afterReply, when that reply really went out. Never throws.
+   * afterReply, when that reply really went out; after that the model is told it is used, for
+   * as long as it can still see his request in the chat. Never throws.
    */
   note(): string {
     this.loopShown = undefined;
@@ -314,15 +318,27 @@ export class Friend {
       if (pending.length > 0) lines.push(`${FOLLOWUP_NOTE.planned}\n${this.numbered(pending, true)}`);
       if (pending.length >= FOLLOWUP_LIMITS.pending) lines.push(FOLLOWUP_NOTE.full);
       const loop = this.openLoop();
-      // Law 4: while the chat the model reads holds outside text, the loop waits.
-      if (loop && !loop.offered && !this.outsideTextInChat()) {
-        lines.push(FOLLOWUP_NOTE.loop(quoted(loop.text)));
-        this.loopShown = loopKey(loop);
+      if (loop && !loop.offered) {
+        // Law 4: while the chat the model reads holds outside text, the loop waits.
+        if (!this.outsideTextInChat()) {
+          lines.push(FOLLOWUP_NOTE.loop(quoted(loop.text)));
+          this.loopShown = loopKey(loop);
+        }
+      } else if (loop && this.inChat(loop)) {
+        // The offer is used, but the model still sees his request and its own question in the chat
+        // and would chase it on its own. The app keeps the count; this line only tells the model it is used.
+        lines.push(FOLLOWUP_NOTE.loopUsed(quoted(loop.text)));
       }
       return lines.join('\n');
     } catch {
       return '';
     }
+  }
+
+  /** His request that opened the loop is still among the messages the model reads. Once it has scrolled out, nothing needs saying. */
+  private inChat(loop: OpenLoop): boolean {
+    const same = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, LOOP_TEXT) === loop.text;
+    return this.store.recentMessages(HISTORY_TURNS).some((t) => t.role === 'user' && !t.tainted && same(t.text));
   }
 
   /** The chat the model reads holds a line written from text the owner did not type. */
