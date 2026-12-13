@@ -149,6 +149,8 @@ export function asksForReminderList(message: string): boolean {
     .replace(/[\s.!?]+$/, '')
     .replace(/\s+/g, ' ')
     .trim();
+  // The bare word alone is too often an answer to a question ("notes or reminders?"), so it goes to the model.
+  if (/^(?:the\s+)?reminders?(?:\s+list)?$/.test(text)) return false;
   return text.length <= 60 && LIST_ASK.test(text);
 }
 

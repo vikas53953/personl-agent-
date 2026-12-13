@@ -6,7 +6,7 @@ import type { GoogleAuth } from './google/oauth.js';
 import { googleBrief, type GoogleBrief } from './google/brief.js';
 import type { Brief, BriefWriter } from './brief.js';
 import { deliveryChannel } from './channels/whatsapp/service.js';
-import { ONE_MESSAGE, dropFired, expireFired, firedButtons, newToken, noteFired, noteFiredMessage } from './reminder-taps.js';
+import { ONE_MESSAGE, dropFired, expireFired, expireUndo, firedButtons, newToken, noteFired, noteFiredMessage } from './reminder-taps.js';
 
 const TICK_MS = 20_000;
 const LATE_MS = 120_000;
@@ -142,6 +142,10 @@ export class Scheduler {
       for (const old of expireFired(this.store, now)) {
         if (old.messageId === undefined || !this.channel.edit) continue;
         await this.channel.edit(owner, old.messageId, old.shown).catch(() => undefined);
+      }
+      // Undo works for 15 minutes; after that its button goes too, so nothing on screen looks live when it is not.
+      for (const old of expireUndo(this.store, now)) {
+        if (this.channel.edit) await this.channel.edit(owner, old.messageId, old.text).catch(() => undefined);
       }
     } catch (e) {
       this.store.audit('error', `scheduler: old reminder buttons not cleared (${e instanceof Error ? e.name : 'error'})`);

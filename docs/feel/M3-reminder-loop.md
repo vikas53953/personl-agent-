@@ -93,3 +93,26 @@ This section belongs to the choices builder (`src/choices.ts`, the `ch:` buttons
 - M3-R3 depends on the model reading "snooze 10 min" as a new reminder ten minutes from now with the last reminder's words (the prompt's snooze rule). The check allows 9 to 11 minutes.
 - M3-R6 depends on the model writing two REMIND lines for "set two reminders: 6 pm call mom, and 7 pm call the bank".
 - M3-R1 and M3-R2 end with a plain message after the tap. They check that the model, with "Removed: ..." or "Done: ..." in front of it, sets nothing again.
+
+## Rows added after the independent checkers' run (M3-F rows)
+
+Two checkers (one Opus 5.5, one Fable 5.2) tried to break the build. Their tests are kept as `tests/unit/M3-break-*.test.ts`; the rows below are what changed because of them. Unit tests: `tests/unit/M3-fixes.test.ts` and the BREAK tests named.
+
+| Id | Given | When | Then |
+|---|---|---|---|
+| M3-F1 | A card waits for his tap | The model asks a question with a CHOICES line | The question goes out without buttons |
+| M3-F2 | One reminder pending, buttons on | He types `/reminders cancel 1`, or taps Cancel 1 | The chat the model reads gets "Cancelled: ..." (BREAK-2) |
+| M3-F3 | Only choices are switched on | A tap carries reminder button data | Nothing changes; the tap is still answered |
+| M3-F4 | Buttons on | He sends the bare word "reminders" | It goes to the model; it is not taken as a request for the list (BREAK-27) |
+| M3-F5 | Two reminders set in one reply, one line the start of the other | He taps Undo on the shorter one | Exactly its own line becomes "Removed: ..." (BREAK-1, 1b) |
+| M3-F6 | A "Reminder set" message with Undo, never tapped | 15 minutes pass and the scheduler ticks | The Undo button is taken off (BREAK-19) |
+| M3-F7 | A reminder snoozed at 11:30 pm for 1 hour | The message is edited | It names the day: "Snoozed to Mon 14 Dec, 12:30 am IST: ..." (BREAK-4) |
+| M3-F8 | Undo tapped after 15 minutes, the reminder already fired | Tap | "Already done.", not "send /reminders to cancel it" (BREAK-7) |
+| M3-F9 | A web, mail or file answer anywhere in the 20 messages the model sees | A later reply carries a CHOICES line | No buttons (law 4; BREAK-L4-1, L4-3, L4-4) |
+| M3-F10 | A question with choices, he taps, then sends /stop | The tap is still being handled | The tapped text is in line before the /stop and is halted by it (BREAK-LIVE-2) |
+| M3-F11 | His own voice note gets a question; he types again before it goes out | The question is sent | No buttons (BREAK-LIVE-7) |
+| M3-F12 | An option that reads as a sign-in address, a sign-in code, a WhatsApp approval code or a request for the list | The reply is checked | No buttons (BREAK-OPT-1, 2, 9) |
+| M3-F13 | A question longer than one message, or Telegram refuses the buttons | It is sent | It goes out as plain text; he never loses the question (BREAK-LIVE-5, 6) |
+| M3-F14 | A set of choices on screen | The agent restarts | The old buttons answer "Already done." (BREAK-LIVE-1) |
+
+Known and left as it is: a Cancel button acts on any pending reminder id the owner's own tap names, also one not on that list message (only the owner can tap); a reminder that Telegram took but reported as failed is sent again next tick, as before, and the first copy's buttons then answer "Already done."; choice buttons nobody taps stay on screen after their 60 minutes and answer "Already done."; a reply that is only a CHOICES line with no question gets the old "could not put an answer together" text (the prompt now tells the model to write the question first); two cut-off directives in one reply, the first a CHOICES line, hide the "could not set that reminder" notice for the second.

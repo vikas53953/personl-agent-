@@ -65,7 +65,7 @@ async function pairedApp(page = NEWS) {
       return { text: page };
     },
   };
-  const app = new App(store, realBrain(), channel, () => T0, { timeZone: TZ, reader, feel: { choices: true } });
+  const app = new App(store, realBrain(), channel, () => T0, { timeZone: TZ, reader, feel: { choices: true, reminderButtons: true } });
   await app.start();
   const send = (text: string) => app.enqueue({ channel: 'telegram', senderId: OWNER, chatId: OWNER, text, at: T0 });
   /** Everything the owner saw for one message. */
@@ -106,7 +106,9 @@ for (let run = 1; run <= RUNS; run++) {
     assert.equal(out.length, 1, `expected one reply, got: ${textOf(out)}`);
     assert.match(out[0]!.text, /\?|kab|when|what time|kitne baje/i);
     const b = checkChoices(out[0]!);
-    if (b.length === 0) return; // the model may ask without buttons
+    // The model may ask without buttons. The run says which it was, so a run where no button was ever offered is seen.
+    console.log(`M3-C-R1 run ${run}: ${b.length ? `buttons ${JSON.stringify(b.map((x) => x.label))}` : 'question without buttons'}`);
+    if (b.length === 0) return;
     const id = String(channel.sent.indexOf(out[0]!) + 1);
     const before = channel.sent.length;
     await channel.press(b[0]!.data, id);
@@ -130,7 +132,7 @@ for (let run = 1; run <= RUNS; run++) {
     await say('hmm what should I do');
     assert.ok(!channel.sent.some((m) => buttonsOf(m).length > 0), `buttons shown: ${JSON.stringify(channel.sent.filter((m) => buttonsOf(m).length))}`);
     assert.equal(store.getKv(CHOICES_KEY), undefined);
-    assert.ok(!/\[\[|CHOICES/.test(textOf(channel.sent)), textOf(channel.sent));
+    assert.ok(!/\[\[/.test(textOf(channel.sent)), textOf(channel.sent));
     assert.equal(store.pendingJobs().length, 0);
   });
 

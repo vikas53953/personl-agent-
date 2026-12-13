@@ -4,7 +4,7 @@ import type { Store } from './store.js';
 import { errText } from './errors.js';
 import { CHOICE_DATA, type Choices } from './choices.js';
 import { confirmation, listText, type ReminderRequest } from './reminders.js';
-import { formatTime } from './time.js';
+import { dayKey, formatTime, formatWhen } from './time.js';
 
 /** What a tap on a button that no longer does anything is told. */
 export const ALREADY_DONE = 'Already done.';
@@ -15,7 +15,8 @@ export const TAP_TEXT = {
   snoozed: (time: string) => `Snoozed to ${time}`,
   removed: 'Removed.',
   tooLate: 'Too late to undo. Send /reminders to cancel it.',
-  cancelled: (text: string) => `Cancelled: ${text}`,
+  /** Kept short and cut between whole characters: Telegram shows at most 200 in a toast. */
+  cancelled: (text: string) => `Cancelled: ${[...text].length > 150 ? `${[...text].slice(0, 150).join('')}...` : text}`,
   /** The list message after a Cancel tap, when the list no longer fits in one message. */
   listTooLong: 'The list is too long to show here now. Send /reminders to see it.',
 } as const;
@@ -62,6 +63,8 @@ interface UndoItem {
   id: number;
   /** Its "Reminder set: ..." line, exactly as it stands in the message. */
   line: string;
+  /** Where that line starts in the group's text as it reads now. */
+  pos?: number;
   text: string;
   label: string;
   state: 'open' | 'gone';
@@ -146,6 +149,26 @@ export function expireFired(store: Store, now: Date): Fired[] {
   return old.map(([, f]) => f).filter((f) => f?.state === 'open' && typeof f.messageId === 'string' && typeof f.shown === 'string');
 }
 
+/**
+ * Undo works for 15 minutes. Marks every "Reminder set: ..." message past that as closed and
+ * returns the ones whose Undo buttons are still showing, so the caller can take them off.
+ */
+export function expireUndo(store: Store, now: Date): { messageId: string; text: string }[] {
+  const groups = readJson<unknown[]>(store, UNDO_KEY, []);
+  const out: { messageId: string; text: string }[] = [];
+  let changed = false;
+  for (const raw of groups) {
+    const g = raw as { at?: unknown; closed?: unknown; messageId?: unknown; text?: unknown; items?: unknown } | null;
+    if (!g || typeof g !== 'object' || typeof g.at !== 'number' || g.closed || now.getTime() - g.at <= UNDO_MS) continue;
+    g.closed = true;
+    changed = true;
+    const open = Array.isArray(g.items) && g.items.some((i) => (i as { state?: unknown } | null)?.state === 'open');
+    if (open && typeof g.messageId === 'string' && typeof g.text === 'string') out.push({ messageId: g.messageId, text: g.text });
+  }
+  if (changed) store.setKv(UNDO_KEY, JSON.stringify(groups));
+  return out;
+}
+
 function rowsOf(buttons: Button[]): Button[][] {
   const rows: Button[][] = [];
   for (let i = 0; i < buttons.length; i += PER_ROW) rows.push(buttons.slice(i, i + PER_ROW));
@@ -171,6 +194,8 @@ export class ReminderTaps {
     private now: () => Date,
     private tz: string,
     private choices?: Choices,
+    /** False when only choices are switched on: reminder button data then does nothing. */
+    private reminders = true,
   ) {}
 
   async tap(m: InboundMessage, isOwner: boolean): Promise<void> {
@@ -207,7 +232,7 @@ export class ReminderTaps {
   /** Done, snooze, Undo and Cancel. Unknown data is dropped. */
   private async reminderTap(m: InboundMessage, data: string, ack: (text?: string) => Promise<void>): Promise<void> {
     // These buttons are only ever sent on Telegram.
-    if (m.channel === 'telegram') {
+    if (m.channel === 'telegram' && this.reminders) {
       const done = DONE.exec(data);
       if (done) return this.fired(m, done[1] ?? '', undefined, ack);
       const snooze = SNOOZE.exec(data);
@@ -244,7 +269,8 @@ export class ReminderTaps {
       const at = new Date(now.getTime() + minutes * 60_000);
       // A snooze is a new one-off reminder from now, whatever the first one was.
       this.store.addJob(at, 'none', rec.text, rec.urgent);
-      toast = TAP_TEXT.snoozed(formatTime(at, this.tz));
+      // "12:30 am" alone would hide that it is tomorrow, so past midnight the day is named too.
+      toast = TAP_TEXT.snoozed(dayKey(at, this.tz) === dayKey(now, this.tz) ? formatTime(at, this.tz) : formatWhen(at, this.tz));
       line = `${toast}: ${rec.text}`;
     }
     rec.state = minutes === undefined ? 'done' : 'snoozed';
@@ -286,7 +312,7 @@ export class ReminderTaps {
       const at = text.lastIndexOf(line, upTo - line.length);
       if (at < 0 || upTo < line.length) continue;
       upTo = at;
-      items.unshift({ id, line, text: r.text, label: '', state: 'open' });
+      items.unshift({ id, line, pos: at, text: r.text, label: '', state: 'open' });
     }
     for (const [i, item] of items.entries()) item.label = items.length === 1 ? 'Undo' : `Undo ${i + 1}`;
     const group: UndoGroup = { at: now.getTime(), text, items };
@@ -321,6 +347,16 @@ export class ReminderTaps {
     if (!group || !item) return ack(TAP_TEXT.tooLate);
     if (item.state !== 'open') return ack(ALREADY_DONE);
     const messageId = group.messageId ?? m.tap?.messageId;
+    if (now.getTime() - group.at > UNDO_MS && !this.store.getJob(id)) {
+      // It already went out or was cancelled: there is nothing left to undo or to cancel.
+      item.state = 'gone';
+      const closing = !group.closed;
+      group.closed = true;
+      this.saveUndo(groups);
+      await ack(ALREADY_DONE);
+      if (closing) await this.edit(m, messageId, group.text);
+      return;
+    }
     if (now.getTime() - group.at > UNDO_MS) {
       const firstTime = !group.closed;
       group.closed = true;
@@ -341,8 +377,15 @@ export class ReminderTaps {
     this.store.deleteJob(id);
     this.store.deleteKv(`held:${id}`);
     const removed = `Removed: ${item.text}`;
-    const at = group.text.lastIndexOf(item.line);
-    if (at >= 0) group.text = group.text.slice(0, at) + removed + group.text.slice(at + item.line.length);
+    // Its own line, by its place in the message: another reminder's line may start with the same words.
+    const at = typeof item.pos === 'number' && group.text.startsWith(item.line, item.pos) ? item.pos : -1;
+    if (at >= 0) {
+      group.text = group.text.slice(0, at) + removed + group.text.slice(at + item.line.length);
+      for (const other of group.items) {
+        if (other !== item && typeof other.pos === 'number' && other.pos > at) other.pos += removed.length - item.line.length;
+      }
+      item.line = removed;
+    }
     this.saveUndo(groups);
     // Into the chat the model reads, so it knows that reminder is gone.
     this.store.addMessage(m.channel, { role: 'assistant', text: removed }, now);
@@ -383,6 +426,8 @@ export class ReminderTaps {
     if (job) {
       this.store.deleteJob(id);
       this.store.deleteKv(`held:${id}`);
+      // Into the chat the model reads: it cannot see the list, so without this it would still think the reminder is on.
+      this.store.addMessage(m.channel, { role: 'assistant', text: `Cancelled: ${job.text}` }, this.now());
       this.store.audit('job', 'reminder cancelled by button');
     }
     await ack(job ? TAP_TEXT.cancelled(job.text) : ALREADY_DONE);

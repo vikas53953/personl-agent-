@@ -493,7 +493,6 @@ const LIST_YES = [
   'What are my reminders',
   'show me my reminders please',
   'can you show my reminders',
-  'reminders',
   'pending reminders',
   'what reminders do i have',
   'mere reminders dikhao',
@@ -511,6 +510,10 @@ const LIST_YES = [
   '  show   my   reminders  ',
 ];
 const LIST_NO = [
+  // The bare word is too often an answer to a question ("notes or reminders?"), so it goes to the model.
+  'reminders',
+  'the reminders',
+  'Reminders?',
   'remind me to show my reminders list to Raj',
   'show my reminders to Raj',
   'show my reminders list to Raj',

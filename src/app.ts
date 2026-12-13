@@ -333,7 +333,7 @@ export class App {
     this.approvals = new Approvals(store, channel, now, this.tz, executors);
     this.feel = opts.feel ?? {};
     if (this.feel.choices) this.choices = new Choices(store, channel, now, (c) => this.enqueue(c));
-    if (this.feel.reminderButtons || this.feel.choices) this.taps = new ReminderTaps(store, channel, now, this.tz, this.choices);
+    if (this.feel.reminderButtons || this.feel.choices) this.taps = new ReminderTaps(store, channel, now, this.tz, this.choices, this.feel.reminderButtons === true);
   }
 
   async start(): Promise<void> {
@@ -481,7 +481,10 @@ export class App {
     if (!query && !asked) {
       // M3: this reply saw his own words only, so a question in it may carry its answers as buttons (src/choices.ts).
       // A CHOICES line next to any other directive is refused there, so nothing else in this reply is skipped.
-      const options = own.text && own.lines.length === 0 ? this.choices?.offer(reply.text, m) : undefined;
+      // Law 4: a tap counts as his own words, so no buttons while anything a stranger wrote is still in the chat the
+      // model saw (all 20 messages, not only the last few), and none while a card waits for his tap.
+      const plain = own.text && own.lines.length === 0 && !this.historyTainted() && this.approvals.open().length === 0;
+      const options = plain ? this.choices?.offer(reply.text, m) : undefined;
       if (options) {
         this.speech?.said.push(own.text);
         return this.choices!.ask(m, own.text, options);
@@ -885,6 +888,8 @@ export class App {
     if (!job) return `There is no reminder with that number.\n${listText(jobs, this.tz)}`;
     this.store.deleteJob(job.id);
     this.store.deleteKv(`held:${job.id}`);
+    // M3: into the chat the model reads, as a Cancel tap does, so it knows that reminder is gone.
+    if (this.feel.reminderButtons) this.store.addMessage(this.channel.channel, { role: 'assistant', text: `Cancelled: ${job.text}` }, this.now());
     return `Cancelled: ${job.text}`;
   }
 
@@ -1164,6 +1169,7 @@ export class App {
     // The prefix starts with "[", so a transcript is never read as a command, a code or a typed approval.
     const own: InboundMessage = { channel: m.channel, senderId: m.senderId, text: `${VOICE_PREFIX} ${heard.text.trim()}`, at: m.at };
     if (m.chatId !== undefined) own.chatId = m.chatId;
+    this.choices?.alias(m, own);
     this.turnNote = OWN_VOICE_NOTE;
     try {
       await this.handle(own, epoch);

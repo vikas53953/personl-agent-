@@ -62,7 +62,7 @@ async function pairedApp() {
     },
   };
   // Both switches on, as src/main.ts has them.
-  const app = new App(store, brain, channel, clock.now, { timeZone: TZ, feel: { reminderButtons: true } });
+  const app = new App(store, brain, channel, clock.now, { timeZone: TZ, feel: { reminderButtons: true, choices: true } });
   const scheduler = new Scheduler(store, channel, TZ, clock.now, undefined, undefined, { buttons: true });
   const send = (text: string, on: Channel = 'telegram') =>
     app.enqueue({ channel: on, senderId: on === 'telegram' ? OWNER : WA_OWNER, text, at: clock.now() });
@@ -262,11 +262,17 @@ for (let run = 1; run <= RUNS; run++) {
     assert.equal(jobs.length, 2, `expected two reminders: ${textOf(out)}`);
     const set = out.find((m) => /Reminder set:/.test(m.text))!;
     assert.deepEqual(labels(set), ['Undo 1', 'Undo 2']);
-    const second = buttonsOf(set).find((b) => b.data === `ru:${jobs[1]!.id}`)!;
+    // The model may write the two lines in either order, so the bank one is found by its time, not its place.
+    const bank = jobs.find((j) => j.dueAt.toISOString() === '2026-12-10T13:30:00.000Z');
+    const mom = jobs.find((j) => j.dueAt.toISOString() === '2026-12-10T12:30:00.000Z');
+    assert.ok(bank && mom, `expected 6 pm and 7 pm: ${JSON.stringify(jobs)}`);
+    const second = buttonsOf(set).find((b) => b.data === `ru:${bank.id}`)!;
     await tap(second, set);
-    assert.deepEqual(store.pendingJobs().map((j) => j.id), [jobs[0]!.id]);
+    assert.deepEqual(store.pendingJobs().map((j) => j.id), [mom.id]);
     const edit = channel.edits.at(-1)!;
-    assert.match(edit.text, /Reminder set: Thu 10 Dec, 6:00 pm IST: .*\nRemoved: /);
-    assert.deepEqual(edit.buttonRows, [[{ label: 'Undo 1', data: `ru:${jobs[0]!.id}` }]]);
+    assert.match(edit.text, /Reminder set: Thu 10 Dec, 6:00 pm IST: /);
+    assert.match(edit.text, /Removed: /);
+    assert.ok(!/Reminder set: Thu 10 Dec, 7:00 pm IST/.test(edit.text), edit.text);
+    assert.deepEqual((edit.buttonRows ?? []).flat().map((b) => b.data), [`ru:${mom.id}`]);
   });
 }

@@ -143,7 +143,7 @@ Tap Publish and copy the page's address. Do not put anything personal on it: any
 | I6 | At 8:00 am, if it is a weekday. | "Reminder: check the change calendar". | F3-2 | |
 | I7 | `/reminders`, then cancel D5 and D10 by number. | Each gives "Cancelled:" and its text. | F3-3 | |
 
-CR-02 is still waiting for your yes. Rows I1 and I2 show the new behaviour: a one-off reminder you set yourself comes on time at night. Only repeating reminders and the brief wait until 7 am. If you want it the old way, say so.
+Changed on 13 Dec with your yes: every reminder you set yourself, one-off or repeating, comes on time at night. Only the morning brief waits until 7 am.
 
 ## J. Gmail and Calendar
 
