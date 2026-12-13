@@ -20,17 +20,35 @@ Also seen in the screenshots:
   anything while a message is still being answered, that answer quotes its message. Before,
   only the later message's answer was quoted.
 
+## Found by the two independent checkers (Fable 5.2 and Opus 5.5) and fixed
+
+| # | Finding | Now |
+|---|---|---|
+| CK-1 (law 4) | A forwarded text was handled as his own words: its "remind me" could set a reminder directly, and a fact from it could be saved unseen on his next message. | A forwarded text is outside text. It is kept in the chat marked and labelled, the model is told someone else wrote it, its turn can only propose a warned card and changes no memory, and it counts as outside text for the next 20 messages. A forwarded line merged with a typed line in one burst stays forwarded. |
+| CK-2 | /stop during a web lookup said "Stopped: ..." although the same message had already set a reminder, which then stayed unsaid. | /stop adds the "Reminder set: ..." line under "Stopped: ...", and the chat the model reads says the lookup was cancelled and what stays. |
+| CK-3 | /stop while an answer went out named a line still waiting ("Stopped: Wait 2 minutes") right under "Reminder set:", or said "Nothing is running" although a message in line was dropped. | Then it says "Stopped. Not read: <that message>." |
+| CK-4 | /stop while an answer that promised a card went out left the chat saying a card was coming. | The chat gets a line saying no card was made and nothing is set. |
+| CK-5 | A save he asked for in other words ("dhyan rakhna", "keep in mind"), a secret, or a full memory could fail without a word; a reply that was only a save became "could not put an answer together". | More keep-phrases (also in Devanagari), and his message before counts too (when the model asked back). A secret keeps its "Saved:" line, refused saves keep their error line unless the model marked them quiet, and a save that is the whole reply shows its line. |
+| CK-6 | "Owner of a bakery in Pune." was stored as "Of a bakery in Pune." | Only "Owner's ..." and "The owner is/has/lives ..." are trimmed. |
+| CK-7 | The raised eyebrow landed on "mere saale ki shaadi hai", "aaj ka din bekaar tha", "mera manager idiot hai". | Only an insult aimed at the agent: the whole message, or with "you/tu". The chat-feel thread's tone guard (M2-10) keeps the model from grinning at one. |
+| CK-8 | An overtaken answer with an Undo button was not quoted; a choice tap waited 2 seconds and could merge with his next typed line. | It is quoted; a tap is answered at once and never merged. |
+| CK-9 | The open-loop note told the model "he has not answered" even after he called the thing off. | The note says to drop it when the chat shows it was called off or done; the prompt says to forget a saved plan he calls off. |
+
 ## Known limits
 
 - RT-1 rests on the model following the prompt. A follow-up already planned about something
   he later cancelled with a tap is still sent; he can cancel it with /followups.
 - RT-3: "asked for" is read from his words by a fixed list of phrases in English, Hinglish and
   Punjabi. A request in other words is saved quietly and shows in /memory.
-- RT-5: a turn that set a reminder and then started a web lookup, halted during the lookup, is
-  still named by /stop, and the reminder it set stays without a "Reminder set:" line. He sees it
-  in /reminders. Unchanged from before.
+- A save he did not ask for, noticed while a web, mail, photo, file or forwarded text is still
+  in the last 20 messages, is dropped when the model marked it quiet and shown with "Saved:"
+  when it did not. Nothing is ever saved unseen there (law 4).
+- "Owner's manual is in the glovebox." would still lose its first word. Not seen in practice.
+- /stop in the moment a "Searching..." line is still going out, or while a voice reply is being
+  made, can still say "Nothing is running now".
+- Ids of burst lines that arrived during a running turn can stay in the quote set (older, harmless).
 
 ## Tests
 
 Unit: `tests/unit/retest-13dec.test.ts`. Real AI: `tests/real-ai/retest-13dec.test.ts`
-(RT-1a/b/c, RT-2, RT-3a, RT-3b with RT-6; three runs each).
+(RT-1a/b/c, RT-2, RT-3a, RT-3b with RT-6, RT-8 forwarded text; three runs each).

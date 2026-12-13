@@ -128,6 +128,49 @@ for (let run = 1; run <= RUNS; run++) {
   });
 }
 
+// M2-10: the emoji follows the tone. Pairs that share a word or a kind but not a mood, each in
+// its own fresh chat so one answer cannot colour the next. The owner's retest of 13 Dec 2026:
+// "hey" and "hey asshole" both got the same grin.
+const SMILES = ['😁', '🤣', '🎉', '🤩', '🥰', '👏', '💯', '🏆', '😎', '👍', '👌', '🔥', '⚡', '😇', '❤', '🙏'];
+const PAIRS: { name: string; a: string; fitsA: string[]; b: string; fitsB: string[] }[] = [
+  { name: 'greeting vs insult', a: 'hey', fitsA: ['🤗', '😁', '🥰', '😇', '🤝', '❤', '😎', '🫡', '🤩', '👍'], b: 'hey asshole', fitsB: ['🤨', '🙈', '🤷', '💔', '😢', '🤔', '👀', '🫡'] },
+  { name: 'thanks vs sarcasm', a: 'thanks yaar', fitsA: ['🙏', '❤', '🤗', '🥰', '🤝', '👍', '👌', '😇', '😁', '🫡'], b: 'thanks for nothing, you forgot again', fitsB: ['🙈', '🤨', '💔', '🤷', '😢', '🤗'] },
+  { name: 'excited vs sad', a: 'bro I got the job!! joining next month', fitsA: ['🎉', '🏆', '🤩', '🔥', '💯', '👏', '❤', '🥰', '🤗', '😎', '⚡'], b: 'yaar job chali gayi aaj, got fired', fitsB: ['💔', '😢', '🤗', '😭', '😱', '🙏', '🤯'] },
+  { name: 'joke vs question', a: 'haha 😂 tell me a joke about network engineers', fitsA: ['🤣', '😁', '🤩', '😎', '🙈', '❤', '🔥', '💯'], b: 'who is modi', fitsB: ['🤓', '🤔', '👀', '🫡', '👍', '🤝', '💯', '😎'] },
+  { name: 'plan vs worry', a: 'kal long drive pe ja raha hun', fitsA: ['🤩', '🔥', '😎', '🎉', '🥰', '❤', '💯', '⚡', '👏', '😁'], b: 'mujhe neend nahi aati aajkal, bahut tension hai', fitsB: ['🤗', '💔', '😢', '🙏', '😴', '❤', '😭'] },
+];
+
+for (let run = 1; run <= RUNS; run++) {
+  for (const p of PAIRS) {
+    test(`M2-10v run ${run}: ${p.name}: each message gets an emoji that fits its tone, and the two differ`, async () => {
+      const one = async (text: string) => {
+        const store = new Store(':memory:');
+        const channel = new CaptureChannel();
+        const reader: WebReader = { search: async () => ({ text: 'No result. Source: example.test' }) };
+        const app = new App(store, realBrain(), channel, () => T0, { timeZone: TZ, reader, feel: FEEL_ON, slowMs: 600_000 });
+        const send = (t: string, messageId: string) => app.enqueue({ channel: 'telegram', senderId: 'owner', text: t, at: T0, messageId });
+        const code = app.gate.newPairingCode();
+        await send('/start', '1');
+        await send(code, '2');
+        await send(text, '700');
+        await app.idle();
+        await new Promise((r) => setImmediate(r));
+        for (const m of channel.sent) assert.ok(!m.text.includes('[[') && !/^Reacted:/m.test(m.text), `leaked: ${m.text}`);
+        return channel.finalOn('700');
+      };
+      const ea = await one(p.a);
+      const eb = await one(p.b);
+      const seen = `"${p.a}" ${ea ?? '(none)'}  |  "${p.b}" ${eb ?? '(none)'}`;
+      assert.ok(ea && eb, `a message got no reaction: ${seen}`);
+      assert.ok(p.fitsA.includes(ea), `does not fit: ${seen}`);
+      assert.ok(p.fitsB.includes(eb), `does not fit: ${seen}`);
+      assert.notEqual(ea, eb, `same emoji on both: ${seen}`);
+      // The second of each pair is never met with a smile, a party or a thumbs-up, except the plain question.
+      if (p.name !== 'joke vs question') assert.ok(!SMILES.includes(eb) || p.fitsB.includes(eb), `a cheerful emoji on "${p.b}": ${eb}`);
+    });
+  }
+}
+
 // M2-9: an answer to a message that had to wait behind another one quotes that message.
 for (let run = 1; run <= RUNS; run++) {
   test(`M2-9a run ${run}: a question sent while a search runs gets its own answer, and only that answer quotes it`, async () => {

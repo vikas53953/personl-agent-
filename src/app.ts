@@ -1,7 +1,7 @@
 import type { Attachment, Brain, BrainReply, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, WebReader } from './types.js';
 import type { Store } from './store.js';
 import { Gate } from './gate.js';
-import { TYPING_EVERY_MS, reactionFor, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
+import { TYPING_EVERY_MS, reactionFor, reactAsk, reactEcho, reactPick, reactedLine, toneFit, withoutReact, type Feel } from './feel.js';
 import { Burst } from './burst.js';
 import { StatusLine } from './status-line.js';
 import { stopSays } from './stop-says.js';
@@ -1289,7 +1289,8 @@ export class App {
    * out, so nothing is spoken. Without a message id or a react method (WhatsApp, iMessage), or
    * when the chat app refuses it, the emoji goes as a one-character message instead.
    */
-  private async reactReply(m: InboundMessage, emoji: string, tainted = false): Promise<void> {
+  private async reactReply(m: InboundMessage, picked: string, tainted = false): Promise<void> {
+    const emoji = toneFit(m.text, picked); // M2-10
     // Law 5: with a card waiting, a bare emoji on "theek hai bhej do" would read as done. He is told to tap.
     if (this.approvals.open().length > 0) {
       this.react(m, emoji);
@@ -1313,7 +1314,7 @@ export class App {
   /** M2-8: beside words, a REACT line only changes the emoji on his message. Nothing is stored or sent for it. */
   private reactBeside(m: InboundMessage, replyText: string): void {
     const emoji = reactPick(replyText);
-    if (emoji) this.react(m, emoji);
+    if (emoji) this.react(m, toneFit(m.text, emoji)); // M2-10: never a grin on an insult or on bad news
   }
 
   private async spokenTurn(m: InboundMessage, epoch: number, owner: boolean): Promise<void> {

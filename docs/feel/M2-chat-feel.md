@@ -25,6 +25,18 @@ Unit tests are a pre-check with a scripted brain. A row is proven only when its 
 
 The model can pick from 33 emoji (`TELEGRAM_REACTIONS` in `src/channels/telegram.ts`), all on Telegram's reaction list.
 
+## M2-10: the emoji follows the tone, not only the words
+
+The owner's retest on the evening of 13 Dec 2026 (his words): "I said, 'hey, same emoji, hey, asshole, same emoji.' I'm not saying it should be different for every message, but according to the context of the message." Both got 😁: the model picked a grin for the insult ("a joke at your cost") and the app put it on.
+
+| Id | Given | When | Then | Unit test | Real-AI test |
+|----|-------|------|------|-----------|--------------|
+| M2-10a | Any message | It arrives | The instant emoji is picked by tone before topic. Pairs that share a word get different emoji: "hey" 🤗 and "hey asshole" 🤨; "thanks" 🙏 and "thanks for nothing" 🙈; "lol" 🤣 and "lol you are useless" 🤨; "ok" 👌 and "ok whatever" 🤷; "love you bro" ❤ and "i hate you" 💔. A complaint about the bot's work gets 🙈, anger or worry 🤗, never a thumbs-up or a thank-you | chat-feel M2-10a (13 pairs) | M2-10v |
+| M2-10b | His words are an insult, a complaint, bad news or low spirits | The model's REACT emoji is a cheerful one (grin, laugh, party, thumbs-up and the like) | The rule's own emoji is put instead. Any other pick of the model stands, and a message with nothing wrong in it is never touched. When he is laughing himself ("haha", 😂) the model's laugh stands | chat-feel M2-10b, M2-10c | M2-10v |
+| M2-10c | As M2-10b | The answer is a reaction only | The same guard applies, and the "Reacted: ..." line in the chat names the emoji that was really put | chat-feel M2-10c | - |
+| M2-10d | The prompt | Every reply | The model is told to read the tone before the words, with three pairs as examples, and has an emoji for a complaint, for anger and for giving up | prompt checks in chat-feel | M2-10v |
+| M2-10v | Real model, five pairs, each message in a fresh chat: greeting and insult, thanks and sarcasm, good news and a lost job, a joke and a plain question, a plan and a worry | Each is answered | Each final emoji is in that message's own allowed set, and the two of a pair are never the same | - | chat-feel-react M2-10v (5 pairs, 3 runs) |
+
 ## M2-9: stacked answers can be told apart
 
 | Id | Given | When | Then | Unit test | Real-AI test |
