@@ -379,7 +379,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
     }
     const base = { channel: 'whatsapp' as const, senderId, chatId: senderId, at: raw.at };
 
-    const typed = owner && !raw.media ? CODE_REPLY.exec(raw.text ?? '') : null;
+    const typed = owner && !raw.media && !raw.forwarded ? CODE_REPLY.exec(raw.text ?? '') : null;
     const card = typed ? this.codes.get(typed[2]!) : undefined;
     if (typed && card && card.until > this.now().getTime()) {
       // The typed code is the button. The app checks owner, expiry and once-only exactly as for a tap.
@@ -387,7 +387,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
       return this.handler({ ...base, text: '', tap: { proposalId: card.id, choice, ackId: `wa-${++this.taps}` } });
     }
 
-    const m: InboundMessage = { ...base, text: raw.text ?? '' };
+    const m: InboundMessage = { ...base, text: raw.text ?? '', ...(raw.forwarded ? { forwarded: true } : {}) };
     // TODO(S2-W9): photos and PDFs from the owner should follow the P rows (limits, image and
     // document blocks) once the media builder's Attachment path lands. Until then they are
     // marked unsupported and nothing is ever downloaded, from the owner or anyone else.

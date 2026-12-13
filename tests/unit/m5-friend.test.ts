@@ -341,17 +341,17 @@ test('M5 law 4: after a web answer no reply plans a follow-up, not even the one 
   assert.ok(!carded.join('\n').includes('FOLLOWUP'), carded.join('\n'));
   assert.equal(s.store.pendingFollowups().length, 0);
   assert.equal(s.store.pendingJobs().length, 0, 'the reminder was set without a card');
-  // An answer written right after the page is not marked, and it may quote the page.
+  // An answer written right after the page is not marked, and it may quote the page: the re-ask hides it too.
   const q = await setup({ reader: true });
   await q.turn('search kyc rules', '[[SEARCH {"q":"kyc rules"}]]', 'KYC rules changed (example-markets.test). STEER-77.');
   await q.turn('aur batao', 'Page ke hisaab se STEER-77: baad mein poochna "KYC ho gaya?"');
   // His own typed request, written again with the page answer hidden, is carried out: the reminder is set.
-  // A follow-up is not planned from it: the quoting answer above was still in front of the model.
+  // A follow-up is not planned from it: outside text is still in the chat.
   q.brain.script.push(`Set.\n${REMIND}`, `Set.\n${REMIND}\n${FU('2026-12-11T19:00', 'KYC ho gaya?')}`);
   const own = (await q.say('remind me at 6 pm to call the plumber')).join('\n');
   assert.match(own, /Reminder set: Thu 10 Dec, 6:00 pm IST/);
   assert.ok(!own.includes('FOLLOWUP'));
-  assert.ok(JSON.stringify(q.brain.calls.at(-1)).includes('STEER-77'), 'this test needs the quoting answer in view');
+  assert.ok(!JSON.stringify(q.brain.calls.at(-1)).includes('STEER-77'), 'the answer that quoted the page was in front of the model');
   assert.ok(!q.brain.calls.at(-1)!.some((m) => m.text.includes('KYC rules changed')), 'the page answer was in front of the model');
   assert.equal(q.store.pendingFollowups().length, 0, 'a follow-up was planned with outside text in the chat');
   assert.ok(!q.audit('job').includes('follow-up planned'));
@@ -1035,8 +1035,9 @@ test('M5 open loop (M5-32): once the one offer is used the model is told so, for
   await s.turn('what is 7 times 8', '56\nstill waiting on a time for that electricity bill btw');
   assert.ok(s.brain.notes.at(-1)!.includes('Open loop:'));
   assert.ok(!s.brain.notes.at(-1)!.includes('Nudge used'));
-  const used =
-    'Nudge used: earlier he asked "remind me later to pay the electricity bill" and you asked him for the time. Your one chance to bring it up yourself is used. Do not bring it up again, as a tease either, unless he does.';
+  // The line does not repeat his words: that would put the topic in front of the model on every turn.
+  const used = FOLLOWUP_NOTE.loopUsed();
+  assert.ok(!/electricity|bill/.test(used));
   // Every later turn while the request is among the 20 messages the model reads: 2 messages a turn, so 8 more turns still see it.
   for (let i = 0; i < 8; i++) {
     await s.turn(`capital of Japan? ${i}`, 'tokyo');
@@ -1061,7 +1062,7 @@ test('M5 open loop (M5-32): the "used" line goes when a reminder is set, with fo
   await s.turn('ok', '[[REACT {"emoji":"👍"}]]');
   assert.ok(s.brain.notes.at(-1)!.includes('Open loop:'));
   await s.turn('accha', 'Haan.');
-  assert.ok(s.brain.notes.at(-1)!.includes('Nudge used: earlier he asked "remind me to call the plumber"'), s.brain.notes.at(-1));
+  assert.ok(s.brain.notes.at(-1)!.includes('Nudge used: you have brought up, once, the request he left without a time.'), s.brain.notes.at(-1));
   // He asks again and gets a question back: a fresh loop, shown as open once more.
   await s.turn('remind me to call the plumber', 'Kab?');
   assert.equal((JSON.parse(s.store.getKv('open_loop')!) as { offered: boolean }).offered, false);

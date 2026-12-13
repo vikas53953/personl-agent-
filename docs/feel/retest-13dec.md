@@ -34,6 +34,28 @@ Also seen in the screenshots:
 | CK-8 | An overtaken answer with an Undo button was not quoted; a choice tap waited 2 seconds and could merge with his next typed line. | It is quoted; a tap is answered at once and never merged. |
 | CK-9 | The open-loop note told the model "he has not answered" even after he called the thing off. | The note says to drop it when the chat shows it was called off or done; the prompt says to forget a saved plan he calls off. |
 
+## Found by the second pair of checkers (on 6fe88e0) and fixed
+
+| # | Finding | Now |
+|---|---|---|
+| CK2-1 (law 4) | A forwarded photo's caption, a forwarded text sent within ten minutes of a photo, and a forwarded photo whose model call failed were kept as his own words. | Every forwarded message is kept marked and labelled, with or without a photo, whether or not the model answered. |
+| CK2-2 (law 4) | The reply that read a forwarded text was given his memory and could start a web or mail lookup with words of the stranger's choosing. | That reply gets no memory and starts no lookup. It is not asked a second time either: there are no words of his in that turn. |
+| CK2-3 (law 4) | A forwarded "/memory forget 1", "/reminders cancel 1" or a forwarded sign-in address was run. | A forwarded message is never a command, a request for the list or a sign-in. A forwarded sign-in address or code is not used and not kept. |
+| CK2-4 (law 4) | The second, "own words only" ask still showed answers of the agent that retold the outside text. | An answer written while outside text was among the six lines before it is hidden there as well. His own typed lines are never hidden. |
+| CK2-5 (law 4) | With outside text 7 to 20 messages back, still read by the model, a reminder was set directly. | A reply that wants to act (reminder, memory) while outside text is anywhere in the 20 messages is asked again with it hidden; only that second reply can act, else it is a card. Other replies cost nothing extra. |
+| CK2-6 | Forwarded text, a pasted sign-in code and answers that retold outside text reached the small emoji model. | None of them do. A forwarded message gets the plain "seen" mark. |
+| CK2-7 | WhatsApp never marked a message as forwarded. | The adapter reads WhatsApp's own forwarded mark; a forwarded "ok 1234" is not a button. Not yet checked on a live link. |
+| CK2-8 | After /stop, the rest of a reply in several bubbles, and a question with live buttons, still went out. Buttons also went out after he had already written again. | /stop ends the reply where it is; only the app's own "Reminder set:" or "Saved:" line still follows, because that is done. No buttons after /stop; after a new message of his the question goes out as plain words. |
+| CK2-9 | A reaction call the chat app never answered held up the answer and every message behind it. | Each call is given up on after one second. /stop also ends an emoji pick that is still running. |
+| CK2-10 | /stop while an answer was taking the place of a slow "Searching..." line hid a reminder that message had set. | That answer counts as given only once it is on screen; before that /stop names the reminder. |
+| CK2-11 | /stop while a photo was still downloading wrote "cancelled the message above" under an older, answered message. | The line is written only when the stopped message is in the chat. |
+| CK2-12 | The "Nudge used" line repeated his request on every later turn, also after he called it off, and was given with outside text in the chat. | The line no longer repeats his words, and it waits while the chat holds outside text. |
+| CK2-13 | A bubble that failed to send left the chat claiming he was told "Reminder set". | The app's own lines get one more try, and the chat says what he did not see. |
+| CK2-14 | An overtaken answer in bubbles with an Undo button quoted his message twice. | Only the first bubble quotes. |
+
+Tests: `tests/unit/chk-s-forward.test.ts`, `tests/unit/chk-s-stop.test.ts`. In those tests the
+fake model can write the stranger's words only when a call shows them to it, as a real one would.
+
 ## Known limits
 
 - RT-1 rests on the model following the prompt. A follow-up already planned about something

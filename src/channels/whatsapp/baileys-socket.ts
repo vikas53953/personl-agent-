@@ -36,11 +36,17 @@ interface Sock {
   end(error: Error | undefined): Promise<void>;
 }
 
+/** WhatsApp's own mark on a forwarded message (ContextInfo in the message proto). Not yet checked against a live link. */
+interface Ctx {
+  isForwarded?: boolean | null;
+  forwardingScore?: number | null;
+}
+
 interface Msg {
   conversation?: string | null;
-  extendedTextMessage?: { text?: string | null } | null;
-  imageMessage?: { caption?: string | null } | null;
-  documentMessage?: { caption?: string | null } | null;
+  extendedTextMessage?: { text?: string | null; contextInfo?: Ctx | null } | null;
+  imageMessage?: { caption?: string | null; contextInfo?: Ctx | null } | null;
+  documentMessage?: { caption?: string | null; contextInfo?: Ctx | null } | null;
   documentWithCaptionMessage?: unknown;
   videoMessage?: unknown;
   audioMessage?: unknown;
@@ -154,6 +160,7 @@ function rawMessage(m: NonNullable<Upsert['messages']>[number], normalize: Lib['
     fromMe: m.key?.fromMe === true,
     ...(text ? { text } : {}),
     ...(media ? { media } : {}),
+    ...(c && [c.extendedTextMessage, c.imageMessage, c.documentMessage].some((x) => x?.contextInfo?.isForwarded === true || (x?.contextInfo?.forwardingScore ?? 0) > 0) ? { forwarded: true } : {}),
     at: secs ? new Date(secs * 1000) : new Date(),
   };
 }

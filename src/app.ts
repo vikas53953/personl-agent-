@@ -64,6 +64,7 @@ export const TEXT = {
   askCode: 'Enter the 6-digit code shown on the computer where I run.',
   paired: 'Paired. Only you can talk to me now.',
   textOnly: 'I can only read text for now. Please type it.',
+  forwardedCode: 'That forwarded message looks like a sign-in link or code. I did not use it or keep it.',
   wrongCode: 'That code is not right. Try again.',
   locked: 'Too many wrong codes. Pairing is locked for 15 minutes.',
   working: 'Still working on it.',
@@ -202,6 +203,12 @@ export const STOPPED_NOTE = 'Stopped: the owner sent /stop before I answered the
 
 /** How many of the latest chat messages are checked for outside text: about three exchanges. */
 const TAINT_CARRY = 6;
+/** How long one reaction call may take before it is given up on. */
+const REACT_WIRE_MS = 1000;
+/** Kept in the chat the model reads when /stop cut a reply that was going out in parts. */
+export const STOPPED_MID_NOTE = 'The owner sent /stop while the reply above was going out. He saw only its first part.';
+/** Kept in the chat the model reads when a reply could not be sent. */
+export const UNSENT_NOTE = 'Sending failed: he did not see all of the reply above.';
 
 /** The names a tainted turn may never apply (S2 law 4). Their presence earns the owner a line saying so. */
 const TAINT_DROPPED = /\[\[(REMEMBER|FORGET)\b/;
@@ -372,6 +379,12 @@ export class App {
   private statusLine: StatusLine | undefined;
   /** Bubbles: set while a reply goes out in several messages; /stop waits for it and cuts its pauses. */
   private bubbling: Promise<void> | undefined;
+  /** The running turn's message is in the chat the model reads (a photo still downloading is not yet). */
+  private rowIn = false;
+  /** Counts the owner's messages as they arrive, so a reply going out in parts can tell that he wrote in between. */
+  private ownerSeq = 0;
+  /** Emoji picks still running, so /stop can end them. */
+  private pickers = new Set<AbortController>();
   private skipPause: (() => void) | undefined;
 
   constructor(
@@ -431,7 +444,10 @@ export class App {
       return this.approvals.tap(m, owner).catch((e) => this.store.audit('error', `tap: ${errText(e)}`));
     }
     // M3: any new message of his, /stop too, ends the choice buttons shown before it (src/choices.ts).
-    if (this.choices && this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) this.choices.drop(m);
+    if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) {
+      this.ownerSeq++;
+      this.choices?.drop(m);
+    }
     // /stop must not wait in line behind the work it is meant to halt.
     if (/^\/stop(@\w+)?(\s|$)/i.test(m.text.trim()) && this.gate.isOwner(m.channel, m.senderId)) {
       this.epoch++;
@@ -446,6 +462,7 @@ export class App {
       const waiting = this.burst?.drop();
       this.statusLine?.stop();
       this.waited.clear();
+      for (const p of this.pickers) p.abort(); // an emoji pick still running ends its model process
       // A turn whose answer is already going out was not halted: its reminder is set, its words are in the chat.
       // Saying "Stopped: ..." under "Reminder set: ..." would contradict it (his retest, 13 Dec 2026).
       const answering = this.running !== undefined && this.answered;
@@ -466,7 +483,7 @@ export class App {
       if (done.length > 0) stopped = [stopped, ...done].join('\n');
       // The halted request stays in the chat the model reads. Without this line it looks unanswered,
       // and the model answers it on the owner's next message (seen on 13 Dec 2026: a stopped search came back on "hi").
-      if (halted) {
+      if (halted && this.rowIn) {
         const note = done.length > 0 ? [STOPPED_PART_NOTE, ...done].join('\n') : STOPPED_NOTE;
         this.store.addMessage(halted.channel, { role: 'assistant', text: note }, this.now());
       }
@@ -596,11 +613,17 @@ export class App {
     // The address pasted back after the Google sign-in holds a one-time code. It is taken
     // here, wherever it sits in the message and whether or not a sign-in is waiting, before
     // anything is stored, so it never reaches the chat history, the model or the log.
-    if (isRedirect(text) || isBareCode(text)) return this.finishSignIn(m, text, epoch);
+    // Law 4: a forwarded message is someone else's words. It is never a sign-in code, a command or a request for a list.
+    const fwd = m.forwarded === true;
+    if (isRedirect(text) || isBareCode(text)) {
+      if (!fwd) return this.finishSignIn(m, text, epoch);
+      this.store.audit('drop', 'forwarded sign-in address or code: not used, not kept');
+      return this.send(m, TEXT.forwardedCode);
+    }
     // "/reminders" is a command. "/ what is this" and "/home/notes.txt" are just text.
-    if (/^\/[a-z]+(@\w+)?(\s|$)/i.test(text)) return this.command(m, text, epoch);
+    if (!fwd && /^\/[a-z]+(@\w+)?(\s|$)/i.test(text)) return this.command(m, text, epoch);
     // M3: "show my reminders" and the like are answered with the list itself, with no model call.
-    if (this.feel.reminderButtons && files.length === 0 && asksForReminderList(text)) return this.command(m, '/reminders', epoch);
+    if (!fwd && this.feel.reminderButtons && files.length === 0 && asksForReminderList(text)) return this.command(m, '/reminders', epoch);
     // Typed words never approve (S2 law 5). The model is not asked, so it cannot be talked into it.
     // On WhatsApp the typed code is the button (S2-W6): a code the adapter did not match, or bare words, run nothing.
     const typedCodes = m.channel === 'whatsapp' || m.channel === 'imessage';
@@ -619,29 +642,36 @@ export class App {
     if (taken === 'done') return;
     // The history keeps [photo] or [PDF: name], never the bytes (S2-P7).
     const labels = taken && !taken.again ? taken.media.map(mediaLabel).join(' ') : '';
-    // Law 4: a forwarded text is someone else's words. It is kept marked, and its turn is handled like one right after a web page.
-    const fwd = m.forwarded === true && !taken;
-    const kept = labels ? [labels, m.text.trim()].filter(Boolean).join(' ') : fwd ? `${FORWARDED_TEXT_LABEL} ${m.text}` : m.text;
+    // Law 4: a forwarded text or caption is someone else's words. It is kept marked, with or without a photo beside it,
+    // whether or not the model then answers, and its turn is handled like one right after a web page.
+    const body = fwd ? `${FORWARDED_TEXT_LABEL} ${m.text.trim()}` : m.text;
+    const kept = labels ? [labels, fwd ? body : m.text.trim()].filter(Boolean).join(' ') : body;
     this.store.addMessage(m.channel, { role: 'user', text: kept, ...(fwd ? { tainted: true } : {}) }, m.at);
+    this.rowIn = true;
     if (taken) return this.mediaTurn(m, epoch, taken.media, taken.again);
     // S2 law 4: the chat the model is about to see holds text the owner did not type.
     let tainted = fwd || (this.carryTaint && this.store.recentMessages(TAINT_CARRY).some((t) => t.tainted));
+    // Outside text further back, but still among the messages the model reads: the turn runs as usual,
+    // and only a reply that wants to act (a reminder, a memory change) is treated as written from it.
+    const far = !tainted && this.carryTaint && this.historyTainted();
     const googleLine = this.google?.connected() ? (this.google.writeAllowed() ? GOOGLE_ON : GOOGLE_READ_ONLY) : GOOGLE_OFF;
     const lookups = `${this.reader ? WEB_ON : WEB_OFF}\n\n${googleLine}`;
     // M5: what is planned and an open loop, only for a turn that holds the owner's own words alone.
     const friendNote = tainted ? '' : (this.friend?.note() ?? '');
-    let reply = await this.ask(m, epoch, tainted ? `${lookups}\n\n${TAINT_NOTE}${fwd ? `\n\n${FORWARDED_NOTE}` : ''}` : friendNote ? `${lookups}\n\n${friendNote}` : lookups);
+    // The reply that reads a forwarded message gets no memory, and it cannot start a lookup: its search words would be the stranger's to choose.
+    let reply = await this.ask(m, epoch, tainted ? `${lookups}\n\n${TAINT_NOTE}${fwd ? `\n\n${FORWARDED_NOTE}` : ''}` : friendNote ? `${lookups}\n\n${friendNote}` : lookups, !fwd);
     if (!reply || epoch !== this.epoch) return;
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
 
     reply.text = reply.text.slice(0, MAX_REPLY);
-    let query = this.reader ? searchQuery(reply.text) : undefined;
-    let asked = query ? undefined : googleAsk(reply.text);
+    let query = this.reader && !fwd ? searchQuery(reply.text) : undefined;
+    let asked = query || fwd ? undefined : googleAsk(reply.text);
+    if (far && OWN_LINES.test(this.loud(reply.text))) tainted = true;
     // His own typed reminder or memory request must not be treated as if a web page wrote it.
     // The model is asked once more with every answer written from outside text hidden, so that
     // reply saw his own words only and may act on them directly. Law 4 holds: nothing a stranger
     // wrote is in front of the model when it writes a line the app carries out.
-    if (tainted && !query && !asked && OWN_LINES.test(this.loud(reply.text))) {
+    if (tainted && !fwd && !query && !asked && OWN_LINES.test(this.loud(reply.text))) {
       const clean = await this.ask(m, epoch, `${lookups}\n\n${HIDDEN_NOTE}`, true, undefined, this.ownWordsOnly());
       if (!clean || epoch !== this.epoch) return;
       clean.text = clean.text.slice(0, MAX_REPLY);
@@ -684,7 +714,18 @@ export class App {
         const parts = this.feel.bubbles ? bubbles(own.text) : [unblock(own.text)];
         if (parts.length < 2) return this.choices!.ask(m, parts[0] ?? unblock(own.text), options);
         this.store.addMessage(m.channel, { role: 'assistant', text: parts.slice(0, -1).join('\n') }, this.now());
-        return this.inBubbles(m, parts.slice(0, -1), () => this.choices!.ask(m, parts[parts.length - 1]!, options));
+        const heard = this.ownerSeq;
+        return this.inBubbles(m, parts.slice(0, -1), async (cut) => {
+          const question = parts[parts.length - 1]!;
+          // /stop came while the lead bubbles went out: no question, and no live buttons, after "Stopped".
+          if (cut) return void this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_MID_NOTE }, this.now());
+          // He wrote again in the meantime: buttons live "only until he sends anything else", so the question goes out as plain words.
+          if (heard !== this.ownerSeq) {
+            this.store.addMessage(m.channel, { role: 'assistant', text: question }, this.now());
+            return this.send(m, question);
+          }
+          return this.choices!.ask(m, question, options);
+        });
       }
       // A mail or event is only ever a card (S2 law 5). It warns when the chat it was written from holds outside text.
       const w = this.prepareWrite(reply.text);
@@ -834,7 +875,23 @@ export class App {
 
   /** The recent chat with every line written from outside text replaced by a placeholder. */
   private ownWordsOnly(): ChatTurn[] {
-    return this.store.recentMessages(HISTORY_TURNS).map((t) => (t.tainted ? { role: t.role, text: t.role === 'user' ? HIDDEN_FORWARD : HIDDEN_LINE } : t));
+    return this.view(HISTORY_TURNS).map(({ turn: t, hidden }) => (hidden ? { role: t.role, text: t.role === 'user' ? HIDDEN_FORWARD : HIDDEN_LINE } : t));
+  }
+
+  /**
+   * Law 4: the last `n` chat lines, each marked hidden when it holds, or may retell, outside text:
+   * a line written from it, and any answer of the agent's written while such a line was among the
+   * few before it (that answer had the stranger's text in view, so it may repeat it word for word).
+   * His own typed lines are never hidden.
+   */
+  private view(n: number): { turn: ChatTurn; hidden: boolean }[] {
+    const rows = this.store.recentMessages(n + TAINT_CARRY);
+    return rows
+      .map((turn, i) => ({
+        turn,
+        hidden: turn.tainted === true || (turn.role === 'assistant' && rows.slice(Math.max(0, i - TAINT_CARRY), i).some((t) => t.tainted)),
+      }))
+      .slice(-n);
   }
 
   /** S2 law 4: the chat the model saw holds text the owner did not type. Used for the card's warning line. */
@@ -876,14 +933,37 @@ export class App {
     const parts = this.feel.bubbles && undo && !tainted && !this.statusLine?.showing ? bubbles(text, undo.lines) : [unblock(text)];
     text = parts.join('\n');
     this.speech?.said.push(text);
-    this.answered = true;
+    // An answer that takes the place of a "Searching..." line has not reached him until that line is rewritten.
+    this.answered = this.statusLine?.showing !== true;
     this.store.addMessage(m.channel, { role: 'assistant', text, ...(tainted ? { tainted: true } : {}) }, this.now());
-    if (parts.length > 1) return this.inBubbles(m, parts.slice(0, -1), (carried) => this.sayLast(m, parts[parts.length - 1]!, undo, false, carried));
-    return this.sayLast(m, text, undo, true);
+    // The app's own lines ("Reminder set: ...", "Saved: ..."): what they say is done, so he is told whatever happens to the rest.
+    const own = (undo?.lines ?? []).filter(Boolean).join('\n');
+    try {
+      if (parts.length < 2) return await this.sayLast(m, text, undo, true);
+      await this.inBubbles(m, parts.slice(0, -1), async (cut) => {
+        if (!cut) return this.sayLast(m, parts[parts.length - 1]!, undo);
+        // /stop came between two bubbles: the rest of the model's words stay unsent.
+        this.store.addMessage(m.channel, { role: 'assistant', text: own ? `${STOPPED_MID_NOTE} He was told:\n${own}` : STOPPED_MID_NOTE }, this.now());
+        if (own) await this.sayLast(m, own, undo);
+      });
+    } catch (e) {
+      // A message that did not go out: the chat must not claim he was told. The app's own lines get one more try.
+      let told = false;
+      if (own && parts.length > 1) {
+        try {
+          await this.sayLast(m, own, undo);
+          told = true;
+        } catch {
+          // counted below
+        }
+      }
+      this.store.addMessage(m.channel, { role: 'assistant', text: told ? `${UNSENT_NOTE} He was told:\n${own}` : UNSENT_NOTE }, this.now());
+      throw e;
+    }
   }
 
   /** Sends the leading bubbles of a reply, then its last message. /stop waits for the whole of it. */
-  private async inBubbles(m: InboundMessage, lead: string[], last: (carried: string | undefined) => Promise<void>): Promise<void> {
+  private async inBubbles(m: InboundMessage, lead: string[], last: (cut: boolean) => Promise<void>): Promise<void> {
     let done = () => {};
     this.bubbling = new Promise<void>((r) => (done = r));
     try {
@@ -895,17 +975,23 @@ export class App {
   }
 
   /** The last (or only) message of a reply: with its Undo buttons, or over the "Searching..." line, or plainly. */
-  private async sayLast(m: InboundMessage, text: string, undo?: { set: ReminderRequest[]; ids: number[] }, quote = false, carried?: string): Promise<void> {
-    if (undo?.ids.length && this.feel.reminderButtons && this.taps && m.channel === 'telegram') return this.taps.sendSet(m, text, undo.set, undo.ids, quote ? this.quoteFor(m) : carried);
+  private async sayLast(m: InboundMessage, text: string, undo?: { set: ReminderRequest[]; ids: number[] }, quote = false): Promise<void> {
+    // With bubbles the first one carried the quote; the last message never quotes a second time.
+    if (undo?.ids.length && this.feel.reminderButtons && this.taps && m.channel === 'telegram') return this.taps.sendSet(m, text, undo.set, undo.ids, quote ? this.quoteFor(m) : undefined);
     // M2-3: the first answer after a "Searching..." line is written over that line instead of sent as a new message.
     const epoch = this.epoch;
-    if (this.statusLine && (await this.statusLine.replace(m, text))) return;
-    // /stop came while the line was still going out: it reads "Stopped." now, and no answer follows it.
-    if (this.statusLine && epoch !== this.epoch) {
-      // The answer is in the chat the model reads but he never saw it.
-      this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_NOTE }, this.now());
+    const counted = this.answered;
+    if (this.statusLine && (await this.statusLine.replace(m, text))) {
+      this.answered = true;
       return;
     }
+    // /stop came while the line was still going out: it reads "Stopped." now, and no answer follows it.
+    if (this.statusLine && epoch !== this.epoch) {
+      // The answer is in the chat the model reads but he never saw it. When /stop itself treated the turn as halted, it wrote that line.
+      if (counted) this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_NOTE }, this.now());
+      return;
+    }
+    this.answered = true;
     if (quote) this.quoting = this.quoteFor(m); // with bubbles the first one carried the quote
     await this.send(m, text);
   }
@@ -1315,6 +1401,7 @@ export class App {
     const ticker = setInterval(typing, TYPING_EVERY_MS);
     ticker.unref();
     this.running = m;
+    this.rowIn = false;
     this.answered = false;
     this.ownDone = [];
     try {
@@ -1341,7 +1428,15 @@ export class App {
   private putReaction(m: InboundMessage, emoji: string): Promise<void> {
     const id = m.messageId!;
     const before = this.reacting.get(id) ?? Promise.resolve();
-    const sent = before.then(() => this.channel.react!(m.senderId, id, emoji, m.channel));
+    // A call the chat app never answers is given up on, so it cannot hold the next reaction or a turn that waits for its own.
+    const sent = before.then(
+      () =>
+        new Promise<void>((done, fail) => {
+          const t = setTimeout(() => fail(new Error('reaction: no answer')), REACT_WIRE_MS);
+          t.unref();
+          this.channel.react!(m.senderId, id, emoji, m.channel).then(done, fail).finally(() => clearTimeout(t));
+        }),
+    );
     const settled = sent.catch(() => undefined);
     this.reacting.set(id, settled);
     void settled.then(() => {
@@ -1394,12 +1489,15 @@ export class App {
       if (!m.messageId || !this.channel.react) return;
       const text = m.text.trim();
       // A photo, file or voice note has nothing to read yet; with no picker at all there is nobody to ask. "Seen" goes on at once.
-      if (!this.reactor || !text || m.files?.length || m.attachments?.length || m.unsupported) return this.react(m, SEEN);
+      // Law 4: a forwarded message is not his words, so the picker is not asked about it.
+      if (!this.reactor || !text || m.forwarded || m.files?.length || m.attachments?.length || m.unsupported) return this.react(m, SEEN);
+      // A sign-in address or code is never given to any model.
+      if (isRedirect(text) || isBareCode(text) || isCodeReply(text)) return;
       if (this.picking >= REACTOR_AT_ONCE) return;
       const id = m.messageId;
       const epoch = this.epoch;
       // Law 4: the picker never sees a line written from outside text. It can only answer with an emoji from the fixed list anyway.
-      const recent = this.store.recentMessages(REACTOR_CONTEXT).filter((t) => !t.tainted);
+      const recent = this.view(REACTOR_CONTEXT).filter((v) => !v.hidden).map((v) => v.turn);
       const reactor = this.reactor;
       const ctl = new AbortController();
       // The pick is over when it comes back or when its time is up, whichever is first. After that its answer is not used.
@@ -1408,6 +1506,7 @@ export class App {
         if (!open) return false;
         open = false;
         clearTimeout(late);
+        this.pickers.delete(ctl);
         this.picking--;
         return true;
       };
@@ -1417,6 +1516,7 @@ export class App {
       }, this.reactorMs);
       late.unref();
       this.picking++;
+      this.pickers.add(ctl);
       void (async () => reactor.pick(text, recent, ctl.signal))()
         .catch(() => undefined)
         .then((emoji) => {
@@ -1595,13 +1695,14 @@ export class App {
   }
 
   /**
-   * All but the last bubble of a reply, with a short "typing" pause after each. The reply is already
-   * decided and stored, and what it set is set, so /stop does not cut it in half: the pause is skipped.
+   * All but the last bubble of a reply, with a short "typing" pause after each. /stop ends the pause
+   * and no further bubble goes out. True when /stop cut it short.
    */
-  private async sendBubbles(m: InboundMessage, parts: string[]): Promise<string | undefined> {
+  private async sendBubbles(m: InboundMessage, parts: string[]): Promise<boolean> {
     const epoch = this.epoch;
-    const quoted = (this.quoting = this.quoteFor(m));
+    this.quoting = this.quoteFor(m);
     for (const part of parts) {
+      if (epoch !== this.epoch) return true;
       await this.send(m, part);
       const pause = epoch === this.epoch ? Math.min(this.feel.bubbleMs ?? 0, 3000) : 0;
       if (pause > 0) {
@@ -1613,7 +1714,7 @@ export class App {
         this.skipPause = undefined;
       }
     }
-    return quoted;
+    return epoch !== this.epoch;
   }
 
   private async send(m: InboundMessage, text: string): Promise<void> {

@@ -59,8 +59,9 @@ export const FOLLOWUP_NOTE = {
   loop: (text: string) =>
     `Open loop: earlier he asked "${text}" and you asked him for the time; he has not given one. If the chat shows he called it off or it is done, drop it. Otherwise, if this message does not answer it, you may bring it up once, in a few words, after your answer. Do not bring it up again later.`,
   /** After the one offer is used, while his request is still in the chat the model reads: the app's count, in words. */
-  loopUsed: (text: string) =>
-    `Nudge used: earlier he asked "${text}" and you asked him for the time. Your one chance to bring it up yourself is used. Do not bring it up again, as a tease either, unless he does.`,
+  // His words are not repeated here: putting the topic in front of the model on every turn is what keeps it alive.
+  loopUsed: () =>
+    'Nudge used: you have brought up, once, the request he left without a time. That one chance is used. Do not bring it up again, as a tease either, unless he does. If he said it is done or off, it is closed.',
   loopForCheckin: (text: string) => `Open loop: earlier he asked "${text}" and you asked him for the time; he has not given one. If the chat shows he called it off or it is done, do not bring it up.`,
 } as const;
 
@@ -324,10 +325,10 @@ export class Friend {
           lines.push(FOLLOWUP_NOTE.loop(quoted(loop.text)));
           this.loopShown = loopKey(loop);
         }
-      } else if (loop && this.inChat(loop)) {
+      } else if (loop && this.inChat(loop) && !this.outsideTextInChat()) {
         // The offer is used, but the model still sees his request and its own question in the chat
         // and would chase it on its own. The app keeps the count; this line only tells the model it is used.
-        lines.push(FOLLOWUP_NOTE.loopUsed(quoted(loop.text)));
+        lines.push(FOLLOWUP_NOTE.loopUsed());
       }
       return lines.join('\n');
     } catch {

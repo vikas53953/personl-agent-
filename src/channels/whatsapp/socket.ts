@@ -20,6 +20,8 @@ export interface WaRawMessage {
   text?: string;
   /** A photo, PDF or other file, voice note, video or sticker. Never downloaded here. */
   media?: 'image' | 'document' | 'other';
+  /** Law 4: WhatsApp marks the message as forwarded, so its words are not the sender's own. */
+  forwarded?: boolean;
   at: Date;
 }
 
