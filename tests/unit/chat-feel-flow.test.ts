@@ -163,8 +163,8 @@ test('M2-1c: every line gets its reaction on arrival, before the wait is over an
   const b = app.enqueue(line('thanks yaar', '12'));
   await tick();
   assert.deepEqual(channel.reactions, [
-    { messageId: '11', emoji: '🤗' },
-    { messageId: '12', emoji: '🙏' },
+    { messageId: '11', emoji: '👀' },
+    { messageId: '12', emoji: '👀' },
   ]);
   assert.equal(brain.calls.length, 0, 'the model was asked while the lines were still waiting');
   await app.idle();

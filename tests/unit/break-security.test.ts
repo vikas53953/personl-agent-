@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { App, STOPPED_NOTE, TEXT } from '../../src/app.js';
 import { Store } from '../../src/store.js';
-import { FEEL_ON, reactAsk, reactPick, reactionFor, type Feel } from '../../src/feel.js';
+import { FEEL_ON, reactAsk, reactPick, type Feel } from '../../src/feel.js';
 import { TELEGRAM_REACTIONS, TelegramAdapter } from '../../src/channels/telegram.js';
 import { clean, findDirectives } from '../../src/agent/directives.js';
 import { SYSTEM_PROMPT } from '../../src/agent/prompt.js';
@@ -144,14 +144,6 @@ test('HOLDS emoji: every TELEGRAM_REACTIONS entry is on Telegram\'s official lis
     assert.ok(TELEGRAM_OFFICIAL.includes(e), `${e} (${[...e].map((c) => c.codePointAt(0)!.toString(16)).join(' ')}) is not on Telegram's list`);
     assert.ok(!e.includes('️'), `${e} carries U+FE0F`);
   }
-});
-
-test('HOLDS emoji: every emoji the instant rules in feel.ts can pick is one the Telegram adapter will send', () => {
-  const src = readFileSync(new URL('../../../src/feel.ts', import.meta.url), 'utf8');
-  const rules = src.slice(src.indexOf('const RULES'), src.indexOf('];', src.indexOf('const RULES')));
-  const picked = [...rules.matchAll(/, '([^']+)'\],/g)].map((m) => m[1]!);
-  assert.ok(picked.length >= 20, `only ${picked.length} rules found`);
-  for (const e of [...picked, '👍', '👀', reactionFor({ text: 'zzz' })]) assert.ok(TELEGRAM_REACTIONS.has(e), `rule emoji ${e} is not in TELEGRAM_REACTIONS: the adapter drops it silently`);
 });
 
 test('HOLDS emoji: only an exact member of the set ever comes out of a REACT line, whatever the string holds', () => {

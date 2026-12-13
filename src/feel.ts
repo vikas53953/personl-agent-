@@ -1,91 +1,14 @@
-import type { InboundMessage } from './types.js';
 import { TELEGRAM_REACTIONS } from './channels/telegram.js';
 import { cut, findDirectives } from './agent/directives.js';
 
 /**
- * The emoji put on the owner's message the moment it arrives, picked from his own words by
- * plain rules so it lands before the model has even started. Every emoji here is on
- * Telegram's allowed list. First match wins, so the order is the priority.
+ * What goes on his message when no model has picked a reaction: a photo, file or voice note
+ * (nothing to read yet), the picker model failing or being too slow, or no picker at all.
+ * It only says "seen". There are no word rules any more: the owner's decision of 13 Dec 2026
+ * is that the model decides every reaction from the context (src/agent/reactor.ts for the
+ * instant one, the REACT line of the answer for the final one).
  */
-/** Unwell, stressed, angry or low. Kept by name: the tone guard treats its hug as a sign that something is wrong, unlike the hug on a greeting. */
-const LOW = /\b(sad|upset|tired|thak (gaya|gayi)|stress\w*|tension|pareshan|dukhi|udaas|sick|bimar|bukhar|fever|tabiyat|neend nahi|can'?t sleep|cannot sleep|lonely|akela|worried|scared|dar lag\w*|dard|pain|hurt|feeling (very |so |bahut )?(low|down|bad|sad)|mood (off|kharab)|bad day|worst day|fight|ladai|jhagda|angry|gussa|daant\w*|hospital|icu|operation|surgery|bored|bore ho\w*|frustrat\w*|irritat\w*|fed up|pak gaya|damn( it)?)\b|\bnot (feeling )?(well|good|great|ok(ay)?)\b|^\s*(fuck|shit|ugh+|uff+)\s*[.!]*\s*$|[😢😭😔😞😡😤]/u;
-
-const RULES: [RegExp, string][] = [
-  // He asks for quiet or a pause. "wait" only as an order, never "can't wait" or "wait what".
-  [/\b(do not reply|don'?t reply|no reply|mat reply|reply mat)\b|^\s*(wait|ruko|ruk ja|thehro|chup)\b(?!\s*(what|kya)\b)|\bwait (\d+|a (sec|min|minute|moment)|kar|karo)\b/, '🫡'],
-  // Grief.
-  [/\b(died|passed away|pass away|guzar gaye?|guzar gayi|nahi rahe|death|funeral|rip|condolence\w*)\b/, '😢'],
-  // Something went wrong for him: scam, hack, theft, crash.
-  [/\b(accident|scam\w*|fraud|hack(ed)?|stolen|chori|crash(ed)?|otp (maang|manga|asked)|asked (for )?my otp)\b/, '😱'],
-  // A loss, a fail, a miss, a no: heartbreak, never a party.
-  [/\b(lost|(?<!stop )loss|haar gaye?|haar gaya|fail(ed)?|fail ho\w*|fired|laid off|job (chali|gayi)|rejected|didn'?t get|did not get|nahi mila|cancel(l)?ed|missed|delayed|breakup|broke up|ran out|nuksaan|ghaata|went (badly|bad|wrong)|kharab ho\w*)\b|💔/u, '💔'],
-  // Unwell, stressed, angry, low: a hug.
-  [LOW, '🤗'],
-  // He owns up to a miss of ours ("did I ask for that?"): oops, not a thinking face.
-  [/\b(did i (ask|say)|i never (asked|said)|maine kab (bola|kaha)|kab bola|where is (that|this) from|why did (you|u) (set|save|add))\b/, '🙈'],
-  // A complaint about our own work, sarcasm included ("thanks for nothing", "great, you forgot again"): oops, never a thank-you or a heart.
-  [/\b(wrong answer|that'?s (wrong|not right)|(yeh?|ye) galat hai|galat (hai|answer|reminder|bataya|lagaya|kiya)|phir (se )?galat|(you|u) (never|don'?t|dont|didn'?t|did not) (listen|get it|understand)|(you|u|tu|tune) (forgot|bhool gaya|broke|messed)|bhool gaya tu|not what i (asked|said|meant)|i didn'?t ask|why (are|r) (you|u) so slow|thanks for nothing|sunta (hi )?nahi|wtf is this|kya kar diya)\b/, '🙈'],
-  [/\b(i hate (you|u)|hate (you|u)|nafrat)\b/, '💔'],
-  [/\b(whatever|jo marzi|do what (you|u) want|rehne de|rehn de|chhod de|leave it|forget it|jaane de)\b/, '🤷'],
-  [/\b(remind(er)?s?\b(?!\s+me\s+of)|yaad\s+(dila|kara|karva)\w*|alarm (laga|set)\w*|set (an? )?alarm|snooze|chete\s+kara)/, '✍'],
-  [/\b(remember (this|that|my|ki|ke)|note (this|that|down)|save (this|that)|yaad rakh\w*|likh l[oe]|add\b[^.?!]*\b(event|appointment|calendar)|send (a |an )?(mail|email|message))\b/, '✍'],
-  // An insult aimed at the agent: a raised eyebrow, before thanks, praise, jokes and greetings, so "hey idiot" is not hugged and "lol you are useless" is not laughed at.
-  [/\b(dumb|stupid|idiot|bewakoof|bevkoof|pagal|worst|bakwas|bekaar|sucks|useless|nalayak|asshole|a\*+hole|bastard|moron|loser|shut up|fuck (you|u|off)|f\*+k (you|u|off)|bhad me|bhaad me|gadha|gadhe|ullu|kutt[ae]|kamin[ae]|saal[ae]|harami|chutiy[ae])\b/, '🤨'],
-  [/\b(thanks|thank you|thank u|thnx|thx|ty|tysm|shukriya|dhanyavaa?d|dhanwaad|meharbani)\b|🙏/u, '🙏'],
-  [/\b(congrat\w*|badhai|mubarak\w*|vadhaiyan|happy birthday|happy anniversary|promotion|promoted|i won|we won|jeet gaye?|jit gaye?|pass ho gaya|passed|cleared|got the job|got selected|selected ho|first aaya|topper|profit|baby (boy|girl)|beta hua|beti hui|engaged|got married|new (car|house|home|bike|phone))\b/, '🎉'],
-  [/\b(haha+|hehe+|lol+|lmao|rofl|joke|chutkula|mazak|funny)\b|[😂🤣]/u, '🤣'],
-  [/\b(omg|wtf|what the hell|no way|unbelievable|kya baat hai|can'?t believe)\b/, '🤯'],
-  [/\b(love (it|you|this|u)|awesome|amazing|superb|perfect|brilliant|nice one|well done|good job|proud|happy|khush|miss (you|u)|(you are|you'?re|u r|ur|tu) (the )?best|shabaa?sh|badhiya|vadhiya|kamaal|zabardast|wah)\b|[❤😍🥰]/u, '❤'],
-  [/\b(urgent|asap|jaldi|zaroori|abhi ke abhi|emergency)\b/, '🔥'],
-  [/\b(good night|gn|shubh ratri|so ja|sone ja|sleepy|neend aa)\b/, '😴'],
-  [/^\s*(hi+|hey+|hello+|helo|namaste|namaskar|sat sri akal|ssa|good (morning|afternoon|evening)|gm|ki haal\w*|kiddan|kaise ho|kya haal\w*|sup|wass?up|what'?s up|yo)\b/, '🤗'],
-  [/^\s*(ok(ay)?|k|kk|theek( hai)?|thik( hai)?|done|ho gaya|got it|fine|cool|ok cool|sahi|acha|accha|haan|yes|yep|hanji|ji|nice|hmm+)\s*[.!]*\s*$/, '👌'],
-  [/\b(your name|u name|ur name|tera naam|tumhara naam|aapka naam|who are (you|u)|kaun ho|tu kaun|who (made|built|created) (you|u)|are (you|u) (real|human|a bot|ai)|ki kar reha|kya kar rahe?|what are (you|u) doing)\b/, '😁'],
-  [/\b(code|coding|bug|error|script|python|javascript|server|firewall|fortinet|fortigate|palo ?alto|vpn|ipsec|ssl|router|switch|vlan|dns|proxy|port|config|deploy|api|linux|windows|laptop|wifi|docker|git|app crash\w*|not working|hang (ho|kar)\w*|phone (is )?(so )?slow)\b/, '👨‍💻'],
-  [/\b(b+etter th[ae]n|versus|compare|comparison|which is (best|better)|kaun (sa )?(best|better|accha)|difference between)\b/, '🤓'],
-  [/\b(search|look up|find out|latest|news|khabar|weather|mausam|score|nifty|bank ?nifty|sensex|bitcoin|btc|stock|share price|price of|kitna hai|inbox|my (mail|email|calendar|meetings?)|kab hai|check (my|the))\b/, '👀'],
-  [/\b(road trip|trip|flight|holiday|vacation|chutti|ghumne|travel|goa|manali|party (kar|karenge|tonight|at)|(what a|kya) (match|game|shot|movie)|(watch|dekh)\w* (the )?match|match (dekh\w*|tonight|today|aaj|kal)|birthday party|movie|concert|shaadi|wedding|can'?t wait|excited|maza aa\w*)\b/, '🤩'],
-  [/\b(gym|workout|went for a run|morning run|marathon|goal|target|challenge|streak|interview|exam|jeet\w*)\b/, '💯'],
-  [/\b(who (is|was|are|were)|what (is|was|are)\b|how (does|do|did|is|are|far|many|much|long|old|big)\b|why (is|are|was)\b|when (was|is|did)\b|kaun (hai|tha|thi)|kya hota hai|meaning of|matlab kya|define|capital of|history of|full form)\b/, '🤓'],
-  [/\b(can you|could you|will you|please|plz|pls|kar do|kar de|kar dena|bana do|bhej do|likh do|find me)\b/, '🫡'],
-  [/\?|\b(what|why|how|when|where|which|who|should i|kya|kyu|kyun|kaise|kab|kahan|kaun|kinna|kiven|kithe|ki hai|tips?|suggest|buy|sell|invest|batao|bata do|dasso|das do|explain|samjhao|tell me|give me|help)\b/, '🤔'],
-];
-
-/** The reaction for one message. A photo, file or voice note gets "seen"; anything unmatched a thumbs-up. */
-export function reactionFor(m: Pick<InboundMessage, 'text' | 'files' | 'attachments' | 'unsupported'>): string {
-  if (m.files?.length || m.attachments?.length || m.unsupported) return '👀';
-  const text = m.text.toLowerCase().replace(/[’`]/g, "'");
-  for (const [re, emoji] of RULES) if (re.test(text)) return emoji;
-  return '👍';
-}
-
-/** The rule emoji that mean something is wrong for him or between us. On such a message a cheerful face is never right. */
-const DARK: ReadonlySet<string> = new Set(['😢', '😱', '💔', '🙈', '🤨', '🤷']);
-const CHEERFUL: ReadonlySet<string> = new Set(['😁', '🤣', '🎉', '🤩', '🥰', '👏', '💯', '🏆', '😎', '👍', '👌', '🔥', '⚡', '😇']);
-/** He is laughing himself: then a laugh back is fine even on rough words between friends. */
-const LAUGHING = /\b(haha+|hehe+|lol+|lmao|rofl|jk|just kidding|mazak)\b|[😂🤣😜😝😆]/u;
-
-/** The instant pick when it comes from a rule about something being wrong; undefined for every other message. */
-function darkPick(text: string): string | undefined {
-  const t = text.toLowerCase().replace(/[’`]/g, "'");
-  for (const [re, emoji] of RULES) {
-    // Only the first matching rule counts, as in reactionFor. The hug counts when it is the unwell rule, not the greeting.
-    if (re.test(t)) return DARK.has(emoji) || re === LOW ? emoji : undefined;
-  }
-  return undefined;
-}
-
-/**
- * M2-10, the tone guard. The model picks the emoji that lands with its answer, but a grin on
- * "hey asshole" or a party on bad news is worse than no emoji (seen on 13 Dec 2026: "hey" and
- * "hey asshole" both got 😁). When his words are an insult, a complaint, bad news or low
- * spirits and the model's pick is a cheerful one, the rule's own emoji is used instead.
- * Any other pick of the model stands: it reads tone better than the rules do.
- */
-export function toneFit(text: string, picked: string): string {
-  if (!CHEERFUL.has(picked) || LAUGHING.test(text.toLowerCase())) return picked;
-  return darkPick(text) ?? picked;
-}
+export const SEEN = '👀';
 
 /** Telegram shows "typing" for about 5 seconds, so it is sent again a little sooner than that. */
 export const TYPING_EVERY_MS = 4000;

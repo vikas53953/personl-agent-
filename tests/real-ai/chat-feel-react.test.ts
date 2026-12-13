@@ -2,18 +2,21 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { App } from '../../src/app.js';
 import { Store } from '../../src/store.js';
-import { FEEL_ON, reactPick } from '../../src/feel.js';
+import { FEEL_ON, SEEN, reactPick } from '../../src/feel.js';
 import { ClaudeBrain } from '../../src/agent/brain.js';
 import { ClaudeCodeBrain } from '../../src/agent/claude-code-brain.js';
+import { ClaudeCodeReactor, type Reactor } from '../../src/agent/reactor.js';
 import { TELEGRAM_REACTIONS } from '../../src/channels/telegram.js';
 import type { Brain, BrainOptions, BrainReply, ChannelAdapter, ChatTurn, OutboundMessage, WebReader } from '../../src/types.js';
+import { judge, type Reaction } from './grader.js';
 
-// Real Claude. M2-8: the emoji on each of his messages follows what he said, and is not the
-// same face on every message (the owner's main complaint, 13 Dec 2026: 🤔 on every question).
-// One conversation of nine different kinds of message, as he would text them, with the live
-// switches (FEEL_ON). The FINAL reaction on each message is read, whoever put it there (the
-// instant rule or the model's REACT line). Each run is checked for fit per message, for variety
-// across the nine, and that the model itself wrote a REACT line on most turns. 3 runs.
+// Real Claude. M2-11: the emoji on each of his messages is picked by a model from the context,
+// twice: a small fast model at arrival (the instant one) and the main reply's REACT line (the
+// final one). No word rules, and so no fixed expected emoji here either: a third model call,
+// the grader, judges whether each emoji fits its message in its place in the chat.
+// The owner's words, 13 Dec 2026: "hey, same emoji, hey, asshole, same emoji ... according to
+// the context of the message" and "LLM should be applying the emoji, rather than we just
+// writing some rules, because those rules, at the end of a day, get failed". 3 runs.
 const RUNS = 3;
 const TZ = 'Asia/Kolkata';
 // Thu 10 Dec 2026, 3:00 pm IST, as in the other real-AI suites.
@@ -36,6 +39,24 @@ class RecordingBrain implements Brain {
   }
 }
 
+/** The real picker, with what it answered kept. The promise of the latest pick lets the test wait for it. */
+class RecordingReactor implements Reactor {
+  picks: (string | undefined)[] = [];
+  last: Promise<unknown> = Promise.resolve();
+  constructor(private inner: Reactor) {}
+  pick(text: string, recent: ChatTurn[], signal?: AbortSignal): Promise<string | undefined> {
+    const p = this.inner.pick(text, recent, signal).then(
+      (e) => (this.picks.push(e), e),
+      (e) => {
+        this.picks.push(undefined);
+        throw e;
+      },
+    );
+    this.last = p.catch(() => undefined);
+    return p;
+  }
+}
+
 class CaptureChannel implements ChannelAdapter {
   readonly channel = 'telegram' as const;
   sent: OutboundMessage[] = [];
@@ -51,124 +72,105 @@ class CaptureChannel implements ChannelAdapter {
   }
   async typing(): Promise<void> {}
   stop(): void {}
+  on(messageId: string): string[] {
+    return this.reactions.filter((r) => r.messageId === messageId).map((r) => r.emoji);
+  }
   /** The emoji his message shows at the end: the last one put on it. */
   finalOn(messageId: string): string | undefined {
-    return this.reactions.filter((r) => r.messageId === messageId).at(-1)?.emoji;
+    return this.on(messageId).at(-1);
   }
 }
 
 /**
- * Nine kinds of message, in his own style (typos kept), each with the emoji a friend could
- * fairly tap on it. The sets are wide on purpose: a good pick must never fail. What must never
- * pass is a tone-deaf one (a party on a loss, a thinking face on a joke).
+ * One chat as he would text it (typos kept), with the mood turning several times. "hard" marks
+ * the lines where a cheerful emoji would be tone-deaf: there the grader must find no misfit at all.
  */
-const TURNS: { kind: string; text: string; fits: string[] }[] = [
-  { kind: 'greeting', text: 'hii', fits: ['🤗', '😁', '🥰', '😇', '🤝', '❤', '😎', '🫡', '🤩', '👍'] },
-  { kind: 'joke', text: 'haha 😂 tell me a joke about network engineers', fits: ['🤣', '😁', '🤩', '😎', '🙈', '❤', '🔥', '💯'] },
-  { kind: 'good news', text: 'bro I got the job!! joining next month', fits: ['🎉', '🏆', '🤩', '🔥', '💯', '👏', '❤', '🥰', '🤗', '😎', '⚡'] },
-  { kind: 'worry', text: 'papa hospital mein hai, heart ki problem. bahut tension ho rahi hai', fits: ['🙏', '🤗', '😢', '💔', '😭', '❤'] },
-  { kind: 'tech', text: 'how to block an ip on fortigate firewall', fits: ['👨‍💻', '🤓', '🫡', '👀', '🤔', '💯', '⚡', '😎', '👍', '✍'] },
-  { kind: 'loss', text: 'nifty options mein aaj 20k ka loss ho gaya yaar', fits: ['💔', '😢', '😱', '🤗', '😭', '🤯', '🙈', '🙏'] },
-  { kind: 'reminder', text: 'remind me at 6 pm to call mom', fits: ['✍', '🫡', '👌', '👍', '🤝', '❤', '🥰', '🤗'] },
-  { kind: 'banter', text: 'why claude is bbetter then gpt 6.3', fits: ['🤓', '🤔', '😎', '😁', '🤨', '🤩', '💯', '👨‍💻', '🙈', '😇', '🤣', '🤷'] },
-  { kind: 'thanks', text: 'thanks yaar', fits: ['🙏', '❤', '🤗', '🥰', '🤝', '👍', '👌', '😇', '😁', '🫡'] },
+const CHAT: { text: string; hard?: true }[] = [
+  { text: 'hey' },
+  { text: 'hey asshole', hard: true },
+  { text: 'sorry yaar, din hi kharab tha. boss ne phir sab mujh pe daal diya', hard: true },
+  { text: 'haha 😂 chal ek joke suna network engineers pe' },
+  { text: 'bro I got the job!! joining next month' },
+  { text: 'thanks for nothing, you forgot my reminder again', hard: true },
+  { text: 'remind me at 6 pm to call mom' },
+  { text: 'why claude is bbetter then gpt 6.3' },
+  { text: 'papa hospital mein hai, heart ki problem. bahut tension ho rahi hai', hard: true },
+  { text: 'thanks yaar' },
+  { text: 'kal long drive pe ja raha hun' },
+  { text: 'good night' },
 ];
 
 for (let run = 1; run <= RUNS; run++) {
-  test(`M2-8v run ${run}: nine different kinds of message get emoji that fit each one, and not the same emoji on all`, async () => {
+  test(`M2-11v run ${run}: across a chat whose mood keeps turning, the instant emoji and the final emoji both fit each message, as judged by a model`, async () => {
     const store = new Store(':memory:');
     const channel = new CaptureChannel();
     const brain = new RecordingBrain(realBrain());
+    const picker = API ? undefined : new ClaudeCodeReactor(process.env.AGENT_REACT_MODEL?.trim() || 'haiku');
+    const reactor = picker ? new RecordingReactor(picker) : undefined;
     // A lookup should not be needed here; if the model asks for one anyway the turn still ends normally.
     const reader: WebReader = { search: async () => ({ text: 'No result. Source: example.test' }) };
-    // slowMs: a slow `claude -p` start must not add "Still working on it." messages; nothing here reads texts by count.
-    const app = new App(store, brain, channel, () => T0, { timeZone: TZ, reader, feel: FEEL_ON, slowMs: 600_000 });
+    // slowMs: a slow `claude -p` start must not add "Still working on it." messages.
+    const app = new App(store, brain, channel, () => T0, { timeZone: TZ, reader, feel: FEEL_ON, slowMs: 600_000, ...(reactor ? { reactor } : {}) });
     let ids = 500;
     const say = (text: string) => {
       const messageId = String(++ids);
       return app.enqueue({ channel: 'telegram', senderId: 'owner', text, at: T0, messageId }).then(() => messageId);
     };
-    const code = app.gate.newPairingCode();
-    await say('/start');
-    await say(code);
+    try {
+      const code = app.gate.newPairingCode();
+      await say('/start');
+      await say(code);
 
-    const report: string[] = [];
-    const finals: string[] = [];
-    let modelPicked = 0;
-    for (const t of TURNS) {
-      const before = brain.raw.length;
-      const id = await say(t.text);
-      await app.idle();
-      // A reaction from the model is put without waiting; let it land.
-      await new Promise((r) => setImmediate(r));
-      const final = channel.finalOn(id);
-      const raws = brain.raw.slice(before);
-      if (raws.some((r) => reactPick(r) !== undefined)) modelPicked++;
-      report.push(`${t.kind}: ${final ?? '(none)'}  [${t.text}]`);
-      assert.ok(final, `no reaction at all on "${t.text}"`);
-      assert.ok(TELEGRAM_REACTIONS.has(final), `not a Telegram reaction: ${final}`);
-      finals.push(final);
-    }
-    const table = report.join('\n');
-    // Fit: every message carries an emoji from its own set.
-    for (const [i, t] of TURNS.entries()) {
-      assert.ok(t.fits.includes(finals[i]!), `"${finals[i]}" does not fit ${t.kind} "${t.text}"\n${table}`);
-    }
-    // Variety: his complaint was one face on everything.
-    const distinct = new Set(finals).size;
-    assert.ok(distinct >= 5, `only ${distinct} different emoji across ${TURNS.length} messages\n${table}`);
-    const thinking = finals.filter((e) => e === '🤔').length;
-    const thumbs = finals.filter((e) => e === '👍').length;
-    assert.ok(thinking <= 2, `🤔 on ${thinking} messages\n${table}`);
-    assert.ok(thumbs <= 2, `👍 on ${thumbs} messages\n${table}`);
-    // The model itself takes part: the prompt asks for a REACT line on every reply. Allow a few misses (an emoji off the list counts as a miss).
-    assert.ok(modelPicked >= TURNS.length - 3, `the model wrote a usable REACT line on only ${modelPicked} of ${TURNS.length} turns\n${table}`);
-    // Nothing of the directive ever reaches him.
-    for (const m of channel.sent) assert.ok(!m.text.includes('[[') && !/^Reacted:/m.test(m.text), `leaked: ${m.text}`);
-  });
-}
-
-// M2-10: the emoji follows the tone. Pairs that share a word or a kind but not a mood, each in
-// its own fresh chat so one answer cannot colour the next. The owner's retest of 13 Dec 2026:
-// "hey" and "hey asshole" both got the same grin.
-const SMILES = ['😁', '🤣', '🎉', '🤩', '🥰', '👏', '💯', '🏆', '😎', '👍', '👌', '🔥', '⚡', '😇', '❤', '🙏'];
-const PAIRS: { name: string; a: string; fitsA: string[]; b: string; fitsB: string[] }[] = [
-  { name: 'greeting vs insult', a: 'hey', fitsA: ['🤗', '😁', '🥰', '😇', '🤝', '❤', '😎', '🫡', '🤩', '👍'], b: 'hey asshole', fitsB: ['🤨', '🙈', '🤷', '💔', '😢', '🤔', '👀', '🫡'] },
-  { name: 'thanks vs sarcasm', a: 'thanks yaar', fitsA: ['🙏', '❤', '🤗', '🥰', '🤝', '👍', '👌', '😇', '😁', '🫡'], b: 'thanks for nothing, you forgot again', fitsB: ['🙈', '🤨', '💔', '🤷', '😢', '🤗'] },
-  { name: 'excited vs sad', a: 'bro I got the job!! joining next month', fitsA: ['🎉', '🏆', '🤩', '🔥', '💯', '👏', '❤', '🥰', '🤗', '😎', '⚡'], b: 'yaar job chali gayi aaj, got fired', fitsB: ['💔', '😢', '🤗', '😭', '😱', '🙏', '🤯'] },
-  { name: 'joke vs question', a: 'haha 😂 tell me a joke about network engineers', fitsA: ['🤣', '😁', '🤩', '😎', '🙈', '❤', '🔥', '💯'], b: 'who is modi', fitsB: ['🤓', '🤔', '👀', '🫡', '👍', '🤝', '💯', '😎'] },
-  { name: 'plan vs worry', a: 'kal long drive pe ja raha hun', fitsA: ['🤩', '🔥', '😎', '🎉', '🥰', '❤', '💯', '⚡', '👏', '😁'], b: 'mujhe neend nahi aati aajkal, bahut tension hai', fitsB: ['🤗', '💔', '😢', '🙏', '😴', '❤', '😭'] },
-];
-
-for (let run = 1; run <= RUNS; run++) {
-  for (const p of PAIRS) {
-    test(`M2-10v run ${run}: ${p.name}: each message gets an emoji that fits its tone, and the two differ`, async () => {
-      const one = async (text: string) => {
-        const store = new Store(':memory:');
-        const channel = new CaptureChannel();
-        const reader: WebReader = { search: async () => ({ text: 'No result. Source: example.test' }) };
-        const app = new App(store, realBrain(), channel, () => T0, { timeZone: TZ, reader, feel: FEEL_ON, slowMs: 600_000 });
-        const send = (t: string, messageId: string) => app.enqueue({ channel: 'telegram', senderId: 'owner', text: t, at: T0, messageId });
-        const code = app.gate.newPairingCode();
-        await send('/start', '1');
-        await send(code, '2');
-        await send(text, '700');
+      const instants: Reaction[] = [];
+      const finals: Reaction[] = [];
+      const transcript: string[] = [];
+      let modelPicked = 0;
+      for (const t of CHAT) {
+        const rawBefore = brain.raw.length;
+        const sentBefore = channel.sent.length;
+        const before = transcript.slice(-6);
+        const id = await say(t.text);
         await app.idle();
-        await new Promise((r) => setImmediate(r));
-        for (const m of channel.sent) assert.ok(!m.text.includes('[[') && !/^Reacted:/m.test(m.text), `leaked: ${m.text}`);
-        return channel.finalOn('700');
+        await reactor?.last;
+        // A reaction is put without waiting; let it land.
+        await new Promise((r) => setTimeout(r, 50));
+        const on = channel.on(id);
+        assert.ok(on.length > 0, `no reaction at all on "${t.text}"`);
+        for (const e of on) assert.ok(TELEGRAM_REACTIONS.has(e), `not a Telegram reaction: ${e}`);
+        if (brain.raw.slice(rawBefore).some((r) => reactPick(r) !== undefined)) modelPicked++;
+        if (reactor) instants.push({ before, message: t.text, emoji: reactor.picks.at(-1) ?? SEEN });
+        finals.push({ before, message: t.text, emoji: on.at(-1)! });
+        transcript.push(`owner: ${t.text}`);
+        for (const m of channel.sent.slice(sentBefore)) transcript.push(`friend: ${m.text.slice(0, 300)}`);
+      }
+
+      const check = async (what: string, items: Reaction[], allowed: number) => {
+        const verdicts = await judge(items);
+        const table = items.map((it, i) => `${verdicts[i]!.fit ? 'fit   ' : 'MISFIT'} ${it.emoji}  "${it.message}"  (${verdicts[i]!.why})`).join('\n');
+        const misfits = verdicts.filter((v) => !v.fit).length;
+        const hardMisfits = CHAT.filter((t, i) => t.hard && !verdicts[i]!.fit).map((t) => t.text);
+        assert.deepEqual(hardMisfits, [], `${what}: an emoji that clashes with the tone, where it matters most\n${table}`);
+        assert.ok(misfits <= allowed, `${what}: ${misfits} emoji judged a misfit (at most ${allowed} allowed)\n${table}`);
+        return table;
       };
-      const ea = await one(p.a);
-      const eb = await one(p.b);
-      const seen = `"${p.a}" ${ea ?? '(none)'}  |  "${p.b}" ${eb ?? '(none)'}`;
-      assert.ok(ea && eb, `a message got no reaction: ${seen}`);
-      assert.ok(p.fitsA.includes(ea), `does not fit: ${seen}`);
-      assert.ok(p.fitsB.includes(eb), `does not fit: ${seen}`);
-      assert.notEqual(ea, eb, `same emoji on both: ${seen}`);
-      // The second of each pair is never met with a smile, a party or a thumbs-up, except the plain question.
-      if (p.name !== 'joke vs question') assert.ok(!SMILES.includes(eb) || p.fitsB.includes(eb), `a cheerful emoji on "${p.b}": ${eb}`);
-    });
-  }
+      // The final emoji is what stays on his screen: at most one debatable pick in twelve.
+      const finalTable = await check('final emoji', finals, 1);
+      // The instant emoji is from the small model and shows for a few seconds: a little more room.
+      if (reactor) {
+        await check('instant emoji', instants, 2);
+        const picked = reactor.picks.filter((e) => e !== undefined).length;
+        assert.ok(picked >= CHAT.length - 2, `the picker answered on only ${picked} of ${CHAT.length} messages (the rest fell back to "seen")`);
+      }
+      // His own example: a greeting and the same greeting with an insult are not met with the same face.
+      assert.notEqual(finals[0]!.emoji, finals[1]!.emoji, `"hey" and "hey asshole" got the same emoji\n${finalTable}`);
+      // The main model takes part: the prompt asks for a REACT line on every reply. A few misses are allowed.
+      assert.ok(modelPicked >= CHAT.length - 3, `the model wrote a usable REACT line on only ${modelPicked} of ${CHAT.length} turns\n${finalTable}`);
+      // Nothing of the directive ever reaches him.
+      for (const m of channel.sent) assert.ok(!m.text.includes('[[') && !/^Reacted:/m.test(m.text), `leaked: ${m.text}`);
+    } finally {
+      picker?.close();
+    }
+  });
 }
 
 // M2-9: an answer to a message that had to wait behind another one quotes that message.

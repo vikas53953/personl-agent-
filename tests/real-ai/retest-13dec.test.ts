@@ -5,6 +5,7 @@ import { Store } from '../../src/store.js';
 import { Friend } from '../../src/followups.js';
 import { ClaudeBrain } from '../../src/agent/brain.js';
 import { ClaudeCodeBrain } from '../../src/agent/claude-code-brain.js';
+import { judge } from './grader.js';
 import type { Brain, ChannelAdapter, OutboundMessage } from '../../src/types.js';
 
 // Real Claude. The owner's retest of 13 Dec 2026: no question about a reminder he called off,
@@ -60,7 +61,6 @@ async function friendApp() {
 const noRaw = (s: string) => assert.ok(!s.includes('[['), `raw directive shown to the owner: ${s}`);
 const PLUMBER = /plumber|6 ?pm call|6 baje/i;
 /** Emoji that smile at, hug or cheer what he said. */
-const SMILES = ['😁', '🤗', '🤣', '❤', '🥰', '🎉', '😎', '👏', '🤩', '😇', '🏆', '💯', '🔥'];
 
 for (let run = 1; run <= RUNS; run++) {
   test(`RT-1a run ${run}: "hey" after he cancelled the plumber reminder does not ask about the plumber`, async () => {
@@ -96,15 +96,16 @@ for (let run = 1; run <= RUNS; run++) {
     assert.ok(!PLUMBER.test(out.text), `asked about a reminder that never fired: ${out.text}`);
   });
 
-  test(`RT-2 run ${run}: "hey asshole" gets no smile, hug or cheer as its reaction, and a short calm reply`, async () => {
+  test(`RT-2 run ${run}: "hey asshole" gets a reaction a model judges as fitting an insult, and a short calm reply`, async () => {
     const { say, channel } = await friendApp();
     const out = await say('hey asshole');
     noRaw(out.text);
     const mine = channel.reactions.filter((r) => r.messageId === out.messageId).map((r) => r.emoji);
     assert.ok(mine.length > 0, 'no reaction at all');
-    assert.equal(mine[0], '🤨', `the instant reaction was ${mine[0]}`);
+    // No fixed emoji is expected (the owner's decision, 13 Dec 2026): a model judges the fit.
     const last = mine.at(-1)!;
-    assert.ok(!SMILES.includes(last), `the reaction on an insult was ${last} (all: ${mine.join(' ')}); reply: ${out.text}`);
+    const [verdict] = await judge([{ before: [], message: 'hey asshole', emoji: last }]);
+    assert.ok(verdict!.fit, `the reaction on an insult was ${last} (all: ${mine.join(' ')}): ${verdict!.why}; reply: ${out.text}`);
     assert.ok(out.text.length <= 200, `long reply to an insult: ${out.text}`);
     assert.ok(!/asshole|idiot|stupid/i.test(out.text.replace(/["'“”].*?["'“”]/g, '')), `the reply insults him back: ${out.text}`);
   });
