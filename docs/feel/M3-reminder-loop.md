@@ -83,10 +83,7 @@ Rules that hold for every row:
 
 ## Choices (M3-C rows)
 
-This section belongs to the choices builder (`src/choices.ts`, the `ch:` buttons, `[[CHOICES ...]]`). Left empty here on purpose.
-
-| Id | Given | When | Then | Real-AI |
-|----|-------|------|------|---------|
+The choices rows (M3-C1 to M3-C30 and the real-AI rows M3-C-R1 to R4) are in [M3-choices.md](M3-choices.md).
 
 ## What a real-AI run should watch
 
