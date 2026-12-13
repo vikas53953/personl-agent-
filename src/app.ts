@@ -1,7 +1,7 @@
 import type { Attachment, Brain, BrainReply, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, WebReader } from './types.js';
 import type { Store } from './store.js';
 import { Gate } from './gate.js';
-import { TYPING_EVERY_MS, reactionFor } from './feel.js';
+import { TYPING_EVERY_MS, reactionFor, type Feel } from './feel.js';
 import { addAll, confirmation, extractReminders, listText, briefText, type ReminderRequest } from './reminders.js';
 import { extractMemory, memoryList, memoryNote, MAX_FACTS } from './memory.js';
 import { escapeTags } from './agent/claude-code-brain.js';
@@ -138,6 +138,8 @@ export interface AppOptions {
   voiceOut?: VoiceOut;
   /** iMessage (S3 section I), when IMESSAGE_ENABLED=1 and its route is built. */
   imessage?: IMessageAdapter;
+  /** Chat-feel switches (src/feel.ts). All off when left out. */
+  feel?: Feel;
 }
 
 /** S3 section T: what one turn said, for the voice reply after it. */
@@ -298,6 +300,7 @@ export class App {
   private turnNote: string | undefined;
   /** Set while a turn that may get a voice reply runs (S3 section T). */
   private speech: Speech | undefined;
+  private feel: Feel;
 
   constructor(
     private store: Store,
@@ -318,6 +321,7 @@ export class App {
     this.voiceIn = opts.voiceIn;
     this.voiceOut = opts.voiceOut;
     this.imessage = opts.imessage;
+    this.feel = opts.feel ?? {};
     const executors = opts.executors ?? new Executors().register(new ReminderExecutor(store));
     if (!opts.executors && this.google) {
       executors.register(new MailExecutor(this.google, store, this.tz)).register(new EventExecutor(this.google, store, this.tz));

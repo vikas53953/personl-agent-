@@ -33,3 +33,19 @@ export function reactionFor(m: Pick<InboundMessage, 'text' | 'files' | 'attachme
 
 /** Telegram shows "typing" for about 5 seconds, so it is sent again a little sooner than that. */
 export const TYPING_EVERY_MS = 4000;
+
+/**
+ * Chat-feel switches (13 Dec 2026). All off when left out, so the app behaves as before;
+ * `src/main.ts` turns them on. Each milestone adds only its own fields.
+ */
+export interface Feel {
+  /** M2-1: plain typed messages that arrive within this many ms of each other are read as one turn. 0 or absent = off. */
+  burstMs?: number;
+  /** M2-3: a "Searching the web..." line goes out when a lookup starts and is edited into the answer. */
+  searching?: boolean;
+  /** M2-4: /stop names the request it halted. */
+  stopSays?: boolean;
+}
+
+/** What the live bot runs with. */
+export const FEEL_ON: Feel = { burstMs: 2000, searching: true, stopSays: true };
