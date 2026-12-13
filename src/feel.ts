@@ -77,10 +77,12 @@ export interface Feel {
    * taken out or made untappable (`src/links.ts`).
    */
   sources?: boolean;
+  /** M5: follow-ups, daily check-in, open loops, quiet saves. */
+  friend?: boolean;
 }
 
 /** What the live bot runs with. */
-export const FEEL_ON: Feel = { burstMs: 2000, searching: true, stopSays: true, replyTo: true, sources: true, reminderButtons: true, choices: true };
+export const FEEL_ON: Feel = { burstMs: 2000, searching: true, stopSays: true, replyTo: true, sources: true, reminderButtons: true, choices: true, friend: true };
 
 /**
  * M2-2: the model may answer with only [[REACT {"emoji":"👍"}]] when no words are needed.

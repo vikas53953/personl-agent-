@@ -29,6 +29,8 @@ import { FOLLOW_UP_MS, MEDIA_TEXT, inboundFiles, load, mediaLabel, mediaNote, pr
 import { WA_COMMAND_TEXT, hereCommand, isCodeReply, type WhatsAppService } from './channels/whatsapp/service.js';
 import { FileTooBig } from './media.js';
 import { IM_TEXT, type IMessageAdapter } from './channels/imessage/adapter.js';
+import { FOLLOWUP_TEXT, type Friend } from './followups.js';
+import { quietSaves, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
   OWN_VOICE_NOTE,
@@ -107,6 +109,7 @@ export const TEXT = {
     '/memory  what I remember about you, forget with /memory forget 1',
     '/reminders  see reminders, cancel with /reminders cancel 2',
     '/brief  morning brief: /brief 07:30 or /brief off. /brief city Delhi adds the weather',
+    '/followups  what I plan to ask you about later. /followups off stops follow-ups and check-ins',
     '/pending  cards waiting for your tap',
     '/stop  halt whatever I am doing',
     '/log  my last actions',
@@ -144,8 +147,10 @@ export interface AppOptions {
   voiceOut?: VoiceOut;
   /** iMessage (S3 section I), when IMESSAGE_ENABLED=1 and its route is built. */
   imessage?: IMessageAdapter;
-  /** Chat-feel switches (src/feel.ts). All off when left out. */
+  /** Feel switches, each off unless set here. */
   feel?: Feel;
+  /** M5: follow-ups, check-ins and open loops. Used only with feel.friend; the scheduler is given the same object. */
+  friend?: Friend;
 }
 
 /** S3 section T: what one turn said, for the voice reply after it. */
@@ -311,6 +316,10 @@ export class App {
   private imessage: IMessageAdapter | undefined;
   /** M4: source links under web answers, and the link guard on replies written from outside text. */
   private sources: boolean;
+  /** M5. Undefined unless feel.friend is on: then nothing here changes. */
+  private friend: Friend | undefined;
+  /** M5: the owner's messages taken and not yet finished. While there are any, the Friend sends nothing on its own. */
+  private queued = 0;
   /** The owner's message being worked on now. /stop marks it cancelled in the chat. */
   private running: InboundMessage | undefined;
   /** Extra model note for the turn running now (S3: the owner's own voice note). */
@@ -351,6 +360,8 @@ export class App {
     this.sources = opts.feel?.sources ?? false;
     this.feel = opts.feel ?? {};
     this.feelSetup();
+    this.friend = opts.feel?.friend ? opts.friend : undefined;
+    if (this.friend) this.friend.busy = () => this.queued > 0;
     const executors = opts.executors ?? new Executors().register(new ReminderExecutor(store));
     if (!opts.executors && this.google) {
       executors.register(new MailExecutor(this.google, store, this.tz)).register(new EventExecutor(this.google, store, this.tz));
@@ -373,6 +384,7 @@ export class App {
   }
 
   enqueue(m: InboundMessage): Promise<void> {
+    const mine = this.heardFrom(m); // M5: he is here, whatever he sent
     // A tap never waits in line and never reaches the model. The gate decides who may tap.
     if (m.tap) {
       void this.burst?.take(m); // M2-1: his tap sends the lines waiting before it on first
@@ -389,6 +401,7 @@ export class App {
       this.lastMedia = undefined;
       clearTimeout(this.mediaTimer);
       this.briefWriter?.stop(); // a brief being written, by the scheduler too, falls back to the plain one
+      this.friend?.stop(); // a check-in being written is not sent
       this.store.audit('stop', 'owner sent /stop');
       this.react(m, '🫡');
       // M2: lines still waiting to be read are dropped, a "Searching..." line says Stopped, and the reply names what was halted.
@@ -418,6 +431,7 @@ export class App {
       .catch((e) => {
         this.store.audit('error', `handler: ${errText(e)}`);
       });
+    if (mine) this.countTurn(this.queue);
     return this.queue;
   }
 
@@ -455,6 +469,32 @@ export class App {
       });
     }
     if (this.feel.searching) this.statusLine = new StatusLine(this.channel, (kind, detail) => this.store.audit(kind, detail));
+  }
+
+  /** M5: tells the Friend the owner just sent something (text, command, file, voice note or tap). False for anyone else. Never throws. */
+  private heardFrom(m: InboundMessage): boolean {
+    try {
+      if (!this.friend || !this.gate.isPaired(m.channel) || !this.gate.isOwner(m.channel, m.senderId)) return false;
+      this.friend.heard(this.now());
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** M5: counts a message of the owner's until its turn is over. The two minutes of quiet then start again from his answer. */
+  private countTurn(done: Promise<void>): void {
+    this.queued++;
+    const over = () => {
+      this.queued--;
+      this.friend?.heard(this.now());
+    };
+    void done.then(over, over);
+  }
+
+  /** M5: the reply as the checks of a turn with outside text see it: a fact marked quiet is not there. */
+  private loud(text: string): string {
+    return this.friend ? withoutQuiet(text) : text;
   }
 
   private async handle(m: InboundMessage, epoch: number): Promise<void> {
@@ -512,7 +552,9 @@ export class App {
     let tainted = this.carryTaint && this.store.recentMessages(TAINT_CARRY).some((t) => t.tainted);
     const googleLine = this.google?.connected() ? (this.google.writeAllowed() ? GOOGLE_ON : GOOGLE_READ_ONLY) : GOOGLE_OFF;
     const lookups = `${this.reader ? WEB_ON : WEB_OFF}\n\n${googleLine}`;
-    let reply = await this.ask(m, epoch, tainted ? `${lookups}\n\n${TAINT_NOTE}` : lookups);
+    // M5: what is planned and an open loop, only for a turn that holds the owner's own words alone.
+    const friendNote = tainted ? '' : (this.friend?.note() ?? '');
+    let reply = await this.ask(m, epoch, tainted ? `${lookups}\n\n${TAINT_NOTE}` : friendNote ? `${lookups}\n\n${friendNote}` : lookups);
     if (!reply || epoch !== this.epoch) return;
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
 
@@ -523,7 +565,7 @@ export class App {
     // The model is asked once more with every answer written from outside text hidden, so that
     // reply saw his own words only and may act on them directly. Law 4 holds: nothing a stranger
     // wrote is in front of the model when it writes a line the app carries out.
-    if (tainted && !query && !asked && OWN_LINES.test(reply.text)) {
+    if (tainted && !query && !asked && OWN_LINES.test(this.loud(reply.text))) {
       const clean = await this.ask(m, epoch, `${lookups}\n\n${HIDDEN_NOTE}`, true, undefined, this.ownWordsOnly());
       if (!clean || epoch !== this.epoch) return;
       clean.text = clean.text.slice(0, MAX_REPLY);
@@ -539,15 +581,15 @@ export class App {
     if (tainted) this.store.audit('approval', 'turn right after outside text: memory off, reminders as cards');
     if (tainted && !query && !asked) {
       // It may propose, never execute: reminders become cards, memory changes are dropped.
-      const off = TAINT_DROPPED.test(reply.text) ? TEXT.taintedOff : '';
+      const off = TAINT_DROPPED.test(this.loud(reply.text)) ? TEXT.taintedOff : '';
       return this.taintedReply(m, reply.text, [], false, (answer) => [answer, off].filter(Boolean).join('\n'), off !== '');
     }
     // This first reply saw only the owner's own words, so it may set reminders and change memory,
     // also when it asks for a lookup in the same breath. Right after outside text it may not:
     // the lookup still runs (it only reads), and anything else it asked for is named, not done.
     const own = tainted
-      ? { text: '', lines: /\[\[(REMIND|REMEMBER|FORGET)\b/.test(reply.text) ? [TEXT.taintedOff] : [], set: [], ids: [] }
-      : this.applyOwnDirectives(reply.text);
+      ? { text: '', lines: /\[\[(REMIND|REMEMBER|FORGET)\b/.test(this.loud(reply.text)) ? [TEXT.taintedOff] : [], set: [], ids: [] }
+      : this.applyOwnDirectives(reply.text, m.forwarded === true);
     const setByOwn = own.set;
     if (!query && !asked) {
       // M3: this reply saw his own words only, so a question in it may carry its answers as buttons (src/choices.ts).
@@ -559,6 +601,8 @@ export class App {
       if (options) {
         this.speech?.said.push(own.text);
         this.reactBeside(m, reply.text);
+        // M5: a question left open by buttons is an open loop too (no outside text here: checked above).
+        if (this.friend && !m.forwarded) this.friend.afterReply(m.text, reply.text, own.set.length);
         return this.choices!.ask(m, own.text, options);
       }
       // A mail or event is only ever a card (S2 law 5). It warns when the chat it was written from holds outside text.
@@ -570,6 +614,8 @@ export class App {
       if (emoji) await this.reactReply(m, emoji);
       // M3: reminders he set directly in this reply get an Undo button each.
       else if (out || !w.write) await this.say(m, out || TEXT.noAnswer, false, own);
+      // M5 law 4: no open loop from a forwarded message, or while the chat holds outside text.
+      if (this.friend && !m.forwarded && !this.historyTainted()) this.friend.afterReply(m.text, reply.text, own.set.length);
       if (w.write && epoch === this.epoch) await this.approvals.proposeTurn(m.channel, m.senderId, [], w.write, this.historyTainted());
       return;
     }
@@ -647,7 +693,7 @@ export class App {
     if (!reply || epoch !== this.epoch) return;
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
     this.store.audit('approval', 'photo or file turn: lookups and memory off, reminders as cards');
-    const off = TAINT_DROPPED.test(reply.text) ? MEDIA_TEXT.mediaOff : '';
+    const off = TAINT_DROPPED.test(this.loud(reply.text)) ? MEDIA_TEXT.mediaOff : '';
     return this.taintedReply(m, reply.text.slice(0, MAX_REPLY), [], true, (answer) => [answer, off].filter(Boolean).join('\n'), off !== '');
   }
 
@@ -754,15 +800,22 @@ export class App {
    * Acts on the reminders and memory changes in a reply that was written from the owner's own
    * words only. Returns what is left of the text and the app's own confirmation lines.
    */
-  private applyOwnDirectives(replyText: string): { text: string; lines: string[]; set: ReminderRequest[]; ids: number[] } {
+  private applyOwnDirectives(replyText: string, forwarded = false): { text: string; lines: string[]; set: ReminderRequest[]; ids: number[] } {
     const now = this.now();
-    const found = extractReminders(replyText, this.tz, now);
+    // M5 law 4: with outside text anywhere in the chat the model read, or a forwarded message, nothing is planned or saved unseen.
+    const outside = this.friend !== undefined && (forwarded || this.historyTainted());
+    // M5: the one place a FOLLOWUP line is acted on. Nothing is shown for it, planned or not.
+    const fu = this.friend?.take(replyText, !outside);
+    const found = extractReminders(fu?.text ?? replyText, this.tz, now);
     const ids = addAll(this.store, found.requests);
     const facts = this.store.facts();
     const mem = extractMemory(found.text, facts);
     for (const f of mem.forget) this.store.deleteFact(f.id);
     const room = Math.max(0, MAX_FACTS - (facts.length - mem.forget.length));
-    const saved = mem.remember.slice(0, room);
+    // M5: a fact the model noticed in passing is saved without a line. One he asked for keeps its line.
+    const q = this.friend ? quietSaves(mem, facts, !outside) : undefined;
+    const remember = q?.remember ?? mem.remember;
+    const saved = remember.slice(0, room);
     for (const f of saved) this.store.addFact(f, now);
     if (saved.length + mem.forget.length > 0) {
       this.store.audit('memory', `saved ${saved.length}, forgot ${mem.forget.length}`);
@@ -772,13 +825,13 @@ export class App {
     const lines = [
       ...found.requests.map((r) => confirmation(r, this.tz)),
       ...mem.forget.map((f) => `Forgot: ${f.fact}`),
-      ...saved.map((f) => `Saved: ${f}`),
+      ...saved.filter((f) => !q?.hidden.includes(f)).map((f) => `Saved: ${f}`),
     ];
     // A directive too broken to parse is still left in the text; say so, never drop it silently.
     const rest = withoutReact(mem.text);
     const left = [...(rest.match(DIRECTIVES) ?? []), ...(rest.replace(DIRECTIVES, '').match(UNCLOSED) ?? [])];
     if (found.rejected > 0 || left.some((d) => /^\[\[REMIND/.test(d))) lines.push(TEXT.reminderRejected);
-    if (mem.rejected > 0 || saved.length < mem.remember.length || left.some((d) => /^\[\[(REMEMBER|FORGET)/.test(d))) {
+    if ((q?.rejected ?? mem.rejected) > 0 || remember.slice(room).some((f) => !q?.silent(f)) || left.some((d) => /^\[\[(REMEMBER|FORGET)/.test(d) && !q?.silent(d))) {
       lines.push(TEXT.memoryRejected);
     }
     return { text: clean(mem.text), lines, set: found.requests, ids };
@@ -936,7 +989,7 @@ export class App {
   private async command(m: InboundMessage, text: string, epoch: number): Promise<void> {
     const [first = '', ...args] = text.toLowerCase().split(/\s+/);
     const name = first.replace(/@\w+$/, ''); // Telegram adds the bot's name to a tapped command
-    const known = ['/help', '/start', '/reminders', '/brief', '/budget', '/log', '/memory', '/connect', '/disconnect', '/pending', '/status', '/link', '/pair', '/here', '/voice'];
+    const known = ['/help', '/start', '/reminders', '/brief', '/budget', '/log', '/memory', '/connect', '/disconnect', '/pending', '/status', '/link', '/pair', '/here', '/voice', '/followups'];
     // Only known names are logged, so a mistyped message never lands in the log.
     this.store.audit('command', known.includes(name) ? name : 'unknown');
     switch (name) {
@@ -969,6 +1022,8 @@ export class App {
         return this.send(m, await this.whatsappCommand(name, args, m));
       case '/voice':
         return this.send(m, this.voiceCommand(args));
+      case '/followups':
+        return this.send(m, this.friend ? this.friend.command(args) : FOLLOWUP_TEXT.notOn);
       case '/pending':
         return this.send(m, this.approvals.pendingText());
       case '/status':
@@ -1324,7 +1379,7 @@ export class App {
     if (!reply || epoch !== this.epoch) return;
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
     this.store.audit('approval', 'forwarded voice turn: lookups and memory off, reminders as cards');
-    const off = TAINT_DROPPED.test(reply.text) ? TEXT.taintedOff : '';
+    const off = TAINT_DROPPED.test(this.loud(reply.text)) ? TEXT.taintedOff : '';
     return this.taintedReply(m, reply.text.slice(0, MAX_REPLY), [], true, (answer) => [answer, off].filter(Boolean).join('\n'), off !== '');
   }
 

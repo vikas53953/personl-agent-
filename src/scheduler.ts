@@ -7,6 +7,7 @@ import { googleBrief, type GoogleBrief } from './google/brief.js';
 import type { Brief, BriefWriter } from './brief.js';
 import { deliveryChannel } from './channels/whatsapp/service.js';
 import { ONE_MESSAGE, dropFired, expireFired, expireUndo, firedButtons, newToken, noteFired, noteFiredMessage } from './reminder-taps.js';
+import type { Friend } from './followups.js';
 
 const TICK_MS = 20_000;
 const LATE_MS = 120_000;
@@ -47,6 +48,8 @@ export class Scheduler {
     /** With one, the brief is written by the model. Without, it is plain code, as before. */
     private writer?: BriefWriter,
     private opts: SchedulerOptions = {},
+    /** M5: follow-ups and the daily check-in. Without one, nothing here changes. */
+    private friend?: Friend,
   ) {}
 
   start(): void {
@@ -98,6 +101,7 @@ export class Scheduler {
       }
 
       if (this.opts.buttons) await this.expireButtons(owner, now);
+      await this.friend?.tick(now, async (text) => void (await this.send(owner, text)));
       await this.maybeBrief(owner, now, quiet);
     } catch (e) {
       this.store.audit('error', `scheduler: ${e instanceof Error ? e.name : 'error'}`);

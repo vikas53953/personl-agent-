@@ -307,6 +307,8 @@ export class TelegramAdapter implements ChannelAdapter {
             chatId: String(msg.chat.id),
           };
           if (typeof msg.message_id === 'number' && msg.message_id > 0) m.messageId = String(msg.message_id);
+          // M5 law 4: forwarded text or a forwarded caption is someone else's words (the same fields as for a voice note, below).
+          if (msg.forward_origin !== undefined || msg.forward_date !== undefined || msg.forward_from !== undefined || msg.forward_from_chat !== undefined || msg.forward_sender_name !== undefined || msg.is_automatic_forward === true || msg.via_bot !== undefined) m.forwarded = true;
           if (files.length > 0) m.files = files;
           else if (!text) m.unsupported = true;
           if (msg.media_group_id && files.length > 0) album = { group: msg.media_group_id, m };

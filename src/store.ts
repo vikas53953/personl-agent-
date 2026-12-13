@@ -34,6 +34,14 @@ CREATE TABLE IF NOT EXISTS memory (
   fact       TEXT NOT NULL,
   learned_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS followups (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  due_at  TEXT NOT NULL,
+  text    TEXT NOT NULL,
+  created TEXT NOT NULL,
+  status  TEXT NOT NULL CHECK (status IN ('pending','sent','dropped')),
+  sent_at TEXT
+);
 CREATE TABLE IF NOT EXISTS kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -147,6 +155,26 @@ export interface Fact {
   id: number;
   fact: string;
   learnedAt: Date;
+}
+
+/** M5: a question the agent planned to ask the owner later, on its own. */
+export interface Followup {
+  id: number;
+  dueAt: Date;
+  text: string;
+  created: Date;
+  status: 'pending' | 'sent' | 'dropped';
+  /** When it was sent or dropped. */
+  sentAt?: Date;
+}
+
+interface FollowupRow {
+  id: number;
+  due_at: string;
+  text: string;
+  created: string;
+  status: Followup['status'];
+  sent_at: string | null;
 }
 
 export class Store {
@@ -316,6 +344,69 @@ export class Store {
 
   deleteFact(id: number): void {
     this.db.prepare('DELETE FROM memory WHERE id = ?').run(id);
+  }
+
+  /** M5. Returns the new row's id. */
+  addFollowup(dueAt: Date, text: string, at: Date): number {
+    const r = this.db
+      .prepare("INSERT INTO followups (due_at, text, created, status) VALUES (?, ?, ?, 'pending')")
+      .run(dueAt.toISOString(), noNul(text), at.toISOString());
+    return Number(r.lastInsertRowid);
+  }
+
+  /** Follow-ups not yet sent or dropped, soonest first. */
+  pendingFollowups(): Followup[] {
+    const rows = this.db.prepare("SELECT * FROM followups WHERE status = 'pending' ORDER BY due_at, id").all() as unknown as FollowupRow[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      dueAt: new Date(r.due_at),
+      text: r.text,
+      created: new Date(r.created),
+      status: r.status,
+      ...(r.sent_at ? { sentAt: new Date(r.sent_at) } : {}),
+    }));
+  }
+
+  /** Only a pending row is moved, so one follow-up is never counted as sent twice. */
+  setFollowupStatus(id: number, status: 'sent' | 'dropped', at: Date): void {
+    this.db.prepare("UPDATE followups SET status = ?, sent_at = ? WHERE id = ? AND status = 'pending'").run(status, at.toISOString(), id);
+  }
+
+  deleteFollowup(id: number): void {
+    this.db.prepare('DELETE FROM followups WHERE id = ?').run(id);
+  }
+
+  /** M5: follow-ups sent or dropped before `before` are deleted, so their text does not stay in the file for ever. */
+  pruneFollowups(before: Date): void {
+    this.db.prepare("DELETE FROM followups WHERE status <> 'pending' AND sent_at < ?").run(before.toISOString());
+  }
+
+  /** M5, /followups off: every follow-up row goes, the sent and dropped ones too. */
+  clearFollowups(): void {
+    this.db.prepare('DELETE FROM followups').run();
+  }
+
+  /**
+   * M5: the highest id a reminder ever got, 0 when there was none. Read from SQLite's own
+   * counter, so a reminder that was set and has already fired (its row is gone) still counts.
+   */
+  lastJobId(): number {
+    const row = this.db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'jobs'").get() as { seq: number } | undefined;
+    return Number(row?.seq ?? 0);
+  }
+
+  /** How many follow-ups went out at or after `from`. */
+  followupsSentSince(from: Date): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM followups WHERE status = 'sent' AND sent_at >= ?").get(from.toISOString()) as
+      | { n: number }
+      | undefined;
+    return Number(row?.n ?? 0);
+  }
+
+  /** When the owner last wrote, on any channel. Commands are not kept in the chat, so they do not count. */
+  lastOwnerMessageAt(): Date | undefined {
+    const row = this.db.prepare("SELECT at FROM messages WHERE role = 'user' ORDER BY id DESC LIMIT 1").get() as { at: string } | undefined;
+    return row ? new Date(row.at) : undefined;
   }
 
   getKv(key: string): string | undefined {
