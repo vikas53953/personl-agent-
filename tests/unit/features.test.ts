@@ -101,29 +101,6 @@ test('F1-5: /stop from a stranger does nothing', async () => {
   assert.equal(channel.sent.length, before);
 });
 
-test('F1-6: at the cap it says so once, stops calling the model, and /budget raises it', async () => {
-  const { app, channel, brain, clock } = await paired();
-  brain.costUsd = 1.5;
-  await app.enqueue(msg(OWNER, 'one'));
-  await app.enqueue(msg(OWNER, 'two')); // $3.00 spent, cap is $2
-  const calls = brain.calls.length;
-  const before = channel.sent.length;
-  await app.enqueue(msg(OWNER, 'three'));
-  await app.enqueue(msg(OWNER, 'four'));
-  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), [TEXT.capReached]);
-  assert.equal(brain.calls.length, calls, 'no model call past the cap');
-
-  await app.enqueue(msg(OWNER, '/budget 10'));
-  assert.match(channel.sent.at(-1)?.text ?? '', /\$3\.00 of \$10\.00/);
-  await app.enqueue(msg(OWNER, 'five'));
-  assert.equal(channel.sent.at(-1)?.text, 'echo: five');
-
-  await app.enqueue(msg(OWNER, '/budget 2'));
-  clock.set(new Date('2026-12-11T03:00:00Z')); // next local day
-  await app.enqueue(msg(OWNER, 'six'));
-  assert.equal(channel.sent.at(-1)?.text, 'echo: six', 'a new day starts from zero');
-});
-
 test('F3-1: a reminder is confirmed with exact time and zone, and arrives when due', async () => {
   const { app, channel, brain, scheduler, clock, store } = await paired();
   brain.script.push(remind({ at: '2026-12-10T18:00', repeat: 'none', text: 'call Sharma ji', urgent: false }));

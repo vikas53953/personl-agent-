@@ -203,22 +203,6 @@ test('F3-5: when Google fails, the brief leaves those parts out and still goes o
   assert.equal(t.brain.calls.length, 0);
 });
 
-test('F3-5 / F1-6: at the cap the plain brief goes out, with no model call and no lookup', async () => {
-  const s = await setup();
-  s.store.setKv('spend:2026-12-10', '5');
-  assert.deepEqual(await s.morning(), [PLAIN]);
-  assert.equal(s.brain.calls.length, 0);
-  assert.deepEqual(s.reader.queries, []);
-  assert.ok(audit(s.store).includes('budget cap reached, brief written without the model'));
-
-  // The lookup and the model are both counted.
-  const t = await setup();
-  t.brain.costUsd = 0.05;
-  t.brain.script.push('Good morning.');
-  await t.morning();
-  assert.equal(Number(t.store.getKv('spend:2026-12-10')).toFixed(2), '0.06');
-});
-
 test('F3-5: reminders go out in the same tick and in later ticks while the brief is being written', async () => {
   const s = await setup();
   s.brain.delayMs = 400;

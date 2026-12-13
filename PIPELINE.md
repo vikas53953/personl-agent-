@@ -172,12 +172,19 @@ REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, goog
 
 - **11 Dec, owner's rule (his words):** "I want you to perform the AI testing for all of those features which we have completed before we go for sprint 4, 5, or any other sprint. We will go one by one ... You should be dividing all the features in the milestone. Complete it, test it, and then move forward. We have to follow the pipeline." So: no new sprint until every Sprint 1 to 3 feature has passed with the real AI, one milestone at a time.
 
+- **13 Dec, owner's own phone test of Sprint 1 section D, and his change request (his words):** "I'm not sure why you set up a hard budget limit, even though I never asked you to set a budget limit ... since I am a user using my Claude subscription, let it run then." and "whenever we are sending any messages, it immediately gives any reaction in the form of an emoji ... I'm not seeing if the bot is writing it". Done on branch `claude/project-thread-142zkd`:
+  - Spend cap removed everywhere (F1-6 withdrawn; `/budget` answers that there is no cap). Open question 4 is closed.
+  - Emoji reaction on his message at once, picked by plain rules in `src/feel.ts`, and "typing" repeated while a turn runs. This is the reaction and typing part of CR-1 brought forward; the rest of Sprint 4 stays parked.
+  - Bug: a reminder he typed right after a web answer came as a card with the mail warning (taint carried for 6 messages). Now the app asks the model once more with every answer written from outside text hidden, and carries out his own request directly. Law 4 holds: a reply that saw outside text still only gets a card. An approved reminder card becomes one "Reminder set: ..." line.
+  - Bug: a request halted by /stop stayed in the chat unanswered and the model answered it on his next message. /stop now writes a "Stopped: ..." line into the chat the model reads.
+  - Bug: silence after the cap message (three reminders and two "hi" lost). Gone with the cap.
+  - Six-reviewer feel review and the list of bigger changes waiting for his yes: https://claude.ai/artifact/4Zod3jGtfqjZcHEsqfSR9C
+
 ## Open questions (waiting on owner)
 
 1. From Sprint 2 the agent moves to an always-on server. Claude Code with a plan sign-in there, or an API key? (Max plans include monthly API credits.)
 2. iMessage route (asked again when Sprint 3 starts).
 3. Name and personality of the agent.
-4. Daily spend cap. Built with a placeholder of $2 a day (he can change it any time with `/budget`). He has not picked the number yet.
 6. Google sign-in works by pasting the browser's final address into the chat, because the agent must never open a port (law 2). The pasted code is single-use and useless without a secret that stays on his PC. Confirm he is fine with this.
 5. CR-02 above: confirm one-off reminders should arrive on time at night.
 

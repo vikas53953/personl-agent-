@@ -11,6 +11,8 @@ export interface InboundMessage {
   tap?: Tap;
   /** The chat the message or tap came from, when the adapter knows it. For Telegram a private chat has the sender's id. */
   chatId?: string;
+  /** The chat app's id of this message, when it has one. Used to react to it. */
+  messageId?: string;
   /** Photos and documents (Sprint 2, P rows). Bytes stay in memory for the one turn (law 12). */
   attachments?: Attachment[];
   /**
@@ -78,6 +80,10 @@ export interface ChannelAdapter {
   sendVoice?(to: string, ogg: Uint8Array): Promise<void>;
   /** Answers a tap so the button stops spinning, with an optional short toast. */
   ack?(ackId: string, text?: string): Promise<void>;
+  /** Puts one emoji reaction on the owner's message. Best effort: a failure is never an error for the turn. */
+  react?(to: string, messageId: string, emoji: string, channel?: Channel): Promise<void>;
+  /** Shows "typing" for a few seconds. The app repeats it while it works. */
+  typing?(to: string, channel?: Channel): Promise<void>;
   stop(): void;
 }
 
@@ -121,4 +127,4 @@ export interface WebReader {
   search(query: string, signal?: AbortSignal): Promise<WebResult>;
 }
 
-export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'budget' | 'job' | 'command' | 'memory' | 'web' | 'mail' | 'approval' | 'voice';
+export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'job' | 'command' | 'memory' | 'web' | 'mail' | 'approval' | 'voice';

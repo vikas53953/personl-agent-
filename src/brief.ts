@@ -1,7 +1,6 @@
 import type { Brain, WebReader } from './types.js';
 import type { Store } from './store.js';
 import type { GoogleAuth } from './google/oauth.js';
-import { Budget, costOf } from './agent/policy.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { clean } from './agent/directives.js';
 import { BRIEF_WORDS, briefText, dueToday, words } from './reminders.js';
@@ -60,12 +59,11 @@ export interface BriefWriterOptions {
  * search or read more mail. And because it is derived from untrusted text, it
  * is not kept in the chat history as the agent's own words: only BRIEF_KEPT is.
  *
- * Anything that goes wrong (Google, the reader, the model, the cap, a long
+ * Anything that goes wrong (Google, the reader, the model, a long
  * reply) only removes a part or falls back to the plain brief. compose() never
  * throws, so the brief always goes out.
  */
 export class BriefWriter {
-  private budget: Budget;
   private readerMs: number;
   private modelMs: number;
   private reader: WebReader | undefined;
@@ -79,7 +77,6 @@ export class BriefWriter {
     private now: () => Date = () => new Date(),
     opts: BriefWriterOptions = {},
   ) {
-    this.budget = new Budget(store, tz, now);
     this.reader = opts.reader;
     this.google = opts.google;
     this.readerMs = opts.readerMs ?? READER_MS;
@@ -112,8 +109,7 @@ export class BriefWriter {
   private async write(signal: AbortSignal): Promise<Brief> {
     const now = this.now();
     const jobs = this.store.pendingJobs();
-    const capped = this.budget.reached();
-    const city = this.reader && !capped ? briefCity(this.store) : undefined;
+    const city = this.reader ? briefCity(this.store) : undefined;
 
     const [google, weather] = await Promise.all([this.readGoogle(now, signal), city ? this.weather(city, signal) : undefined]);
     const plain = (why: string): Brief => {
@@ -122,17 +118,9 @@ export class BriefWriter {
       return { text: briefText(jobs, now, this.tz, g?.text), kept: briefText(jobs, now, this.tz, g?.kept), how: 'plain' };
     };
 
-    if (capped) {
-      this.store.audit('budget', 'cap reached, brief written without the model');
-      return plain('cap reached');
-    }
     // Reminders and counts alone need no judgement, so no model call is spent on them.
     if (!google.events && !google.mails && weather === undefined) return plain('no mail, calendar or weather to read');
     if (signal.aborted) return plain('stopped');
-    if (this.budget.reached()) {
-      this.store.audit('budget', 'cap reached after the weather, brief written without the model');
-      return plain('cap reached');
-    }
 
     const note = this.note(now, dueToday(jobs, now, this.tz), google.events, google.mails, city, weather);
     let reply;
@@ -144,7 +132,6 @@ export class BriefWriter {
       this.store.audit('error', `brief: model not used (${e instanceof Error ? e.name : 'error'})`);
       return plain('model failed');
     }
-    this.budget.add(costOf(reply));
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
     this.store.audit('mail', 'brief written from mail, calendar and web text: reminders, memory, search and mail off for this turn');
 
@@ -193,7 +180,6 @@ export class BriefWriter {
   private async weather(city: string, signal: AbortSignal): Promise<string | undefined> {
     try {
       const r = await within(this.readerMs, signal, (s) => this.reader!.search(`weather today in ${city}`, s));
-      this.budget.add(r.costUsd ?? 0);
       this.store.audit('web', `brief: weather looked up, ${r.text.length} chars back`);
       return r.text.slice(0, WEATHER_CHARS);
     } catch (e) {

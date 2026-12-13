@@ -14,7 +14,7 @@ export const DEFAULT_BRIEF = '07:30';
 
 /**
  * Sends what is due: reminders and the morning brief. Reminders never wait on
- * the model, so they keep working when the brain is down or the cap is hit.
+ * the model, so they keep working when the brain is down.
  * With a BriefWriter the brief is written by the model, off to the side: a
  * tick does not wait for it, and later ticks keep sending reminders.
  */

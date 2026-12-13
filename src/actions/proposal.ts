@@ -102,3 +102,8 @@ export function withLastLine(card: string, line: string): string {
   lines[lines.length - 1] = line;
   return lines.join('\n');
 }
+
+/** What a reminder card becomes once approved: one line, the same words as a reminder set directly. */
+export function reminderSetLine(p: ReminderPayload, tz: string): string {
+  return `Reminder set: ${formatWhen(new Date(p.at), tz)}${REPEAT_WORDS[p.repeat]}: ${p.text}${p.urgent ? ' (urgent)' : ''}`;
+}

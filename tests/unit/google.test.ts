@@ -404,17 +404,6 @@ test('law: only read-only requests ever leave, and anything else is refused befo
   assert.deepEqual([...new Set(s.g.calls.map((c) => c.method))].sort(), ['GET', 'POST']);
 });
 
-test('F1-6: at the cap, mail is not read and the model is not called again', async () => {
-  const s = await connected();
-  s.g.mails = INBOX;
-  s.brain.costUsd = 2.5;
-  const before = s.g.calls.length;
-  s.brain.script.push(MAIL('is:unread'));
-  assert.equal(await s.say('unread mail?'), TEXT.capReached);
-  assert.equal(s.g.calls.length, before);
-  assert.ok(s.store.auditRows().some((r) => r.kind === 'budget' && r.detail === 'cap reached, mail and calendar not read'));
-});
-
 test('F1-5: /stop during a mail read halts it and nothing is delivered', async () => {
   const s = await connected();
   s.g.mails = INBOX;

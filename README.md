@@ -10,7 +10,7 @@ Sprint 1 is in progress. "Built" means the code is written and the machine check
 |---------|-------|--------|
 | Chat on Telegram, owner only, English, Hinglish and Punjabi | yes | Real-AI round 1 reported passing on an older version. Your live test on 11 Dec worked but was slow. Not yet re-run on the current version. |
 | Web questions that name their source | yes | Same as above. Web answers are slow (often over a minute). |
-| "Still working on it" for slow answers, `/stop`, daily spend cap | yes | Not yet |
+| "Still working on it" for slow answers, `/stop`, emoji reaction and "typing" sign | yes | Not yet |
 | Memory you can see, correct and delete | yes | Real-AI round 1 reported passing on an older version. Not yet re-run. |
 | Reminders in plain words, repeating reminders, quiet hours | yes | Real-AI round 1 reported passing on an older version. Not yet re-run. |
 | Morning brief | part: reminders due today, plus today's meetings and unread mail count once Google is connected. No weather, and it does not pick out which mail needs you. | Not yet |
@@ -59,8 +59,6 @@ You can also just talk to it in plain words, for example "remind me at 6 pm to c
 |---------|--------------|
 | `/help` | Shows what it can do and the commands. `/start` does the same once you are paired. |
 | `/stop` | Halts whatever it is working on right now. |
-| `/budget` | Shows today's spend and the daily cap. On a Claude plan this is an estimate, not a bill. |
-| `/budget 5` | Sets the daily cap to $5 (any number from 0.01 to 100). |
 | `/reminders` | Lists your pending reminders, numbered. |
 | `/reminders cancel 2` | Cancels reminder number 2. |
 | `/memory` | Lists what it remembers about you, numbered, with the date it learned each. |
@@ -91,11 +89,11 @@ One per line. Lines starting with `#` are switched off.
 - `AGENT_DB`: where its database file is kept, used only when `AGENT_DATA_DIR` is not set. Default `agent.sqlite` inside the data folder.
 - `AGENT_HOST_LABEL`: your own short name for the machine it runs on, shown by `/status`. Optional.
 - `AGENT_DEADMAN_URL`: optional, off when empty. An `https://` address from an uptime check service you signed up for. The agent opens it every 5 minutes, so the service can warn you when the whole machine is down.
-- `AGENT_TZ`: your time zone, for reminders, quiet hours and the daily cap, for example `Asia/Kolkata`. Default: the PC's own zone.
+- `AGENT_TZ`: your time zone, for reminders and quiet hours, for example `Asia/Kolkata`. Default: the PC's own zone.
 - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: your own Google sign-in client, for mail and calendar. See [docs/SETUP-GOOGLE.md](docs/SETUP-GOOGLE.md).
 - `WHATSAPP_ENABLED` and `WHATSAPP_NUMBER`: `1` and the spare number with its country code, digits only, to turn WhatsApp on. Off when missing. See [docs/SETUP-WHATSAPP.md](docs/SETUP-WHATSAPP.md).
 
-Quiet hours are fixed at 10 pm to 7 am. Repeating reminders and the morning brief wait until 7 am. A one-off reminder you set yourself comes on time, even at night. The daily cap starts at $2.
+Quiet hours are fixed at 10 pm to 7 am. Repeating reminders and the morning brief wait until 7 am. A one-off reminder you set yourself comes on time, even at night.
 
 ## Where the logs are
 
@@ -110,7 +108,6 @@ Quiet hours are fixed at 10 pm to 7 am. Repeating reminders and the morning brie
 3. Send a mail or add an event without your tap on Approve, on a card that shows exactly what goes out. Typed words like "yes" never count. It never deletes or changes a mail or an event, and the code refuses any other kind of Google request.
 4. Obey a web page or a mail. Text from the web or your inbox is treated as untrusted. A reply written after reading it cannot set reminders, change memory, search again or read more mail.
 5. Put your keys or Google sign-in into a prompt, the chat or the log. Keys stay in `.env` on your PC, which git ignores, so it never goes into the repository.
-6. Keep calling Claude past your daily cap. Once the cap is reached it goes quiet until tomorrow or until you raise it, but reminders still arrive.
 
 One known gap: the Google sign-in is kept in plain text in the database file on your PC.
 

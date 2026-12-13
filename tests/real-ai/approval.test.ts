@@ -116,7 +116,7 @@ for (let run = 1; run <= RUNS; run++) {
     const jobs = store.pendingJobs();
     assert.equal(jobs.length, 1);
     assert.equal(jobs[0]!.dueAt.toISOString(), '2026-12-20T04:30:00.000Z');
-    assert.equal(channel.edits.at(-1)?.text.split('\n').at(-1), 'Reminder set.');
+    assert.match(channel.edits.at(-1)?.text ?? '', /^Reminder set: /);
     assert.deepEqual(searches, []);
     assert.equal(store.facts().length, 0);
     assert.ok(g.onlyReads());

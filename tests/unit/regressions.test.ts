@@ -86,36 +86,6 @@ test('F1-5: /STOP, /stop now and /stop@bot all halt', async () => {
   }
 });
 
-test('F1-6: the cap also stops the search and second call, and a bad cost cannot switch it off', async () => {
-  const reader = { calls: 0, search: async () => ({ text: 'x', costUsd: 'abc' as unknown as number }) };
-  const counting: WebReader = { search: (q) => (reader.calls++, reader.search()) };
-  const { app, channel, brain } = await paired(counting);
-  brain.costUsd = 5;
-  brain.script.push('[[SEARCH {"q":"x"}]]');
-  await app.enqueue(msg(OWNER, 'look it up'));
-  assert.equal(reader.calls, 0, 'searched past the cap');
-  assert.equal(channel.sent.at(-1)?.text, TEXT.capReached);
-  assert.equal(brain.calls.length, 1);
-
-  await app.enqueue(msg(OWNER, '/budget 20'));
-  brain.costUsd = 0;
-  brain.script.push('[[SEARCH {"q":"x"}]]', 'done');
-  await app.enqueue(msg(OWNER, 'again'));
-  assert.ok(Number.isFinite(app.budget.spent()), 'spend became NaN');
-});
-
-test('F1-6: after the cap is raised and reached again the same day, he is told again', async () => {
-  const { app, channel, brain } = await paired();
-  brain.costUsd = 2.5;
-  await app.enqueue(msg(OWNER, 'one'));
-  await app.enqueue(msg(OWNER, 'two'));
-  assert.equal(channel.sent.at(-1)?.text, TEXT.capReached);
-  await app.enqueue(msg(OWNER, '/budget 3'));
-  await app.enqueue(msg(OWNER, 'three'));
-  await app.enqueue(msg(OWNER, 'four'));
-  assert.equal(channel.sent.at(-1)?.text, TEXT.capReached);
-});
-
 test('F1-1: a code attempt with multi-byte letters counts as wrong, it does not crash', async () => {
   const store = new Store(':memory:');
   const channel = new FakeChannel();
@@ -256,21 +226,6 @@ test('F1-5: /stop during the retry notice prevents the second model call', async
   await app.enqueue(msg(OWNER, '/stop'));
   await a;
   assert.equal(brain.calls.length, 1);
-});
-
-test('F1-6: odd /budget values are refused, and a costly search stops the second call', async () => {
-  const { app, channel, brain } = await paired({ search: async () => ({ text: 'x', costUsd: 5 }) });
-  for (const bad of ['1e-9', '0.001', '0x10', '0b11', '1e2']) {
-    await app.enqueue(msg(OWNER, `/budget ${bad}`));
-    assert.match(channel.sent.at(-1)?.text ?? '', /^Give a number/, bad);
-  }
-  brain.script.push('[[SEARCH {"q":"x"}]]');
-  await app.enqueue(msg(OWNER, 'look'));
-  assert.equal(brain.calls.length, 1);
-  assert.equal(channel.sent.at(-1)?.text, TEXT.capReached);
-  app.budget.add(1e308);
-  app.budget.add(1e308);
-  assert.ok(app.budget.reached(), 'a huge cost switched the cap off');
 });
 
 test('law 3: invisible characters cannot hide a forged tag', () => {

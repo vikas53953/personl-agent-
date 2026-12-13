@@ -328,7 +328,7 @@ test('S2-W6: a WhatsApp card ends with the code line; "ok {code}" approves once;
   assert.equal(t.store.pendingJobs().length, 0, 'nothing set before approval');
   await t.wa({ chat: OWNER_PN, text: `ok ${code}` });
   assert.equal(t.store.pendingJobs().length, 1);
-  assert.equal(t.waToOwner().at(-1), CARD.reminderDone);
+  assert.equal(t.waToOwner().at(-1), 'Reminder set: Thu 10 Dec, 7:00 pm IST: call Sharma ji');
   // Code reuse: once only.
   await t.wa({ chat: OWNER_PN, text: `OK ${code}` });
   assert.equal(t.store.pendingJobs().length, 1);

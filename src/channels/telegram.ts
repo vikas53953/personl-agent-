@@ -32,6 +32,7 @@ interface TgSound {
 interface TgUpdate {
   update_id: number;
   message?: {
+    message_id?: number;
     date: number;
     text?: string;
     caption?: string;
@@ -89,6 +90,12 @@ export function parseTapData(data: string | undefined): Tap {
   if (!m) return { proposalId: '', choice: 'cancel' };
   return { proposalId: m[2] ?? '', choice: m[1] === 'ap' ? 'approve' : 'cancel' };
 }
+
+/**
+ * The reactions this agent uses, all from Telegram's allowed list
+ * (core.telegram.org/bots/api#reactiontypeemoji). A wave, a tick and a clock are not on that list.
+ */
+export const TELEGRAM_REACTIONS: ReadonlySet<string> = new Set(['👀', '👍', '✍', '🙏', '🎉', '❤', '👌', '🤗', '🤔', '😢', '🤣', '🫡', '🔥']);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -187,6 +194,17 @@ export class TelegramAdapter implements ChannelAdapter {
     });
   }
 
+  /** One emoji on the owner's message. Telegram takes only emoji from its own list; anything else is not sent. */
+  async react(to: string, messageId: string, emoji: string): Promise<void> {
+    if (!TELEGRAM_REACTIONS.has(emoji) || !/^\d{1,15}$/.test(messageId)) return;
+    await this.call('setMessageReaction', { chat_id: to, message_id: Number(messageId), reaction: [{ type: 'emoji', emoji }] });
+  }
+
+  /** "typing" for 5 seconds or until a message goes out (core.telegram.org/bots/api#sendchataction). */
+  async typing(to: string): Promise<void> {
+    await this.call('sendChatAction', { chat_id: to, action: 'typing' });
+  }
+
   /** Stops the button's spinner, with a short toast when there is text. */
   async ack(ackId: string, text?: string): Promise<void> {
     await this.call('answerCallbackQuery', text ? { callback_query_id: ackId, text: text.slice(0, 200) } : { callback_query_id: ackId });
@@ -268,6 +286,7 @@ export class TelegramAdapter implements ChannelAdapter {
             at: new Date(msg.date * 1000),
             chatId: String(msg.chat.id),
           };
+          if (typeof msg.message_id === 'number' && msg.message_id > 0) m.messageId = String(msg.message_id);
           if (files.length > 0) m.files = files;
           else if (!text) m.unsupported = true;
           if (msg.media_group_id && files.length > 0) album = { group: msg.media_group_id, m };

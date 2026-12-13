@@ -13,6 +13,7 @@ import {
   hashOf,
   newProposalId,
   reminderCard,
+  reminderSetLine,
   reminderShown,
   withLastLine,
   type ReminderPayload,
@@ -240,7 +241,11 @@ export class Approvals {
     this.store.moveProposal(p.id, 'executing', 'sent');
     this.store.audit('send', `${p.kind} ${p.id} done`);
     const time = formatTime(res.at, this.tz);
-    const done = p.kind === 'mail' ? CARD.mailDone(time) : p.kind === 'event' ? CARD.eventDone(time) : CARD.reminderDone;
+    if (p.kind === 'reminder') {
+      // The question and the warning go: an approved reminder card reads as one plain line.
+      return this.finish(p, 'set', CARD.reminderDone, reminderSetLine(payload as ReminderPayload, this.tz));
+    }
+    const done = p.kind === 'mail' ? CARD.mailDone(time) : CARD.eventDone(time);
     await this.finish(p, DONE_RESULT[p.kind], done);
   }
 
@@ -307,10 +312,10 @@ export class Approvals {
     }
   }
 
-  private async finish(p: Proposal, result: Result, line: string): Promise<void> {
+  private async finish(p: Proposal, result: Result, line: string, whole?: string): Promise<void> {
     this.store.audit('approval', `${result} ${p.kind} ${p.id}`);
     this.result(p, result);
-    await this.editCard(p, line);
+    await this.editCard(p, line, whole);
   }
 
   /** The chat keeps the outcome as an app line, so the model can say what happened, never how to approve. */
@@ -318,10 +323,11 @@ export class Approvals {
     this.store.addMessage(p.channel, { role: 'assistant', text: `Card result: ${result}` }, this.now());
   }
 
-  private async editCard(p: Proposal, line: string): Promise<void> {
+  /** `whole`, when given, replaces the entire card instead of only its last line. */
+  private async editCard(p: Proposal, line: string, whole?: string): Promise<void> {
     if (!p.messageId || !this.channel.edit) return;
     try {
-      await this.channel.edit(p.chat, p.messageId, withLastLine(p.card, line));
+      await this.channel.edit(p.chat, p.messageId, whole ?? withLastLine(p.card, line));
     } catch (e) {
       this.store.audit('error', `card edit: ${errText(e)}`);
     }

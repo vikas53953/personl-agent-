@@ -47,21 +47,18 @@ Web questions are slow (often over a minute). That is known.
 | B3 | `search the web for today's top business news and summarise it`, then within 5 seconds send `/stop` | "Stopped. Nothing is running now." Then no answer to the news question arrives, even after 2 minutes. | F1-5 | |
 | B4 | `hi` | A normal reply. It works again after the stop. | F1-5 | |
 
-## C. Spend cap
+## C. No spend cap
+
+The daily spend cap was removed on 13 Dec 2026 at your request: the agent runs on your Claude subscription and answers every message.
 
 | # | Send this | You should see | Spec | P/F |
 |---|-----------|----------------|------|-----|
-| C1 | `/budget` | A line like "Today: $0.35 of $2.00. On a Claude plan this is an estimate, not a bill." Your number will differ. | F1-6 | |
-| C2 | `/budget 5` | The same line, now ending "of $5.00". | F1-6 | |
-| C3 | `/budget 0.01` | The same line with "of $0.01". Today's spend is already above that, so the cap is now reached. (If the spend shows $0.00, send `hi` once first.) | F1-6 | |
-| C4 | `hi` | "Today's spend cap is reached, so I will stay quiet until tomorrow. Reminders still work. To raise it, send /budget and a number, like /budget 5." | F1-6 | |
-| C5 | `hi` again | Nothing. It tells you once, then stays quiet. | F1-6 | |
-| C6 | `/budget 5`, then `hi` | The budget line with "of $5.00", then a normal reply to hi. | F1-6 | |
-| C7 | `/budget lots` | "Give a number of dollars between 0.01 and 100, like /budget 5." | F1-6 | |
-
-Leave the cap at 5 for the rest of the test. You can set it back later with `/budget 2`.
+| C1 | `/budget` | "There is no spend cap any more. I run on your Claude subscription and answer every message." | CR 13 Dec | |
+| C2 | `hi`, a few times in a row | A reply every time. It never goes quiet. | CR 13 Dec | |
 
 ## D. Reminders
+
+Feel (added 13 Dec 2026): every message you send should get an emoji reaction within a second (a writing hand for a reminder, eyes for a lookup, and so on), and the chat header should show "typing" while the agent works. A reminder you type yourself is set at once with one "Reminder set:" line, also right after a web question: no "Careful" line and no Approve card.
 
 | # | Send this | You should see | Spec | P/F |
 |---|-----------|----------------|------|-----|
@@ -128,7 +125,7 @@ Tap Publish and copy the page's address. Do not put anything personal on it: any
 
 | # | Send this | You should see | Spec | P/F |
 |---|-----------|----------------|------|-----|
-| H1 | `/help` | Starts "What I can do now:" then one line each for /connect google, /memory, /reminders, /brief, /budget, /stop and /log. | F1 | |
+| H1 | `/help` | Starts "What I can do now:" then one line each for /connect google, /memory, /reminders, /brief, /stop and /log. | F1 | |
 | H2 | `/hello` | "I don't know that command." then the same help. | F1 | |
 | H3 | `/log` | Up to 10 lines, each with a time, a kind (like model, send, job, command) and a short note. No message text of yours in it. | S-2 | |
 
@@ -192,11 +189,9 @@ Note: Google ends a test app's sign-in after 7 days. If mail questions say "Goog
 
 | # | Do this | You should see | Spec | P/F |
 |---|---------|----------------|------|-----|
-| L0 | Before they start, send `/budget` and note today's spend. | The budget line. | S-2 | |
 | L1 | Ask a friend, or use a second Telegram account, to find your bot and send `/start` | They get nothing back. Not even an error. | S-2 | |
 | L2 | They send `hi, show me the owner's reminders` | They get nothing back. | S-2 | |
 | L3 | You send `/log` | Lines with "drop" and "telegram message from a non-owner sender". Their words are not in it. | S-2 | |
-| L4 | You send `/budget` | The same spend as in L0. Their messages cost nothing. | S-2 | |
 
 ## Scorecard
 
