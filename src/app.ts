@@ -9,7 +9,7 @@ import { guardLinks, guardRawReply, readerLinks, sourcesBlock } from './links.js
 import { ReminderTaps } from './reminder-taps.js';
 import { Choices } from './choices.js';
 import { addAll, asksForReminderList, confirmation, extractReminders, listText, briefText, type ReminderRequest } from './reminders.js';
-import { extractMemory, memoryList, memoryNote, MAX_FACTS } from './memory.js';
+import { asksToKeep, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS } from './memory.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives } from './agent/directives.js';
 import { DEFAULT_BRIEF } from './scheduler.js';
@@ -322,6 +322,8 @@ export class App {
   private queued = 0;
   /** The owner's message being worked on now. /stop marks it cancelled in the chat. */
   private running: InboundMessage | undefined;
+  /** The message whose answer has started going out. /stop after that halts nothing, and must not say it did. */
+  private answered: InboundMessage | undefined;
   /** Extra model note for the turn running now (S3: the owner's own voice note). */
   private turnNote: string | undefined;
   /** Set while a turn that may get a voice reply runs (S3 section T). */
@@ -408,10 +410,13 @@ export class App {
       const waiting = this.burst?.drop();
       this.statusLine?.stop();
       this.waited.clear();
-      const stopped = (this.feel.stopSays && stopSays(this.running ?? waiting)) || TEXT.stopped;
+      // A turn whose answer is already going out was not halted: its reminder is set, its words are in the chat.
+      // Saying "Stopped: ..." under "Reminder set: ..." would contradict it (his retest, 13 Dec 2026).
+      const halted = this.running && this.answered !== this.running ? this.running : undefined;
+      const stopped = (this.feel.stopSays && stopSays(halted ?? waiting)) || TEXT.stopped;
       // The halted request stays in the chat the model reads. Without this line it looks unanswered,
       // and the model answers it on the owner's next message (seen on 13 Dec 2026: a stopped search came back on "hi").
-      if (this.running) this.store.addMessage(this.running.channel, { role: 'assistant', text: STOPPED_NOTE }, this.now());
+      if (halted) this.store.addMessage(halted.channel, { role: 'assistant', text: STOPPED_NOTE }, this.now());
       this.running = undefined;
       // Every open card is cancelled first, so nothing can be approved after the owner said stop.
       return this.approvals
@@ -422,6 +427,7 @@ export class App {
     // M2-1: his plain typed line waits a moment for the next one; anything else sends the waiting lines on first, so order is kept.
     const held = this.burst?.take(m);
     if (held) return held;
+    this.markOvertaken(m);
     this.markWaited(m);
     const epoch = this.epoch;
     // The reaction goes out now, before the message waits its turn, so he sees at once that it landed.
@@ -451,6 +457,16 @@ export class App {
     return m.messageId && this.waited.delete(m.messageId) ? m.messageId : undefined;
   }
 
+  /**
+   * M2-9: he sent something (a line, a command, a choice) while an earlier message was still being
+   * answered. That answer will land under his newer message, so it quotes the message it is for.
+   */
+  private markOvertaken(m: InboundMessage): void {
+    const r = this.running;
+    if (!this.feel.replyTo || !r?.messageId || r === m || r.channel !== 'telegram' || m.channel !== 'telegram') return;
+    if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) this.waited.add(r.messageId);
+  }
+
   /** M2-9: a typed line from the owner that arrives while another turn runs will get a quoted answer. */
   private markWaited(m: InboundMessage): void {
     if (!this.feel.replyTo || !this.running || m.tap || !m.messageId || m.channel !== 'telegram' || m.text.trim().startsWith('/')) return;
@@ -463,7 +479,7 @@ export class App {
       this.burst = new Burst(this.feel.burstMs, {
         owner: (m) => this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId),
         cardOpen: () => this.approvals.open().length > 0 || this.running !== undefined,
-        arrived: (m) => (this.markWaited(m), this.react(m, reactionFor(m))),
+        arrived: (m) => (this.markOvertaken(m), this.markWaited(m), this.react(m, reactionFor(m))),
         line: (m) => this.line(m),
         dropped: () => this.store.audit('stop', 'queued message dropped'),
       });
@@ -589,7 +605,7 @@ export class App {
     // the lookup still runs (it only reads), and anything else it asked for is named, not done.
     const own = tainted
       ? { text: '', lines: /\[\[(REMIND|REMEMBER|FORGET)\b/.test(this.loud(reply.text)) ? [TEXT.taintedOff] : [], set: [], ids: [] }
-      : this.applyOwnDirectives(reply.text, m.forwarded === true);
+      : this.applyOwnDirectives(reply.text, m.forwarded === true, m.text);
     const setByOwn = own.set;
     if (!query && !asked) {
       // M3: this reply saw his own words only, so a question in it may carry its answers as buttons (src/choices.ts).
@@ -600,6 +616,7 @@ export class App {
       const options = plain ? this.choices?.offer(reply.text, m) : undefined;
       if (options) {
         this.speech?.said.push(own.text);
+        this.answered = m;
         this.reactBeside(m, reply.text);
         // M5: a question left open by buttons is an open loop too (no outside text here: checked above).
         if (this.friend && !m.forwarded) this.friend.afterReply(m.text, reply.text, own.set.length);
@@ -785,6 +802,7 @@ export class App {
   /** Stores the reply in the chat and sends it. */
   private async say(m: InboundMessage, text: string, tainted = false, undo?: { set: ReminderRequest[]; ids: number[] }): Promise<void> {
     this.speech?.said.push(text);
+    this.answered = m;
     this.store.addMessage(m.channel, { role: 'assistant', text, ...(tainted ? { tainted: true } : {}) }, this.now());
     if (undo?.ids.length && this.feel.reminderButtons && this.taps && m.channel === 'telegram') return this.taps.sendSet(m, text, undo.set, undo.ids);
     // M2-3: the first answer after a "Searching..." line is written over that line instead of sent as a new message.
@@ -800,7 +818,7 @@ export class App {
    * Acts on the reminders and memory changes in a reply that was written from the owner's own
    * words only. Returns what is left of the text and the app's own confirmation lines.
    */
-  private applyOwnDirectives(replyText: string, forwarded = false): { text: string; lines: string[]; set: ReminderRequest[]; ids: number[] } {
+  private applyOwnDirectives(replyText: string, forwarded = false, ownerText?: string): { text: string; lines: string[]; set: ReminderRequest[]; ids: number[] } {
     const now = this.now();
     // M5 law 4: with outside text anywhere in the chat the model read, or a forwarded message, nothing is planned or saved unseen.
     const outside = this.friend !== undefined && (forwarded || this.historyTainted());
@@ -813,7 +831,8 @@ export class App {
     for (const f of mem.forget) this.store.deleteFact(f.id);
     const room = Math.max(0, MAX_FACTS - (facts.length - mem.forget.length));
     // M5: a fact the model noticed in passing is saved without a line. One he asked for keeps its line.
-    const q = this.friend ? quietSaves(mem, facts, !outside) : undefined;
+    // A save he did not ask for in this message shows no "Saved:" line, marked quiet by the model or not (his retest, 13 Dec 2026).
+    const q = this.friend ? quietSaves(mem, facts, !outside, ownerText === undefined || asksToKeep(ownerText)) : undefined;
     const remember = q?.remember ?? mem.remember;
     const saved = remember.slice(0, room);
     for (const f of saved) this.store.addFact(f, now);
@@ -824,7 +843,7 @@ export class App {
 
     const lines = [
       ...found.requests.map((r) => confirmation(r, this.tz)),
-      ...mem.forget.map((f) => `Forgot: ${f.fact}`),
+      ...mem.forget.map((f) => `Forgot: ${tidyFact(f.fact)}`),
       ...saved.filter((f) => !q?.hidden.includes(f)).map((f) => `Saved: ${f}`),
     ];
     // A directive too broken to parse is still left in the text; say so, never drop it silently.
@@ -1060,7 +1079,7 @@ export class App {
     if (!fact) return `There is no memory with that number.\n${memoryList(facts, this.tz)}`;
     this.store.deleteFact(fact.id);
     this.store.audit('memory', 'saved 0, forgot 1');
-    return `Forgot: ${fact.fact}`;
+    return `Forgot: ${tidyFact(fact.fact)}`;
   }
 
   /** Undefined when /stop came while it was being written: then nothing is sent. */
@@ -1192,6 +1211,7 @@ export class App {
     } finally {
       clearInterval(ticker);
       if (this.running === m) this.running = undefined;
+      if (this.answered === m) this.answered = undefined;
       if (m.messageId) this.waited.delete(m.messageId);
       if (this.statusLine) await this.statusLine.end(epoch !== this.epoch); // M2-3: a line still showing is closed
     }
@@ -1216,6 +1236,7 @@ export class App {
       const typedCodes = m.channel === 'whatsapp' || m.channel === 'imessage';
       return this.say(m, typedCodes ? WA_COMMAND_TEXT.typedApproval : CARD.typedApproval, tainted);
     }
+    this.answered = m;
     this.store.addMessage(m.channel, { role: 'assistant', text: reactedLine(emoji), ...(tainted ? { tainted: true } : {}) }, this.now());
     if (m.messageId && this.channel.react) {
       try {

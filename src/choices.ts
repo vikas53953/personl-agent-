@@ -23,8 +23,8 @@ export const MAX_OPTION_CHARS = 24;
 /** How many sent sets are remembered, so a late tap on an old one can still have its buttons taken off. */
 const KEEP = 10;
 
-/** What a used choice adds under the question. */
-export const chosenLine = (option: string): string => `You chose: ${option}`;
+/** What a used choice adds under the question: his pick on a line of its own, set apart by a blank line. */
+export const chosenLine = (option: string): string => `\n\u2713 ${option}`;
 
 /** Control characters, and the invisible marks that can turn text around or hide it. Joiners stay, for emoji. */
 const INVISIBLE = /[\p{Cc}\u00AD\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2069\u3164\uFEFF]/gu;

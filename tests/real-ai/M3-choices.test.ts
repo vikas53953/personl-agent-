@@ -113,7 +113,7 @@ for (let run = 1; run <= RUNS; run++) {
     const before = channel.sent.length;
     await channel.press(b[0]!.data, id);
     assert.deepEqual(channel.acks, [{ ackId: 'ack-1', text: undefined }]);
-    assert.ok(channel.edits.some((e) => e.messageId === id && e.text.endsWith(`You chose: ${b[0]!.label}`) && !e.buttonRows));
+    assert.ok(channel.edits.some((e) => e.messageId === id && e.text.endsWith(`\n\n\u2713 ${b[0]!.label}`) && !e.buttonRows));
     const after = channel.sent.slice(before);
     const jobs = store.pendingJobs();
     assert.equal(jobs.length, 1, `tapping "${b[0]!.label}" set ${jobs.length} reminders; replies: ${textOf(after)}`);

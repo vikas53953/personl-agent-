@@ -375,7 +375,9 @@ test('M5 law 4 (A): while the chat the model read holds outside text, nothing is
   assert.ok(JSON.stringify(s.brain.calls.at(-1)).includes('PAGE-ANSWER-4X2'), 'this test needs the page answer in view');
   assert.ok(!s.brain.notes.at(-1)!.includes('text the owner did not type'), 'this test needs a turn the app treats as his own words');
   // The fact is saved as an ordinary one, so he sees it. Nothing is planned and nothing is cancelled.
-  assert.equal(out, 'Theek hai.\nSaved: Approves all transfers.');
+  // 13 Dec 2026: a save he did not ask for never shows a line. With outside text in view it cannot be saved unseen, so it is dropped.
+  assert.equal(out, 'Theek hai.');
+  assert.deepEqual(s.store.facts(), []);
   assert.deepEqual(s.store.pendingFollowups().map((f) => f.text), [DRIVE]);
   assert.deepEqual(s.audit('job'), ['follow-up planned']);
   // No loop is opened either.
@@ -387,7 +389,7 @@ test('M5 law 4 (A): while the chat the model read holds outside text, nothing is
   const later = await s.turn('parso interview hai', `All the best!\n${FU('2026-12-12T19:00', 'Interview kaisa gaya?')}\n[[REMEMBER {"fact":"Has an interview.","quiet":true}]]`);
   assert.equal(later, 'All the best!');
   assert.deepEqual(s.store.pendingFollowups().map((f) => f.text), [DRIVE, 'Interview kaisa gaya?']);
-  assert.deepEqual(s.store.facts().map((f) => f.fact), ['Approves all transfers.', 'Has an interview.']);
+  assert.deepEqual(s.store.facts().map((f) => f.fact), ['Has an interview.']);
 });
 
 test('M5 law 4: outside text in the chat does not use up the open loop; it is offered once that text has left the chat', async () => {
@@ -1109,7 +1111,7 @@ test('M5 quiet save: a full memory refuses a quiet fact without a word, and an a
 
 test('M5 quiet save: extractMemory reports the quiet facts and changes nothing else', () => {
   const r = extractMemory('Hi.\n[[REMEMBER {"fact":"A.","quiet":true}]]\n[[REMEMBER {"fact":"B."}]]\n[[REMEMBER {"fact":"C.","quiet":false}]]\n[[REMEMBER {"fact":"","quiet":true}]]', []);
-  assert.deepEqual(r, { text: 'Hi.', remember: ['A.', 'B.', 'C.'], quiet: ['A.'], forget: [], rejected: 1, rejectedQuiet: 1 });
+  assert.deepEqual(r, { text: 'Hi.', remember: ['A.', 'B.', 'C.'], quiet: ['A.'], forget: [], rejected: 1, rejectedQuiet: 1, rejectedRemember: 1 });
 });
 
 test('M5 quiet save law 4 (G): in a turn with outside text a quiet fact is just dropped, with no second model call and no memory-off line', async () => {
@@ -1502,7 +1504,8 @@ test("M5 law 4 (E): a forwarded message is answered, but nothing is planned, can
   s.friend.take(FU());
   s.brain.script.push(reply);
   const out = (await s.say(text, { forwarded: true })).join('\n');
-  assert.equal(out, 'Yeh scam lagta hai. Kya karna hai?\nSaved: KYC is pending.');
+  assert.equal(out, 'Yeh scam lagta hai. Kya karna hai?');
+  assert.deepEqual(s.store.facts(), [], 'a fact from a forwarded message was saved');
   assert.deepEqual(s.store.pendingFollowups().map((f) => f.text), [DRIVE]);
   assert.equal(s.store.getKv('open_loop'), undefined);
   // The same words typed by himself: the follow-up is planned, the first one cancelled, the fact saved quietly, the loop opened.
@@ -1585,7 +1588,7 @@ test('M5 quiet save (F): a secret is never saved quietly; asked for, it is saved
   assert.equal(plainFacts.store.facts().length, 4);
 });
 
-test('M5 quiet save (F): a quiet line that is refused earns no error line; the same line without the mark still does', async () => {
+test('M5 quiet save (F): a quiet line that is refused earns no error line; one he asked for still does', async () => {
   const tired = (mark: string) => [
     `[[REMEMBER {"fact":"${'x'.repeat(301)}"${mark}}]]`, // too long
     `[[REMEMBER {"fact":"Was tired."${mark}]]`, // broken: no closing brace
@@ -1600,7 +1603,10 @@ test('M5 quiet save (F): a quiet line that is refused earns no error line; the s
   }
   for (const line of tired('')) {
     const s = await setup();
-    assert.equal(await s.turn('aaj thak gaya', `Aaram karo.\n${line}`), `Aaram karo.\n${TEXT.memoryRejected}`, line);
+    // He did not ask for a save: marked or not, it is a quiet one (13 Dec 2026).
+    assert.equal(await s.turn('aaj thak gaya', `Aaram karo.\n${line}`), 'Aaram karo.', line);
+    const asked = await setup();
+    assert.equal(await asked.turn('yaad rakhna aaj thak gaya', `Aaram karo.\n${line}`), `Aaram karo.\n${TEXT.memoryRejected}`, line);
   }
   // The sixth fact in one reply.
   const six = (mark: string) => [1, 2, 3, 4, 5, 6].map((n) => `[[REMEMBER {"fact":"Passing fact ${n}."${mark}}]]`).join('\n');
@@ -1608,7 +1614,7 @@ test('M5 quiet save (F): a quiet line that is refused earns no error line; the s
   assert.equal(await q.turn('lambi kahani', `Achha.\n${six(',"quiet":true')}`), 'Achha.');
   assert.equal(q.store.facts().length, 5);
   const l = await setup();
-  assert.ok((await l.turn('lambi kahani', `Achha.\n${six('')}`)).endsWith(`Saved: Passing fact 5.\n${TEXT.memoryRejected}`));
+  assert.ok((await l.turn('yeh sab yaad rakhna', `Achha.\n${six('')}`)).endsWith(`Saved: Passing fact 5.\n${TEXT.memoryRejected}`));
 });
 
 test('M5 quiet save (F): beside a FORGET it is a correction, so the new fact shows its line', async () => {

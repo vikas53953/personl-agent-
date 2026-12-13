@@ -90,7 +90,8 @@ test('BRK-1 (held up): a line that arrives while another turn runs gets an answe
   await Promise.all([a, b]);
   const answers = channel.sent.filter((m) => m.text.startsWith('echo:'));
   assert.equal(answers.length, 2);
-  assert.equal(answers[0]!.replyTo, undefined);
+  // The first answer lands under his second line, so it quotes the line it is for (his retest, 13 Dec 2026).
+  assert.equal(answers[0]!.replyTo, '11');
   assert.equal(answers[1]!.replyTo, '12');
 });
 

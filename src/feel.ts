@@ -29,10 +29,11 @@ const RULES: [RegExp, string][] = [
   [/\b(love (it|you|this|u)|awesome|amazing|superb|perfect|brilliant|nice one|well done|good job|proud|happy|khush|shabaa?sh|badhiya|vadhiya|kamaal|zabardast|wah)\b|[❤😍🥰]/u, '❤'],
   [/\b(urgent|asap|jaldi|zaroori|abhi ke abhi|emergency)\b/, '🔥'],
   [/\b(good night|gn|shubh ratri|so ja|sone ja|sleepy|neend aa)\b/, '😴'],
+  // An insult aimed at the agent: a raised eyebrow, before the greeting rule, so "hey idiot" is not hugged.
+  [/\b(dumb|stupid|idiot|bewakoof|bevkoof|pagal|worst|bakwas|bekaar|sucks|useless|nalayak|asshole|a\*+hole|bastard|moron|loser|shut up|fuck (you|u|off)|f\*+k (you|u|off)|bhad me|bhaad me|gadha|gadhe|ullu|kutt[ae]|kamin[ae]|saal[ae]|harami|chutiy[ae])\b/, '🤨'],
   [/^\s*(hi+|hey+|hello+|helo|namaste|namaskar|sat sri akal|ssa|good (morning|afternoon|evening)|gm|ki haal\w*|kiddan|kaise ho|kya haal\w*|sup|wass?up|what'?s up|yo)\b/, '🤗'],
   [/^\s*(ok(ay)?|k|kk|theek( hai)?|thik( hai)?|done|ho gaya|got it|fine|cool|ok cool|sahi|acha|accha|haan|yes|yep|hanji|ji|nice|hmm+)\s*[.!]*\s*$/, '👌'],
   [/\b(your name|u name|ur name|tera naam|tumhara naam|aapka naam|who are (you|u)|kaun ho|tu kaun|who (made|built|created) (you|u)|are (you|u) (real|human|a bot|ai)|ki kar reha|kya kar rahe?|what are (you|u) doing)\b/, '😁'],
-  [/\b(dumb|stupid|idiot|bewakoof|bevkoof|pagal|worst|bakwas|bekaar|sucks|useless|nalayak)\b/, '🤨'],
   [/\b(code|coding|bug|error|script|python|javascript|server|firewall|fortinet|fortigate|palo ?alto|vpn|ipsec|ssl|router|switch|vlan|dns|proxy|port|config|deploy|api|linux|windows|laptop|wifi|docker|git|app crash\w*|not working|hang (ho|kar)\w*|phone (is )?(so )?slow)\b/, '👨‍💻'],
   [/\b(b+etter th[ae]n|versus|compare|comparison|which is (best|better)|kaun (sa )?(best|better|accha)|difference between)\b/, '🤓'],
   [/\b(search|look up|find out|latest|news|khabar|weather|mausam|score|nifty|bank ?nifty|sensex|bitcoin|btc|stock|share price|price of|kitna hai|inbox|my (mail|email|calendar|meetings?)|kab hai|check (my|the))\b/, '👀'],
