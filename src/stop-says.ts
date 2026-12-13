@@ -15,7 +15,8 @@ export const STOP_SAYS_NO_TEXT = 'Stopped: your last message.';
 export function stopSays(halted: InboundMessage | undefined): string | undefined {
   if (!halted) return undefined;
   if (isRedirect(halted.text) || isBareCode(halted.text)) return STOP_SAYS_NO_TEXT;
-  const chars = [...halted.text.replace(/\s+/g, ' ').trim()]; // by code point, so an emoji is never cut in half
+  // By what he sees as one character, so a joined emoji or a flag is never cut in half.
+  const chars = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(halted.text.replace(/\s+/g, ' ').trim())].map((g) => g.segment);
   if (chars.length > STOP_SAYS_MAX) return `Stopped: ${chars.slice(0, STOP_SAYS_MAX).join('').trimEnd()}...`;
   // His own full stop or question mark would sit oddly before ours.
   const words = chars.join('').replace(/[.!?\s]+$/, '');

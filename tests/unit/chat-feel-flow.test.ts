@@ -497,7 +497,7 @@ test('M2-3f: an answer longer than one Telegram message is sent the normal way, 
   assert.deepEqual(channel.screen().slice(before), ['Searched the web.', long]);
 });
 
-test('M2-3g: a channel that cannot edit, or gives no message id, still shows the line and gets the answer as a normal message', async () => {
+test('M2-3g: a channel that cannot edit shows no line at all; one that gives no message id shows it and gets the answer as a normal message', async () => {
   const noEdit = new FlowChannel();
   (noEdit as { edit?: unknown }).edit = undefined;
   const noIds = new FlowChannel();
@@ -507,12 +507,12 @@ test('M2-3g: a channel that cannot edit, or gives no message id, still shows the
     const before = channel.sent.length;
     brain.script.push(SEARCH, ANSWER);
     await app.enqueue(line(ASK));
-    assert.deepEqual(channel.sent.slice(before).map((m) => m.text), [STATUS.web, ANSWER]);
+    assert.deepEqual(channel.sent.slice(before).map((m) => m.text), channel === noEdit ? [ANSWER] : [STATUS.web, ANSWER]);
     assert.deepEqual(channel.edits, []);
   }
 });
 
-test('M2-3h: on WhatsApp the line is sent but never edited; and only the first answer after a line may take its place', async () => {
+test('M2-3h: on WhatsApp no line is sent, so none can hang; and only the first answer after a line may take its place', async () => {
   const channel = new FlowChannel();
   const audits: string[] = [];
   const status = new StatusLine(channel, (kind, detail) => void audits.push(`${kind} ${detail}`));
@@ -520,8 +520,8 @@ test('M2-3h: on WhatsApp the line is sent but never edited; and only the first a
   status.show(wa, 'mail');
   assert.equal(await status.replace(wa, 'One mail.'), false);
   await status.end();
-  assert.deepEqual(channel.log, ['send 1: Checking your mail...']);
-  assert.deepEqual(audits, ['send whatsapp 21 chars']);
+  assert.deepEqual(channel.log, []);
+  assert.deepEqual(audits, []);
   assert.equal(status.showing, false);
 
   const tg = line('news?');
@@ -531,10 +531,10 @@ test('M2-3h: on WhatsApp the line is sent but never edited; and only the first a
   assert.equal(await status.replace(tg, 'First answer.'), true);
   assert.equal(await status.replace(tg, 'Second answer.'), false);
   await status.end();
-  assert.deepEqual(channel.log.slice(1), ['send 2: Searching the web...', 'edit 2: First answer.']);
+  assert.deepEqual(channel.log, ['send 1: Searching the web...', 'edit 1: First answer.']);
 });
 
-test('M2-3i: "Still working on it." and the brain-retry line are new messages and never use up the status line', async () => {
+test('M2-3i: after a "Still working on it." or brain-retry notice the answer comes as a new message below it, and the line closes', async () => {
   const channel = new FlowChannel();
   let brainRef: FakeBrain | undefined;
   const reader: WebReader = {
@@ -551,11 +551,11 @@ test('M2-3i: "Still working on it." and the brain-retry line are new messages an
   const before = channel.sent.length;
   brain.script.push(SEARCH, ANSWER);
   await app.enqueue(line(ASK));
-  // Three new messages: the line and the two notices. (Sorted: on a very slow machine the first notice can come before the line.)
-  assert.deepEqual(channel.sent.slice(before).map((m) => m.text).sort(), [STATUS.web, TEXT.working, TEXT.brainRetry].sort());
-  // Only the line was edited, and into the answer: the notices did not take its place.
-  assert.deepEqual(channel.screen().slice(before).sort(), [ANSWER, TEXT.working, TEXT.brainRetry].sort());
-  assert.deepEqual(channel.edits.map((e) => e.text), [ANSWER]);
+  // The newest message on his screen is the answer, never a notice: an answer edited in above the notices would be missed.
+  const sent = channel.sent.slice(before).map((m) => m.text);
+  assert.equal(sent.at(-1), ANSWER);
+  assert.deepEqual([...sent].sort(), [ANSWER, STATUS.web, TEXT.working, TEXT.brainRetry].sort());
+  assert.deepEqual(channel.edits.map((e) => e.text), ['Searched the web.']);
 });
 
 test('M2-3j: when only a card comes, the line closes as "Searched the web." and the card stands below it', async () => {
@@ -695,7 +695,8 @@ test('M2-4b: the request is cut to 60 characters on one line; no text, or a sign
   // A cut that lands on a space leaves no space before the dots.
   assert.equal(stopSays(m(`${'y'.repeat(59)} and more`)), `Stopped: ${'y'.repeat(59)}...`);
   assert.equal(stopSays(m('x'.repeat(60))), `Stopped: ${'x'.repeat(60)}.`, 'exactly 60 is not cut');
-  assert.equal(stopSays(m(`${'😀'.repeat(59)}👍🏽 and more`)), `Stopped: ${'😀'.repeat(59)}👍...`, 'cut by character, never inside an emoji');
+  assert.equal(stopSays(m(`${'😀'.repeat(59)}👍🏽 and more`)), `Stopped: ${'😀'.repeat(59)}👍🏽...`, 'cut by what he sees as one character');
+  assert.equal(stopSays(m(`${'a'.repeat(59)}👨‍💻 and more`)), `Stopped: ${'a'.repeat(59)}👨‍💻...`, 'a joined emoji is never cut in half');
   assert.equal(stopSays(m('')), STOP_SAYS_NO_TEXT);
   assert.equal(stopSays(m('   ')), 'Stopped: your last message.');
   assert.equal(stopSays(m('?!')), 'Stopped: your last message.');

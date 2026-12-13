@@ -1,6 +1,6 @@
 # M2 part A: chat feel, the flow of a turn
 
-Three behaviours from the owner's phone test and the six-reviewer feel review (13 Dec 2026). Each is behind its own switch in `src/feel.ts` and is off unless the switch is set; `src/main.ts` runs the bot with `FEEL_ON` (`burstMs: 2000, searching: true, stopSays: true`).
+Three behaviours from the owner's phone test and the six-reviewer feel review (13 Dec 2026). Each is behind its own switch in `src/feel.ts` and is off unless the switch is set; `src/main.ts` runs the bot with `FEEL_ON` (`burstMs: 2000, searching: true, stopSays: true, replyTo: true`; `replyTo` is row M2-9 in `M2-chat-feel.md`).
 
 | Switch | Behaviour | Code |
 |--------|-----------|------|
@@ -18,7 +18,7 @@ Laws kept: a stranger's message never enters a burst and gets no reaction, statu
 |----|-------|------|------|-----------|--------------|
 | M2-1a | Paired owner, burst on | He sends "hii" then "hi" inside the window | One model call, one reply. The chat history holds one user message, "hii\nhi" (his lines in order, joined by a newline) | M2-1a | FLOW-1 |
 | M2-1b | Burst on | Two lines arrive further apart than the window | Two turns, each with its own reply | M2-1b | FLOW-5 |
-| M2-1c | Burst on | Each line of a burst arrives | Its emoji reaction lands at once, on that message, before the wait is over and before any model call. The merged turn adds no reaction of its own | M2-1c | FLOW-1 |
+| M2-1c | Burst on | Each line of a burst arrives | Its emoji reaction lands at once, on that message, before the wait is over and before any model call. The merged turn's own REACT emoji, if the model writes one, goes on the last line only | M2-1c | FLOW-1 |
 | M2-1d | A burst of three lines | The merged turn finishes | Every `enqueue()` promise of the burst resolves then, not before | M2-1d, M2-1l | |
 | M2-1e | A line is waiting | A command arrives (`/reminders`) | The command never waits. The waiting line is sent on first, so the replies come in the order he typed. A line after the command starts a new burst | M2-1e | FLOW-2 |
 | M2-1f | Burst on | A command (anything starting with "/"), a sign-in address or code, a typed approval while a card is open, a WhatsApp code reply, a photo, file, voice note, a message with nothing to read, or a tap arrives | It never waits | M2-1f | |
@@ -45,9 +45,9 @@ Laws kept: a stranger's message never enters a burst and gets no reaction, statu
 | M2-3d | Google connected | The Google call fails | The failure text ("I could not reach Google just now...") takes the line's place | M2-3d | |
 | M2-3e | A line is showing | The edit fails | The answer is sent as a normal message. The log gets one fixed-word `error` row. The answer is never lost | M2-3e | |
 | M2-3f | A line is showing | The answer is longer than one Telegram message (4096) | The line becomes "Searched the web." and the answer is sent the normal way below it | M2-3f | |
-| M2-3g | The channel has no `edit`, or `send` returns no id | A lookup runs | The line is still shown. The answer is a normal message. Nothing is edited | M2-3g | |
-| M2-3h | The message came on WhatsApp | A lookup runs | The line is sent and never edited (WhatsApp "edits" by sending again). Also: only the first answer after a line may take its place, and one line per turn | M2-3h | |
-| M2-3i | A line is showing | "Still working on it." or the brain-retry line goes out | Each is a new message. The line stays and is still edited into the answer | M2-3i | |
+| M2-3g | The channel has no `edit`, or `send` returns no id | A lookup runs | No `edit`: no line is sent at all, so none can hang. No id: the line is shown and the answer is a normal message. Nothing is edited | M2-3g | |
+| M2-3h | The message came on WhatsApp or iMessage | A lookup runs | No line is sent (it could never be changed). Also: only the first answer after a line may take its place, and only for the same chat | M2-3h | |
+| M2-3i | A line is showing | "Still working on it." or the brain-retry line goes out below it | The answer then comes as a new message below the notice, so the newest message is always the answer, and the line closes as "Searched the web." | M2-3i, BRK-6 | |
 | M2-3j | A line is showing | The turn ends with only a card | The line becomes "Searched the web." ("Checked your mail.", "Checked your calendar."). The card stands below it. Nothing is set until he taps | M2-3j | |
 | M2-3k | A line is showing | The model cannot be reached for the answer | The line becomes "Searched the web." and "I can't reach my brain right now..." is its own message | M2-3k | |
 | M2-3l | A search is running | `/stop` | The line becomes exactly "Stopped." No answer follows. The history holds the Stopped note and no status line | M2-3l | FLOW-4 |

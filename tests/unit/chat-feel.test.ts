@@ -253,16 +253,16 @@ test('M2-2i law 4: right after a web answer, "ok thanks" can be answered with a 
   noLeak(store, texts());
 });
 
-test('M2-2j law 4: a reply written from web text may react, and its chat line stays marked as written from outside text', async () => {
+test('M2-2j law 4: a reply written from web text is never just an emoji: he gets words, the emoji only lands beside them', async () => {
   const reader: WebReader = { search: async () => ({ text: 'Nothing new today.' }) };
   const { app, brain, channel, store, texts } = await paired({ reader });
   brain.script.push(SEARCH, REACT('👀'));
   const m = withId('any business news?');
   await app.enqueue(m);
-  assert.deepEqual(texts(), []);
+  assert.deepEqual(texts(), [TEXT.noAnswer]);
   assert.deepEqual(answerReactions(channel, m.messageId!).map((r) => r.emoji), ['👀']);
   const last = store.recentMessages(1)[0]!;
-  assert.equal(last.text, 'Reacted: 👀');
+  assert.equal(last.text, TEXT.noAnswer);
   assert.equal(last.tainted, true);
 });
 
@@ -334,13 +334,13 @@ test('M2-6a a warned reminder card has the reminder warning, never the mail one;
 
 test('M2-2, M2-5, M2-7 the prompt holds the new rules, and every emoji it offers is one Telegram allows', () => {
   for (const rule of [
-    /\[\[REACT \{"emoji":"👍"\}\]\]/,
+    /\[\[REACT \{"emoji":"🎉"\}\]\]/,
     /reply with only a REACT line/,
     /Never when he asks something, wants something done, or answers your question/,
     /"Reacted: \.\.\."/,
     /one short warm line in his language and script, with no time or date in it/,
     /"Theek hai, yaad dila dunga\."/,
-    /never write "Reminder set", "Saved" or "Forgot" yourself and never say the time or date back/,
+    /never write your own confirmation \("Reminder set", "Saved", "Forgot"\) and never say the time or date back/,
     /"maine kab bola\?"/,
     /own it in one line: what happened, sorry once, and how to undo it/,
     /Do not defend it or bring up other things you remember/,

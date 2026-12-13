@@ -31,6 +31,8 @@ interface Line {
   id: Promise<string | undefined>;
   /** An answer has had its chance at this line. Only the first one gets it. */
   taken: boolean;
+  /** Another message went out below the line: an answer edited in above it would be missed. */
+  passed: boolean;
 }
 
 /**
@@ -60,19 +62,21 @@ export class StatusLine {
    * Sends the line and returns at once: the lookup is not held up by it. A second lookup in
    * the same turn does not send a second line.
    */
-  show(m: InboundMessage, kind: Lookup): void {
+  show(m: InboundMessage, kind: Lookup, replyTo?: string): void {
     if (this.live) return;
     const text = STATUS[kind];
     // The router's edit takes no channel, and WhatsApp "edits" by sending again: only a Telegram line is edited.
     const editable = this.channel.edit !== undefined && m.channel === 'telegram';
-    const id = (async () => this.channel.send({ channel: m.channel, to: m.senderId, text }))().then(
+    // A line that could never be changed would hang there claiming to search: it is not sent at all.
+    if (!editable) return;
+    const id = (async () => this.channel.send({ channel: m.channel, to: m.senderId, text, ...(replyTo ? { replyTo } : {}) }))().then(
       (sent) => {
         this.audit('send', `${m.channel} ${text.length} chars`);
         return editable && sent ? sent : undefined;
       },
       () => undefined,
     );
-    this.live = { to: m.senderId, channel: m.channel, kind, id, taken: false };
+    this.live = { to: m.senderId, channel: m.channel, kind, id, taken: false, passed: false };
   }
 
   /**
@@ -87,7 +91,7 @@ export class StatusLine {
     const id = await l.id;
     // No id: the line cannot be edited. Not live any more: /stop got there first.
     if (id === undefined || this.live !== l) return false;
-    if (chunks(text).length !== 1) {
+    if (l.passed || chunks(text).length !== 1) {
       // Too long for one message: it goes out below, and the line stops claiming to search.
       await this.close(l, id, STATUS_DONE[l.kind]);
       return false;
@@ -103,6 +107,11 @@ export class StatusLine {
     }
     this.audit('send', `${l.channel} ${text.length} chars`);
     return true;
+  }
+
+  /** Something else was sent to him while the line is on show (a "still working" notice): the answer must then come below it. */
+  passedBy(): void {
+    if (this.live) this.live.passed = true;
   }
 
   /** /stop: the line says so at once. Never waited for. */

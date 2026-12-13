@@ -10,7 +10,7 @@ export const BURST_MAX = 8;
 export interface BurstHooks {
   /** True for the paired owner on the message's own channel. Nobody else ever touches a burst. */
   owner(m: InboundMessage): boolean;
-  /** True while a card waits for a tap: then "ok" or "yes" is a typed approval and never waits. */
+  /** True while a card waits for a tap, or may be on its way (a turn is running): then "ok" or "yes" never waits and never merges. */
   cardOpen(): boolean;
   /** Called for each line the moment it arrives, before any waiting (the emoji reaction). */
   arrived(m: InboundMessage): void;

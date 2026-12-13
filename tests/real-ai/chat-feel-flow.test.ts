@@ -71,7 +71,7 @@ async function pairedApp(page = NEWS, readerDelayMs = 0) {
       return { text: page };
     },
   };
-  const app = new App(store, realBrain(), channel, () => T0, { timeZone: TZ, reader, feel: FEEL_ON });
+  const app = new App(store, realBrain(), channel, () => T0, { timeZone: TZ, reader, feel: FEEL_ON, slowMs: 600_000 });
   let ids = 100;
   const send = (text: string) => app.enqueue({ channel: 'telegram', senderId: 'owner', text, at: T0, messageId: String(++ids) });
   /** Everything new the owner saw for one message, as it reads at the end (edits applied). */
@@ -104,7 +104,10 @@ for (let run = 1; run <= RUNS; run++) {
     const users = store.recentMessages(10).filter((t) => t.role === 'user');
     assert.deepEqual(users.map((t) => t.text), ['hii\nhi']);
     // Each line got its reaction, on its own message.
-    assert.deepEqual(channel.reactions.map((r) => r.messageId), ['101', '102']);
+    const ids = channel.reactions.map((r) => r.messageId);
+    assert.deepEqual(ids.slice(0, 2), ['101', '102']);
+    // The answer's own emoji, when the model writes one, goes on the last line only.
+    assert.ok(ids.length <= 3 && ids.slice(2).every((id) => id === '102'), JSON.stringify(channel.reactions));
   });
 
   test(`FLOW-2 run ${run} (M2-1e): a command sent right after a line is answered in order and neither is lost`, async () => {

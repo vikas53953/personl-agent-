@@ -1,7 +1,7 @@
 import type { Attachment, Brain, BrainReply, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, WebReader } from './types.js';
 import type { Store } from './store.js';
 import { Gate } from './gate.js';
-import { TYPING_EVERY_MS, reactionFor, reactAsk, reactPick, reactedLine, type Feel } from './feel.js';
+import { TYPING_EVERY_MS, reactionFor, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { Burst } from './burst.js';
 import { StatusLine } from './status-line.js';
 import { stopSays } from './stop-says.js';
@@ -306,7 +306,7 @@ export class App {
   private feel: Feel;
   /** M2-1: his plain typed lines waiting a moment to be read as one turn. Off without feel.burstMs. */
   /** M2-9: his messages that arrived while another one was being worked on. */
-  private waited = new Set<InboundMessage>();
+  private waited = new Set<string>();
   private quoting: string | undefined;
   private burst: Burst | undefined;
   /** M2-3: the "Searching..." line of the turn running now. Off without feel.searching. */
@@ -371,6 +371,7 @@ export class App {
       // M2: lines still waiting to be read are dropped, a "Searching..." line says Stopped, and the reply names what was halted.
       const waiting = this.burst?.drop();
       this.statusLine?.stop();
+      this.waited.clear();
       const stopped = (this.feel.stopSays && stopSays(this.running ?? waiting)) || TEXT.stopped;
       // The halted request stays in the chat the model reads. Without this line it looks unanswered,
       // and the model answers it on the owner's next message (seen on 13 Dec 2026: a stopped search came back on "hi").
@@ -400,7 +401,6 @@ export class App {
   /** M2-1: a merged burst takes its place in line, as enqueue() does for one message. Its lines got their reaction on arrival. */
   private line(m: InboundMessage): Promise<void> {
     const epoch = this.epoch;
-    this.markWaited(m);
     this.queue = this.queue
       .then(() => (epoch === this.epoch ? this.turn(m, epoch) : this.store.audit('stop', 'queued message dropped')))
       .catch((e) => {
@@ -409,10 +409,15 @@ export class App {
     return this.queue;
   }
 
+  /** M2-9: the id to quote, once, when this message had to wait. */
+  private quoteFor(m: InboundMessage): string | undefined {
+    return m.messageId && this.waited.delete(m.messageId) ? m.messageId : undefined;
+  }
+
   /** M2-9: a typed line from the owner that arrives while another turn runs will get a quoted answer. */
   private markWaited(m: InboundMessage): void {
-    if (!this.feel.replyTo || !this.running || !m.messageId || m.text.trim().startsWith('/')) return;
-    if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) this.waited.add(m);
+    if (!this.feel.replyTo || !this.running || m.tap || !m.messageId || m.channel !== 'telegram' || m.text.trim().startsWith('/')) return;
+    if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) this.waited.add(m.messageId);
   }
 
   /** M2 chat feel (src/feel.ts): each part exists only when its switch is on. */
@@ -420,8 +425,8 @@ export class App {
     if (this.feel.burstMs) {
       this.burst = new Burst(this.feel.burstMs, {
         owner: (m) => this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId),
-        cardOpen: () => this.approvals.open().length > 0,
-        arrived: (m) => this.react(m, reactionFor(m)),
+        cardOpen: () => this.approvals.open().length > 0 || this.running !== undefined,
+        arrived: (m) => (this.markWaited(m), this.react(m, reactionFor(m))),
         line: (m) => this.line(m),
         dropped: () => this.store.audit('stop', 'queued message dropped'),
       });
@@ -524,7 +529,7 @@ export class App {
       const w = this.prepareWrite(reply.text);
       const out = [own.text, ...own.lines, ...w.lines].filter(Boolean).join('\n');
       // M2-2: nothing to say and nothing to propose, but a REACT line: the answer is that emoji on his message.
-      const emoji = out || w.write ? undefined : reactAsk(reply.text);
+      const emoji = w.write ? undefined : out ? (own.lines.length ? undefined : reactEcho(out)) : reactAsk(reply.text);
       if (!emoji) this.reactBeside(m, reply.text);
       if (emoji) await this.reactReply(m, emoji);
       else if (out || !w.write) await this.say(m, out || TEXT.noAnswer);
@@ -533,13 +538,13 @@ export class App {
     }
 
     // From here on the turn takes in text written by strangers. The reply written from it is
-    // only cleaned and delivered (Rule of Two): no directive in it is ever applied.
+    // only cleaned and delivered (Rule of Two): no directive in it is ever applied, except that its REACT line may put one emoji from the fixed list on his message.
     const withOwn = (answer: string) => [answer, ...own.lines].filter(Boolean).join('\n');
     // M2-8: the first reply saw his own words only; its emoji lands while the lookup runs.
     this.reactBeside(m, reply.text);
     if (asked) return this.fromGoogle(m, epoch, asked, withOwn, setByOwn);
     if (query) {
-      this.statusLine?.show(m, 'web'); // M2-3
+      this.statusLine?.show(m, 'web', this.quoteFor(m)); // M2-3
       const results = await this.lookUp(query, epoch);
       if (epoch !== this.epoch) return;
       // The owner's memory stays out of a turn that holds web text.
@@ -635,9 +640,10 @@ export class App {
     const w = this.prepareWrite(replyText);
     const text = [clean(found.text), ...w.lines].filter(Boolean).join('\n');
     // M2-2: here a REACT line can only put its emoji, and only when nothing else goes out.
-    const emoji = text || cards.length > 0 || w.write || told ? undefined : reactAsk(replyText);
+    // A reply written from the outside text itself is never just an emoji: a page must not be able to swallow his answer.
+    const emoji = fromUntrusted || cards.length > 0 || w.write || told ? undefined : text ? reactEcho(text) : reactAsk(replyText);
     if (!emoji) this.reactBeside(m, replyText);
-    const answer = text || (cards.length > 0 || w.write || told || emoji ? '' : TEXT.noAnswer);
+    const answer = (emoji ? '' : text) || (cards.length > 0 || w.write || told || emoji ? '' : TEXT.noAnswer);
     const out = wrap(answer);
     if (out) await this.say(m, out, fromUntrusted);
     else if (emoji) await this.reactReply(m, emoji, fromUntrusted);
@@ -688,8 +694,11 @@ export class App {
     this.speech?.said.push(text);
     this.store.addMessage(m.channel, { role: 'assistant', text, ...(tainted ? { tainted: true } : {}) }, this.now());
     // M2-3: the first answer after a "Searching..." line is written over that line instead of sent as a new message.
+    const epoch = this.epoch;
     if (this.statusLine && (await this.statusLine.replace(m, text))) return;
-    if (this.waited.delete(m)) this.quoting = m.messageId;
+    // /stop came while the line was still going out: it reads "Stopped." now, and no answer follows it.
+    if (this.statusLine && epoch !== this.epoch) return;
+    this.quoting = this.quoteFor(m);
     await this.send(m, text);
   }
 
@@ -718,7 +727,8 @@ export class App {
       ...saved.map((f) => `Saved: ${f}`),
     ];
     // A directive too broken to parse is still left in the text; say so, never drop it silently.
-    const left = [...(mem.text.match(DIRECTIVES) ?? []), ...(mem.text.replace(DIRECTIVES, '').match(UNCLOSED) ?? [])];
+    const rest = withoutReact(mem.text);
+    const left = [...(rest.match(DIRECTIVES) ?? []), ...(rest.replace(DIRECTIVES, '').match(UNCLOSED) ?? [])];
     if (found.rejected > 0 || left.some((d) => /^\[\[REMIND/.test(d))) lines.push(TEXT.reminderRejected);
     if (mem.rejected > 0 || saved.length < mem.remember.length || left.some((d) => /^\[\[(REMEMBER|FORGET)/.test(d))) {
       lines.push(TEXT.memoryRejected);
@@ -758,7 +768,7 @@ export class App {
     if (asked === 'bad') return say(TEXT.lookupRejected);
     const google = this.google;
     if (!google?.connected()) return say(TEXT.googleOff);
-    this.statusLine?.show(m, asked.kind); // M2-3
+    this.statusLine?.show(m, asked.kind, this.quoteFor(m)); // M2-3
 
     const ctl = new AbortController();
     this.inFlight = ctl;
@@ -849,6 +859,7 @@ export class App {
       if (epoch !== this.epoch || (this.noticed.m === m && this.noticed.texts.has(key))) return;
       if (this.noticed.m !== m) this.noticed = { m, texts: new Set() };
       this.noticed.texts.add(key);
+      this.statusLine?.passedBy();
       await this.send(m, text).catch(() => undefined);
     };
 
@@ -1074,7 +1085,7 @@ export class App {
     } finally {
       clearInterval(ticker);
       if (this.running === m) this.running = undefined;
-      this.waited.delete(m);
+      if (m.messageId) this.waited.delete(m.messageId);
       if (this.statusLine) await this.statusLine.end(epoch !== this.epoch); // M2-3: a line still showing is closed
     }
   }
@@ -1092,6 +1103,12 @@ export class App {
    * when the chat app refuses it, the emoji goes as a one-character message instead.
    */
   private async reactReply(m: InboundMessage, emoji: string, tainted = false): Promise<void> {
+    // Law 5: with a card waiting, a bare emoji on "theek hai bhej do" would read as done. He is told to tap.
+    if (this.approvals.open().length > 0) {
+      this.react(m, emoji);
+      const typedCodes = m.channel === 'whatsapp' || m.channel === 'imessage';
+      return this.say(m, typedCodes ? WA_COMMAND_TEXT.typedApproval : CARD.typedApproval, tainted);
+    }
     this.store.addMessage(m.channel, { role: 'assistant', text: reactedLine(emoji), ...(tainted ? { tainted: true } : {}) }, this.now());
     if (m.messageId && this.channel.react) {
       try {
