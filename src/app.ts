@@ -332,7 +332,7 @@ export class App {
     }
     this.approvals = new Approvals(store, channel, now, this.tz, executors);
     this.feel = opts.feel ?? {};
-    if (this.feel.choices) this.choices = new Choices();
+    if (this.feel.choices) this.choices = new Choices(store, channel, now, (c) => this.enqueue(c));
     if (this.feel.reminderButtons || this.feel.choices) this.taps = new ReminderTaps(store, channel, now, this.tz, this.choices);
   }
 
@@ -354,6 +354,8 @@ export class App {
       if (m.tap.data !== undefined && this.taps) return this.taps.tap(m, owner).catch((e) => this.store.audit('error', `tap: ${errText(e)}`));
       return this.approvals.tap(m, owner).catch((e) => this.store.audit('error', `tap: ${errText(e)}`));
     }
+    // M3: any new message of his, /stop too, ends the choice buttons shown before it (src/choices.ts).
+    if (this.choices && this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) this.choices.drop(m);
     // /stop must not wait in line behind the work it is meant to halt.
     if (/^\/stop(@\w+)?(\s|$)/i.test(m.text.trim()) && this.gate.isOwner(m.channel, m.senderId)) {
       this.epoch++;
@@ -477,6 +479,13 @@ export class App {
       : this.applyOwnDirectives(reply.text);
     const setByOwn = own.set;
     if (!query && !asked) {
+      // M3: this reply saw his own words only, so a question in it may carry its answers as buttons (src/choices.ts).
+      // A CHOICES line next to any other directive is refused there, so nothing else in this reply is skipped.
+      const options = own.text && own.lines.length === 0 ? this.choices?.offer(reply.text, m) : undefined;
+      if (options) {
+        this.speech?.said.push(own.text);
+        return this.choices!.ask(m, own.text, options);
+      }
       // A mail or event is only ever a card (S2 law 5). It warns when the chat it was written from holds outside text.
       const w = this.prepareWrite(reply.text);
       const out = [own.text, ...own.lines, ...w.lines].filter(Boolean).join('\n');

@@ -90,7 +90,7 @@ async function main(): Promise<void> {
     whatsapp,
     voiceIn: voice.voiceIn,
     voiceOut: voice.voiceOut,
-    feel: { reminderButtons: true },
+    feel: { reminderButtons: true, choices: true },
   });
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,
