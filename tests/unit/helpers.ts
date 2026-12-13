@@ -1,4 +1,4 @@
-import type { Attachment, Brain, BrainOptions, BrainReply, ChannelAdapter, ChatTurn, InboundMessage, OutboundMessage } from '../../src/types.js';
+import type { Attachment, Brain, Button, BrainOptions, BrainReply, ChannelAdapter, ChatTurn, InboundMessage, OutboundMessage } from '../../src/types.js';
 import type { Store } from '../../src/store.js';
 
 /**
@@ -9,7 +9,7 @@ export class FakeChannel implements ChannelAdapter {
   readonly channel = 'telegram' as const;
   sent: OutboundMessage[] = [];
   /** Every card edit: the message id and its new text. */
-  edits: { to: string; messageId: string; text: string }[] = [];
+  edits: { to: string; messageId: string; text: string; buttonRows?: Button[][] }[] = [];
   /** Every tap answer, with its toast text when there was one. */
   acks: { ackId: string; text: string | undefined }[] = [];
   private handler: ((m: InboundMessage) => Promise<void>) | undefined;
@@ -22,8 +22,20 @@ export class FakeChannel implements ChannelAdapter {
     this.sent.push(m);
     return String(this.sent.length);
   }
-  async edit(to: string, messageId: string, text: string): Promise<void> {
-    this.edits.push({ to, messageId, text });
+  async edit(to: string, messageId: string, text: string, buttonRows?: Button[][]): Promise<void> {
+    this.edits.push({ to, messageId, text, ...(buttonRows ? { buttonRows } : {}) });
+  }
+  /** A tap on a reminder or choice button: its data, as the Telegram adapter passes it on. Needs start() first. */
+  press(data: string, fromId: string, chatId: string | null = fromId, messageId?: string): Promise<void> {
+    if (!this.handler) throw new Error('FakeChannel.press before start()');
+    const m: InboundMessage = { channel: 'telegram', senderId: fromId, text: '', at: new Date(), tap: { proposalId: '', choice: 'cancel', data, ackId: `ack-${++this.taps}` } };
+    if (messageId) m.tap!.messageId = messageId;
+    if (chatId !== null) m.chatId = chatId;
+    return this.handler(m);
+  }
+  /** Every button of a sent message, rows flattened. */
+  buttonsOf(m: OutboundMessage | undefined): Button[] {
+    return m?.buttonRows?.flat() ?? m?.buttons ?? [];
   }
   async ack(ackId: string, text?: string): Promise<void> {
     this.acks.push({ ackId, text });

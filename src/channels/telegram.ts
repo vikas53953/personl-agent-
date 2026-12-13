@@ -1,4 +1,4 @@
-import type { ChannelAdapter, InboundFile, InboundMessage, OutboundMessage, Tap } from '../types.js';
+import type { Button, ChannelAdapter, InboundFile, InboundMessage, OutboundMessage, Tap } from '../types.js';
 import { FileTooBig, LIMITS, declaredKind } from '../media.js';
 
 const API = 'https://api.telegram.org';
@@ -92,6 +92,19 @@ export function parseTapData(data: string | undefined): Tap {
 }
 
 /**
+ * A tap as the app gets it. Approval cards (`ap:` / `cx:`) are read exactly as before. Any other
+ * button data (a reminder button, a choice) is passed on as `data` for the app to check;
+ * Telegram allows 64 bytes, and longer or odd data is not passed on at all.
+ */
+export function tapOf(data: string | undefined): Tap {
+  const tap = parseTapData(data);
+  if (!tap.proposalId && data && !/^(ap|cx):/.test(data) && /^[\w:.-]{1,64}$/.test(data)) tap.data = data;
+  return tap;
+}
+
+const keyboard = (rows: Button[][]) => rows.filter((r) => r.length > 0).map((r) => r.map((b) => ({ text: b.label, callback_data: b.data })));
+
+/**
  * The reactions this agent uses, all from Telegram's allowed list
  * (core.telegram.org/bots/api#reactiontypeemoji). A wave, a tick and a clock are not on that list.
  */
@@ -165,13 +178,12 @@ export class TelegramAdapter implements ChannelAdapter {
   async send(m: OutboundMessage): Promise<string | undefined> {
     const pieces = chunks(m.text);
     // A card must be one message: split in two, its buttons would sit under text that may not show who it goes to.
-    if (m.buttons?.length && pieces.length > 1) throw new Error('card too long');
+    const rows = m.buttonRows?.some((r) => r.length > 0) ? m.buttonRows : m.buttons?.length ? [m.buttons] : [];
+    if (rows.length > 0 && pieces.length > 1) throw new Error('card too long');
     let id: string | undefined;
     for (const [i, text] of pieces.entries()) {
       const body: Record<string, unknown> = { chat_id: m.to, text, link_preview_options: { is_disabled: true } };
-      if (m.buttons?.length && i === pieces.length - 1) {
-        body.reply_markup = { inline_keyboard: [m.buttons.map((b) => ({ text: b.label, callback_data: b.data }))] };
-      }
+      if (rows.length > 0 && i === pieces.length - 1) body.reply_markup = { inline_keyboard: keyboard(rows) };
       const sent = (await this.retrying('sendMessage', body)) as { message_id?: number } | undefined;
       if (typeof sent?.message_id === 'number') id = String(sent.message_id);
     }
@@ -183,14 +195,14 @@ export class TelegramAdapter implements ChannelAdapter {
    * A card longer than one piece was sent in several; only its last piece can change,
    * so the last piece of the new text is used.
    */
-  async edit(to: string, messageId: string, text: string): Promise<void> {
+  async edit(to: string, messageId: string, text: string, buttonRows?: Button[][]): Promise<void> {
     const last = chunks(text).at(-1) ?? text.slice(0, MAX_MESSAGE);
     await this.retrying('editMessageText', {
       chat_id: to,
       message_id: Number(messageId),
       text: last,
       link_preview_options: { is_disabled: true },
-      reply_markup: { inline_keyboard: [] },
+      reply_markup: { inline_keyboard: keyboard(buttonRows ?? []) },
     });
   }
 
@@ -248,8 +260,9 @@ export class TelegramAdapter implements ChannelAdapter {
               senderId: String(q.from.id),
               text: '',
               at: new Date(),
-              tap: { ...parseTapData(q.data), ackId: q.id },
+              tap: { ...tapOf(q.data), ackId: q.id },
             };
+            if (q.message && typeof q.message.message_id === 'number') tap.tap!.messageId = String(q.message.message_id);
             if (q.message && q.message.chat.type === 'private') tap.chatId = String(q.message.chat.id);
             onMessage(tap).catch(() => this.log('a button press could not be handled'));
             continue;

@@ -33,3 +33,14 @@ export function reactionFor(m: Pick<InboundMessage, 'text' | 'files' | 'attachme
 
 /** Telegram shows "typing" for about 5 seconds, so it is sent again a little sooner than that. */
 export const TYPING_EVERY_MS = 4000;
+
+/**
+ * Feel behaviour that would change what older tests see. Everything is off in `App` by
+ * default and switched on in `src/main.ts`. Each milestone adds its own fields.
+ */
+export interface Feel {
+  /** M3: Done and snooze under a fired reminder, Undo after "Reminder set:", Cancel buttons under /reminders, the list by plain words. */
+  reminderButtons?: boolean;
+  /** M3: a question from the model may come with two to four answers as buttons ([[CHOICES ...]]). */
+  choices?: boolean;
+}

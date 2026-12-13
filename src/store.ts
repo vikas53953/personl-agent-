@@ -269,10 +269,17 @@ export class Store {
     return rows.reverse().map((r) => ({ at: r.at, kind: r.kind, detail: r.detail }));
   }
 
-  addJob(dueAt: Date, repeat: Repeat, text: string, urgent: boolean): void {
-    this.db
+  /** Returns the new job's id. Ids are never used twice, so a button can name a job safely. */
+  addJob(dueAt: Date, repeat: Repeat, text: string, urgent: boolean): number {
+    const r = this.db
       .prepare('INSERT INTO jobs (due_at, repeat, text, urgent) VALUES (?, ?, ?, ?)')
       .run(dueAt.toISOString(), repeat, text, urgent ? 1 : 0);
+    return Number(r.lastInsertRowid);
+  }
+
+  getJob(id: number): Job | undefined {
+    const r = this.db.prepare('SELECT * FROM jobs WHERE id = ?').get(id) as unknown as JobRow | undefined;
+    return r ? toJob(r) : undefined;
   }
 
   /** All pending jobs, soonest first. ISO timestamps in UTC sort correctly as text. */

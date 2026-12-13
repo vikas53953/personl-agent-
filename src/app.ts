@@ -1,7 +1,9 @@
 import type { Attachment, Brain, BrainReply, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, WebReader } from './types.js';
 import type { Store } from './store.js';
 import { Gate } from './gate.js';
-import { TYPING_EVERY_MS, reactionFor } from './feel.js';
+import { TYPING_EVERY_MS, reactionFor, type Feel } from './feel.js';
+import { ReminderTaps } from './reminder-taps.js';
+import { Choices } from './choices.js';
 import { addAll, confirmation, extractReminders, listText, briefText, type ReminderRequest } from './reminders.js';
 import { extractMemory, memoryList, memoryNote, MAX_FACTS } from './memory.js';
 import { escapeTags } from './agent/claude-code-brain.js';
@@ -138,6 +140,8 @@ export interface AppOptions {
   voiceOut?: VoiceOut;
   /** iMessage (S3 section I), when IMESSAGE_ENABLED=1 and its route is built. */
   imessage?: IMessageAdapter;
+  /** Feel behaviour, all off by default (see src/feel.ts). */
+  feel?: Feel;
 }
 
 /** S3 section T: what one turn said, for the voice reply after it. */
@@ -298,6 +302,10 @@ export class App {
   private turnNote: string | undefined;
   /** Set while a turn that may get a voice reply runs (S3 section T). */
   private speech: Speech | undefined;
+  private feel: Feel;
+  /** M3: taps on reminder buttons and choices. Undefined when both are off. */
+  private taps: ReminderTaps | undefined;
+  private choices: Choices | undefined;
 
   constructor(
     private store: Store,
@@ -323,6 +331,9 @@ export class App {
       executors.register(new MailExecutor(this.google, store, this.tz)).register(new EventExecutor(this.google, store, this.tz));
     }
     this.approvals = new Approvals(store, channel, now, this.tz, executors);
+    this.feel = opts.feel ?? {};
+    if (this.feel.choices) this.choices = new Choices();
+    if (this.feel.reminderButtons || this.feel.choices) this.taps = new ReminderTaps(store, channel, now, this.tz, this.choices);
   }
 
   async start(): Promise<void> {
@@ -340,6 +351,7 @@ export class App {
     // A tap never waits in line and never reaches the model. The gate decides who may tap.
     if (m.tap) {
       const owner = this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId);
+      if (m.tap.data !== undefined && this.taps) return this.taps.tap(m, owner).catch((e) => this.store.audit('error', `tap: ${errText(e)}`));
       return this.approvals.tap(m, owner).catch((e) => this.store.audit('error', `tap: ${errText(e)}`));
     }
     // /stop must not wait in line behind the work it is meant to halt.

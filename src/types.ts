@@ -46,6 +46,13 @@ export interface Tap {
   choice: 'approve' | 'cancel';
   /** What the adapter needs to answer the tap (Telegram callback_query id). */
   ackId?: string;
+  /**
+   * The button's own data when it is not an approval card's (`ap:` / `cx:`): a reminder
+   * button or a choice. Then proposalId is empty. The app checks it; nothing here is trusted.
+   */
+  data?: string;
+  /** The id of the message the button sits under, when the chat app gives it. */
+  messageId?: string;
 }
 
 export interface Attachment {
@@ -66,6 +73,8 @@ export interface OutboundMessage {
   text: string;
   /** One row of buttons under the message. An adapter without buttons ignores them. */
   buttons?: Button[];
+  /** Several rows of buttons. When given, it is used instead of `buttons`. */
+  buttonRows?: Button[][];
 }
 
 /** One per chat app. All app-specific rules stay inside the adapter. */
@@ -74,8 +83,8 @@ export interface ChannelAdapter {
   start(onMessage: (m: InboundMessage) => Promise<void>): Promise<void>;
   /** Resolves to the id of the sent message (the last piece when it was cut), when the app has one. */
   send(m: OutboundMessage): Promise<string | undefined>;
-  /** Changes a sent message's text and removes its buttons. */
-  edit?(to: string, messageId: string, text: string): Promise<void>;
+  /** Changes a sent message's text and removes its buttons, or sets the given rows of buttons instead. */
+  edit?(to: string, messageId: string, text: string, buttonRows?: Button[][]): Promise<void>;
   /** Sends a voice note (Ogg Opus bytes). Only Telegram has it; the bytes are not kept (S3-T6). */
   sendVoice?(to: string, ogg: Uint8Array): Promise<void>;
   /** Answers a tap so the button stops spinning, with an optional short toast. */

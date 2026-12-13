@@ -141,6 +141,7 @@ export function briefText(jobs: Job[], now: Date, tz: string, extra = ''): strin
   }
 }
 
-export function addAll(store: Store, requests: ReminderRequest[]): void {
-  for (const r of requests) store.addJob(r.at, r.repeat, r.text, r.urgent);
+/** Stores them and returns their job ids, in the same order. */
+export function addAll(store: Store, requests: ReminderRequest[]): number[] {
+  return requests.map((r) => store.addJob(r.at, r.repeat, r.text, r.urgent));
 }
