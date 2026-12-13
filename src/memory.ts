@@ -11,10 +11,20 @@ export interface MemoryChanges {
   /** The reply with every memory directive removed. */
   text: string;
   remember: string[];
+  /**
+   * M5: the facts, among `remember`, that the model marked `"quiet":true` (noticed in passing, not
+   * asked for). A fact written twice counts only when every copy of it is marked.
+   */
+  quiet: string[];
   /** Facts to delete, already resolved from their list numbers. */
   forget: Fact[];
   rejected: number;
+  /** M5: how many of `rejected` were REMEMBER lines marked quiet. */
+  rejectedQuiet: number;
 }
+
+/** M5: a REMEMBER line the model marked as noticed in passing. Read from the raw line, so a broken one counts too. */
+const QUIET_MARK = /"quiet"\s*:\s*true/;
 
 /**
  * The model asks to save or delete a fact by writing [[REMEMBER {...}]] or
@@ -24,8 +34,11 @@ export interface MemoryChanges {
  */
 export function extractMemory(reply: string, facts: Fact[]): MemoryChanges {
   const remember: string[] = [];
+  const quiet: string[] = [];
   const forget: Fact[] = [];
+  const loud = new Set<string>();
   let rejected = 0;
+  let rejectedQuiet = 0;
 
   for (const m of reply.matchAll(FORGET)) {
     const n = parse(m[1])?.n;
@@ -34,13 +47,73 @@ export function extractMemory(reply: string, facts: Fact[]): MemoryChanges {
     else rejected++;
   }
   for (const m of reply.matchAll(REMEMBER)) {
-    const raw = parse(m[1])?.fact;
+    const o = parse(m[1]);
+    const raw = o?.fact;
     const fact = typeof raw === 'string' ? raw.replace(/[\u0000-\u001f]/g, ' ').trim().replace(/\s+/g, ' ') : '';
-    if (fact && fact.length <= MAX_FACT && remember.length < MAX_PER_REPLY) remember.push(fact);
-    else rejected++;
+    const marked = o ? o.quiet === true : QUIET_MARK.test(m[1] ?? '');
+    if (fact && fact.length <= MAX_FACT && remember.length < MAX_PER_REPLY) {
+      remember.push(fact);
+      if (!marked) loud.add(fact);
+      else if (!quiet.includes(fact)) quiet.push(fact);
+    } else {
+      rejected++;
+      if (marked) rejectedQuiet++;
+    }
   }
   const text = reply.replace(REMEMBER, '').replace(FORGET, '').replace(/\n{3,}/g, '\n\n').trim();
-  return { text, remember, forget, rejected };
+  return { text, remember, quiet: quiet.filter((f) => !loud.has(f)), forget, rejected, rejectedQuiet };
+}
+
+/** M5: a fact with one of these in it is never saved without the owner seeing it. */
+const SECRET = /\b(pins?|otps?|passwords?|passcodes?|cvv|aadhaa?r|pan|card\s+number|account\s+number)\b|\d{6,}/i;
+
+/** M5: what `quietSaves` settles for one reply. */
+export interface QuietSaves {
+  /** The facts to save, each once. */
+  remember: string[];
+  /** Those among them saved without a "Saved:" line. */
+  hidden: string[];
+  /** True for a fact, or a leftover REMEMBER line, whose refusal the owner is not told about. */
+  silent(factOrLine: string): boolean;
+  /** Refused lines the owner is told about. */
+  rejected: number;
+}
+
+/**
+ * M5 quiet saves, for a reply written from the owner's own words. A fact is saved once however
+ * often the reply has it. With `on` (the chat holds no outside text and the message was not
+ * forwarded) a fact marked quiet is saved without a line, and:
+ * - one that holds a secret (a PIN, an OTP, a card or account number, six or more digits in a
+ *   row) is dropped without a word and never stored;
+ * - one the list already has (compared in lower case) is skipped without a word;
+ * - a quiet line that is refused (too long, broken, the sixth in a reply, memory full) earns no
+ *   error line;
+ * - when the same reply forgets something, it is a correction, so the new fact shows its line.
+ * Without `on` every fact is an ordinary one: its line shows and its refusal is told.
+ */
+export function quietSaves(mem: MemoryChanges, stored: Fact[], on: boolean): QuietSaves {
+  const once = [...new Set(mem.remember)];
+  if (!on) return { remember: once, hidden: [], silent: () => false, rejected: mem.rejected };
+  const same = (s: string) => s.trim().toLowerCase();
+  const known = new Set(stored.filter((f) => !mem.forget.includes(f)).map((f) => same(f.fact)));
+  const quiet = new Set(mem.quiet);
+  const remember = once.filter((f) => !quiet.has(f) || (!SECRET.test(f) && !known.has(same(f))));
+  return {
+    remember,
+    hidden: mem.forget.length > 0 ? [] : remember.filter((f) => quiet.has(f)),
+    silent: (x) => quiet.has(x) || (/^\[\[REMEMBER\b/.test(x) && QUIET_MARK.test(x)),
+    rejected: mem.rejected - mem.rejectedQuiet,
+  };
+}
+
+/**
+ * M5: the reply without its REMEMBER lines marked quiet. A turn that holds outside text never
+ * saves anything; a fact the model only noticed in passing is then just dropped, with no
+ * second model call and no line telling the owner that memory is off.
+ */
+export function withoutQuiet(text: string): string {
+  const drop = (line: string) => (QUIET_MARK.test(line) ? '' : line);
+  return text.replace(/\[\[REMEMBER\b.*?\]\]/gs, drop).replace(/\[\[REMEMBER\b(?:(?!\[\[|\]\])[\s\S])*$/, drop);
 }
 
 function parse(json: string | undefined): Record<string, unknown> | undefined {

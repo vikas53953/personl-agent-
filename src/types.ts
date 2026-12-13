@@ -20,6 +20,8 @@ export interface InboundMessage {
    * only then calls download(), so a stranger's file or a refused one is never fetched.
    */
   files?: InboundFile[];
+  /** M5 law 4: the chat app marks the message as forwarded, so its text or caption is not the owner's own words. */
+  forwarded?: boolean;
 }
 
 export interface InboundFile {

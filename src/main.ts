@@ -17,6 +17,7 @@ import { WhatsAppService, spareNumber } from './channels/whatsapp/service.js';
 import { baileysBackend } from './channels/whatsapp/baileys-socket.js';
 import { sweepVoiceTemp, voiceFromSettings, voiceSettings, voiceTmpDir } from './voice/voice.js';
 import { imessageRoute } from './channels/imessage/backend.js';
+import { Friend } from './followups.js';
 
 async function main(): Promise<void> {
   const upSince = new Date();
@@ -75,6 +76,8 @@ async function main(): Promise<void> {
     config.brain === 'plan'
       ? new BriefWriter(store, brain, config.timeZone, () => new Date(), { reader, google })
       : undefined;
+  // M5: follow-ups, the daily check-in and open loops. The app and the scheduler share the one object.
+  const friend = new Friend(store, config.timeZone, () => new Date(), brain);
   const app = new App(store, brain, channels, () => new Date(), {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.
@@ -90,13 +93,15 @@ async function main(): Promise<void> {
     whatsapp,
     voiceIn: voice.voiceIn,
     voiceOut: voice.voiceOut,
+    feel: { friend: true },
+    friend,
   });
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,
     authStatus: config.brain === 'plan' ? () => runAuthStatus(findClaude()) : undefined,
   });
   const deadman = new DeadMan(config.deadmanUrl);
-  const scheduler = new Scheduler(store, channels, config.timeZone, () => new Date(), google, brief);
+  const scheduler = new Scheduler(store, channels, config.timeZone, () => new Date(), google, brief, friend);
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();
@@ -122,6 +127,7 @@ async function main(): Promise<void> {
     stopping = true;
     channels.stop(); // take no new messages, on Telegram or WhatsApp
     scheduler.stop();
+    friend.stop(); // a check-in being written is not sent
     watch?.stop();
     deadman.stop();
     // A message already taken from Telegram will not be sent again, so it is answered before leaving, within reason.

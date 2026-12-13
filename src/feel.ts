@@ -33,3 +33,9 @@ export function reactionFor(m: Pick<InboundMessage, 'text' | 'files' | 'attachme
 
 /** Telegram shows "typing" for about 5 seconds, so it is sent again a little sooner than that. */
 export const TYPING_EVERY_MS = 4000;
+
+/** Feel switches for App (`AppOptions.feel`). Each is off unless set; `src/main.ts` turns them on. */
+export interface Feel {
+  /** M5: follow-ups, daily check-in, open loops, quiet saves. */
+  friend?: boolean;
+}
