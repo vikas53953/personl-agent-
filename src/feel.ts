@@ -35,10 +35,14 @@ export function reactionFor(m: Pick<InboundMessage, 'text' | 'files' | 'attachme
 export const TYPING_EVERY_MS = 4000;
 
 /**
- * Feel switches (13 Dec 2026). Each is off in `App` unless given, so older tests see the old
- * behaviour, and on in `src/main.ts`.
+ * Feel behaviour that would change what older tests see. Everything is off in `App` by
+ * default and switched on in `src/main.ts`. Each milestone adds its own fields.
  */
 export interface Feel {
+  /** M3: Done and snooze under a fired reminder, Undo after "Reminder set:", Cancel buttons under /reminders, the list by plain words. */
+  reminderButtons?: boolean;
+  /** M3: a question from the model may come with two to four answers as buttons ([[CHOICES ...]]). */
+  choices?: boolean;
   /**
    * M4: a web answer ends with a "Sources:" block of 1 to 3 links from the reader's result of
    * that turn, and every other link in a reply written from web, mail, photo or file text is

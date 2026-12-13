@@ -1,4 +1,4 @@
-import type { Channel, ChannelAdapter, InboundMessage, OutboundMessage } from '../types.js';
+import type { Button, Channel, ChannelAdapter, InboundMessage, OutboundMessage } from '../types.js';
 
 /**
  * Several chat apps behind the one adapter the app and the scheduler hold. Each message
@@ -69,9 +69,9 @@ export class ChannelRouter implements ChannelAdapter {
     await this.pick(channel).typing?.(to);
   }
 
-  async edit(to: string, messageId: string, text: string): Promise<void> {
+  async edit(to: string, messageId: string, text: string, buttonRows?: Button[][]): Promise<void> {
     const [a, id] = this.split(messageId);
-    await a.edit?.(to, id, text);
+    await a.edit?.(to, id, text, buttonRows);
   }
 
   async ack(ackId: string, text?: string): Promise<void> {

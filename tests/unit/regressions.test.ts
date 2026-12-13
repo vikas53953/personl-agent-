@@ -162,15 +162,20 @@ test('F3-5: a brief that fails to send is tried again, not lost for the day', as
   assert.match(channel.sent.at(-1)?.text ?? '', /^Good morning/);
 });
 
-test('F3-6: a reminder due 21:59 but caught at 22:00 is labelled held, not late', async () => {
+// Changed on 13 Dec 2026 by the owner: nothing he set is held at night any more.
+test('F3-6: a repeating reminder due 21:59 and caught at 22:00 goes out at once; a leftover "held" mark is cleaned up', async () => {
   const { store, channel, scheduler, clock, app } = await paired();
   await app.enqueue(msg(OWNER, '/brief off'));
-  store.addJob(new Date('2026-12-10T16:29:00Z'), 'daily', 'x', false); // 9:59 pm
+  const id = store.addJob(new Date('2026-12-10T16:29:00Z'), 'daily', 'x', false); // 9:59 pm
+  store.setKv(`held:${id}`, '1'); // as an older version left it
+  const before = channel.sent.length;
   clock.set(new Date('2026-12-10T16:30:05Z')); // 10:00:05 pm
   await scheduler.tick();
+  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), ['Reminder: x']);
+  assert.equal(store.getKv(`held:${id}`), undefined);
   clock.set(new Date('2026-12-11T01:30:05Z')); // 7:00 am
   await scheduler.tick();
-  assert.match(channel.sent.at(-1)?.text ?? '', /^Reminder \(held during quiet hours/);
+  assert.equal(channel.sent.length, before + 1);
 });
 
 test('F1-4: the slow notice never arrives after the answer', async () => {

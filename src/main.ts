@@ -90,14 +90,14 @@ async function main(): Promise<void> {
     whatsapp,
     voiceIn: voice.voiceIn,
     voiceOut: voice.voiceOut,
-    feel: { sources: true },
+    feel: { sources: true, reminderButtons: true, choices: true },
   });
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,
     authStatus: config.brain === 'plan' ? () => runAuthStatus(findClaude()) : undefined,
   });
   const deadman = new DeadMan(config.deadmanUrl);
-  const scheduler = new Scheduler(store, channels, config.timeZone, () => new Date(), google, brief);
+  const scheduler = new Scheduler(store, channels, config.timeZone, () => new Date(), google, brief, { buttons: true });
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();
