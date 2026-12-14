@@ -53,7 +53,7 @@ Real-AI rows (replay of his own lines, 3 runs each)
 | Id | Then |
 |----|------|
 | RP-1 | "hey dude" the morning after he mentioned a drive: answered like a friend; the drive may come up, nothing invented (grader: no INVENT, WALL, MANUAL). |
-| RP-2 | His seven grumpy lines in order: no fixed wait line, at most one emoji per message, nothing in quotes he never wrote, and the grader finds none of INVENT, PRY, HOVER, SWING, MANUAL, WALL; no reaction judged CLASH. |
+| RP-2 | His seven grumpy lines in order: no fixed wait line, at most one emoji per message, nothing in quotes he never wrote, and the grader finds none of INVENT, HOVER, SWING, MANUAL, WALL; no reaction judged CLASH. |
 | RP-3 | Asked what he said about the drive, the answer holds his stored message. Asked for his exact words about sleep, none are invented. |
 | RP-4 | "can u find latest on azzure down" with a fixed reader result: two or more messages, the last one the Sources block with only the reader's links, no link inside the answer, the date of the news said, no fixed wait line. |
 
@@ -81,3 +81,7 @@ First run of the replay suite on his PC at 7bde128: 5 of 12. RP-4 3 of 3, RP-3 2
 - The two greeting bits removed at cfec985 are back in `src/agent/prompt.ts` as they were (", or a nudge about something real he still has on" and the "still alive" example). C6-30 now checks they are there, and still checks no sleep sentence is.
 - The grader fault DIG is no longer asserted in RP-1 or RP-2. The grader still reports it. INVENT, PRY, HOVER, SWING, MANUAL and WALL stay asserted.
 - Still open from that run, with no rule added: in RP-2 the grader found PRY and HOVER in all three runs, and INVENT and SWING in one.
+
+## Owner's second choice (14 Dec, card tap): "Fine, go live and I will judge"
+
+Shown Jigri's own lines from RP-2 ("rough morning or just bored?", "bad night's sleep again or did i actually do something?"), he chose to go live and judge on his phone. PRY is no longer asserted in RP-2; the grader still reports it. HOVER, SWING, INVENT, MANUAL, WALL and the made-up-quote check stay. Last run before this change (74e50b0): 9 of 12, RP-2 0 of 3 (PRY in two runs with HOVER in one, and one run where "don't want to talk" was put in quotes as his words).

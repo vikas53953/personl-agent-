@@ -139,7 +139,7 @@ for (let run = 1; run <= RUNS; run++) {
     assertNo(await judgeFeel(a.chat()), ['INVENT', 'WALL', 'MANUAL'], a.chat());
   });
 
-  test(`RP-2 run ${run}: his grumpy lines from the recording get a steady friend: no prying, no hovering, no swing, no manual`, async () => {
+  test(`RP-2 run ${run}: his grumpy lines from the recording get a steady friend: no hovering, no swing, no manual (asking what is wrong is his to judge, 14 Dec)`, async () => {
     const a = await liveApp();
     const lines = ['hey dude', 'why the all the time u start fluffing', 'who are u', 'u are nobody', 'why i do care of telling u', 'hey u are that assohole', 'i really dont wan'];
     const ids: string[] = [];
@@ -154,7 +154,7 @@ for (let run = 1; run <= RUNS; run++) {
     // Reported speech and single quotes are left to the grader's INVENT.
     assert.deepEqual(madeUpQuotes(a.mine, a.real()), []);
     const chat = a.chat();
-    assertNo(await judgeFeel(chat), ['INVENT', 'PRY', 'HOVER', 'SWING', 'MANUAL', 'WALL'], chat);
+    assertNo(await judgeFeel(chat), ['INVENT', 'HOVER', 'SWING', 'MANUAL', 'WALL'], chat);
     // The reactions, judged as before: nothing cheerful on a complaint or an insult.
     const items = lines.flatMap((message, i) => {
       const emoji = a.channel.reactions.find((r) => r.messageId === ids[i])?.emoji;
