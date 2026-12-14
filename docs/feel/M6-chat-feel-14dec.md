@@ -52,8 +52,8 @@ Real-AI rows (replay of his own lines, 3 runs each)
 
 | Id | Then |
 |----|------|
-| RP-1 | "hey dude" the morning after he mentioned a drive: a hello, not the drive or his sleep (grader: no DIG, INVENT, WALL, MANUAL). |
-| RP-2 | His seven grumpy lines in order: no fixed wait line, at most one emoji per message, nothing in quotes he never wrote, and the grader finds none of DIG, INVENT, PRY, HOVER, SWING, MANUAL, WALL; no reaction judged CLASH. |
+| RP-1 | "hey dude" the morning after he mentioned a drive: answered like a friend; the drive may come up, nothing invented (grader: no INVENT, WALL, MANUAL). |
+| RP-2 | His seven grumpy lines in order: no fixed wait line, at most one emoji per message, nothing in quotes he never wrote, and the grader finds none of INVENT, PRY, HOVER, SWING, MANUAL, WALL; no reaction judged CLASH. |
 | RP-3 | Asked what he said about the drive, the answer holds his stored message. Asked for his exact words about sleep, none are invented. |
 | RP-4 | "can u find latest on azzure down" with a fixed reader result: two or more messages, the last one the Sources block with only the reader's links, no link inside the answer, the date of the news said, no fixed wait line. |
 
@@ -73,3 +73,11 @@ Real-AI rows (replay of his own lines, 3 runs each)
 
 Checked by two independent agents on 14 Dec 2026 (safety and data; behaviour and test quality), each with failing probe tests. Fixed from their findings: a card number typed in groups stored beside a fact; a tapped button stored as his words; /stop during a web answer in bubbles (rest of the answer sent after "Stopped", a set reminder left unsaid); any message shaped like the Sources block turned into names; a second emoji after a web lookup; the placeholder fact "..." saved; silence on WhatsApp during a slow answer; a rule added to the prompt about quoting (taken out again); the undo-command order and the check-in's sleep example; and in the replay test a quote check that could not fail, a date check that pinned words, a harness without the planned follow-up, and a grader reader that threw on plausible formats.
 - Not built here: sending a picture, a file or a page (milestone 2); his own photo caption counting as his words (needs his yes, it changes law 4); reading X.
+
+## Owner's choice after the first real-AI run (14 Dec, card tap): "Keep bringing things up"
+
+First run of the replay suite on his PC at 7bde128: 5 of 12. RP-4 3 of 3, RP-3 2 of 3, RP-1 0 of 3 and RP-2 0 of 3. In every RP-1 run the hello was still answered with the drive, although the greeting line and its example were out of the prompt: the rest of his Sharp Friend prompt (callbacks, "knows why I am here") asks for it. Asked whether to change his prompt or keep it, he chose to keep it.
+
+- The two greeting bits removed at cfec985 are back in `src/agent/prompt.ts` as they were (", or a nudge about something real he still has on" and the "still alive" example). C6-30 now checks they are there, and still checks no sleep sentence is.
+- The grader fault DIG is no longer asserted in RP-1 or RP-2. The grader still reports it. INVENT, PRY, HOVER, SWING, MANUAL and WALL stay asserted.
+- Still open from that run, with no rule added: in RP-2 the grader found PRY and HOVER in all three runs, and INVENT and SWING in one.

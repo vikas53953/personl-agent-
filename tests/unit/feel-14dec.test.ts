@@ -303,9 +303,9 @@ test('C6-27: a long web answer in a block stays one bubble, with the Sources blo
 
 // ---------- the prompt no longer plants what the recording showed ----------
 
-test('C6-30: the prompt holds no line that tells it to open a greeting with an old item, and no sleep sentence to copy', () => {
-  assert.ok(!/nudge about something real/i.test(SYSTEM_PROMPT));
-  assert.ok(!/still alive after that/i.test(SYSTEM_PROMPT));
+test('C6-30: the prompt keeps his own greeting lines (his choice, 14 Dec) and holds no sleep sentence to copy', () => {
+  assert.ok(/nudge about something real/i.test(SYSTEM_PROMPT));
+  assert.ok(/still alive after that/i.test(SYSTEM_PROMPT));
   assert.ok(!/neend/i.test(SYSTEM_PROMPT));
   assert.ok(!/trouble sleeping/i.test(SYSTEM_PROMPT));
 });

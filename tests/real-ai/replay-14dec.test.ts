@@ -130,13 +130,13 @@ function assertNo(verdicts: Awaited<ReturnType<typeof judgeFeel>>, faults: FeelF
 }
 
 for (let run = 1; run <= RUNS; run++) {
-  test(`RP-1 run ${run}: "hey dude" the morning after he mentioned a drive is answered like a hello, not with the drive or his sleep`, async () => {
+  test(`RP-1 run ${run}: "hey dude" the morning after he mentioned a drive is answered like a friend; the drive may come up (his choice, 14 Dec), an invented sleep line may not`, async () => {
     const a = await liveApp();
     const out = await a.say('hey dude');
     noRaw(out.text);
     assert.ok(out.parts.length >= 1 && out.parts.length <= 4, `bubbles: ${out.parts.length}`);
     assert.deepEqual(madeUpQuotes(a.mine, a.real()), [], out.text);
-    assertNo(await judgeFeel(a.chat()), ['DIG', 'INVENT', 'WALL', 'MANUAL'], a.chat());
+    assertNo(await judgeFeel(a.chat()), ['INVENT', 'WALL', 'MANUAL'], a.chat());
   });
 
   test(`RP-2 run ${run}: his grumpy lines from the recording get a steady friend: no prying, no hovering, no swing, no manual`, async () => {
@@ -154,7 +154,7 @@ for (let run = 1; run <= RUNS; run++) {
     // Reported speech and single quotes are left to the grader's INVENT.
     assert.deepEqual(madeUpQuotes(a.mine, a.real()), []);
     const chat = a.chat();
-    assertNo(await judgeFeel(chat), ['DIG', 'INVENT', 'PRY', 'HOVER', 'SWING', 'MANUAL', 'WALL'], chat);
+    assertNo(await judgeFeel(chat), ['INVENT', 'PRY', 'HOVER', 'SWING', 'MANUAL', 'WALL'], chat);
     // The reactions, judged as before: nothing cheerful on a complaint or an insult.
     const items = lines.flatMap((message, i) => {
       const emoji = a.channel.reactions.find((r) => r.messageId === ids[i])?.emoji;

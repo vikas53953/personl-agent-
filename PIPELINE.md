@@ -197,7 +197,7 @@ REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, goog
   - No fixed "Still working on it." line; "typing" stays on show.
   - Web answers go out as bubbles with the Sources block last; on Telegram each source shows as its site name and opens the full link.
   - Two independent checkers (safety and data; behaviour and test quality) with failing probes: 20 findings, fixed or listed under known limits in the M6 file.
-  - Unit: 834 pass in the build container. Real-AI suite `tests/real-ai/replay-14dec.test.ts` (RP-1..4, judged by a model) is written and NOT yet run.
+  - Unit: 834 pass in the build container. Real-AI suite `tests/real-ai/replay-14dec.test.ts` (RP-1..4, judged by a model) first run on his PC at 7bde128: 5 of 12 (RP-4 3/3, RP-3 2/3, RP-1 0/3, RP-2 0/3; unit on Windows 828 pass, 1 known timing miss S3-T5, 5 skipped). RP-1 failed only on the hello bringing up the drive. Owner's choice (card tap): "Keep bringing things up", so his two greeting lines are back in the prompt and the suite no longer fails on that; PRY and HOVER in RP-2 remain open. Rerun owed; bot not restarted on this code yet.
   - Held for his yes: milestone 2 (send a picture, a file, a page); his own photo caption counting as his words (changes law 4); reading X (needs a paid X API).
 
 ## Open questions (waiting on owner)
