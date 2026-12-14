@@ -1372,7 +1372,8 @@ export class App {
     const ownWords = (): Promise<string[] | undefined> =>
       (checked ??= (async () => {
         if (fwd || (media !== undefined && !typed)) return undefined;
-        const clean = await this.ask(m, epoch, media ? CAPTION_NOTE : HIDDEN_NOTE, true, undefined, this.ownWordsOnly(), true);
+        // As on the caption path (M7): the check reads his own typed lines and nothing else; every answer of the agent's is hidden.
+        const clean = await this.ask(m, epoch, media ? CAPTION_NOTE : HIDDEN_NOTE, true, undefined, this.hisLinesOnly(), true);
         if (!clean || stopped()) return undefined;
         this.store.audit('model', `${clean.model} in=${clean.inputTokens} out=${clean.outputTokens}`);
         const text = clean.text.slice(0, MAX_REPLY);
@@ -1385,7 +1386,8 @@ export class App {
           if (r) return own.set.some((o) => o.at.getTime() === r.at.getTime() && o.text === r.text);
           return extractMemory(l, this.store.facts()).remember.some((f) => have.has(f));
         };
-        const lines = text.split('\n').filter((l) => OWN_LINES.test(l) && !again(l)).join('\n');
+        // Only the REMIND, REMEMBER and FORGET lines themselves count, each cut out of that reply.
+        const lines = findDirectives(text, ['REMIND', 'REMEMBER', 'FORGET']).map((d) => text.slice(d.start, d.end)).filter((l) => !again(l)).join('\n');
         if (!lines) return [];
         const r = this.applyOwnDirectives(lines, false, ownerText, typed, true);
         own.lines.push(...r.lines);

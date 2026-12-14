@@ -70,6 +70,19 @@ The laws of the frozen spec are unchanged. The difference is where they live: th
 - A process from a stopped turn is killed by the app; if the system failed to kill it, a call it made during the next turn would be taken as that turn's. Calls from before a turn began are dropped.
 - The old text-command path (directive parser, most feel switches) is still in the code as the fallback. Removing it is the last milestone, after he has judged this one.
 
+## Independent check (14 Dec night)
+
+One break-it reviewer with failing probe tests (`tests/unit/hands-probe.test.ts`, P1 to P14). Fixed: the picture page now sits in a sandboxed frame inside a fixed page (no scripts, no refresh to a local file, WebRTC closed); `send_file` only delivers text, page and data endings; a tool call that arrives after its run is over does nothing; a run that failed while drawing is retried without a double picture; /stop after a picture still says a reminder that was set; the own-words check sets nothing twice and stays quiet when it fails; `forget` uses the numbers the model was shown; a lookup with no closing words still gets him an answer; a refused reaction goes out as a message.
+
+### Open, waiting for his choice (3 probes fail on purpose until he decides)
+
+These are the same on the text-only path he has been using, and come from its design. They are trade-offs between safety and feel, so they are his to decide:
+
+- P3. The mark on an answer written from outside text runs out after 20 messages. If a later answer retold that text and the marked one has scrolled away, a reminder asked for then is set directly.
+- P4a, P4b. Lookups and memory are switched off only for the message that is itself forwarded or carries a photo or file. On his next plain message the forwarded text is still in view, and memory and lookups are back. A hostile forward could then try to get private facts put into search words.
+
+Stricter options: keep memory and lookups off for as long as a forwarded message is in view (20 messages), or always check every reminder and memory change against his own lines (one extra model call each time).
+
 ## Milestones after this one
 
 - M9: saved style reference (his infographic design as an image the brain is shown), choices as a tool, check-ins and brief on the new brain.

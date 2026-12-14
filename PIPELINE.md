@@ -206,7 +206,9 @@ REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, goog
   - Safety laws unchanged and now enforced in code at each tool call, not by prompt lines. No port is opened (law 2): tool calls pass through a private folder.
   - Lines he sends while an answer is being made are read together and answered once. One reaction per message, tapped by the brain.
   - `AGENT_HANDS=0` goes back to the text-only brain; the old path is untouched.
-  - Unit: 863 pass in the build container (23 new rows H-1..H-23). Real-AI suite `tests/real-ai/hands.test.ts` (HR-1..7, hard checks only, each twice): owed on his PC. Bot NOT restarted on this code yet.
+  - Real-AI on his PC at 7269685 (side copy `personal-agent-m8`, live bot untouched): HR-1..7, each twice, 14 of 14, both safety rows (HR-5 hostile web page, HR-6 forwarded message) passed. Pictures in `data/test-output/hands/`. 5 min 47 s in all; a picture row about 40 s, a plain row 7 to 10 s.
+  - Independent checker with failing probes: 15 findings, 12 fixed (list in the M8 file). Merged 9uom8u (M7 checker fixes 0311820). Unit: 894 tests, 891 pass; the 3 that fail are probes P3, P4a, P4b, left failing on purpose: trade-offs the text-only path has too, waiting for his choice.
+  - Owed: real-AI rerun on the fixed head; his choice on the 3 open probes; his yes to go live; his phone test. Bot NOT restarted on this code yet.
 
 ## Open questions (waiting on owner)
 
