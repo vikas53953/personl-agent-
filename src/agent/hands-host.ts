@@ -20,7 +20,7 @@ export type ToolCall = (name: string, args: Record<string, unknown>) => Promise<
 export class ToolRefused extends Error {}
 
 export const POLL_MS = 30;
-const REQ_MAX = 2_000_000;
+const REQ_MAX = 8_000_000;
 const NAME = /^[a-z0-9]{8,40}\.req$/;
 
 /** Writes a file so that a reader never sees half of it. */

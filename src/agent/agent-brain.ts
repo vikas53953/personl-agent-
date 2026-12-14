@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -101,6 +101,11 @@ export class AgentBrain implements HandsRunner {
   close(): void {
     this.proc.close();
     this.host.stop();
+    try {
+      rmSync(this.cwd, { recursive: true, force: true });
+    } catch {
+      // the system cleans its temp folder
+    }
   }
 }
 

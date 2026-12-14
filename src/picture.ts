@@ -74,6 +74,9 @@ export function browserArgs(htmlPath: string, pngPath: string, profileDir: strin
     // No name resolves and no proxy is used: the page cannot reach the network at all.
     '--host-resolver-rules=MAP * ~NOTFOUND',
     '--no-proxy-server',
+    // Scripts are off by the page's sandbox and its policy (the browser's own script switch also stops the screenshot). WebRTC may not open a socket of its own.
+    '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+    '--webrtc-ip-handling-policy=disable_non_proxied_udp',
     ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
     `--user-data-dir=${profileDir}`,
     `--window-size=${size.width},${size.height}`,
@@ -84,14 +87,19 @@ export function browserArgs(htmlPath: string, pngPath: string, profileDir: strin
   ];
 }
 
-/** A full page around a fragment, so the model may send either. Scripts are switched off by a content policy. */
+/**
+ * The page the browser opens. It is fixed and written by the app; the model's page sits inside
+ * it as the content of a sandboxed frame, as escaped text. The model's markup is never patched
+ * or searched, so nothing in it can move or swallow the policy. The sandbox allows nothing:
+ * no scripts, no navigation (a refresh to a file on the PC included), no forms, no plugins.
+ */
 export function wrapHtml(html: string, size: { width: number; height: number }): string {
   const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">`;
-  const base = `<style>html,body{margin:0;padding:0;width:${size.width}px;height:${size.height}px;overflow:hidden}</style>`;
-  if (/<html[\s>]/i.test(html)) {
-    return /<head[\s>]/i.test(html) ? html.replace(/<head([^>]*)>/i, `<head$1><meta charset="utf-8">${policy}${base}`) : html.replace(/<html([^>]*)>/i, `<html$1><head><meta charset="utf-8">${policy}${base}</head>`);
-  }
-  return `<!doctype html><html><head><meta charset="utf-8">${policy}${base}</head><body>${html}</body></html>`;
+  // A fragment gets a plain page around it. A whole page is used as it is.
+  const inner = /<html[\s>]/i.test(html) ? html : `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0}</style></head><body>${html}</body></html>`;
+  const escaped = inner.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  const box = `width:${size.width}px;height:${size.height}px`;
+  return `<!doctype html><html><head><meta charset="utf-8">${policy}<style>html,body{margin:0;padding:0;${box};overflow:hidden}iframe{display:block;border:0;${box}}</style></head><body><iframe sandbox srcdoc="${escaped}"></iframe></body></html>`;
 }
 
 export type Renderer = (html: string, width?: number, height?: number, signal?: AbortSignal) => Promise<Uint8Array>;
@@ -109,7 +117,11 @@ export function browserRenderer(bin: string | undefined = findBrowser()): Render
       writeFileSync(htmlPath, wrapHtml(html, size));
       await new Promise<void>((done, fail) => {
         const child = spawn(bin, browserArgs(htmlPath, pngPath, join(dir, 'profile'), size), { shell: false, windowsHide: true, stdio: 'ignore' });
-        const stop = () => child.kill();
+        // On Windows the launcher's children hold the profile folder; the whole tree is ended.
+        const stop = () => {
+          if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' }).on('error', () => undefined);
+          else child.kill();
+        };
         const timer = setTimeout(() => (stop(), fail(new Error('drawing the picture took too long'))), RENDER_MS);
         signal?.addEventListener('abort', () => (stop(), fail(new Error('stopped'))), { once: true });
         child.on('error', () => (clearTimeout(timer), fail(new Error('the browser did not start'))));

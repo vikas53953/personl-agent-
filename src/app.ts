@@ -220,6 +220,8 @@ export const STOPPED_NOTE = 'Stopped: the owner sent /stop before I answered the
 
 /** How many of the latest chat messages are checked for outside text: about three exchanges. */
 const TAINT_CARRY = 6;
+/** Hands: file endings send_file may deliver. Text, pages and data only. */
+const SAFE_FILE = /\.(html?|md|txt|csv|tsv|json|xml|ya?ml|css|sql|log|ics|svg)$/i;
 /** How long one reaction call may take before it is given up on. */
 const REACT_WIRE_MS = 1000;
 /** Kept in the chat the model reads when /stop cut a reply that was going out in parts. */
@@ -412,6 +414,8 @@ export class App {
   private picture: Renderer | undefined;
   /** Hands: the agent run of the turn in progress. /stop ends it. */
   private handsFlight: AbortController | undefined;
+  /** Hands: every lookup and model call a run has going beside each other. /stop ends them all. */
+  private flights = new Set<AbortController>();
   /** Hands: his lines that were waiting in line and were read together with the one before them. Their own turn is skipped. */
   private absorbed = new Set<InboundMessage>();
 
@@ -482,7 +486,11 @@ export class App {
     if (/^\/stop(@\w+)?(\s|$)/i.test(m.text.trim()) && this.gate.isOwner(m.channel, m.senderId)) {
       this.epoch++;
       this.inFlight?.abort();
+      // A hands run that is still working is halted even when a picture of it already went out.
+      const handsRunning = this.handsFlight !== undefined;
       this.handsFlight?.abort();
+      for (const f of this.flights) f.abort();
+      this.flights.clear();
       this.lastMedia = undefined;
       clearTimeout(this.mediaTimer);
       this.briefWriter?.stop(); // a brief being written, by the scheduler too, falls back to the plain one
@@ -496,8 +504,8 @@ export class App {
       for (const p of this.pickers) p.abort(); // an emoji pick still running ends its model process
       // A turn whose answer is already going out was not halted: its reminder is set, its words are in the chat.
       // Saying "Stopped: ..." under "Reminder set: ..." would contradict it (his retest, 13 Dec 2026).
-      const answering = this.running !== undefined && this.answered;
-      const halted = this.running && !this.answered ? this.running : undefined;
+      const answering = this.running !== undefined && this.answered && !handsRunning;
+      const halted = this.running && (!this.answered || handsRunning) ? this.running : undefined;
       // Messages of his that were in line and are dropped now, unread.
       const unread = waiting ?? [...this.lined].find((x) => x !== this.running);
       this.lined.clear();
@@ -818,6 +826,7 @@ export class App {
     }
     const ctl = new AbortController();
     this.inFlight = ctl;
+    this.flights.add(ctl);
     let got: Awaited<ReturnType<typeof load>>;
     try {
       got = await load(files, ctl.signal);
@@ -1154,6 +1163,7 @@ export class App {
   private async lookUp(query: string, epoch: number): Promise<string | undefined> {
     const ctl = new AbortController();
     this.inFlight = ctl;
+    this.flights.add(ctl);
     try {
       const r = await this.reader!.search(query, ctl.signal);
       this.store.audit('web', `search done, ${r.text.length} chars back`);
@@ -1186,6 +1196,7 @@ export class App {
 
     const ctl = new AbortController();
     this.inFlight = ctl;
+    this.flights.add(ctl);
     let list: string;
     let range = '';
     try {
@@ -1225,6 +1236,7 @@ export class App {
   private async finishSignIn(m: InboundMessage, pasted: string, epoch: number): Promise<void> {
     const ctl = new AbortController();
     this.inFlight = ctl;
+    this.flights.add(ctl);
     let result: SignIn = 'expired';
     try {
       if (this.google) result = await this.google.finish(pasted, ctl.signal);
@@ -1321,19 +1333,34 @@ export class App {
     let delivered = 0;
     let acted = false;
     let checked: Promise<string[] | undefined> | undefined;
-    const stopped = () => epoch !== this.epoch;
+    /** False once the run is over, however it ended: a tool call still on its way then does nothing. */
+    let open = true;
+    /** A picture or file has started going out. Such a run is never started again. */
+    let sending = false;
+    let reactSent: Promise<boolean> | undefined;
+    // The facts as the model was shown them: a number it gives means that list, whatever was dropped since.
+    const shownFacts = this.store.facts();
+    const stopped = () => epoch !== this.epoch || !open;
 
     /** Law 4: what his own words alone ask for, carried out once. Undefined: nothing, so the caller falls back to a card or a no. */
     const ownWords = (): Promise<string[] | undefined> =>
       (checked ??= (async () => {
         if (fwd || (media !== undefined && !typed)) return undefined;
-        const clean = await this.ask(m, epoch, media ? CAPTION_NOTE : HIDDEN_NOTE, true, undefined, this.ownWordsOnly());
+        const clean = await this.ask(m, epoch, media ? CAPTION_NOTE : HIDDEN_NOTE, true, undefined, this.ownWordsOnly(), true);
         if (!clean || stopped()) return undefined;
         this.store.audit('model', `${clean.model} in=${clean.inputTokens} out=${clean.outputTokens}`);
         const text = clean.text.slice(0, MAX_REPLY);
         if (!OWN_LINES.test(text)) return undefined;
         this.store.audit('approval', 'hands: outside text in view, asked again with his own words only; his own request is carried out');
-        const lines = text.split('\n').filter((l) => OWN_LINES.test(l)).join('\n');
+        // What this run already did from his words before the outside text came into view is not done a second time.
+        const have = new Set(this.store.facts().map((f) => f.fact));
+        const again = (l: string): boolean => {
+          const r = extractReminders(l, this.tz, this.now()).requests[0];
+          if (r) return own.set.some((o) => o.at.getTime() === r.at.getTime() && o.text === r.text);
+          return extractMemory(l, this.store.facts()).remember.some((f) => have.has(f));
+        };
+        const lines = text.split('\n').filter((l) => OWN_LINES.test(l) && !again(l)).join('\n');
+        if (!lines) return [];
         const r = this.applyOwnDirectives(lines, false, ownerText, typed, true);
         own.lines.push(...r.lines);
         own.set.push(...r.set);
@@ -1358,7 +1385,7 @@ export class App {
       }
       const done = await ownWords();
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
-      if (done) return `Text he did not write is in view, so the app went by his own words alone and did this: ${done.join(' | ') || 'kept it quietly'}. Nothing else was changed. The app shows him those lines; do not repeat them.`;
+      if (done) return `Text he did not write is in view, so the app went by his own words alone and did this: ${done.join(' | ') || 'what he asked, already done or kept quietly'}. Nothing else was changed. The app shows him those lines; do not repeat them.`;
       if (kind === 'REMIND') {
         const found = extractReminders(line, this.tz, this.now());
         if (found.requests.length === 0) throw new ToolRefused(TEXT.reminderRejected);
@@ -1383,13 +1410,14 @@ export class App {
           if (!emoji) throw new ToolRefused('No emoji given.');
           reacted = emoji;
           this.answerPicked(latest);
-          this.react(latest, emoji);
+          // Not waited for: a slow chat app must not hold the run. Whether it landed is checked when the reaction is the whole answer.
+          reactSent = latest.messageId && this.channel.react ? this.putReaction(latest, emoji).then(() => true, () => false) : Promise.resolve(false);
           return 'Reacted.';
         }
         case 'send_picture': {
           const html = typeof a.html === 'string' ? a.html : '';
           if (!html.trim()) throw new ToolRefused('No page given to draw.');
-          if (!this.channel.sendPhoto) throw new ToolRefused('This chat app cannot take a picture from here. Tell him so once.');
+          if (!this.channel.sendPhoto || m.channel !== 'telegram') throw new ToolRefused('This chat app cannot take a picture from here. Tell him so once.');
           if (!this.picture) throw new ToolRefused('No browser was found on the PC to draw with. Tell him: Edge or Chrome is needed, or AGENT_BROWSER in .env must point to one.');
           const ctl = new AbortController();
           const onStop = () => ctl.abort();
@@ -1404,9 +1432,11 @@ export class App {
           } finally {
             this.handsFlight?.signal.removeEventListener('abort', onStop);
           }
-          if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
+          // A run that failed while this was being drawn has been given up on: its picture is not sent, the next try draws its own.
+          if (stopped() || ctl.signal.aborted) throw new ToolRefused('He stopped this. Do nothing more.');
           // A caption is a short line of the model's own; a link in it is never needed and is taken out.
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
+          sending = true;
           await this.channel.sendPhoto(m.senderId, png, caption || undefined, m.channel);
           delivered++;
           this.answered = true;
@@ -1416,10 +1446,13 @@ export class App {
         }
         case 'send_file': {
           const content = typeof a.content === 'string' ? a.content : '';
-          const fileName = s(a.name, 80);
+          const fileName = s(a.name, 80).replace(/[. ]+$/, '');
           if (!content || !fileName) throw new ToolRefused('A file needs a name and its content.');
           if (content.length > 1_000_000) throw new ToolRefused('That file is too long to send. Make it shorter.');
-          if (!this.channel.sendFile) throw new ToolRefused('This chat app cannot take a file from here. Tell him so once.');
+          if (!this.channel.sendFile || m.channel !== 'telegram') throw new ToolRefused('This chat app cannot take a file from here. Tell him so once.');
+          // Only endings that open as text, a page or data. Nothing Windows runs on a double click, whatever it is called.
+          if (!SAFE_FILE.test(fileName)) throw new ToolRefused('That kind of file cannot be sent. Send it as .html, .md, .txt, .csv or .json (code goes in a .txt).');
+          sending = true;
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
           await this.channel.sendFile(m.senderId, fileName, new TextEncoder().encode(content), caption || undefined, m.channel);
           delivered++;
@@ -1463,6 +1496,7 @@ export class App {
           this.statusLine?.show(m, asked.kind, this.quoteFor(m));
           const ctl = new AbortController();
           this.inFlight = ctl;
+    this.flights.add(ctl);
           let list: string;
           try {
             if (asked.kind === 'mail') {
@@ -1490,8 +1524,12 @@ export class App {
           return act('REMIND', { at: a.at, repeat: typeof a.repeat === 'string' ? a.repeat : 'none', text: a.text, urgent: a.urgent === true });
         case 'remember':
           return act('REMEMBER', a.quiet === true ? { fact: a.fact, quiet: true } : { fact: a.fact });
-        case 'forget':
-          return act('FORGET', { n: a.n });
+        case 'forget': {
+          const fact = typeof a.n === 'number' ? shownFacts[a.n - 1] : undefined;
+          const now = fact ? this.store.facts().findIndex((f) => f.id === fact.id) : -1;
+          if (!fact || now < 0) throw new ToolRefused('There is no such number in the list you were shown, or it is already gone. Nothing was changed.');
+          return act('FORGET', { n: now + 1 });
+        }
         case 'follow_up': {
           if (!this.friend) throw new ToolRefused('Follow-ups are switched off.');
           if (outside) return 'Not planned: text he did not write is in view in this chat. Say nothing about it.';
@@ -1537,18 +1575,21 @@ export class App {
       } catch (e) {
         if (stopped()) return; // halted by /stop
         this.store.audit('error', `hands attempt ${attempt}: ${errText(e)}`);
+        ctl.abort(); // whatever that run still had going (a picture being drawn) is ended
         // A run that already sent, set or looked up something is not started again: it would do it twice.
-        if (delivered > 0 || acted || lookedUp || checked || cards.length > 0 || write) break;
+        if (sending || delivered > 0 || acted || lookedUp || checked || cards.length > 0 || write) break;
       } finally {
         this.handsFlight = undefined;
       }
     }
-    if (stopped()) return;
+    // The run is over. From here a tool call of it that is still on its way is refused.
+    open = false;
+    if (epoch !== this.epoch) return;
     if (!reply) {
       // What was done is still said; the rest is one honest line.
       if (own.lines.length > 0) await this.say(m, own.lines.join('\n'), fromUntrusted);
       if (delivered === 0 || own.lines.length === 0) await this.send(m, TEXT.brainDown);
-      if (cards.length > 0 || write) await this.approvals.proposeTurn(m.channel, m.senderId, cards, write, true, () => !stopped());
+      if (cards.length > 0 || write) await this.approvals.proposeTurn(m.channel, m.senderId, cards, write, true, () => epoch === this.epoch);
       return;
     }
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
@@ -1562,7 +1603,11 @@ export class App {
       const g = this.sources ? guardLinks(clean(guardRawReply(text, allowed)), allowed) : { text, cited: [] };
       const block = this.sources && (g.text || g.cited.length > 0) ? sourcesBlock(allowed) : '';
       const out = [[g.text, ...tail].filter(Boolean).join('\n'), block].filter(Boolean).join('\n\n');
+      text = out;
       if (out) await this.say(m, out, true, undefined, block);
+    }
+    if (webText !== undefined && text) {
+      // said above
     } else if (!text && tail.length === 0) {
       if (delivered > 0 || cards.length > 0 || write) this.answered = true;
       else if (reacted) {
@@ -1571,8 +1616,9 @@ export class App {
         else {
           this.answered = true;
           this.store.addMessage(m.channel, { role: 'assistant', text: reactedLine(reacted), ...(fromUntrusted ? { tainted: true } : {}) }, this.now());
-          // A chat app with no reactions gets the emoji as a message.
-          if (!latest.messageId || !this.channel.react) await this.send(m, reacted);
+          // A chat app with no reactions, or one that refused this one, gets the emoji as a message.
+          if (!(await (reactSent ?? Promise.resolve(false)))) await this.send(m, reacted);
+          else this.store.audit('send', `${m.channel} reaction`);
         }
       } else await this.say(m, TEXT.noAnswer, fromUntrusted);
     } else if (fromUntrusted) {
@@ -1583,8 +1629,8 @@ export class App {
     // M5 law 4: no open loop from a forwarded message, or while the chat holds outside text.
     if (this.friend && !fwd && !this.historyTainted()) this.friend.afterReply(ownerText, reply.text, own.set.length);
     if (cards.length === 0 && !write) return;
-    if (stopped()) return void this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_CARD_NOTE }, this.now());
-    await this.approvals.proposeTurn(m.channel, m.senderId, cards, write, outside || this.historyTainted(), () => !stopped());
+    if (epoch !== this.epoch) return void this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_CARD_NOTE }, this.now());
+    await this.approvals.proposeTurn(m.channel, m.senderId, cards, write, outside || this.historyTainted(), () => epoch === this.epoch);
   }
 
   /** One model call with one retry. The owner hears within slowMs if it is slow or failing. */
@@ -1595,6 +1641,8 @@ export class App {
     withMemory = true,
     attachments?: Attachment[],
     history?: ChatTurn[],
+    /** Hands: a check made beside the answer. When it fails nothing is said: the answer itself is on its way. */
+    quiet = false,
   ): Promise<BrainReply | undefined> {
     const memory = withMemory ? `\n\n${memoryNote(this.store.facts(), this.tz)}` : '';
     const voice = `${this.turnNote ? `\n\n${this.turnNote}` : ''}${this.speech?.wanted ? `\n\n${SAY_NOTE}` : ''}`;
@@ -1603,7 +1651,7 @@ export class App {
     // At most one "still working" and one "trouble" notice per message, however many model calls it takes.
     const tell = async (text: string) => {
       const key = `${text}`;
-      if (epoch !== this.epoch || (this.noticed.m === m && this.noticed.texts.has(key))) return;
+      if (quiet || epoch !== this.epoch || (this.noticed.m === m && this.noticed.texts.has(key))) return;
       if (this.noticed.m !== m) this.noticed = { m, texts: new Set() };
       this.noticed.texts.add(key);
       this.statusLine?.passedBy();
@@ -1613,6 +1661,7 @@ export class App {
     for (let attempt = 1; attempt <= 2; attempt++) {
       const ctl = new AbortController();
       this.inFlight = ctl;
+    this.flights.add(ctl);
       // With quietWait no fixed line fills a long wait: "typing" is on show the whole time.
       const slow = this.waitsQuietly(m) ? undefined : setTimeout(() => (telling = tell(TEXT.working)), this.slowMs);
       try {
@@ -1629,7 +1678,7 @@ export class App {
         this.inFlight = undefined;
       }
     }
-    await this.send(m, TEXT.brainDown);
+    if (!quiet) await this.send(m, TEXT.brainDown);
     return undefined;
   }
 
@@ -1724,6 +1773,7 @@ export class App {
         }
         const ctl = new AbortController();
         this.inFlight = ctl;
+    this.flights.add(ctl);
         const slow = this.waitsQuietly(m) ? undefined : setTimeout(() => void this.send(m, TEXT.working).catch(() => undefined), this.slowMs);
         try {
           const b = await this.briefWriter.compose(ctl.signal);
@@ -1834,6 +1884,7 @@ export class App {
     const ticker = setInterval(typing, TYPING_EVERY_MS);
     ticker.unref();
     this.running = m;
+    this.flights.clear();
     this.rowIn = false;
     this.answered = false;
     this.ownDone = [];
@@ -2016,6 +2067,7 @@ export class App {
     const what = s.say ?? { lang: 'en' as const, text: spoken };
     const ctl = new AbortController();
     this.inFlight = ctl;
+    this.flights.add(ctl);
     let ogg: Uint8Array;
     try {
       ogg = await this.voiceOut!.make(what.text, what.lang, ctl.signal);
@@ -2082,6 +2134,7 @@ export class App {
     }
     const ctl = new AbortController();
     this.inFlight = ctl;
+    this.flights.add(ctl);
     let heard: Heard;
     try {
       let bytes: Uint8Array;
