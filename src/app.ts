@@ -27,7 +27,7 @@ import { EventExecutor, Executors, MailExecutor, ReminderExecutor } from './acti
 import { capOf, capReached, parseEvent, parseMail, type WriteRequest } from './actions/google-write.js';
 import { CARD } from './actions/proposal.js';
 import { statusText, type HostInfo } from './host.js';
-import { FOLLOW_UP_MS, MEDIA_TEXT, inboundFiles, load, mediaLabel, mediaNote, precheck } from './media.js';
+import { FOLLOW_UP_MS, MEDIA_TEXT, inboundFiles, load, mediaLabel, mediaNote, precheck, unnamed } from './media.js';
 import { WA_COMMAND_TEXT, hereCommand, isCodeReply, type WhatsAppService } from './channels/whatsapp/service.js';
 import { FileTooBig } from './media.js';
 import { IM_TEXT, type IMessageAdapter } from './channels/imessage/adapter.js';
@@ -199,6 +199,7 @@ const OWN_LINES = /\[\[(REMIND|REMEMBER|FORGET)\b/;
 
 /** What stands in the chat for an answer written from outside text, when the model is asked again without it. */
 const HIDDEN_LINE = '(An answer of yours written from a web page, mail, photo or file. Its text is hidden here.)';
+const HIDDEN_ANSWER = '(An answer of yours. Its text is hidden here.)';
 const HIDDEN_FORWARD = '(A message he forwarded, written by someone else. Its text is hidden here.)';
 /** What the chat keeps in front of a forwarded text. */
 export const FORWARDED_TEXT_LABEL = '[forwarded message, written by someone else]';
@@ -209,7 +210,7 @@ const HIDDEN_NOTE =
 
 /** The second ask of a photo or file turn: his typed words without the photo or file. */
 const CAPTION_NOTE =
-  'The owner\'s last message came with a photo or file. You cannot see it in this view, and some of your earlier answers are hidden. Go by the words he typed alone. If what he asks needs anything from inside the photo or file (a date, a name, a number, what it shows), write no REMIND, REMEMBER or FORGET line and say in a few words what you need. Otherwise answer as usual.';
+  'The owner\'s last message came with a photo or file. You cannot see it in this view, and some of your earlier answers are hidden. Go by the words he typed alone. If what he asks cannot be done without reading something in the photo or file (a date, a name, a number), write no REMIND, REMEMBER or FORGET line. Otherwise carry it out from his words; a fact can name the photo or file and the day he sent it without saying what is in it.';
 
 /** Written into the chat when /stop halts a request, so the model never picks it up again. */
 /** The same, when the halted turn had already set a reminder or changed memory before its lookup. Those lines follow it. */
@@ -868,21 +869,33 @@ export class App {
     // remember or remind, the model is asked once more with no photo or file and with every answer written from
     // outside text hidden. That reply saw his own words only; only its lines are carried out, and only when it
     // writes them too. What needs something from inside the photo stays a card or is refused, as before.
-    if (typed && OWN_LINES.test(this.loud(reply.text))) {
-      const clean = await this.ask(m, epoch, CAPTION_NOTE, true, undefined, this.ownWordsOnly());
-      if (!clean || epoch !== this.epoch) return;
-      this.store.audit('model', `${clean.model} in=${clean.inputTokens} out=${clean.outputTokens}`);
-      clean.text = clean.text.slice(0, MAX_REPLY);
-      if (OWN_LINES.test(clean.text)) {
-        this.store.audit('approval', 'photo or file turn: asked again without it, his own typed request is carried out directly');
-        // Only REMIND, REMEMBER and FORGET lines of that reply count; its words and any other line are not used.
-        const lines = clean.text.split('\n').filter((l) => OWN_LINES.test(l)).join('\n');
-        const own = this.applyOwnDirectives(lines, false, m.text, true);
-        return this.taintedReply(m, reply.text, own.set, true, (answer) => [answer, ...own.lines].filter(Boolean).join('\n'), own.lines.length > 0);
+    // When his caption itself asks to keep something, a quiet mark on the first reply's line does not stop the second ask.
+    const asked = typed && this.askedToKeep(m.text);
+    const wants = asked ? reply.text : this.loud(reply.text);
+    // He is told "not saved" in the caption's words only when the caption asked to keep something.
+    const notKept = asked ? MEDIA_TEXT.captionOff : MEDIA_TEXT.mediaOff;
+    if (typed && OWN_LINES.test(wants)) {
+      const clean = await this.ask(m, epoch, CAPTION_NOTE, true, undefined, this.hisLinesOnly());
+      if (epoch !== this.epoch) return;
+      // A second call that failed changes nothing: he gets the answer about his photo, as before this path existed.
+      if (clean) {
+        this.store.audit('model', `${clean.model} in=${clean.inputTokens} out=${clean.outputTokens}`);
+        // Only the REMIND, REMEMBER and FORGET lines themselves count, each cut out of that reply: its words, and
+        // anything else on the same line (a FOLLOWUP, a lookup), are not used.
+        const second = clean.text.slice(0, MAX_REPLY);
+        const lines = findDirectives(second, ['REMIND', 'REMEMBER', 'FORGET']).map((d) => second.slice(d.start, d.end)).join('\n');
+        if (lines) {
+          this.store.audit('approval', 'photo or file turn: asked again without it, his own typed request is carried out directly');
+          const own = this.applyOwnDirectives(lines, false, m.text, true);
+          // The first reply asked for a memory change and the second made none: he is told, as on the old path.
+          const unkept = TAINT_DROPPED.test(wants) && !/\[\[(REMEMBER|FORGET)\b/.test(lines) ? [notKept] : [];
+          const told = [...own.lines, ...unkept];
+          return this.taintedReply(m, reply.text, own.set, true, (answer) => [answer, ...told].filter(Boolean).join('\n'), told.length > 0, undefined, true);
+        }
       }
     }
     this.store.audit('approval', 'photo or file turn: lookups and memory off, reminders as cards');
-    const off = TAINT_DROPPED.test(this.loud(reply.text)) ? MEDIA_TEXT.mediaOff : '';
+    const off = TAINT_DROPPED.test(wants) ? notKept : '';
     return this.taintedReply(m, reply.text, [], true, (answer) => [answer, off].filter(Boolean).join('\n'), off !== '');
   }
 
@@ -903,6 +916,8 @@ export class App {
     told = false,
     /** M4: the reader's result when this reply was written from a web lookup. Its links are the only ones shown. */
     webText?: string,
+    /** A caption turn: a reminder his own words already set for a time is not also offered as a card in other words. */
+    sameTime = false,
   ): Promise<void> {
     const epoch = this.epoch;
     // M4: under a web answer the app, not the model, decides which links are shown (src/links.ts).
@@ -914,7 +929,7 @@ export class App {
     if (this.speech) this.speech.say = undefined;
     const found = extractReminders(replyText, this.tz, this.now());
     const same = (a: ReminderRequest, b: ReminderRequest) =>
-      a.at.getTime() === b.at.getTime() && a.repeat === b.repeat && a.text === b.text && a.urgent === b.urgent;
+      a.at.getTime() === b.at.getTime() && a.repeat === b.repeat && (sameTime || (a.text === b.text && a.urgent === b.urgent));
     const cards = found.requests.filter((r) => !setByOwn.some((o) => same(o, r)));
     const w = this.prepareWrite(replyText);
     const g = guard ? guardLinks(clean(found.text), allowed) : { text: clean(found.text), cited: [] };
@@ -937,9 +952,20 @@ export class App {
     await this.approvals.proposeTurn(m.channel, m.senderId, cards, w.write, true, () => epoch === this.epoch);
   }
 
+  /**
+   * What the second ask of a photo or file turn reads: his own typed lines and nothing else. Every answer of the
+   * agent's is hidden, marked or not (an unmarked one can retell outside text it read many lines before), and a
+   * file's name, which whoever made the file chose, is taken out of his lines.
+   */
+  private hisLinesOnly(): ChatTurn[] {
+    return this.store.recentMessages(HISTORY_TURNS).map((t) =>
+      t.role !== 'user' ? { role: t.role, text: HIDDEN_ANSWER } : t.tainted ? { role: t.role, text: HIDDEN_FORWARD } : { role: t.role, text: unnamed(t.text) },
+    );
+  }
+
   /** The recent chat with every line written from outside text replaced by a placeholder. */
   private ownWordsOnly(): ChatTurn[] {
-    return this.view(HISTORY_TURNS).map(({ turn: t, hidden }) => (hidden ? { role: t.role, text: t.role === 'user' ? HIDDEN_FORWARD : HIDDEN_LINE } : t));
+    return this.view(HISTORY_TURNS).map(({ turn: t, hidden }) => (hidden ? { role: t.role, text: t.role === 'user' ? HIDDEN_FORWARD : HIDDEN_LINE } : t.role === 'user' ? { ...t, text: unnamed(t.text) } : t));
   }
 
   /**
