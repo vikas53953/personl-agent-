@@ -167,7 +167,7 @@ test('C6-14 memoryNote: a fact with no kept message says so, and a quote inside 
     ],
     TZ,
   );
-  assert.match(note, /1\. Has trouble sleeping lately\. \(13 Dec 2026, his exact words were not kept\)/);
+  assert.match(note, /1\. Has trouble sleeping lately\. \(13 Dec 2026, your own note; no message of his is kept for it\)/);
   assert.match(note, /2\. Likes chai\. \(13 Dec 2026, saved when he wrote: "i said \\"chai\\" not coffee"\)/);
   // Without a time zone the note is the old one, line for line.
   assert.equal(memoryNote([{ id: 1, fact: 'Likes chai.', learnedAt: at, said: 'x' }]), 'What you remember about the owner:\n1. Likes chai.');

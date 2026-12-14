@@ -200,7 +200,7 @@ export function memoryNote(facts: Fact[], tz?: string): string {
     const base = `${i + 1}. ${tidyFact(f.fact)}`;
     if (!tz) return base;
     // "saved when": it is the message of the turn the fact was saved in, which is usually, not always, where he said it.
-    const said = f.said ? `, saved when he wrote: ${JSON.stringify(f.said)}` : ', his exact words were not kept';
+    const said = f.said ? `, saved when he wrote: ${JSON.stringify(f.said)}` : ', your own note; no message of his is kept for it';
     return `${base} (${dayOf(f.learnedAt, tz)}${said})`;
   };
   return `What you remember about the owner:\n${facts.map(line).join('\n')}`;

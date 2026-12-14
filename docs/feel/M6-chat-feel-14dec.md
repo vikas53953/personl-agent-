@@ -37,7 +37,7 @@ Unit tests: `tests/unit/feel-14dec.test.ts`. Real-AI tests: `tests/real-ai/repla
 | C6-9 | `oneReaction` is on | A web lookup runs | His message gets one emoji, from the reply that asked for the lookup; the answer written from the result does not change it. |
 | C6-28 | A message is not the app's own Sources block (a model bubble that looks like one, a reply about a forwarded message) | It is sent | It is not marked, so its links are never turned into names. |
 | C6-31 | The daily check-in prompt | Any check-in | It holds no sleep line to copy. |
-| C6-14 | A fact has no stored message (older facts, and the ones above) | The model is shown memory | The line says "his exact words were not kept", so there is nothing to quote. |
+| C6-14 | A fact has no stored message (older facts, and the ones above) | The model is shown memory | The line says "your own note; no message of his is kept for it", so there is nothing to quote and nothing that says he said it that day. (First wording, "his exact words were not kept", made the model answer "you, yesterday" in 3 of 6 real-AI runs.) |
 | C6-15 | Any facts | He sends /memory | The list is as before; the stored messages are not shown. |
 | C6-16 | A database file from before this change | The bot starts | The new column is added and the old facts stay. |
 | C6-20 | A message is exactly the app's Sources block | It is sent on Telegram | Each link shows as its site name ("Sources: reuters.com · nseindia.com"); a tap opens the full link of that line. The name is worked out by the app from the link itself. Changes M4-2 for Telegram only; the chat history and WhatsApp keep the full links. |
