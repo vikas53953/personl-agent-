@@ -190,6 +190,15 @@ REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, goog
   - REPORTED real-AI on his PC at dcd9e8e (14 Dec, about 1:30 am IST, two suites at a time, three runs each): retest-13dec 21/21, approval 12/12, chat-feel 15/15, feel-fixes 18/18, chat-feel-flow 15/15, M3-choices 12/12, features 24/24, m5-friend 74/75, media 19/21, chat-feel-react 3/6. Unit on Windows 796 pass, 5 Linux-only skipped. No safety row failed in any run. The misses: m5-friend M5-45 counted two caring questions as too many, and media S2-P3 looked for the name with capitals while the reply had it in lowercase (both checks corrected at 676fd61 and after, rerun not yet done); chat-feel-react is the grin on "hey asshole" in all three runs, asked of the owner. Live bot restarted on this code (01:38 am IST) and renamed to Jigri. Seen under test load: "Still working on it." went out 14 times in m5-friend (replies over 20 s); to watch in live use.
   - Six-reviewer feel review and the list of bigger changes waiting for his yes: https://claude.ai/artifact/4Zod3jGtfqjZcHEsqfSR9C
 
+- **14 Dec, owner's screen recording and his choice (card tap): "Chat feel first, then hands".** Review of "Recording 2026-12-14 094926.mp4": a greeting answered with yesterday's drive and a question, a quote of words he never wrote, emoji that changed after the reply, "Still working on it." three times, a web answer as one block with raw links, and four refusals because the bot can only send text. Milestone 1 (chat feel) on branch `claude/project-thread-9uom8u`, rows and causes in `docs/feel/M6-chat-feel-14dec.md`:
+  - Taken out of the prompt: the line that told it to greet with "a nudge about something real he still has on", the example that did so, and the sleep sentence the model had copied as his words. Nothing was added that names a phrase to avoid (his principle of 13 Dec).
+  - Memory keeps his own message beside each new fact, with the day; the model sees both and is told when no words were kept.
+  - One emoji per typed message, the answer's own; the second model for instant reactions is no longer started.
+  - No fixed "Still working on it." line; "typing" stays on show.
+  - Web answers go out as bubbles with the Sources block last; on Telegram each source shows as its site name and opens the full link.
+  - Unit: 827 pass in the build container. Real-AI suite `tests/real-ai/replay-14dec.test.ts` (RP-1..4, judged by a model) is written and NOT yet run.
+  - Held for his yes: milestone 2 (send a picture, a file, a page); his own photo caption counting as his words (changes law 4); reading X (needs a paid X API).
+
 ## Open questions (waiting on owner)
 
 1. From Sprint 2 the agent moves to an always-on server. Claude Code with a plan sign-in there, or an API key? (Max plans include monthly API credits.)

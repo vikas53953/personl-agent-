@@ -167,8 +167,37 @@ export function memoryList(facts: Fact[], tz: string): string {
   return `${lines.join('\n')}\nTo remove one, send: /memory forget ${facts.length}`;
 }
 
-/** What the model is given each turn, with the same numbers the owner sees. */
-export function memoryNote(facts: Fact[]): string {
+/** The longest piece of his message kept beside a fact. */
+export const MAX_SAID = 240;
+
+/**
+ * His own message as it is kept beside a fact saved from it, so the model can quote what he
+ * really wrote instead of rebuilding it. Nothing is kept from a message that holds a secret
+ * (a PIN, an OTP, a card or account number, six or more digits in a row).
+ */
+export function saidFor(ownerText: string | undefined): string | undefined {
+  const t = (ownerText ?? '').replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t || SECRET.test(t)) return undefined;
+  return t.length > MAX_SAID ? `${t.slice(0, MAX_SAID)}...` : t;
+}
+
+/** The day a fact was learned, in the owner's time zone: "13 Dec 2026". */
+function dayOf(at: Date, tz: string): string {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric' }).format(at);
+}
+
+/**
+ * What the model is given each turn, with the same numbers the owner sees. With a time zone,
+ * each fact carries the day it was learned and, when the app kept it, the message he wrote.
+ * A fact without a message is one the model worded itself: there are no words of his to quote.
+ */
+export function memoryNote(facts: Fact[], tz?: string): string {
   if (facts.length === 0) return 'What you remember about the owner: nothing yet.';
-  return `What you remember about the owner:\n${facts.map((f, i) => `${i + 1}. ${tidyFact(f.fact)}`).join('\n')}`;
+  const line = (f: Fact, i: number) => {
+    const base = `${i + 1}. ${tidyFact(f.fact)}`;
+    if (!tz) return base;
+    const said = f.said ? `, he wrote: ${JSON.stringify(f.said)}` : ', his exact words were not kept';
+    return `${base} (${dayOf(f.learnedAt, tz)}${said})`;
+  };
+  return `What you remember about the owner:\n${facts.map(line).join('\n')}`;
 }

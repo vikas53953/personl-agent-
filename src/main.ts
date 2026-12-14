@@ -80,7 +80,8 @@ async function main(): Promise<void> {
       : undefined;
   // M5: follow-ups, the daily check-in and open loops. The app and the scheduler share the one object.
   // The emoji on his message at arrival is picked by a small fast model on his own Claude Code. With the API brain it is a plain "seen".
-  const reactor = config.brain === 'plan' ? new ClaudeCodeReactor(process.env.AGENT_REACT_MODEL?.trim() || 'haiku', undefined, true) : undefined;
+  // With one reaction per message (FEEL_ON.oneReaction) there is no second model to ask, so none is started.
+  const reactor = config.brain === 'plan' && !FEEL_ON.oneReaction ? new ClaudeCodeReactor(process.env.AGENT_REACT_MODEL?.trim() || 'haiku', undefined, true) : undefined;
   const friend = new Friend(store, config.timeZone, () => new Date(), brain);
   const app = new App(store, brain, channels, () => new Date(), {
     timeZone: config.timeZone,

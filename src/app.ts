@@ -32,7 +32,7 @@ import { WA_COMMAND_TEXT, hereCommand, isCodeReply, type WhatsAppService } from 
 import { FileTooBig } from './media.js';
 import { IM_TEXT, type IMessageAdapter } from './channels/imessage/adapter.js';
 import { FOLLOWUP_TEXT, type Friend } from './followups.js';
-import { quietSaves, withoutQuiet } from './memory.js';
+import { quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
   OWN_VOICE_NOTE,
@@ -863,7 +863,7 @@ export class App {
     if (!emoji) this.reactBeside(m, replyText);
     const answer = (emoji ? '' : text) || (cards.length > 0 || w.write || told || block || emoji ? '' : TEXT.noAnswer);
     const out = [wrap(answer), block].filter(Boolean).join('\n\n');
-    if (out) await this.say(m, out, fromUntrusted);
+    if (out) await this.say(m, out, fromUntrusted, undefined, webText !== undefined ? block : undefined);
     else if (emoji) await this.reactReply(m, emoji, fromUntrusted);
     if (epoch !== this.epoch) {
       // /stop came while the answer went out: no new card after it, and the chat says so.
@@ -928,10 +928,23 @@ export class App {
   }
 
   /** Stores the reply in the chat and sends it. */
-  private async say(m: InboundMessage, text: string, tainted = false, undo?: { set: ReminderRequest[]; ids: number[]; lines?: string[] }): Promise<void> {
+  private async say(
+    m: InboundMessage,
+    text: string,
+    tainted = false,
+    undo?: { set: ReminderRequest[]; ids: number[]; lines?: string[] },
+    /** A web answer: its Sources block ('' when it has none). With feel.webBubbles it goes out in bubbles too, the block last. */
+    webBlock?: string,
+  ): Promise<void> {
+    const web = this.feel.bubbles === true && this.feel.webBubbles === true && webBlock !== undefined;
     // Bubbles: a chat reply written from his own words goes out line by line; the history keeps it as one reply.
-    const parts = this.feel.bubbles && undo && !tainted && !this.statusLine?.showing ? bubbles(text, undo.lines) : [unblock(text)];
-    text = parts.join('\n');
+    // Splitting a web answer into several messages changes nothing in what it may do: it is still marked as outside text.
+    const parts = web
+      ? bubbles(text, webBlock ? [webBlock] : [])
+      : this.feel.bubbles && undo && !tainted && !this.statusLine?.showing
+        ? bubbles(text, undo.lines)
+        : [unblock(text)];
+    text = web ? unblock(text) : parts.join('\n');
     this.speech?.said.push(text);
     // An answer that takes the place of a "Searching..." line has not reached him until that line is rewritten.
     this.answered = this.statusLine?.showing !== true;
@@ -939,7 +952,22 @@ export class App {
     // The app's own lines ("Reminder set: ...", "Saved: ..."): what they say is done, so he is told whatever happens to the rest.
     const own = (undo?.lines ?? []).filter(Boolean).join('\n');
     try {
-      if (parts.length < 2) return await this.sayLast(m, text, undo, true);
+      let first = true;
+      if (web && parts.length > 1 && this.statusLine?.showing) {
+        // The first bubble is written over the "Searching..." line; the rest follow as new messages.
+        const epoch = this.epoch;
+        const counted = this.answered;
+        if (await this.statusLine.replace(m, parts[0]!)) {
+          this.answered = true;
+          parts.shift();
+          first = false;
+        } else if (epoch !== this.epoch) {
+          // /stop got there first: the line reads "Stopped." and no answer follows it.
+          if (counted) this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_NOTE }, this.now());
+          return;
+        }
+      }
+      if (parts.length < 2) return await this.sayLast(m, parts[0] ?? text, undo, first);
       await this.inBubbles(m, parts.slice(0, -1), async (cut) => {
         if (!cut) return this.sayLast(m, parts[parts.length - 1]!, undo);
         // /stop came between two bubbles: the rest of the model's words stay unsent.
@@ -1017,7 +1045,10 @@ export class App {
     const q = this.friend ? quietSaves(mem, facts, !outside, ownerText === undefined || this.askedToKeep(ownerText)) : undefined;
     const remember = q?.remember ?? mem.remember;
     const saved = remember.slice(0, room);
-    for (const f of saved) this.store.addFact(f, now);
+    // His own message is kept beside the fact, so a later "who told you that" is answered with what he wrote.
+    // Law 4: only his own typed words, never a forwarded message, and never while the chat holds outside text.
+    const said = forwarded || this.historyTainted() ? undefined : saidFor(ownerText);
+    for (const f of saved) this.store.addFact(f, now, said);
     if (saved.length + mem.forget.length > 0) {
       this.store.audit('memory', `saved ${saved.length}, forgot ${mem.forget.length}`);
     }
@@ -1164,7 +1195,7 @@ export class App {
     attachments?: Attachment[],
     history?: ChatTurn[],
   ): Promise<BrainReply | undefined> {
-    const memory = withMemory ? `\n\n${memoryNote(this.store.facts())}` : '';
+    const memory = withMemory ? `\n\n${memoryNote(this.store.facts(), this.tz)}` : '';
     const voice = `${this.turnNote ? `\n\n${this.turnNote}` : ''}${this.speech?.wanted ? `\n\n${SAY_NOTE}` : ''}`;
     const note = `${timeNote(this.now(), this.tz)}${memory}\n\n${extra}${voice}`;
     let telling: Promise<void> | undefined;
@@ -1181,7 +1212,8 @@ export class App {
     for (let attempt = 1; attempt <= 2; attempt++) {
       const ctl = new AbortController();
       this.inFlight = ctl;
-      const slow = setTimeout(() => (telling = tell(TEXT.working)), this.slowMs);
+      // With quietWait no fixed line fills a long wait: "typing" is on show the whole time.
+      const slow = this.feel.quietWait ? undefined : setTimeout(() => (telling = tell(TEXT.working)), this.slowMs);
       try {
         const reply = await this.brain.reply(history ?? this.store.recentMessages(HISTORY_TURNS), { note, signal: ctl.signal, ...(attachments ? { attachments } : {}) });
         await telling; // the notice, if one is on its way, must land before the answer
@@ -1291,7 +1323,7 @@ export class App {
         }
         const ctl = new AbortController();
         this.inFlight = ctl;
-        const slow = setTimeout(() => void this.send(m, TEXT.working).catch(() => undefined), this.slowMs);
+        const slow = this.feel.quietWait ? undefined : setTimeout(() => void this.send(m, TEXT.working).catch(() => undefined), this.slowMs);
         try {
           const b = await this.briefWriter.compose(ctl.signal);
           if (epoch !== this.epoch) return undefined;
@@ -1490,7 +1522,11 @@ export class App {
       const text = m.text.trim();
       // A photo, file or voice note has nothing to read yet; with no picker at all there is nobody to ask. "Seen" goes on at once.
       // Law 4: a forwarded message is not his words, so the picker is not asked about it.
-      if (!this.reactor || !text || m.forwarded || m.files?.length || m.attachments?.length || m.unsupported) return this.react(m, SEEN);
+      const nothingToRead = !text || m.forwarded || m.files?.length || m.attachments?.length || m.unsupported;
+      // One reaction per message (14 Dec 2026): his typed words get the emoji of the answer itself and nothing before it,
+      // so the emoji never changes under his eyes. "typing" shows that the message landed.
+      if (this.feel.oneReaction && !nothingToRead) return;
+      if (!this.reactor || nothingToRead) return this.react(m, SEEN);
       // A sign-in address or code is never given to any model.
       if (isRedirect(text) || isBareCode(text) || isCodeReply(text)) return;
       if (this.picking >= REACTOR_AT_ONCE) return;

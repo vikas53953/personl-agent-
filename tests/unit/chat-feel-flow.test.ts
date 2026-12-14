@@ -378,7 +378,7 @@ test('M2-1p: a burst that goes on while another turn is running waits behind it;
 });
 
 test('M2-1q: a stranger never enters a burst, never flushes the owner\'s, and gets no reaction and no reply', async () => {
-  const { app, channel, brain, history } = await paired({ ...FEEL_ON, burstMs: 10_000 });
+  const { app, channel, brain, history } = await paired({ ...FEEL_ON, burstMs: 10_000, oneReaction: false }); // the instant "seen" is what this row counts
   const before = channel.sent.length;
   const held = app.enqueue(line('hii', '11'));
   await app.enqueue(line('let me in', '50', STRANGER));
@@ -757,7 +757,7 @@ test('M2-4e: with stopSays off, /stop answers with the old words even when somet
 
 test('M2 together: a burst that asks for a search gets one status line, one answer in its place, and one model answer', async () => {
   const channel = new FlowChannel();
-  const { app, brain, history } = await paired({ ...FEEL_ON, burstMs: 40 }, { reader: page(), channel: channel as FlowChannel & ChannelAdapter });
+  const { app, brain, history } = await paired({ ...FEEL_ON, burstMs: 40, oneReaction: false }, { reader: page(), channel: channel as FlowChannel & ChannelAdapter });
   const before = channel.sent.length;
   brain.script.push(SEARCH, ANSWER);
   const a = app.enqueue(line('hii', '21'));

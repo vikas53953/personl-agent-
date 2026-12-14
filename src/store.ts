@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE TABLE IF NOT EXISTS memory (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   fact       TEXT NOT NULL,
-  learned_at TEXT NOT NULL
+  learned_at TEXT NOT NULL,
+  said       TEXT
 );
 CREATE TABLE IF NOT EXISTS followups (
   id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -155,6 +156,8 @@ export interface Fact {
   id: number;
   fact: string;
   learnedAt: Date;
+  /** The owner's own message the fact was saved from, when the app kept it. Never text he did not type. */
+  said?: string;
 }
 
 /** M5: a question the agent planned to ask the owner later, on its own. */
@@ -197,6 +200,9 @@ export class Store {
     if (!cols.some((c) => c.name === 'tainted')) {
       this.db.exec('ALTER TABLE messages ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0');
     }
+    // The owner's own message a fact was saved from (14 Dec 2026). Older facts have none.
+    const mem = this.db.prepare('PRAGMA table_info(memory)').all() as unknown as { name: string }[];
+    if (!mem.some((c) => c.name === 'said')) this.db.exec('ALTER TABLE memory ADD COLUMN said TEXT');
   }
 
   getOwner(channel: Channel): string | undefined {
@@ -328,18 +334,20 @@ export class Store {
     this.db.prepare('DELETE FROM jobs WHERE id = ?').run(id);
   }
 
-  addFact(fact: string, at: Date): void {
-    this.db.prepare('INSERT INTO memory (fact, learned_at) VALUES (?, ?)').run(noNul(fact), at.toISOString());
+  /** `said` is the owner's own message the fact comes from; left out when there is none to keep. */
+  addFact(fact: string, at: Date, said?: string): void {
+    this.db.prepare('INSERT INTO memory (fact, learned_at, said) VALUES (?, ?, ?)').run(noNul(fact), at.toISOString(), said ? noNul(said) : null);
   }
 
   /** Everything remembered, oldest first. The position in this list is the number the owner sees. */
   facts(): Fact[] {
-    const rows = this.db.prepare('SELECT id, fact, learned_at FROM memory ORDER BY id').all() as unknown as {
+    const rows = this.db.prepare('SELECT id, fact, learned_at, said FROM memory ORDER BY id').all() as unknown as {
       id: number;
       fact: string;
       learned_at: string;
+      said: string | null;
     }[];
-    return rows.map((r) => ({ id: Number(r.id), fact: r.fact, learnedAt: new Date(r.learned_at) }));
+    return rows.map((r) => ({ id: Number(r.id), fact: r.fact, learnedAt: new Date(r.learned_at), ...(r.said ? { said: r.said } : {}) }));
   }
 
   deleteFact(id: number): void {

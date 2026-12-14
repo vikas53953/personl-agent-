@@ -44,10 +44,20 @@ export interface Feel {
   bubbles?: boolean;
   /** The pause after each bubble but the last, in ms. */
   bubbleMs?: number;
+  /**
+   * 14 Dec 2026: one emoji per typed message, the one the answer itself asks for. No instant pick
+   * by a second model, so the emoji never flips after the reply lands. A photo, file, voice note or
+   * forwarded message still gets "seen" at once.
+   */
+  oneReaction?: boolean;
+  /** 14 Dec 2026: no fixed "Still working on it." line during a long wait; "typing" stays on show instead. */
+  quietWait?: boolean;
+  /** 14 Dec 2026: a web answer goes out as short bubbles too, with its Sources block as the last one. */
+  webBubbles?: boolean;
 }
 
 /** What the live bot runs with. */
-export const FEEL_ON: Feel = { burstMs: 2000, searching: true, stopSays: true, replyTo: true, sources: true, reminderButtons: true, choices: true, friend: true, bubbles: true, bubbleMs: 700 };
+export const FEEL_ON: Feel = { burstMs: 2000, searching: true, stopSays: true, replyTo: true, sources: true, reminderButtons: true, choices: true, friend: true, bubbles: true, bubbleMs: 700, oneReaction: true, quietWait: true, webBubbles: true };
 
 /**
  * M2-2: the model may answer with only [[REACT {"emoji":"👍"}]] when no words are needed.

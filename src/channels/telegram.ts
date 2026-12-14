@@ -1,5 +1,6 @@
 import type { Button, ChannelAdapter, InboundFile, InboundMessage, OutboundMessage, Tap } from '../types.js';
 import { FileTooBig, LIMITS, declaredKind } from '../media.js';
+import { namedSources } from '../links.js';
 
 const API = 'https://api.telegram.org';
 const POLL_SECONDS = 30;
@@ -185,8 +186,12 @@ export class TelegramAdapter implements ChannelAdapter {
     const rows = m.buttonRows?.some((r) => r.length > 0) ? m.buttonRows : m.buttons?.length ? [m.buttons] : [];
     if (rows.length > 0 && pieces.length > 1) throw new Error('card too long');
     let id: string | undefined;
-    for (const [i, text] of pieces.entries()) {
+    for (const [i, piece] of pieces.entries()) {
+      // A message that is exactly the Sources block shows each link as its site name; the tap opens the full link.
+      const named = namedSources(piece);
+      const text = named?.text ?? piece;
       const body: Record<string, unknown> = { chat_id: m.to, text, link_preview_options: { is_disabled: true } };
+      if (named) body.entities = named.links.map((l) => ({ type: 'text_link', offset: l.offset, length: l.length, url: l.url }));
       // M2-9: the first piece quotes the message it answers; if that message is gone it is sent plain.
       if (m.replyTo && i === 0 && /^\d{1,15}$/.test(m.replyTo)) body.reply_parameters = { message_id: Number(m.replyTo), allow_sending_without_reply: true };
       if (rows.length > 0 && i === pieces.length - 1) body.reply_markup = { inline_keyboard: keyboard(rows) };

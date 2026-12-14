@@ -293,6 +293,35 @@ export function sourcesBlock(allowed: readonly string[]): string {
   return shown.length === 0 ? '' : `Sources:\n${shown.join('\n')}`;
 }
 
+/** One named link in a message: `offset` and `length` count UTF-16 units, as chat apps do. */
+export interface NamedLink {
+  offset: number;
+  length: number;
+  url: string;
+}
+
+/**
+ * A message that is exactly the app's Sources block, as short named links: "Sources: site.com · other.org",
+ * each name tappable and opening the full link of its line. The name is the link's own site, worked out
+ * here, so a name can never point anywhere but its own site. Anything that is not exactly the block
+ * (a line more, a link that is not plain) gives undefined, and the message goes out as written.
+ */
+export function namedSources(text: string): { text: string; links: NamedLink[] } | undefined {
+  const rows = text.split('\n');
+  if (rows[0] !== 'Sources:' || rows.length < 2 || rows.length > MAX_SOURCES + 1) return undefined;
+  const urls = rows.slice(1);
+  if (!urls.every(isPlainLink)) return undefined;
+  let out = 'Sources: ';
+  const links: NamedLink[] = [];
+  for (const [i, url] of urls.entries()) {
+    const name = new URL(url).hostname.replace(/^www\./, '');
+    if (i > 0) out += ' \u00b7 ';
+    links.push({ offset: out.length, length: name.length, url });
+    out += name;
+  }
+  return { text: out, links };
+}
+
 /** What a removed link leaves behind: empty brackets, a dangling label, doubled spaces. */
 function tidy(text: string): string {
   return text
