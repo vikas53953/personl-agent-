@@ -116,7 +116,8 @@ for (let run = 1; run <= RUNS; run++) {
     const brain = new RecordingBrain(realBrain());
     // Warm, as the live bot runs it (src/main.ts): the next picker process is started ahead of time.
     // Without that every pick pays a full Claude Code start, which alone can pass the picker's time limit.
-    const picker = API ? undefined : new ClaudeCodeReactor(process.env.AGENT_REACT_MODEL?.trim() || 'haiku', undefined, true);
+    // With one reaction per message (M6, FEEL_ON.oneReaction) the live bot runs no picker, so none is tested here.
+    const picker = API || FEEL_ON.oneReaction ? undefined : new ClaudeCodeReactor(process.env.AGENT_REACT_MODEL?.trim() || 'haiku', undefined, true);
     picker?.warmUp();
     const reactor = picker ? new RecordingReactor(picker) : undefined;
     // A lookup should not be needed here; if the model asks for one anyway the turn still ends normally.
@@ -219,8 +220,12 @@ for (let run = 1; run <= RUNS; run++) {
     const second = send('what is 7 times 8', '602');
     await Promise.all([first, second]);
     const quoted = channel.sent.filter((m) => m.replyTo !== undefined);
-    assert.equal(quoted.length, 1, `quoted: ${JSON.stringify(quoted)}`);
-    assert.equal(quoted[0]!.replyTo, '602');
-    assert.match(quoted[0]!.text, /56/);
+    // With web answers in bubbles (M6) a later bubble of the search answer lands under his newer line, so it quotes
+    // the search request (M2-9, overtaken). The waiting question is quoted once, by its own answer.
+    const own = quoted.filter((m) => m.replyTo === '602');
+    assert.equal(own.length, 1, `quoted: ${JSON.stringify(quoted)}`);
+    assert.match(own[0]!.text, /56/);
+    const others = quoted.filter((m) => m.replyTo !== '602');
+    assert.ok(others.length <= 1 && others.every((m) => m.replyTo === '601' && !/\b56\b/.test(m.text)), `quoted: ${JSON.stringify(quoted)}`);
   });
 }

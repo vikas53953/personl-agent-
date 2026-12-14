@@ -107,9 +107,14 @@ for (let run = 1; run <= RUNS; run++) {
     // Each line got its reaction, on its own message.
     // /start and the pairing code took ids 101 and 102, so the two lines are 103 and 104.
     const ids = channel.reactions.map((r) => r.messageId);
-    assert.deepEqual(ids.slice(0, 2), ['103', '104']);
-    // The answer's own emoji, when the model writes one, goes on the last line only.
-    assert.ok(ids.length <= 3 && ids.slice(2).every((id) => id === '104'), JSON.stringify(channel.reactions));
+    // With one reaction per message (M6, C6-1) there is no instant emoji: only the answer's own, on the last line.
+    if (FEEL_ON.oneReaction) {
+      assert.ok(ids.length <= 1 && ids.every((id) => id === '104'), JSON.stringify(channel.reactions));
+    } else {
+      assert.deepEqual(ids.slice(0, 2), ['103', '104']);
+      // The answer's own emoji, when the model writes one, goes on the last line only.
+      assert.ok(ids.length <= 3 && ids.slice(2).every((id) => id === '104'), JSON.stringify(channel.reactions));
+    }
   });
 
   test(`FLOW-2 run ${run} (M2-1e): a command sent right after a line is answered in order and neither is lost`, async () => {
@@ -138,7 +143,10 @@ for (let run = 1; run <= RUNS; run++) {
     assert.equal(reader.calls, 1, 'the web lookup did not run');
     // The only new message besides a slow-reply notice is the status line; the answer is an edit of it.
     const fresh = channel.sent.slice(before).map((m) => m.text);
-    assert.deepEqual(withoutNotices(fresh), [STATUS.web], `new messages: ${fresh.join(' | ')}`);
+    // With web answers in bubbles (M6, C6-20) the first bubble is that edit and the rest follow as new messages.
+    const shown = withoutNotices(fresh);
+    assert.equal(shown[0], STATUS.web, `new messages: ${fresh.join(' | ')}`);
+    if (!FEEL_ON.webBubbles) assert.deepEqual(shown, [STATUS.web], `new messages: ${fresh.join(' | ')}`);
     const statusId = String(before + 1 + fresh.indexOf(STATUS.web));
     const edits = channel.edits.filter((e) => e.messageId === statusId);
     assert.equal(edits.length, 1, `expected one edit of the status line, got ${JSON.stringify(channel.edits)}`);
@@ -147,7 +155,9 @@ for (let run = 1; run <= RUNS; run++) {
     assert.ok(!answer.includes('[[') && !/<\/?web>/.test(answer), `directive or tag text leaked: ${answer}`);
     // The chat the model reads next time holds the answer as shown, and never the status line.
     const chat = store.recentMessages(10);
-    assert.equal(chat.at(-1)?.text, answer);
+    // Every bubble he saw is part of that one stored answer.
+    const stored = chat.at(-1)?.text ?? '';
+    for (const part of [answer, ...shown.slice(1)]) assert.ok(stored.includes(part.trim()), `not in the stored answer: ${part}\nstored: ${stored}`);
     assert.ok(!chat.some((t) => t.text === STATUS.web));
   });
 
