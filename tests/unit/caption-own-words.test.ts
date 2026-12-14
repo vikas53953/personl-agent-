@@ -78,6 +78,12 @@ test('CP-3 (law 4): when the second reply writes no line, nothing is saved and h
   await app.idle();
   assert.deepEqual(store.facts(), []);
   assert.ok(texts().join('\n').includes(MEDIA_TEXT.mediaOff));
+  // When his caption asked to keep something, the line says so in those terms.
+  brain.script.push(REMEMBER('x'), 'i need to see it for that');
+  await app.enqueue(withPhoto('remember what this says'));
+  await app.idle();
+  assert.deepEqual(store.facts(), []);
+  assert.ok(texts().join('\n').includes(MEDIA_TEXT.captionOff));
 });
 
 test('CP-4 (law 4): a reminder only the photo reply wants stays a card with the warning', async () => {
