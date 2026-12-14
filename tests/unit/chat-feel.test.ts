@@ -341,7 +341,7 @@ test('M2-2, M2-5, M2-7 the prompt holds the new rules, and every emoji it offers
     /Above the REMIND line say whatever you would naturally say to him about it, in your own voice and his style, or nothing at all/,
     /never write your own confirmation \("Reminder set", "Saved", "Forgot"\) and never say the time or date back/,
     /"maine kab bola\?"/,
-    /own it in one line: what happened, sorry once, and how to undo it/,
+    /own it in one line: what happened and sorry once/,
     /Do not defend it or bring up other things you remember/,
   ]) {
     assert.match(SYSTEM_PROMPT, rule);

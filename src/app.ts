@@ -352,6 +352,10 @@ export class App {
   private answered = false;
   /** The app's own lines ("Reminder set: ...") for what the running turn did before it started a lookup. /stop during the lookup still shows them. */
   private ownDone: string[] = [];
+  /** oneReaction: the message whose answer has already put its emoji this turn. */
+  private reactedTo: string | undefined;
+  /** The Sources block of the web answer going out now; the message that is exactly it is sent with `sources: true`. */
+  private sourcesNow: string | undefined;
   /** His messages in line behind the running one. /stop drops them, and says so. */
   private lined = new Set<InboundMessage>();
   /** Extra model note for the turn running now (S3: the owner's own voice note). */
@@ -695,7 +699,7 @@ export class App {
     // the lookup still runs (it only reads), and anything else it asked for is named, not done.
     const own = tainted
       ? { text: '', lines: /\[\[(REMIND|REMEMBER|FORGET)\b/.test(this.loud(reply.text)) ? [TEXT.taintedOff] : [], set: [], ids: [] }
-      : this.applyOwnDirectives(reply.text, m.forwarded === true, m.text);
+      : this.applyOwnDirectives(reply.text, m.forwarded === true, m.text, m.viaTap !== true && !m.text.startsWith(VOICE_PREFIX));
     const setByOwn = own.set;
     if (!query && !asked) {
       // M3: this reply saw his own words only, so a question in it may carry its answers as buttons (src/choices.ts).
@@ -950,7 +954,9 @@ export class App {
     this.answered = this.statusLine?.showing !== true;
     this.store.addMessage(m.channel, { role: 'assistant', text, ...(tainted ? { tainted: true } : {}) }, this.now());
     // The app's own lines ("Reminder set: ...", "Saved: ..."): what they say is done, so he is told whatever happens to the rest.
-    const own = (undo?.lines ?? []).filter(Boolean).join('\n');
+    // Under a web answer they are the lines of the reply that asked for the lookup.
+    const own = (undo?.lines ?? (web ? this.ownDone : [])).filter(Boolean).join('\n');
+    this.sourcesNow = web && webBlock ? webBlock : undefined;
     try {
       let first = true;
       if (web && parts.length > 1 && this.statusLine?.showing) {
@@ -961,6 +967,12 @@ export class App {
           this.answered = true;
           parts.shift();
           first = false;
+          if (epoch !== this.epoch) {
+            // /stop came while the first bubble was being written: the rest stays unsent, a reminder already set is still said.
+            this.store.addMessage(m.channel, { role: 'assistant', text: own ? `${STOPPED_MID_NOTE} He was told:\n${own}` : STOPPED_MID_NOTE }, this.now());
+            if (own) await this.send(m, own);
+            return;
+          }
         } else if (epoch !== this.epoch) {
           // /stop got there first: the line reads "Stopped." and no answer follows it.
           if (counted) this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_NOTE }, this.now());
@@ -987,6 +999,8 @@ export class App {
       }
       this.store.addMessage(m.channel, { role: 'assistant', text: told ? `${UNSENT_NOTE} He was told:\n${own}` : UNSENT_NOTE }, this.now());
       throw e;
+    } finally {
+      this.sourcesNow = undefined;
     }
   }
 
@@ -1028,7 +1042,7 @@ export class App {
    * Acts on the reminders and memory changes in a reply that was written from the owner's own
    * words only. Returns what is left of the text and the app's own confirmation lines.
    */
-  private applyOwnDirectives(replyText: string, forwarded = false, ownerText?: string): { text: string; lines: string[]; set: ReminderRequest[]; ids: number[] } {
+  private applyOwnDirectives(replyText: string, forwarded = false, ownerText?: string, typed = false): { text: string; lines: string[]; set: ReminderRequest[]; ids: number[] } {
     const now = this.now();
     // M5 law 4: with outside text anywhere in the chat the model read, or a forwarded message, nothing is planned or saved unseen.
     const outside = this.friend !== undefined && (forwarded || this.historyTainted());
@@ -1047,7 +1061,8 @@ export class App {
     const saved = remember.slice(0, room);
     // His own message is kept beside the fact, so a later "who told you that" is answered with what he wrote.
     // Law 4: only his own typed words, never a forwarded message, and never while the chat holds outside text.
-    const said = forwarded || this.historyTainted() ? undefined : saidFor(ownerText);
+    // Not a tapped button (the model wrote its text) and not a voice note (the transcript is the engine's wording).
+    const said = !typed || forwarded || this.historyTainted() ? undefined : saidFor(ownerText);
     for (const f of saved) this.store.addFact(f, now, said);
     if (saved.length + mem.forget.length > 0) {
       this.store.audit('memory', `saved ${saved.length}, forgot ${mem.forget.length}`);
@@ -1213,7 +1228,7 @@ export class App {
       const ctl = new AbortController();
       this.inFlight = ctl;
       // With quietWait no fixed line fills a long wait: "typing" is on show the whole time.
-      const slow = this.feel.quietWait ? undefined : setTimeout(() => (telling = tell(TEXT.working)), this.slowMs);
+      const slow = this.waitsQuietly(m) ? undefined : setTimeout(() => (telling = tell(TEXT.working)), this.slowMs);
       try {
         const reply = await this.brain.reply(history ?? this.store.recentMessages(HISTORY_TURNS), { note, signal: ctl.signal, ...(attachments ? { attachments } : {}) });
         await telling; // the notice, if one is on its way, must land before the answer
@@ -1323,7 +1338,7 @@ export class App {
         }
         const ctl = new AbortController();
         this.inFlight = ctl;
-        const slow = this.feel.quietWait ? undefined : setTimeout(() => void this.send(m, TEXT.working).catch(() => undefined), this.slowMs);
+        const slow = this.waitsQuietly(m) ? undefined : setTimeout(() => void this.send(m, TEXT.working).catch(() => undefined), this.slowMs);
         try {
           const b = await this.briefWriter.compose(ctl.signal);
           if (epoch !== this.epoch) return undefined;
@@ -1574,10 +1589,20 @@ export class App {
     if (this.answerReacted.size > 200) this.answerReacted.delete(this.answerReacted.values().next().value!);
   }
 
+  /** quietWait holds only where "typing" is on show (Telegram). A chat app without it keeps the fixed line, so a long wait is never silent. */
+  private waitsQuietly(m: InboundMessage): boolean {
+    return this.feel.quietWait === true && m.channel === 'telegram' && this.channel.typing !== undefined;
+  }
+
   /** M2-8: beside words, a REACT line only changes the emoji on his message. Nothing is stored or sent for it. */
   private reactBeside(m: InboundMessage, replyText: string): void {
     const emoji = reactPick(replyText);
     if (!emoji) return;
+    // One reaction per message: the reply that asked for a lookup has put its emoji, so the answer written from the result does not change it.
+    if (this.feel.oneReaction && m.messageId !== undefined) {
+      if (this.reactedTo === m.messageId) return;
+      this.reactedTo = m.messageId;
+    }
     this.answerPicked(m);
     this.react(m, emoji);
   }
@@ -1757,7 +1782,8 @@ export class App {
     // M2-9: the answer to a line that had to wait quotes that line.
     const quote = this.quoting ? { replyTo: this.quoting } : {};
     this.quoting = undefined;
-    await this.channel.send({ channel: m.channel, to: m.senderId, text, ...quote });
+    const sources = this.sourcesNow !== undefined && text === this.sourcesNow ? { sources: true } : {};
+    await this.channel.send({ channel: m.channel, to: m.senderId, text, ...quote, ...sources });
     this.store.audit('send', `${m.channel} ${text.length} chars`);
   }
 }

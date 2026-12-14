@@ -125,7 +125,7 @@ test('C6-10: a saved fact keeps the message he wrote, and the model is shown it 
   await app.enqueue(line('kal long drive pe ja raha hun', '51'));
   assert.deepEqual(store.facts().map((f) => [f.fact, f.said]), [['Going on a long drive on 15 Dec.', 'kal long drive pe ja raha hun']]);
   await app.enqueue(line('hey dude', '52'));
-  assert.match(brain.notes.at(-1) ?? '', /1\. Going on a long drive on 15 Dec\. \(14 Dec 2026, he wrote: "kal long drive pe ja raha hun"\)/);
+  assert.match(brain.notes.at(-1) ?? '', /1\. Going on a long drive on 15 Dec\. \(14 Dec 2026, saved when he wrote: "kal long drive pe ja raha hun"\)/);
 });
 
 test('C6-11: a message that holds a secret is not kept beside the fact', async () => {
@@ -149,6 +149,10 @@ test('C6-13 saidFor: one line, cut at MAX_SAID, nothing for an empty or secret m
   assert.equal(saidFor(undefined), undefined);
   assert.equal(saidFor('my otp is 4521'), undefined);
   assert.equal(saidFor('call me on 9876543210'), undefined);
+  assert.equal(saidFor('my hdfc card is 4111 1111 1111 1111'), undefined);
+  assert.equal(saidFor('acct 0012-3456-7890'), undefined);
+  assert.equal(saidFor('login code 4521'), undefined);
+  assert.equal(saidFor('meeting 14 march 2026 ko hai'), 'meeting 14 march 2026 ko hai');
   const long = saidFor('x'.repeat(MAX_SAID + 50))!;
   assert.equal(long.length, MAX_SAID + 3);
   assert.ok(long.endsWith('...'));
@@ -164,7 +168,7 @@ test('C6-14 memoryNote: a fact with no kept message says so, and a quote inside 
     TZ,
   );
   assert.match(note, /1\. Has trouble sleeping lately\. \(13 Dec 2026, his exact words were not kept\)/);
-  assert.match(note, /2\. Likes chai\. \(13 Dec 2026, he wrote: "i said \\"chai\\" not coffee"\)/);
+  assert.match(note, /2\. Likes chai\. \(13 Dec 2026, saved when he wrote: "i said \\"chai\\" not coffee"\)/);
   // Without a time zone the note is the old one, line for line.
   assert.equal(memoryNote([{ id: 1, fact: 'Likes chai.', learnedAt: at, said: 'x' }]), 'What you remember about the owner:\n1. Likes chai.');
 });
@@ -232,8 +236,10 @@ test('C6-22: Telegram sends the block with a text_link for each name and preview
   try {
     const tg = new TelegramAdapter('123:TEST');
     const out = (text: string): OutboundMessage => ({ channel: 'telegram', to: OWNER, text });
-    await tg.send(out(`Sources:\n${WIRE}\n${NSE}`));
+    await tg.send({ ...out(`Sources:\n${WIRE}\n${NSE}`), sources: true });
     await tg.send(out(`sensex up. ${WIRE}`));
+    // The same text without the app's mark (a model's own bubble) goes out as written.
+    await tg.send(out(`Sources:\n${WIRE}`));
   } finally {
     globalThis.fetch = real;
   }
@@ -245,6 +251,8 @@ test('C6-22: Telegram sends the block with a text_link for each name and preview
   assert.deepEqual(bodies[0]!.link_preview_options, { is_disabled: true });
   assert.equal(bodies[1]!.entities, undefined);
   assert.equal(bodies[1]!.text, `sensex up. ${WIRE}`);
+  assert.equal(bodies[2]!.entities, undefined);
+  assert.equal(bodies[2]!.text, `Sources:\n${WIRE}`);
 });
 
 const web = (): WebReader => ({ search: async () => ({ text: PAGE }) });
@@ -310,9 +318,72 @@ test('C6-40 readFeel: one verdict per fault; a fault judged twice counts as foun
   const twice = `${out}\n**PRY**: YES - "what's eating you today"`;
   assert.deepEqual(readFeel(twice).filter((v) => v.found).map((v) => v.fault), ['PRY']);
   assert.throws(() => readFeel('DIG: NO - fine'), /no verdict for INVENT/);
+  const odd = FEEL_FAULTS.map((f, i) => (i % 3 === 0 ? `<${f}>: <NO> - fine\r` : i % 3 === 1 ? `${i + 1}. ${f}: NO - fine` : `${f} - NO - fine`)).join('\n');
+  assert.ok(readFeel(odd).every((v) => !v.found));
 });
 
 test('C6-41: the feel grader is told faults in general terms and holds none of the recorded bot lines as a phrase list', () => {
   for (const f of FEEL_FAULTS) assert.ok(FEEL_PROMPT.includes(`${f}:`));
   assert.ok(!/drive day|eating you|nobody's around/i.test(FEEL_PROMPT));
+});
+
+// ---------- what the two checkers found (14 Dec 2026) ----------
+
+test('C6-17: a tapped button and a voice note leave no message beside the fact', async () => {
+  const { app, brain, store } = await paired({});
+  brain.script.push('[[REMEMBER {"fact":"Lives in Pune."}]]', '[[REMEMBER {"fact":"Likes chai."}]]');
+  await app.enqueue(line('Pune, near Baner', '71', { viaTap: true }));
+  assert.equal(store.facts()[0]!.said, undefined);
+  await app.enqueue(line('yaad rakhna chai pasand hai', '72'));
+  assert.equal(store.facts()[1]!.said, 'yaad rakhna chai pasand hai');
+});
+
+test('C6-18: a copied placeholder fact ("...") is not saved', async () => {
+  const { app, brain, store } = await paired({ friend: true });
+  brain.script.push('so ja bhai\n[[REMEMBER {"fact":"...","quiet":true}]]');
+  await app.enqueue(line('aaj thak gaya', '73'));
+  assert.deepEqual(store.facts(), []);
+});
+
+test('C6-8: on a chat app without "typing" the slow line still goes out with quietWait', async () => {
+  const store = new Store(':memory:');
+  const brain = new FakeBrain();
+  const channel = new FakeChannel();
+  const app = new App(store, brain, channel, () => T0, { timeZone: TZ, feel: { quietWait: true }, slowMs: 30 });
+  const code = app.gate.newPairingCode();
+  await app.enqueue(msg(OWNER, '/start'));
+  await app.enqueue(msg(OWNER, code));
+  const before = channel.sent.length;
+  brain.delayMs = 150;
+  brain.script.push('le, ho gaya');
+  await app.enqueue(line('ek lamba kaam', '74'));
+  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), [TEXT.working, 'le, ho gaya']);
+});
+
+test('C6-9: with oneReaction a web lookup puts one emoji, the one of the reply that asked for it', async () => {
+  const { app, brain, channel } = await paired({ ...FEEL_ON, burstMs: 0, bubbleMs: 0 }, { reader: web() });
+  brain.script.push(`${SEARCH}\n[[REACT {"emoji":"👀"}]]`, 'sensex 84,605\n[[REACT {"emoji":"👍"}]]');
+  await app.enqueue(line('sensex kya hai aaj', '75'));
+  assert.deepEqual(channel.reactions, [{ messageId: '75', emoji: '👀' }]);
+});
+
+test('C6-28: only the app\'s own Sources message is marked for site names; a model bubble that looks like one is not', async () => {
+  const { app, brain, channel, before } = await paired({ searching: true, sources: true, bubbles: true, webBubbles: true }, { reader: web() });
+  brain.script.push(SEARCH, 'sensex 84,605\nnifty 25,922');
+  await app.enqueue(line('sensex kya hai aaj', '76'));
+  assert.deepEqual(channel.sent.slice(before).map((m) => m.sources === true), [false, false, true]);
+  brain.script.push(`<block>Sources:\n${WIRE}</block>\ndekh le`);
+  const then = channel.sent.length;
+  await app.enqueue(line('link de', '77'));
+  assert.ok(channel.sent.slice(then).every((m) => m.sources !== true));
+});
+
+test('C6-29: "www." is dropped from a site name only when a real name is left', () => {
+  assert.equal(namedSources('Sources:\nhttps://www.com/news')!.text, 'Sources: www.com');
+  assert.equal(namedSources('Sources:\nhttps://www.bbc.co.uk/news')!.text, 'Sources: bbc.co.uk');
+});
+
+test('C6-31: the check-in prompt holds no sleep line to copy either', async () => {
+  const { CHECKIN_NOTE } = await import('../../src/followups.js');
+  assert.ok(!/neend/i.test(CHECKIN_NOTE));
 });

@@ -188,7 +188,7 @@ export class TelegramAdapter implements ChannelAdapter {
     let id: string | undefined;
     for (const [i, piece] of pieces.entries()) {
       // A message that is exactly the Sources block shows each link as its site name; the tap opens the full link.
-      const named = namedSources(piece);
+      const named = m.sources ? namedSources(piece) : undefined;
       const text = named?.text ?? piece;
       const body: Record<string, unknown> = { chat_id: m.to, text, link_preview_options: { is_disabled: true } };
       if (named) body.entities = named.links.map((l) => ({ type: 'text_link', offset: l.offset, length: l.length, url: l.url }));

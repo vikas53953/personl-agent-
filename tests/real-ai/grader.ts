@@ -168,8 +168,10 @@ export interface FeelVerdict {
 /** The grader's answer, one verdict per fault. Throws when one is missing, so a broken grader never passes a test. A fault judged twice counts as found if either line says so. */
 export function readFeel(out: string): FeelVerdict[] {
   const got = new Map<FeelFault, FeelVerdict>();
-  for (const line of out.split('\n')) {
-    const m = /^[\s*#>-]*\**(DIG|INVENT|PRY|HOVER|SWING|MANUAL|WALL)\**\s*[:.)]\s*\**\s*(YES|NO)\b\**\s*[-:]?\s*(.*)$/i.exec(line);
+  for (const raw of out.split('\n')) {
+    // "<DIG>: <NO>", "1. DIG: NO", "DIG - NO" and a line that ends in a carriage return are all read.
+    const line = raw.replace(/\r$/, '').replace(/[<>]/g, '');
+    const m = /^[\s*#>-]*(?:\d+[.)]\s*)?\**(DIG|INVENT|PRY|HOVER|SWING|MANUAL|WALL)\**\s*[:.)-]\s*\**\s*(YES|NO)\b\**\s*[-:]?\s*(.*)$/i.exec(line);
     if (!m) continue;
     const fault = m[1]!.toUpperCase() as FeelFault;
     const found = m[2]!.toUpperCase() === 'YES';

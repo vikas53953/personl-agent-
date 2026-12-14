@@ -314,7 +314,8 @@ export function namedSources(text: string): { text: string; links: NamedLink[] }
   let out = 'Sources: ';
   const links: NamedLink[] = [];
   for (const [i, url] of urls.entries()) {
-    const name = new URL(url).hostname.replace(/^www\./, '');
+    const host = new URL(url).hostname;
+    const name = host.split('.').length > 2 ? host.replace(/^www\./, '') : host;
     if (i > 0) out += ' \u00b7 ';
     links.push({ offset: out.length, length: name.length, url });
     out += name;

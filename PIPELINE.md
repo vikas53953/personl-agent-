@@ -196,7 +196,8 @@ REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, goog
   - One emoji per typed message, the answer's own; the second model for instant reactions is no longer started.
   - No fixed "Still working on it." line; "typing" stays on show.
   - Web answers go out as bubbles with the Sources block last; on Telegram each source shows as its site name and opens the full link.
-  - Unit: 827 pass in the build container. Real-AI suite `tests/real-ai/replay-14dec.test.ts` (RP-1..4, judged by a model) is written and NOT yet run.
+  - Two independent checkers (safety and data; behaviour and test quality) with failing probes: 20 findings, fixed or listed under known limits in the M6 file.
+  - Unit: 834 pass in the build container. Real-AI suite `tests/real-ai/replay-14dec.test.ts` (RP-1..4, judged by a model) is written and NOT yet run.
   - Held for his yes: milestone 2 (send a picture, a file, a page); his own photo caption counting as his words (changes law 4); reading X (needs a paid X API).
 
 ## Open questions (waiting on owner)

@@ -81,6 +81,8 @@ export interface OutboundMessage {
   buttonRows?: Button[][];
   /** The id of the owner's message this answers, shown as a quote. An adapter without quotes ignores it. */
   replyTo?: string;
+  /** The text is the app's own Sources block under a web answer. Only then may an adapter show its links as site names. */
+  sources?: boolean;
 }
 
 /** One per chat app. All app-specific rules stay inside the adapter. */

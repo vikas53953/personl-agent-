@@ -51,7 +51,8 @@ export function extractMemory(reply: string, facts: Fact[]): MemoryChanges {
     const raw = o?.fact;
     const fact = typeof raw === 'string' ? tidyFact(raw.replace(/[\u0000-\u001f]/g, ' ').trim().replace(/\s+/g, ' ')) : '';
     const marked = o ? o.quiet === true : QUIET_MARK.test(m[1] ?? '');
-    if (fact && fact.length <= MAX_FACT && remember.length < MAX_PER_REPLY) {
+    // A fact with no letter or digit in it ("...") is a copied placeholder, not a fact.
+    if (fact && /[\p{L}\p{N}]/u.test(fact) && fact.length <= MAX_FACT && remember.length < MAX_PER_REPLY) {
       remember.push(fact);
       if (!marked) loud.add(fact);
       else if (!quiet.includes(fact)) quiet.push(fact);
@@ -177,7 +178,9 @@ export const MAX_SAID = 240;
  */
 export function saidFor(ownerText: string | undefined): string | undefined {
   const t = (ownerText ?? '').replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!t || SECRET.test(t)) return undefined;
+  // A number typed in groups ("4111 1111 1111 1111", "0012-3456-7890") is read as one run of digits.
+  const joined = t.replace(/(?<=\d)[\s.\-]+(?=\d)/g, '');
+  if (!t || SECRET.test(t) || SECRET.test(joined) || (/\bcodes?\b/i.test(t) && /\d{3,}/.test(joined))) return undefined;
   return t.length > MAX_SAID ? `${t.slice(0, MAX_SAID)}...` : t;
 }
 
@@ -196,7 +199,8 @@ export function memoryNote(facts: Fact[], tz?: string): string {
   const line = (f: Fact, i: number) => {
     const base = `${i + 1}. ${tidyFact(f.fact)}`;
     if (!tz) return base;
-    const said = f.said ? `, he wrote: ${JSON.stringify(f.said)}` : ', his exact words were not kept';
+    // "saved when": it is the message of the turn the fact was saved in, which is usually, not always, where he said it.
+    const said = f.said ? `, saved when he wrote: ${JSON.stringify(f.said)}` : ', his exact words were not kept';
     return `${base} (${dayOf(f.learnedAt, tz)}${said})`;
   };
   return `What you remember about the owner:\n${facts.map(line).join('\n')}`;

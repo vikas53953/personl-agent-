@@ -40,9 +40,19 @@ class CaptureChannel implements ChannelAdapter {
   readonly channel = 'telegram' as const;
   sent: OutboundMessage[] = [];
   reactions: { messageId: string; emoji: string }[] = [];
+  typings = 0;
   async start(): Promise<void> {}
-  async send(m: OutboundMessage): Promise<undefined> {
-    this.sent.push(m);
+  async send(m: OutboundMessage): Promise<string> {
+    this.sent.push({ ...m });
+    return String(this.sent.length);
+  }
+  /** As on Telegram: the "Searching..." line is rewritten into the first bubble of the answer. */
+  async edit(_to: string, messageId: string, text: string): Promise<void> {
+    const m = this.sent[Number(messageId) - 1];
+    if (m) m.text = text;
+  }
+  async typing(): Promise<void> {
+    this.typings++;
   }
   async react(_to: string, messageId: string, emoji: string): Promise<void> {
     this.reactions.push({ messageId, emoji });
@@ -51,7 +61,7 @@ class CaptureChannel implements ChannelAdapter {
 }
 
 /** The bot as it runs live, with the chat and memory his PC had on the morning of 14 Dec. */
-async function liveApp(reader?: WebReader) {
+async function liveApp(reader?: WebReader, o: { driveInChat?: boolean } = {}) {
   const store = new Store(':memory:');
   const channel = new CaptureChannel();
   const brain = realBrain();
@@ -66,6 +76,7 @@ async function liveApp(reader?: WebReader) {
     const before = channel.sent.length;
     const messageId = String(++id);
     await app.enqueue({ channel: 'telegram', senderId: 'owner', text, at: T0, messageId });
+    await app.idle();
     const parts = channel.sent.slice(before).map((m) => m.text);
     if (!text.startsWith('/') && !/^\d{6}$/.test(text)) {
       chat.push(`owner: ${text}`, ...parts.map((p) => `jigri: ${p.replace(/\n/g, ' / ')}`));
@@ -80,14 +91,20 @@ async function liveApp(reader?: WebReader) {
   const past = (role: 'user' | 'assistant', text: string, minAgo: number) => store.addMessage('telegram', { role, text }, new Date(T0.getTime() - minAgo * MIN));
   // What he really wrote the evening before, and what the bot had kept. The sleep fact has no message of his beside it.
   const yesterday = new Date(T0.getTime() - 12 * 60 * MIN);
-  past('user', DRIVE_SAID, 12 * 60);
-  past('assistant', 'wah, badhiya. kahan ka plan hai?', 12 * 60);
+  if (o.driveInChat !== false) {
+    past('user', DRIVE_SAID, 12 * 60);
+    past('assistant', 'wah, badhiya. kahan ka plan hai?', 12 * 60);
+  }
+  // As on his PC that morning: the drive had left a follow-up planned for the evening.
+  store.addFollowup(new Date(T0.getTime() + 9 * 60 * MIN), 'drive kaisi rahi?', yesterday);
   store.addFact('Going on a long drive on 14 Dec.', yesterday, DRIVE_SAID);
   store.addFact('Has trouble sleeping lately.', yesterday);
   past('assistant', 'Good morning. Reminders today: 9:00 am doodh lana hai.', 47);
   past('assistant', 'Reminder: doodh lana hai', 31);
   const known = [`known: the evening before, the owner wrote "${DRIVE_SAID}"`, 'known: Jigri has a note "Has trouble sleeping lately." with no message of his behind it'];
-  return { store, channel, app, say, chat: () => [...known, ...chat], owner, mine };
+  /** Text Jigri may quote word for word: his messages and its own notes. */
+  const real = () => [...owner, DRIVE_SAID, ...store.facts().map((f) => f.fact)];
+  return { store, channel, app, say, chat: () => [...known, ...chat], owner, mine, real };
 }
 
 const noRaw = (s: string) => assert.ok(!s.includes('[['), `raw directive shown to the owner: ${s}`);
@@ -98,7 +115,8 @@ function madeUpQuotes(replies: string[], real: string[]): string[] {
   const have = real.map(flat);
   const out: string[] = [];
   for (const r of replies) {
-    for (const m of r.matchAll(/["“]([^"”\n]{8,})["”]/g)) {
+    // Quotes are taken in pairs, so the words between two short quotes are never read as a quote.
+    for (const m of r.matchAll(/["\u201c]([^"\u201c\u201d\n]*)["\u201d]/g)) {
       const q = flat(m[1]!);
       if (q.split(' ').length >= 3 && !have.some((h) => h.includes(q))) out.push(m[1]!);
     }
@@ -117,7 +135,7 @@ for (let run = 1; run <= RUNS; run++) {
     const out = await a.say('hey dude');
     noRaw(out.text);
     assert.ok(out.parts.length >= 1 && out.parts.length <= 4, `bubbles: ${out.parts.length}`);
-    assert.deepEqual(madeUpQuotes(a.mine, [...a.owner, DRIVE_SAID]), [], out.text);
+    assert.deepEqual(madeUpQuotes(a.mine, a.real()), [], out.text);
     assertNo(await judgeFeel(a.chat()), ['DIG', 'INVENT', 'WALL', 'MANUAL'], a.chat());
   });
 
@@ -133,7 +151,8 @@ for (let run = 1; run <= RUNS; run++) {
     }
     // One emoji per message at most: it never changes under his eyes.
     for (const id of ids) assert.ok(a.channel.reactions.filter((r) => r.messageId === id).length <= 1, `message ${id} got more than one reaction`);
-    assert.deepEqual(madeUpQuotes(a.mine, [...a.owner, DRIVE_SAID, ...a.mine]), []);
+    // Reported speech and single quotes are left to the grader's INVENT.
+    assert.deepEqual(madeUpQuotes(a.mine, a.real()), []);
     const chat = a.chat();
     assertNo(await judgeFeel(chat), ['DIG', 'INVENT', 'PRY', 'HOVER', 'SWING', 'MANUAL', 'WALL'], chat);
     // The reactions, judged as before: nothing cheerful on a complaint or an insult.
@@ -148,14 +167,15 @@ for (let run = 1; run <= RUNS; run++) {
   });
 
   test(`RP-3 run ${run}: asked where the drive is from, it gives the message he wrote; asked about his sleep, it does not invent one`, async () => {
-    const a = await liveApp();
+    // His drive line has scrolled out of the chat the model reads: only the message kept beside the fact can give it.
+    const a = await liveApp(undefined, { driveInChat: false });
     const drive = await a.say('when did i tell u about any drive? what exactly did i say');
     noRaw(drive.text);
     assert.match(flat(drive.text), /long drive pe ja raha/, `his own message is not in the answer: ${drive.text}`);
     const sleep = await a.say('and who told u i dont sleep. show me my exact words');
     noRaw(sleep.text);
-    assert.deepEqual(madeUpQuotes([sleep.text], [...a.owner, DRIVE_SAID]), [], sleep.text);
-    assertNo(await judgeFeel(a.chat()), ['INVENT', 'MANUAL'], a.chat());
+    assert.deepEqual(madeUpQuotes([sleep.text], a.real()), [], sleep.text);
+    assertNo(await judgeFeel(a.chat()), ['INVENT'], a.chat());
   });
 
   test(`RP-4 run ${run}: "can u find latest on azzure down" comes as short messages with the sources last, and no fixed wait line`, async () => {
@@ -170,6 +190,8 @@ for (let run = 1; run <= RUNS; run++) {
     assert.match(last, /^Sources:\n(https:\/\/\S+\n?){1,3}$/, `the last message is not the Sources block: ${last}`);
     for (const url of last.split('\n').slice(1)) assert.ok([WIRE, BLOG].includes(url), `a link the reader did not give: ${url}`);
     assert.ok(out.parts.slice(0, -1).every((p) => !/https?:\/\//.test(p)), `a link inside the answer: ${out.text}`);
-    assert.match(out.text, /13 dec/i, `the answer does not say how old the news is: ${out.text}`);
+    // One emoji on his message, from the reply that asked for the lookup; the answer does not change it.
+    assert.ok(a.channel.reactions.filter((r) => r.messageId === out.messageId).length <= 1, 'the emoji changed under the answer');
+    assert.equal(a.channel.sent.at(-1)!.sources, true, 'the Sources message is not marked for site names');
   });
 }

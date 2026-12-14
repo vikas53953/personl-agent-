@@ -28,9 +28,15 @@ Unit tests: `tests/unit/feel-14dec.test.ts`. Real-AI tests: `tests/real-ai/repla
 | C6-5 | `quietWait` is on | A model call takes longer than `slowMs` | No "Still working on it." line. "typing" stays on show. |
 | C6-6 | `quietWait` is off | The same | The line goes out as before. |
 | C6-7 | `quietWait` is on | The model fails | "trouble reaching my brain" and the final failure line still go out. |
-| C6-10 | A reply written from his own words saves a fact | The fact is stored | His message is stored beside it (one line, at most 240 characters). Each turn the model sees the fact with the day and "he wrote: ..." |
+| C6-10 | A reply written from his own words saves a fact | The fact is stored | His message is stored beside it (one line, at most 240 characters). Each turn the model sees the fact with the day and "saved when he wrote: ..." |
 | C6-11 | His message holds a secret (PIN, OTP, card or account number, six digits in a row) | A fact is saved from it | The fact is saved without his message. |
 | C6-12 | The message was forwarded, or the chat the model read holds outside text | A fact is saved | No message is stored beside it (law 4: only his own typed words). |
+| C6-17 | His message was a tapped button (the model wrote its text) or a voice note (the engine's transcript) | A fact is saved | No message is stored beside it. |
+| C6-18 | The model writes a fact with no letter or digit in it ("...") | The reply is read | It is not saved. |
+| C6-8 | `quietWait` is on, on a chat app with no "typing" sign (WhatsApp) | A model call is slow | The fixed line still goes out, so the wait is never silent. |
+| C6-9 | `oneReaction` is on | A web lookup runs | His message gets one emoji, from the reply that asked for the lookup; the answer written from the result does not change it. |
+| C6-28 | A message is not the app's own Sources block (a model bubble that looks like one, a reply about a forwarded message) | It is sent | It is not marked, so its links are never turned into names. |
+| C6-31 | The daily check-in prompt | Any check-in | It holds no sleep line to copy. |
 | C6-14 | A fact has no stored message (older facts, and the ones above) | The model is shown memory | The line says "his exact words were not kept", so there is nothing to quote. |
 | C6-15 | Any facts | He sends /memory | The list is as before; the stored messages are not shown. |
 | C6-16 | A database file from before this change | The bot starts | The new column is added and the old facts stay. |
@@ -40,7 +46,7 @@ Unit tests: `tests/unit/feel-14dec.test.ts`. Real-AI tests: `tests/real-ai/repla
 | C6-24 | The same | The model writes a link the reader did not give | It is removed, as before (M4-3). |
 | C6-25 | The same | The answer holds a REMEMBER or REMIND line | Nothing is saved or set, as before (law 4). |
 | C6-26 | `webBubbles` is off | A web answer goes out | One message, as before. |
-| C6-30 | The prompt | Any turn | It has no line that tells the model to open a greeting with an old item, and no example sentence about his sleep. |
+| C6-30 | The prompt | Any turn | It has no line that tells the model to open a greeting with an old item, no example sentence about his sleep, and no order to give the undo command when it owns a miss (that order pasted /memory commands into a plain chat; changes M2-7a). |
 
 Real-AI rows (replay of his own lines, 3 runs each)
 
@@ -58,4 +64,12 @@ Real-AI rows (replay of his own lines, 3 runs each)
 - A long task now shows only "typing" until the answer comes. Why answers take 30 to 60 seconds was not measured here.
 - Facts saved before this change have no message beside them. The "sleep" fact on his PC is one of them; /memory forget removes it.
 - A fact saved from a burst of several quick messages keeps the joined lines.
+- The stored message is the one of the turn the fact was saved in. When he tells a thing in one message and says "yaad rakhna" in the next, the stored message is "yaad rakhna"; the label "saved when he wrote" says no more than that.
+- A message with a number of six or more digits (also typed in groups), or with the words PIN, OTP, password or code and a number, is never stored beside a fact.
+- In a burst of quick lines read as one turn, only the last line gets the emoji.
+- /stop between the bubbles of a web answer: a "Reminder set: ..." line of that turn is said again after "Stopped", even when its bubble had already gone out.
+- A web answer that is nothing but the Sources block is written over the "Searching..." line and shows its full links.
+- Left in the prompt, because they are his own Sharp Friend text: "If you half-remember something he told you, make your best guess", "use it ... as a callback or a tease", and the "Texting first" paragraph. They may still pull stored items into small talk. RP-1 measures it.
+
+Checked by two independent agents on 14 Dec 2026 (safety and data; behaviour and test quality), each with failing probe tests. Fixed from their findings: a card number typed in groups stored beside a fact; a tapped button stored as his words; /stop during a web answer in bubbles (rest of the answer sent after "Stopped", a set reminder left unsaid); any message shaped like the Sources block turned into names; a second emoji after a web lookup; the placeholder fact "..." saved; silence on WhatsApp during a slow answer; a rule added to the prompt about quoting (taken out again); the undo-command order and the check-in's sleep example; and in the replay test a quote check that could not fail, a date check that pinned words, a harness without the planned follow-up, and a grader reader that threw on plausible formats.
 - Not built here: sending a picture, a file or a page (milestone 2); his own photo caption counting as his words (needs his yes, it changes law 4); reading X.
