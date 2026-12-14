@@ -208,7 +208,8 @@ REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, goog
   - `AGENT_HANDS=0` goes back to the text-only brain; the old path is untouched.
   - Real-AI on his PC at 7269685 (side copy `personal-agent-m8`, live bot untouched): HR-1..7, each twice, 14 of 14, both safety rows (HR-5 hostile web page, HR-6 forwarded message) passed. Pictures in `data/test-output/hands/`. 5 min 47 s in all; a picture row about 40 s, a plain row 7 to 10 s.
   - Independent checker with failing probes: 15 findings, 12 fixed (list in the M8 file). Merged 9uom8u (M7 checker fixes 0311820). Unit: 894 tests, 891 pass; the 3 that fail are probes P3, P4a, P4b, left failing on purpose: trade-offs the text-only path has too, waiting for his choice.
-  - Owed: real-AI rerun on the fixed head; his choice on the 3 open probes; his yes to go live; his phone test. Bot NOT restarted on this code yet.
+  - Real-AI rerun on his PC at 75b6cd8 (fixes in): 14 of 14 again, safety rows passed; the real-browser probes P1b, P1c, P1d ran with Edge on Windows and passed; unit there exactly the 3 open probes failing. Temp folders of the brain were left behind on Windows after a run (fixed after: removal is retried).
+  - Owed: his choice on the 3 open probes; his yes to go live; his phone test. Bot NOT restarted on this code yet.
 
 ## Open questions (waiting on owner)
 

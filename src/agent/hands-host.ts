@@ -65,7 +65,7 @@ export class HandsHost {
   stop(): void {
     this.end();
     try {
-      rmSync(this.dir, { recursive: true, force: true });
+      rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch {
       // the system cleans its temp folder
     }
