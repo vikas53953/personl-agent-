@@ -194,6 +194,10 @@ const FORWARDED_NOTE =
 const HIDDEN_NOTE =
   'Some of your earlier answers are hidden in this view. If the owner\'s last message needs one of them (a date, a name or a number from it), write no REMIND, REMEMBER or FORGET line and say in a few words what you need. Otherwise answer as usual.';
 
+/** The second ask of a photo or file turn: his typed words without the photo or file. */
+const CAPTION_NOTE =
+  'The owner\'s last message came with a photo or file. You cannot see it in this view, and some of your earlier answers are hidden. Go by the words he typed alone. If what he asks needs anything from inside the photo or file (a date, a name, a number, what it shows), write no REMIND, REMEMBER or FORGET line and say in a few words what you need. Otherwise answer as usual.';
+
 /** Written into the chat when /stop halts a request, so the model never picks it up again. */
 /** The same, when the halted turn had already set a reminder or changed memory before its lookup. Those lines follow it. */
 export const STOPPED_PART_NOTE = 'Stopped: the owner sent /stop while I was looking something up for the message above. The lookup is cancelled. What was done before it stays:';
@@ -818,12 +822,34 @@ export class App {
       this.mediaTimer = setTimeout(() => (this.lastMedia = undefined), FOLLOW_UP_MS + 1000);
       this.mediaTimer.unref();
     }
-    const reply = await this.ask(m, epoch, mediaNote(media, m.text, again, CARD_RULE), false, media);
+    // His choice, 14 Dec 2026: words he typed himself with his own photo or file are his words. Not a forwarded
+    // message, not a tapped button, not a voice note, and not a photo with no words.
+    // Only the message that carries the photo or file: a later line about it is handled as before.
+    const typed = !again && m.forwarded !== true && m.viaTap !== true && !m.tap && m.text.trim() !== '' && !m.text.startsWith(VOICE_PREFIX);
+    const reply = await this.ask(m, epoch, mediaNote(media, m.text, again, CARD_RULE, typed), false, media);
     if (!reply || epoch !== this.epoch) return;
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
+    reply.text = reply.text.slice(0, MAX_REPLY);
+    // Law 4 holds: the reply above saw the photo or file, so nothing it writes is carried out. When it wants to
+    // remember or remind, the model is asked once more with no photo or file and with every answer written from
+    // outside text hidden. That reply saw his own words only; only its lines are carried out, and only when it
+    // writes them too. What needs something from inside the photo stays a card or is refused, as before.
+    if (typed && OWN_LINES.test(this.loud(reply.text))) {
+      const clean = await this.ask(m, epoch, CAPTION_NOTE, true, undefined, this.ownWordsOnly());
+      if (!clean || epoch !== this.epoch) return;
+      this.store.audit('model', `${clean.model} in=${clean.inputTokens} out=${clean.outputTokens}`);
+      clean.text = clean.text.slice(0, MAX_REPLY);
+      if (OWN_LINES.test(clean.text)) {
+        this.store.audit('approval', 'photo or file turn: asked again without it, his own typed request is carried out directly');
+        // Only REMIND, REMEMBER and FORGET lines of that reply count; its words and any other line are not used.
+        const lines = clean.text.split('\n').filter((l) => OWN_LINES.test(l)).join('\n');
+        const own = this.applyOwnDirectives(lines, false, m.text, true);
+        return this.taintedReply(m, reply.text, own.set, true, (answer) => [answer, ...own.lines].filter(Boolean).join('\n'), own.lines.length > 0);
+      }
+    }
     this.store.audit('approval', 'photo or file turn: lookups and memory off, reminders as cards');
     const off = TAINT_DROPPED.test(this.loud(reply.text)) ? MEDIA_TEXT.mediaOff : '';
-    return this.taintedReply(m, reply.text.slice(0, MAX_REPLY), [], true, (answer) => [answer, off].filter(Boolean).join('\n'), off !== '');
+    return this.taintedReply(m, reply.text, [], true, (answer) => [answer, off].filter(Boolean).join('\n'), off !== '');
   }
 
   /**
