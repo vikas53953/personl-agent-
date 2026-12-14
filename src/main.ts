@@ -20,6 +20,8 @@ import { baileysBackend } from './channels/whatsapp/baileys-socket.js';
 import { sweepVoiceTemp, voiceFromSettings, voiceSettings, voiceTmpDir } from './voice/voice.js';
 import { imessageRoute } from './channels/imessage/backend.js';
 import { Friend } from './followups.js';
+import { AgentBrain } from './agent/agent-brain.js';
+import { browserRenderer, findBrowser } from './picture.js';
 
 async function main(): Promise<void> {
   const upSince = new Date();
@@ -83,6 +85,12 @@ async function main(): Promise<void> {
   // With one reaction per message (FEEL_ON.oneReaction) there is no second model to ask, so none is started.
   const reactor = config.brain === 'plan' && !FEEL_ON.oneReaction ? new ClaudeCodeReactor(process.env.AGENT_REACT_MODEL?.trim() || 'haiku', undefined, true) : undefined;
   const friend = new Friend(store, config.timeZone, () => new Date(), brain);
+  // Hands (M8): his messages are answered by a brain with real tools (pictures, files, reactions, reminders, memory, lookups).
+  // Only with his own Claude Code. AGENT_HANDS=0 in .env goes back to the text-only brain.
+  const hands = config.brain === 'plan' && process.env.AGENT_HANDS?.trim() !== '0' ? new AgentBrain(config.model, config.effort, undefined, true) : undefined;
+  if (hands) await hands.start();
+  const browser = findBrowser();
+  if (hands && !browser) console.error('No Edge or Chrome found: pictures are off. Set AGENT_BROWSER in .env to the browser program to turn them on.');
   const app = new App(store, brain, channels, () => new Date(), {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.
@@ -101,6 +109,8 @@ async function main(): Promise<void> {
     feel: FEEL_ON,
     reactor,
     friend,
+    hands,
+    picture: browser ? browserRenderer(browser) : undefined,
   });
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,
@@ -126,6 +136,7 @@ async function main(): Promise<void> {
   // Claude Code is slow to start, so one process is kept ready for the next message.
   if (brain instanceof ClaudeCodeBrain) brain.warmUp();
   reactor?.warmUp();
+  hands?.warmUp();
   reader.warmUp();
 
   let stopping = false;
@@ -142,6 +153,7 @@ async function main(): Promise<void> {
     void Promise.race([app.idle(), wait]).finally(() => {
       if (brain instanceof ClaudeCodeBrain) brain.close();
       reactor?.close();
+      hands?.close();
       reader.close();
       store.close();
       process.exit(0);

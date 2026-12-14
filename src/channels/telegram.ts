@@ -412,6 +412,47 @@ export class TelegramAdapter implements ChannelAdapter {
     if (!json.ok) throw new TelegramError(`telegram sendVoice: ${json.description ?? 'failed'}`, json.error_code);
   }
 
+  /** Hands: one picture, uploaded as multipart. A picture Telegram will not show as a photo (too tall, too big) goes as a file instead. */
+  async sendPhoto(to: string, image: Uint8Array, caption?: string): Promise<string | undefined> {
+    const jpeg = image.length > 2 && image[0] === 0xff && image[1] === 0xd8;
+    const type = jpeg ? 'image/jpeg' : 'image/png';
+    const name = jpeg ? 'picture.jpg' : 'picture.png';
+    try {
+      return await this.upload('sendPhoto', 'photo', to, new Blob([new Uint8Array(image)], { type }), name, caption);
+    } catch (e) {
+      if (!(e instanceof TelegramError) || e.code !== 400) throw e;
+      return this.upload('sendDocument', 'document', to, new Blob([new Uint8Array(image)], { type }), name, caption);
+    }
+  }
+
+  /** Hands: one file he can open or save. The name is reduced to plain characters. */
+  async sendFile(to: string, name: string, bytes: Uint8Array, caption?: string): Promise<string | undefined> {
+    const safe = name.replace(/[^\w.\- ]/g, '_').replace(/^\.+/, '').slice(0, 80) || 'file.txt';
+    return this.upload('sendDocument', 'document', to, new Blob([new Uint8Array(bytes)], { type: 'application/octet-stream' }), safe, caption);
+  }
+
+  /** One multipart upload. Errors carry Telegram's text only, never the address with the token. */
+  private async upload(method: string, field: string, to: string, blob: Blob, name: string, caption?: string): Promise<string | undefined> {
+    const form = new FormData();
+    form.append('chat_id', to);
+    if (caption) form.append('caption', caption.slice(0, 1000));
+    form.append(field, blob, name);
+    let json: TgReply;
+    try {
+      const res = await fetch(`${API}/bot${this.token}/${method}`, {
+        method: 'POST',
+        body: form,
+        signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(DOWNLOAD_MS)]),
+      });
+      json = (await res.json()) as TgReply;
+    } catch {
+      throw new Error(`telegram ${method} failed`);
+    }
+    if (!json.ok) throw new TelegramError(`telegram ${method}: ${json.description ?? 'failed'}`, json.error_code);
+    const id = (json.result as { message_id?: unknown } | undefined)?.message_id;
+    return typeof id === 'number' ? String(id) : undefined;
+  }
+
   /**
    * Fetches a file into memory, never past max bytes. The download address holds the bot
    * token, so no error from here carries it: every failure is one fixed phrase.

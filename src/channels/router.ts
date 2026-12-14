@@ -60,6 +60,19 @@ export class ChannelRouter implements ChannelAdapter {
     await this.pick(channel).sendVoice?.(to, ogg);
   }
 
+  /** Hands: a picture or a file, on a channel that can send one. Fails loudly on one that cannot, so the model is told. */
+  async sendPhoto(to: string, image: Uint8Array, caption?: string, channel: Channel = this.main.channel): Promise<string | undefined> {
+    const a = this.pick(channel);
+    if (!a.sendPhoto) throw new Error('this chat app cannot take a picture from here');
+    return a.sendPhoto(to, image, caption);
+  }
+
+  async sendFile(to: string, name: string, bytes: Uint8Array, caption?: string, channel: Channel = this.main.channel): Promise<string | undefined> {
+    const a = this.pick(channel);
+    if (!a.sendFile) throw new Error('this chat app cannot take a file from here');
+    return a.sendFile(to, name, bytes, caption);
+  }
+
   /** A reaction or a typing sign, on a channel that has one. Others are skipped quietly. */
   async react(to: string, messageId: string, emoji: string, channel: Channel = this.main.channel): Promise<void> {
     await this.pick(channel).react?.(to, messageId, emoji);
