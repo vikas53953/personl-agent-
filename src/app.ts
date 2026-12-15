@@ -1634,6 +1634,8 @@ export class App {
     let webText: string | undefined;
     /** Every search result of this run, each on its own: the Sources block is picked from all of them. */
     const webTexts: string[] = [];
+    /** What each search of this message found, by its words: the same search is not sent twice. */
+    const searched = new Map<string, string>();
     // Its own lines and the reminders it set are also the job's, so /stop and a run beside it can see them.
     const own: { lines: string[]; set: ReminderRequest[]; ids: number[] } = { lines: job.done, set: job.set, ids: [] };
     t.ownDone = own.lines;
@@ -1883,7 +1885,14 @@ export class App {
           // They were all chosen before any result came back, so nothing one of them finds can shape another.
           // A run that is stopped (stop_job) or given up on ends its searches with it, so none is left going unread.
           const flight = job.flight?.signal;
-          const found = await Promise.all(queries.map((q) => this.lookUp(q, epoch, flight)));
+          // The same search asked a second time for one message is not sent again: what it found is given back at once.
+          const found = await Promise.all(queries.map(async (q) => {
+            const had = searched.get(q.toLowerCase());
+            if (had !== undefined) return had;
+            const r = await this.lookUp(q, epoch, flight);
+            if (r !== undefined) searched.set(q.toLowerCase(), r);
+            return r;
+          }));
           queries.forEach((q, i) => {
             const r = found[i];
             if (r === undefined) parts.push(`Search for "${escapeTags(q)}": failed.`);

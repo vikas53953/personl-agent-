@@ -651,3 +651,18 @@ test('H-37: a file of any kind goes out under its own name; a name is never a pa
   await app.enqueue(say('write me a backup script'));
   assert.deepEqual(channel.files.map((f) => f.name), ['backup.ps1', '.._.._x_run.bat']);
 });
+
+test('H-38: the same search asked twice for one message goes out once: the second gets what the first found', async () => {
+  const web = reader();
+  const { app, hands, texts } = await paired({ reader: web });
+  const got: string[] = [];
+  hands.steps.push(async (call) => {
+    got.push(await call('web_search', { queries: ['Azure Front Door status'] }));
+    got.push(await call('web_search', { queries: ['azure front door status', 'm365 status'] }));
+    return 'all up';
+  });
+  await app.enqueue(say('is azure front door up right now'));
+  assert.equal(got.length, 2);
+  assert.deepEqual(web.asked, ['Azure Front Door status', 'm365 status']);
+  assert.ok(texts().some((t) => t.startsWith('all up')));
+});
