@@ -73,22 +73,26 @@ async function main(): Promise<void> {
   const route = imessageRoute();
   if (route) console.error(`IMESSAGE_ENABLED=1 with route ${route}, but that route is not built yet. iMessage stays off.`);
   const channels = new ChannelRouter(telegram, whatsapp ? [whatsapp.adapter] : [], (l) => console.error(l));
+  // Hands (M8): his messages are answered by a brain with real tools (pictures, files, reactions, reminders, memory, lookups).
+  // Only with his own Claude Code. AGENT_HANDS=0 in .env goes back to the text-only brain.
+  // Normal chat runs at AGENT_EFFORT; when the brain asks for more thinking time (a picture, research, a plan) that message runs at AGENT_EFFORT_DEEP.
+  const deepEffort = process.env.AGENT_EFFORT_DEEP?.trim() || 'high';
+  const hands = config.brain === 'plan' && process.env.AGENT_HANDS?.trim() !== '0' ? new AgentBrain(config.model, config.effort, undefined, true, undefined, deepEffort) : undefined;
+  if (hands) await hands.start();
+  // M9 (his choice, 15 Dec): what Jigri writes on its own (the check-in, the morning brief) comes from the same brain, with its tools off.
+  const writer = hands ?? brain;
   const reader = new ClaudeCodeReader(config.model, undefined, config.brain === 'plan', config.timeZone);
   // The model-written brief reads mail, calendar and the web, so it is on only with the plan
   // brain too. With the API brain the brief stays plain code: reminders and counts.
   const brief =
     config.brain === 'plan'
-      ? new BriefWriter(store, brain, config.timeZone, () => new Date(), { reader, google })
+      ? new BriefWriter(store, writer, config.timeZone, () => new Date(), { reader, google })
       : undefined;
   // M5: follow-ups, the daily check-in and open loops. The app and the scheduler share the one object.
   // The emoji on his message at arrival is picked by a small fast model on his own Claude Code. With the API brain it is a plain "seen".
   // With one reaction per message (FEEL_ON.oneReaction) there is no second model to ask, so none is started.
   const reactor = config.brain === 'plan' && !FEEL_ON.oneReaction ? new ClaudeCodeReactor(process.env.AGENT_REACT_MODEL?.trim() || 'haiku', undefined, true) : undefined;
-  const friend = new Friend(store, config.timeZone, () => new Date(), brain);
-  // Hands (M8): his messages are answered by a brain with real tools (pictures, files, reactions, reminders, memory, lookups).
-  // Only with his own Claude Code. AGENT_HANDS=0 in .env goes back to the text-only brain.
-  const hands = config.brain === 'plan' && process.env.AGENT_HANDS?.trim() !== '0' ? new AgentBrain(config.model, config.effort, undefined, true) : undefined;
-  if (hands) await hands.start();
+  const friend = new Friend(store, config.timeZone, () => new Date(), writer);
   const browser = findBrowser();
   if (hands && !browser) console.error('No Edge or Chrome found: pictures are off. Set AGENT_BROWSER in .env to the browser program to turn them on.');
   const app = new App(store, brain, channels, () => new Date(), {

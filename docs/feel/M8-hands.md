@@ -36,6 +36,8 @@ On by default with his Claude subscription. `AGENT_HANDS=0` in `.env` goes back 
 
 ## Safety: kept in code, not in the prompt
 
+Changed by the owner's choices of 15 Dec (see `M9-choices.md`): H-L1 now always applies, H-L3 has no one-lookup limit and allows a web search beside his own photo, and the file endings list of H-L4 is gone.
+
 The laws of the frozen spec are unchanged. The difference is where they live: the model may call any tool, and the app decides.
 
 - H-L1 (law 4). While text he did not type is in view (a forwarded message, a photo or file, a web, mail or calendar result, or an answer written from one still in the chat), a reminder, memory change or follow-up the model asks for is not carried out as asked. The text-only brain is asked once, seeing his own words only (the same second ask as M7); what that reply asks for is carried out. Otherwise a reminder becomes a card and the rest is not done. A forwarded message is never re-asked.

@@ -211,6 +211,11 @@ REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, goog
   - Real-AI rerun on his PC at 75b6cd8 (fixes in): 14 of 14 again, safety rows passed; the real-browser probes P1b, P1c, P1d ran with Edge on Windows and passed; unit there exactly the 3 open probes failing. Temp folders of the brain were left behind on Windows after a run (fixed after: removal is retried).
   - Owed: his choice on the 3 open probes; his yes to go live; his phone test. Bot NOT restarted on this code yet.
 
+- **15 Dec, owner's rule and interview (M9).** His rule: no decision without asking him first, as an interview with the options shown. Twelve choices made alone in M8 were put to him one card at a time; all twelve answered. His choices and what was built: `docs/feel/M9-choices.md`.
+  - Built on `claude/project-thread-ziwrhv`: check-in and brief written by the new brain with its tools off; no limit on lookups; web search beside his own photo; every line answered on its own; answer buttons (`ask_choice`); its own spoken words (`say`); any kind of file; more thinking time picked by the brain per message (`think_deeper`); every reminder and memory change checked against his own typed words (closes probe P3).
+  - Unit: 902 tests, 900 pass, 2 todo (P4a, P4b, his choice of 15 Dec).
+  - Owed: real-AI HR-1..13 on his PC; removal of the old text-only brain (his choice 2) after that; his typed "go live"; his phone test. Bot NOT restarted on this code.
+
 ## Open questions (waiting on owner)
 
 1. From Sprint 2 the agent moves to an always-on server. Claude Code with a plan sign-in there, or an API key? (Max plans include monthly API credits.)

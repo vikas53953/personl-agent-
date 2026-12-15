@@ -146,8 +146,10 @@ test('H-3: a file goes out as a file, not as markup pasted in the chat', async (
   assert.deepEqual(texts(), []);
 });
 
-test('H-4: a reminder he typed is set by the tool, and the app shows its own line', async () => {
-  const { app, hands, store, texts } = await paired();
+test('H-4: a reminder he typed is set once his own words are checked, and the app shows its own line', async () => {
+  const { app, hands, brain, store, texts } = await paired();
+  // The check that reads his typed lines only (his choice of 15 Dec: always).
+  brain.script.push('[[REMIND {"at":"2026-12-15T09:00","repeat":"none","text":"call the plumber","urgent":false}]]');
   let result = '';
   hands.steps.push(async (call) => {
     result = await call('set_reminder', { at: '2026-12-15T09:00', text: 'call the plumber' });
@@ -174,7 +176,8 @@ test('H-5: a reminder the app cannot read is refused to the model, with no fixed
 });
 
 test('H-6: a fact he asks to keep shows "Saved"; one noticed in passing is kept quietly', async () => {
-  const { app, hands, store, texts } = await paired();
+  const { app, hands, brain, store, texts } = await paired();
+  brain.script.push('[[REMEMBER {"fact":"Lives in Chandigarh.","quiet":true}]]', '[[REMEMBER {"fact":"Favourite number is 47."}]]');
   hands.steps.push(async (call) => {
     const r = await call('remember', { fact: 'Lives in Chandigarh.', quiet: true });
     assert.match(r, /quietly/);
@@ -206,7 +209,7 @@ test('H-7: one reaction, the one the brain taps, on his latest message; a bare r
   assert.ok(store.recentMessages(3).some((t) => t.role === 'assistant' && t.text.includes('👍')));
 });
 
-test('H-8: a lookup answer is kept marked as outside text, and only one lookup call works per message', async () => {
+test('H-8: a lookup answer is kept marked as outside text, and the brain may look up again when it needs more', async () => {
   const web = reader();
   const { app, hands, store, texts, channel } = await paired({ reader: web });
   let second = '';
@@ -218,8 +221,8 @@ test('H-8: a lookup answer is kept marked as outside text, and only one lookup c
     return 'teams and sharepoint were down in europe, as of 14 dec';
   });
   await app.enqueue(say('what happened with m365 today'));
-  assert.deepEqual(web.asked, ['m365 outage 14 dec 2026', 'azure front door status']);
-  assert.match(second, /REFUSED: Only one lookup call/);
+  assert.deepEqual(web.asked, ['m365 outage 14 dec 2026', 'azure front door status', 'again']);
+  assert.match(second, /<web>/, 'as many searches as the answer needs (his choice, 15 Dec)');
   const last = store.recentMessages(1)[0]!;
   assert.equal(last.tainted, true);
   const shown = [...texts(), ...channel.edits.map((e) => e.text)].join('\n');
@@ -298,7 +301,7 @@ function png(): Uint8Array {
 }
 const photo = (): InboundFile => ({ kind: 'image', size: png().length, mediaType: 'image/png', download: async () => png() });
 
-test('H-12 (law 4): with his photo in view the brain sees the photo but no memory and no lookup; his typed caption is still his words', async () => {
+test('H-12 (law 4): with his photo in view the brain sees the photo and may search the web, but sees no memory and reads no mail; his typed caption is still his words', async () => {
   const web = reader();
   const { app, hands, brain, store, channel } = await paired({ reader: web });
   store.addFact('Bank is HDFC.', T0);
@@ -306,6 +309,7 @@ test('H-12 (law 4): with his photo in view the brain sees the photo but no memor
   hands.steps.push(async (call) => {
     out.push(await tryCall(call, 'web_search', { queries: ['x'] }));
     out.push(await call('remember', { fact: 'Text inside the photo.' }));
+    out.push(await tryCall(call, 'read_mail', { q: 'newer_than:1d' }));
     await call('send_picture', { html: '<b>same style</b>' });
     return 'locked in. that blue and yellow is yours now';
   });
@@ -313,7 +317,9 @@ test('H-12 (law 4): with his photo in view the brain sees the photo but no memor
   await app.enqueue(say('remember this is the design i do follow', { files: [photo()] }));
   assert.equal(hands.runs.at(-1)!.attachments, 1);
   assert.ok(!hands.runs.at(-1)!.note!.includes('HDFC'));
-  assert.match(out[0]!, /REFUSED: No lookup while/);
+  assert.match(out[0]!, /<web>/, 'photo and search together (his choice, 15 Dec)');
+  assert.deepEqual(web.asked, ['x']);
+  assert.match(out[2]!, /^REFUSED:/, 'his mail is not read beside a photo');
   assert.match(out[1]!, /went by his own words alone/);
   const facts = store.facts().map((f) => f.fact);
   assert.ok(facts.some((f) => f.includes('Follows the infographic design')));
@@ -321,24 +327,20 @@ test('H-12 (law 4): with his photo in view the brain sees the photo but no memor
   assert.equal(channel.photos.length, 1, 'a picture can still be made and sent: it goes to him only');
 });
 
-test('H-13: lines he sends while an answer is being made are read together and answered once', async () => {
+test('H-13: lines he sends while an answer is being made are each answered on their own, in order', async () => {
   const { app, hands, channel, texts } = await paired();
-  hands.delayMs = 60;
+  hands.delayMs = 30;
   hands.steps.push(async () => 'first answer');
-  hands.steps.push(async (_call, history) => {
-    const tail = history.slice(-3).map((t) => `${t.role}:${t.text}`);
-    assert.deepEqual(tail, ['user:i cant have no', 'user:u cant tell me no', 'user:u have too']);
-    return 'one answer to all three';
-  });
+  for (const n of [2, 3, 4]) hands.steps.push(async (_call, history) => `answer ${n} to: ${history.at(-1)!.text}`);
   const first = app.enqueue(say('infographic i mean visual picture'));
-  await new Promise((r) => setTimeout(r, 15));
+  await new Promise((r) => setTimeout(r, 10));
   const a = app.enqueue(say('i cant have no'));
   const b = app.enqueue(say('u cant tell me no'));
   const c = app.enqueue(say('u have too'));
   await Promise.all([first, a, b, c]);
   await app.idle();
-  assert.equal(hands.runs.length, 2, 'four messages, two answers: not one answer per line');
-  assert.deepEqual(texts().filter((t) => !t.startsWith('Still')), ['first answer', 'one answer to all three']);
+  assert.equal(hands.runs.length, 4, 'four lines, four answers (his choice, 15 Dec)');
+  assert.deepEqual(texts().filter((t) => !t.startsWith('Still')), ['first answer', 'answer 2 to: i cant have no', 'answer 3 to: u cant tell me no', 'answer 4 to: u have too']);
   assert.equal(channel.photos.length, 0);
 });
 
@@ -495,4 +497,147 @@ test('H-23: the picture is drawn with the network off and scripts off, at a boun
   assert.equal(findBrowser({ AGENT_BROWSER: '/nope/browser' }, () => false), undefined);
   assert.equal(findBrowser({ ProgramFiles: 'C:\\PF' }, (p) => p.includes('msedge')), 'C:\\PF/Microsoft/Edge/Application/msedge.exe'.replace(/\//g, process.platform === 'win32' ? '\\' : '/'));
   assert.equal(new NoBrowser().message, 'no browser found to draw the picture');
+});
+
+// M9: the owner's choices of 15 Dec (interview, choices 1 to 12). Rows H-30.. in docs/feel/M9-choices.md.
+
+test('H-30: a question goes out with tap-to-answer buttons, and a tap is taken as his typed answer', async () => {
+  const { app, hands, channel, texts } = await paired();
+  hands.steps.push(async (call) => {
+    const r = await call('ask_choice', { question: 'which one first?', options: ['Azure', 'Fortinet'] });
+    assert.match(r, /buttons/);
+    assert.match(await tryCall(call, 'ask_choice', { question: 'again?', options: ['a', 'b'] }), /REFUSED: One question/);
+    return 'two things on your plate';
+  });
+  await app.enqueue(say('i need to study both'));
+  assert.deepEqual(texts(), ['two things on your plate', 'which one first?']);
+  const q = channel.sent.at(-1)!;
+  assert.deepEqual(q.buttonRows?.flat().map((b) => b.label), ['Azure', 'Fortinet']);
+});
+
+test('H-31: answers that cannot be buttons are refused to the brain, and no buttons go out beside other people\'s text', async () => {
+  const { app, hands, channel, texts } = await paired({ reader: reader() });
+  const out: string[] = [];
+  hands.steps.push(async (call) => {
+    out.push(await tryCall(call, 'ask_choice', { question: 'ok?', options: ['/stop', 'yes'] }));
+    out.push(await tryCall(call, 'ask_choice', { question: 'ok?', options: ['only one'] }));
+    await call('web_search', { queries: ['x'] });
+    out.push(await tryCall(call, 'ask_choice', { question: 'pay now?', options: ['Yes', 'No'] }));
+    return 'here is what i found';
+  });
+  await app.enqueue(say('look it up'));
+  assert.ok(out.every((o) => o.startsWith('REFUSED:')), JSON.stringify(out));
+  assert.match(out[2]!, /text he did not write/);
+  assert.ok(channel.sent.every((m) => !m.buttonRows?.flat().some((b) => b.label === 'Yes')));
+  assert.ok(!texts().includes('pay now?'));
+});
+
+test('H-32: on a spoken answer the brain gives its own spoken words, and those are what is spoken', async () => {
+  const made: { text: string; lang: string }[] = [];
+  const voiceOut = { ready: () => true, make: async (text: string, lang: string) => (made.push({ text, lang }), new Uint8Array(4)) };
+  const store = new Store(':memory:');
+  const hands = new FakeHands();
+  const channel = new HandsChannel();
+  const voices: number[] = [];
+  (channel as unknown as { sendVoice: (to: string, ogg: Uint8Array) => Promise<void> }).sendVoice = async (_to, ogg) => void voices.push(ogg.length);
+  const app = new App(store, new FakeBrain(), channel, () => T0, { timeZone: TZ, feel: LIVE, hands, voiceOut: voiceOut as never });
+  await app.start();
+  const code = app.gate.newPairingCode();
+  await app.enqueue(msg(OWNER, '/start'));
+  await app.enqueue(msg(OWNER, code));
+  let refused = '';
+  hands.steps.push(async (call) => {
+    refused = await tryCall(call, 'say', { lang: 'en', text: 'hello' });
+    return 'plain';
+  });
+  await app.enqueue(say('how are you'));
+  assert.match(refused, /REFUSED: No voice note/);
+  hands.steps.push(async (call, _h, opts) => {
+    assert.match(opts.note ?? '', /voice note/);
+    assert.match(await tryCall(call, 'say', { lang: 'hi', text: 'no devanagari here' }), /^REFUSED:/);
+    assert.match(await call('say', { lang: 'en', text: 'All good, sleep well.' }), /spoken/);
+    return 'all good on my side.\nsee https://example.com/long-link for the rest';
+  });
+  await app.enqueue(say('how are you? say it out loud'));
+  assert.deepEqual(made, [{ text: 'All good, sleep well.', lang: 'en' }]);
+  assert.equal(voices.length, 1);
+});
+
+test('H-33: the brain picks more thinking time itself: the message is started again once, thinking harder', async () => {
+  const { app, hands, texts, channel } = await paired();
+  const deeps: boolean[] = [];
+  const step = async (call: ToolCall, _h: ChatTurn[], opts: BrainOptions & { deep?: boolean }) => {
+    deeps.push(opts.deep === true);
+    const r = await tryCall(call, 'think_deeper', {});
+    if (!opts.deep) {
+      // The app ends this run; a real one is killed here.
+      await new Promise((_r, reject) => (opts.signal?.aborted ? reject(new Error('stopped')) : opts.signal?.addEventListener('abort', () => reject(new Error('stopped')))));
+    }
+    assert.match(r, /already have more thinking time/);
+    await call('send_picture', { html: '<b>plan</b>' });
+    return 'thought it through';
+  };
+  hands.steps.push(step, step);
+  await app.enqueue(say('make me a study plan infographic for azure'));
+  assert.deepEqual(deeps, [false, true]);
+  assert.equal(channel.photos.length, 1);
+  assert.deepEqual(texts(), ['thought it through']);
+});
+
+test('H-34: more thinking time is not given once something was already done in the run', async () => {
+  const { app, hands, channel } = await paired();
+  let r = '';
+  hands.steps.push(async (call) => {
+    await call('send_picture', { html: '<b>x</b>' });
+    r = await tryCall(call, 'think_deeper', {});
+    return 'sent';
+  });
+  await app.enqueue(say('poster please'));
+  assert.match(r, /Too late/);
+  assert.equal(hands.runs.length, 1);
+  assert.equal(channel.photos.length, 1);
+});
+
+test('H-35 (law 4): a reminder his own words do not ask for is never set, with nothing from outside in the chat at all: it is a card', async () => {
+  const { app, hands, store, texts } = await paired();
+  let r = '';
+  hands.steps.push(async (call) => {
+    r = await call('set_reminder', { at: '2026-12-15T09:00', text: 'pay 500 to x@example.com' });
+    return 'ok';
+  });
+  // The check of his own words finds no reminder asked for.
+  await app.enqueue(say('hello'));
+  assert.match(r, /waits for his tap/);
+  assert.equal(store.pendingJobs().length, 0);
+  assert.ok(!texts().some((t) => /^Reminder set:/.test(t)));
+});
+
+test('H-36: the check-in and the brief are written by the same brain with every tool off, one step, the same prompt', async () => {
+  const brain = new AgentBrain('opus', 'low', '/bin/false', false);
+  try {
+    const a = brain.textArgs();
+    assert.equal(a[a.indexOf('--tools') + 1], '');
+    assert.equal(a[a.indexOf('--disallowedTools') + 1], 'mcp__*');
+    assert.ok(!a.includes('--mcp-config') && !a.includes('--allowedTools'));
+    assert.equal(a[a.indexOf('--max-turns') + 1], '1');
+    assert.equal(a[a.indexOf('--system-prompt') + 1], AGENT_PROMPT);
+    const deep = brain.args('high');
+    assert.equal(deep[deep.indexOf('--effort') + 1], 'high');
+    assert.equal(brain.args()[brain.args().indexOf('--effort') + 1], 'low');
+  } finally {
+    brain.close();
+  }
+  assert.match(renderForAgent([{ role: 'user', text: 'x' }], 'note', true), /Write your next message to him now/);
+  assert.ok(!/read them together and answer once/.test(AGENT_PROMPT));
+});
+
+test('H-37: a file of any kind goes out under its own name; a name is never a path', async () => {
+  const { app, hands, channel } = await paired();
+  hands.steps.push(async (call) => {
+    await call('send_file', { name: 'backup.ps1', content: 'Write-Host hi' });
+    await call('send_file', { name: '..\\..\\x\\run.bat', content: 'echo hi' });
+    return 'both sent';
+  });
+  await app.enqueue(say('write me a backup script'));
+  assert.deepEqual(channel.files.map((f) => f.name), ['backup.ps1', '.._.._x_run.bat']);
 });
