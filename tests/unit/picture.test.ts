@@ -206,7 +206,7 @@ test('M10-pic-9: a gradient page and a flat colour card are drawn and sent; a pa
   await assert.rejects(render('<html><body></body></html>', 600, 600), BlankPicture);
 });
 
-test('M10-pic-10: a page that sets no background is drawn on white, and its "prefers dark" styles stay off, as before (real browser)', { skip: !HAS_BROWSER }, async () => {
+test('M10-pic-10: a page that sets no background is drawn on white, and its "prefers dark" styles stay off, as before (real browser)', { skip: !HAS_BROWSER || process.platform === 'win32' ? 'no browser, or Windows, where the browser follows the PC\'s own dark setting' : false }, async () => {
   const shot = await browserRenderer()('<style>p{font:40px sans-serif;margin:100px}@media (prefers-color-scheme: dark){body{background:#000;color:#fff}}</style><p>Hello</p>', 400, 300);
   const seen = look(shot)!;
   assert.equal(seen.unpainted, false);

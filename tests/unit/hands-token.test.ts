@@ -79,7 +79,7 @@ async function until(ok: () => boolean, ms = 3000): Promise<boolean> {
   return ok();
 }
 
-test('HT-1: a tool call the process of a stopped run sends late, with its own token, is dropped; the next run on the same lane is served its own calls', { timeout: 20_000 }, async () => {
+test('HT-1: a tool call the process of a stopped run sends late, with its own token, is dropped; the next run on the same lane is served its own calls', { skip: process.platform === 'win32' ? 'needs a process that ignores the stop signal; Windows ends it at once' : false, timeout: 20_000 }, async () => {
   const k = kit();
   try {
     await k.brain.start();
@@ -104,7 +104,7 @@ test('HT-1: a tool call the process of a stopped run sends late, with its own to
   }
 });
 
-test('HT-2: a run started again to think harder, on the same lane, never gets the call its first process sends late', { timeout: 20_000 }, async () => {
+test('HT-2: a run started again to think harder, on the same lane, never gets the call its first process sends late', { skip: process.platform === 'win32' ? 'needs a process that ignores the stop signal; Windows ends it at once' : false, timeout: 20_000 }, async () => {
   const k = kit();
   try {
     await k.brain.start();

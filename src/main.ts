@@ -20,6 +20,7 @@ import { baileysBackend } from './channels/whatsapp/baileys-socket.js';
 import { sweepVoiceTemp, voiceFromSettings, voiceSettings, voiceTmpDir } from './voice/voice.js';
 import { imessageRoute } from './channels/imessage/backend.js';
 import { Friend } from './followups.js';
+import { sweepTemp } from './temp-sweep.js';
 import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
 
@@ -93,6 +94,11 @@ async function main(): Promise<void> {
   // With one reaction per message (FEEL_ON.oneReaction) there is no second model to ask, so none is started.
   const reactor = config.brain === 'plan' && !FEEL_ON.oneReaction ? new ClaudeCodeReactor(process.env.AGENT_REACT_MODEL?.trim() || 'haiku', undefined, true) : undefined;
   const friend = new Friend(store, config.timeZone, () => new Date(), writer);
+  // Working folders left in the temp folder by earlier starts are cleared, a little after start so it never slows the first message.
+  setTimeout(() => {
+    const n = sweepTemp();
+    if (n > 0) store.audit('job', `temp: ${n} old working folder(s) removed`);
+  }, 30_000).unref();
   const browser = findBrowser();
   if (hands && !browser) console.error('No Edge or Chrome found: pictures are off. Set AGENT_BROWSER in .env to the browser program to turn them on.');
   const app = new App(store, brain, channels, () => new Date(), {

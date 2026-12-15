@@ -40,7 +40,7 @@ An independent checker found six defects after the first merge (LP-1 to LP-6 in 
 
 ## Tests
 
-- Unit and stress: 1047 tests, 1045 pass, 2 todo (P4a, P4b, his choice of 15 Dec). New files: `live.test.ts`, `live-fast.test.ts`, `live-fixes.test.ts`, `live-probe.test.ts`, `live-stress.test.ts`, `live-status.test.ts`, `steps.test.ts`, `picture.test.ts`, `hands-token.test.ts`, `delivery.test.ts`.
+- Unit and stress: 1050 tests, 1048 pass, 2 todo (P4a, P4b, his choice of 15 Dec). New files: `live.test.ts`, `live-fast.test.ts`, `live-fixes.test.ts`, `live-probe.test.ts`, `live-stress.test.ts`, `live-status.test.ts`, `steps.test.ts`, `picture.test.ts`, `hands-token.test.ts`, `delivery.test.ts`.
 - Real-AI: `tests/real-ai/live.test.ts` (LV-1 to LV-10), `live-fast.test.ts` (FR-1 to FR-3), `hands.test.ts` (HR-1 to HR-13). Results are in PIPELINE.md.
 
 ## Known limits
@@ -49,3 +49,9 @@ An independent checker found six defects after the first merge (LP-1 to LP-6 in 
 - Each message of his own words now starts one more small model call (the early check), usually cut short.
 - More idle Claude Code processes wait on his PC (two warm lanes, each with a deep one).
 - In a chat that holds outside text in its last 20 messages, "stop that" is refused to the brain and he is pointed to /stop.
+- A page the model writes with a dark-mode rule is drawn dark on a PC that is set to dark mode.
+
+## Found by the second real-AI run (16 Dec)
+
+- The Claude Code processes read the owner's personal Claude instructions file from his user folder. Every process is now started with `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`; the sign-in still works. Rows CE-1, CE-2.
+- On Windows the tool server outlived its parent and kept working folders in use. The whole process tree is now ended at close, and folders older than a day are swept 30 s after start (`src/temp-sweep.ts`, row TS-1).

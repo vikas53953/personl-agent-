@@ -47,6 +47,17 @@ export function resultOf(stdout: string): ClaudeResult | undefined {
  */
 export type Spawn = string[] | { args: string[]; tag: string; ended?: () => void };
 
+/**
+ * The environment every Claude Code process of the agent gets. Claude Code reads instruction
+ * files (CLAUDE.md) from the folders above its working folder and from the user's own settings
+ * folder; the working folder is in the temp folder, inside his user folder, so without this the
+ * brain was given his private instructions for coding sessions (found on his PC, 16 Dec).
+ * `--setting-sources project` does not stop that. This variable does.
+ */
+export function claudeEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return { ...base, CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1' };
+}
+
 interface Running {
   child: ChildProcessWithoutNullStreams;
   /** The tag it was started with, if any. */
@@ -156,6 +167,14 @@ export class ClaudeProc {
 
   /** Asks the process to end, and forces it if it has not gone after a moment. */
   private kill(child: ChildProcessWithoutNullStreams): void {
+    // On Windows the tool server Claude Code started is not ended with it, and it keeps the working folder in use: the whole tree is ended.
+    if (process.platform === 'win32' && child.pid !== undefined) {
+      try {
+        spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => undefined);
+      } catch {
+        // falls through to the plain kill
+      }
+    }
     child.kill();
     const force = setTimeout(() => {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
@@ -220,7 +239,7 @@ export class ClaudeProc {
     const how = this.args();
     const [argv, tag, gone] = Array.isArray(how) ? [how, undefined, undefined] : [how.args, how.tag, how.ended];
     // No shell: arguments are passed as-is, so chat text can never become a command.
-    const child = spawn(this.bin, argv, { cwd: this.cwd, shell: false, windowsHide: true });
+    const child = spawn(this.bin, argv, { cwd: this.cwd, shell: false, windowsHide: true, env: claudeEnv() });
     const r: Running = { child, tag, stdout: '', startedAt: Date.now(), marked: false, hasResult: false, ended: undefined, onEnd: undefined, onLine: undefined, fed: 0 };
     this.live.add(child);
     const end = (how: Error | 'closed') => {

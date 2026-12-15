@@ -307,7 +307,7 @@ export class AgentBrain implements HandsRunner, Brain {
     this.textProc.close();
     try {
       // On Windows the folder stays in use for a moment after the brain's process is ended, so it is tried a few times.
-      rmSync(this.cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      rmSync(this.cwd, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 });
     } catch {
       // the system cleans its temp folder
     }
