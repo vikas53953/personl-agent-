@@ -227,7 +227,8 @@ test('LP-3: a job\'s answer is not written into its status line once a side repl
     set = await call('set_reminder', { at: '2026-12-15T18:00', text: 'call mom' });
     return '';
   });
-  brain.script.push('[[REMIND {"at":"2026-12-15T18:00","text":"call mom"}]]');
+  // The job's own early check (wave 2) takes the first scripted answer; the side run's check gets the second.
+  brain.script.push('nothing', '[[REMIND {"at":"2026-12-15T18:00","text":"call mom"}]]');
   const job = app.enqueue(say(JOB));
   await sleep(15);
   await app.enqueue(say('remind me at 6 pm to call mom'));
@@ -348,7 +349,7 @@ test('LP-6: a typed line he sends while a photo job runs is his own words: the p
     set = await call('set_reminder', { at: '2026-12-15T18:00', text: 'call mom' });
     return 'ok';
   });
-  brain.script.push('[[REMIND {"at":"2026-12-15T18:00","text":"call mom"}]]');
+  brain.script.push('nothing', '[[REMIND {"at":"2026-12-15T18:00","text":"call mom"}]]');
   const job = app.enqueue(say('make an infographic in the style of this photo', { files: [photo()] }));
   await sleep(15);
   assert.equal(hands.runs[0]!.attachments, 1);

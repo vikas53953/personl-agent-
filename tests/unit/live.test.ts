@@ -454,7 +454,7 @@ test('L-8 (law 4): a forwarded message answered beside a job can set nothing, ke
   assert.equal(rows.find((t) => t.text === 'here')!.tainted, undefined);
 });
 
-test('L-9: the status line is sent once, changed as steps change at most once in the gap time, and the answer takes its place', async () => {
+test('L-9: the status line is sent once, changed as steps change at most once in the gap time, and taken away when the answer comes as a new message he hears', async () => {
   const { app, hands, channel, log, texts } = await paired({ liveStatus: { holdMs: 0, gapMs: 60 } });
   hands.steps.push(async (_call, _h, opts) => {
     opts.onStep?.({ kind: 'tool', name: 'react' }); // shows nothing
@@ -475,18 +475,23 @@ test('L-9: the status line is sent once, changed as steps change at most once in
   await app.enqueue(say(JOB));
   await app.idle();
   const sends = log().filter((l) => l.startsWith('send'));
-  assert.equal(sends.length, 1, `one status message and no second one: ${log().join(' | ')}`);
-  const status = channel.sent.at(-1)!;
+  assert.equal(sends.length, 2, `one status message and the answer, no second line: ${log().join(' | ')}`);
+  const status = channel.sent.at(-2)!;
   assert.equal(status.silent, true, 'the line makes no sound on his phone');
-  const id = String(channel.sent.length);
+  const id = String(channel.sent.length - 1);
   const edits = log().filter((l) => l.startsWith(`edit ${id}: `)).map((l) => l.slice(`edit ${id}: `.length));
-  assert.equal(edits.length, 3, `two step changes and the answer: ${edits.join(' | ')}`);
-  assert.equal(edits.at(-1), 'all done, here is the short version', 'the answer is written over the line');
-  const shown = [status.text, ...edits.slice(0, -1)];
+  assert.equal(edits.length, 2, `two step changes, and the answer is not one of them: ${edits.join(' | ')}`);
+  const shown = [status.text, ...edits];
   for (const s of shown) assert.ok(s.length > 0 && s.length < 80 && !/think_deeper|read_calendar|web_search|send_file|send_picture|mcp__|[{}]/.test(s), `status words only: ${s}`);
   assert.equal(new Set(shown).size, shown.length, 'each change shows new words');
-  assert.deepEqual(texts(), [status.text], 'nothing else was sent');
-  assert.equal(channel.removed.length, 0);
+  // The line went out without a sound, and a changed message makes none: the answer written into it would not be heard.
+  // So the line is taken away and the answer is a new message, which his phone rings for.
+  const answer = channel.sent.at(-1)!;
+  assert.equal(answer.text, 'all done, here is the short version');
+  assert.equal(answer.silent, undefined, 'the answer is sent with its sound');
+  assert.deepEqual(log().slice(-2), [`remove ${id}`, `send ${channel.sent.length}: all done, here is the short version`], 'the line goes first, then the answer');
+  assert.deepEqual(texts(), [status.text, answer.text], 'nothing else was sent');
+  assert.deepEqual(channel.removed, [id]);
 });
 
 test('L-10: a quick answer shows no status line; a picture pushes the line down; at the end the line is taken away', async () => {
@@ -754,7 +759,7 @@ test('L-19: the old tap and command paths still answer while a job runs, and the
 // The brain's lanes, with a small script standing in for Claude Code.
 // ---------------------------------------------------------------------------------------------
 
-/** Reads its lane's settings file, makes one tool call through that lane's folder, and prints stream-json lines. */
+/** Reads its own settings file, makes one tool call through that lane's folder with its own token, and prints stream-json lines. */
 const FAKE_CLAUDE = `
 const fs = require('node:fs');
 const path = require('node:path');
@@ -762,6 +767,7 @@ const crypto = require('node:crypto');
 const args = process.argv.slice(2);
 const config = JSON.parse(fs.readFileSync(args[args.indexOf('--mcp-config') + 1], 'utf8'));
 const dir = config.mcpServers.hands.env.HANDS_DIR;
+const token = config.mcpServers.hands.env.HANDS_TOKEN;
 let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (d) => (input += d));
@@ -772,7 +778,7 @@ process.stdin.on('end', async () => {
   console.log(JSON.stringify({ type: 'system', subtype: 'init' }));
   console.log(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__hands__web_search', input: { queries: ['x'] } }] } }));
   const id = crypto.randomBytes(12).toString('hex');
-  fs.writeFileSync(path.join(dir, id + '.tmp'), JSON.stringify({ name: 'echo', args: { word } }));
+  fs.writeFileSync(path.join(dir, id + '.tmp'), JSON.stringify({ name: 'echo', args: { word }, token }));
   fs.renameSync(path.join(dir, id + '.tmp'), path.join(dir, id + '.req'));
   let answer = 'no answer';
   for (let i = 0; i < 300; i++) {
@@ -804,30 +810,37 @@ test('L-20: each run has its own lane: its tool calls reach its own handler only
       assert.equal(a[a.indexOf('--tools') + 1], '', 'with none of Claude Code\'s own tools, on every lane');
       assert.ok(a.includes('--strict-mcp-config'));
     }
+    // What happened, in order: a run's first step and tool call ("began"), and its end.
+    const seen: string[] = [];
     const run = (word: string, wait = 0) => {
       const steps: Step[] = [];
       const calls: string[] = [];
       const done = brain.run([{ role: 'user', text: `WORD-${word} WAIT-${wait}` }], {
-        call: async (name, args) => (calls.push(`${name}:${String(args.word)}`), `handler-${word}`),
-        onStep: (s) => steps.push(s),
+        call: async (name, args) => (seen.push(`began ${word}`), calls.push(`${name}:${String(args.word)}`), `handler-${word}`),
+        onStep: (s) => (seen.push(`began ${word}`), steps.push(s)),
       });
+      void done.then(() => seen.push(`ended ${word}`), () => seen.push(`ended ${word}`));
       return { done, steps, calls };
     };
     const a = run('a', 400);
     const b = run('b', 400);
     const c = run('c', 400);
-    let fourthDone = false;
     const d = run('d');
-    void d.done.then(() => (fourthDone = true));
     const [ra, rb, rc] = await Promise.all([a.done, b.done, c.done]);
-    assert.equal(fourthDone, false, 'with three lanes busy the fourth run waits');
+    const rd = await d.done;
+    // With three lanes busy the fourth run waits: nothing of it happened (no step, no tool call) while all three
+    // were still going. Read from the order of events, not from the clock: on a busy PC the fourth, once it
+    // has a lane, can be over before the slowest of the three.
+    const firstEnd = seen.findIndex((x) => x.startsWith('ended '));
+    const began = (word: string) => seen.indexOf(`began ${word}`);
+    for (const word of ['a', 'b', 'c']) assert.ok(began(word) >= 0 && began(word) < firstEnd, `run ${word} was going before any run ended: ${seen.join(', ')}`);
+    assert.ok(began('d') > firstEnd, `the fourth run began only after a lane was free: ${seen.join(', ')}`);
     for (const [r, x, word] of [[ra, a, 'a'], [rb, b, 'b'], [rc, c, 'c']] as const) {
       assert.match(r.text, new RegExp(`^${word} got handler-${word} in `), 'each run got the answer of its own handler');
       assert.deepEqual(x.calls, [`echo:${word}`], 'and its handler got its own call only');
       assert.deepEqual(x.steps, [{ kind: 'tool', name: 'web_search' }], 'the step came back without the hands prefix');
     }
     assert.equal(new Set([ra, rb, rc].map((r) => r.text.split(' in ')[1])).size, 3, 'three runs, three folders');
-    const rd = await d.done;
     assert.match(rd.text, /^d got handler-d in /);
     // A stopped run gives its lane back.
     const ctl = new AbortController();

@@ -118,34 +118,80 @@ export function wrapHtml(html: string, size: { width: number; height: number }, 
   const inner = `<!doctype html><style>${MOTION[motion]}</style>${page}`;
   const escaped = inner.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   const box = `width:${size.width}px;height:${size.height}px`;
-  return `<!doctype html><html><head><meta charset="utf-8">${policy}<style>html,body{margin:0;padding:0;${box};overflow:hidden}iframe{display:block;border:0;${box}}</style></head><body><iframe sandbox srcdoc="${escaped}"></iframe></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8">${policy}<style>html,body{margin:0;padding:0;${box};overflow:hidden;background:${UNPAINTED_CSS}}iframe{display:block;border:0;${box}}</style></head><body><iframe sandbox srcdoc="${escaped}"></iframe></body></html>`;
 }
+
+/**
+ * The outer page's own background. The frame covers all of it, and a page that sets no background
+ * of its own lets it show through, so it is a white the eye cannot tell from pure white: pages look
+ * as they always did. But it is not pure white, and the model's page never paints it: a picture that
+ * is this colour in every pixel was taken before the frame was drawn.
+ * (Measured: a frame with an opaque white backdrop of its own needs a different colour scheme from the
+ * outer page, and then the page's "prefers dark" styles switch on. So the frame stays see-through.)
+ */
+export const UNPAINTED_RGB = [255, 255, 254] as const;
+const UNPAINTED_CSS = '#fffffe';
 
 export type Renderer = (html: string, width?: number, height?: number, signal?: AbortSignal) => Promise<Uint8Array>;
 
-/** The picture came out as one flat colour: nothing of the page shows. It is never sent. */
+/** The picture came out empty: nothing of the page shows. It is never sent. */
 export class BlankPicture extends Error {
   constructor() {
     super('the picture came out empty: one flat colour, nothing of the page shows');
   }
 }
 
-/** Below this share of marked pixels a picture is blank. One short line of small text is above it. */
+/** Below this share of marked pixels a picture holds next to no lines or letters (one short line of small text is above it). Not a reason to refuse a picture by itself: a gradient has none. */
 export const BLANK_INK = 0.0001;
-/** Below this the page is drawn a second time with its motion off, and the fuller picture is kept. */
+/** Below this a moving page is drawn a second time with its motion off, and the fuller picture is kept. */
 const THIN_INK = 0.003;
+/** How often a picture taken before the frame was drawn is taken again. */
+const PAINT_TRIES = 3;
+/** A flat colour this light is an empty page, not a colour card. */
+const NEAR_WHITE = 240;
+
+/** What a picture shows, as far as judging it goes. */
+export interface Seen {
+  /** Share of pixels that stand out from the pixel left of them or above them (lines, letters, edges). */
+  ink: number;
+  /** Every pixel is the outer page's own background: the frame was not drawn yet. */
+  unpainted: boolean;
+  /** The one colour of a picture that is a single flat colour. Undefined when anything else shows (a gradient included). */
+  flat: [number, number, number] | undefined;
+}
 
 /**
- * How much of the picture is not plain background: the share of pixels that stand out from the
+ * How much of the picture is lines and letters: the share of pixels that stand out from the
  * pixel left of them or above them. A flat colour or a smooth gradient gives 0; one short line of
  * small text gives about 0.0005, a full infographic about 0.015. Every second row and column is
  * looked at. Undefined when the PNG is of a kind this does not read (then it is not judged).
  */
 export function inkShare(png: Uint8Array): number | undefined {
+  return look(png)?.ink;
+}
+
+/** Reads the picture once. Undefined when the PNG is of a kind this does not read. */
+export function look(png: Uint8Array): Seen | undefined {
   try {
     let marked = 0;
     let seen = 0;
+    let unpainted = true;
+    let flat = true;
+    let first: [number, number, number] | undefined;
+    const [ur, ug, ub] = UNPAINTED_RGB;
     const ok = scanPng(png, (y, row, up, channels) => {
+      // Every pixel, for the two "all of it" questions: one pixel of the page is enough to say it was drawn.
+      if (unpainted || flat) {
+        first ??= [row[0]!, row[1]!, row[2]!];
+        const [fr, fg, fb] = first;
+        for (let o = 0; o < row.length && (unpainted || flat); o += channels) {
+          const r = row[o]!;
+          const g = row[o + 1]!;
+          const b = row[o + 2]!;
+          if (r !== ur || g !== ug || b !== ub) unpainted = false;
+          if (Math.abs(r - fr) + Math.abs(g - fg) + Math.abs(b - fb) > 6) flat = false;
+        }
+      }
       if (y % 2 === 0 || !up) return;
       for (let o = 2 * channels; o < row.length; o += 2 * channels) {
         const l = o - channels;
@@ -155,10 +201,30 @@ export function inkShare(png: Uint8Array): number | undefined {
         seen++;
       }
     });
-    return ok && seen ? marked / seen : undefined;
+    if (!ok || !seen || !first) return undefined;
+    return { ink: marked / seen, unpainted, flat: flat ? first : undefined };
   } catch {
     return undefined;
   }
+}
+
+/**
+ * What the app knows of the page itself, to judge its picture by.
+ * - moving: it has animations or transitions, so drawing it with motion off may show more.
+ * - content: it has words or images, so a picture of one flat colour has lost them.
+ */
+export interface PageKind {
+  moving?: boolean;
+  content?: boolean;
+}
+
+/** Reads the model's page for the two things above. Only read, never changed. */
+export function pageKind(html: string): PageKind {
+  const moving = /animation|transition|@keyframes/i.test(html);
+  const shown = html.replace(/<!--[\s\S]*?-->/g, ' ').replace(/<(script|style|title|template|head)\b[\s\S]*?<\/\1\s*>/gi, ' ');
+  const media = /<(img|svg|canvas|video|picture|object|embed|math|input|button|select|textarea|progress|meter)\b/i.test(shown);
+  const words = /\S/.test(shown.replace(/<[^>]*>/g, ' ').replace(/&(nbsp|#160|#xa0);/gi, ' '));
+  return { moving, content: media || words };
 }
 
 /**
@@ -229,39 +295,93 @@ export function browserRenderer(bin: string | undefined = findBrowser()): Render
     if (!bin) throw new NoBrowser();
     if (html.length > HTML_MAX) throw new Error('the page is too long to draw');
     const size = clampSize(width, height);
-    return drawBest((motion) => drawOnce(bin, wrapHtml(html, size, motion), size, signal));
+    return drawBest((motion) => drawOnce(bin, wrapHtml(html, size, motion), size, signal), pageKind(html));
   };
 }
 
 /**
  * The page sits in a sandboxed frame, and the browser draws such a frame in a process of its
  * own. On a busy PC the picture is sometimes taken before that process has drawn anything: the
- * whole picture is then the plain white of the outer page (about one start in four, here, with
- * six pictures drawn at once). So a flat picture is drawn again, a few times.
- * A picture that is still thin (an endless animation that ends where it is invisible, a page in
- * reverse) is drawn with motion off, and the fuller of the two is kept. One that is still blank
- * is refused with BlankPicture, so a flat rectangle is never sent.
+ * whole picture is then the outer page's own background (UNPAINTED_RGB), and it is drawn again.
+ * A moving page whose picture is thin or flat (an endless animation that ends where it is
+ * invisible, a page in reverse) is drawn with motion off too, and the fuller of the two is kept.
+ * Refused with BlankPicture, so it is never sent: a frame that never got drawn; one flat colour
+ * from a page that has words or images; one flat white (a page that draws nothing).
+ * A gradient, a flat colour card and a page of tiny text are pictures: drawn once and sent.
  */
-export async function drawBest(draw: (motion: Motion) => Promise<Uint8Array>): Promise<Uint8Array> {
-  const [first, ink] = await drawSeen(() => draw('end'), 4);
-  if (ink === undefined || ink >= THIN_INK) return first;
-  const [second, ink2] = await drawSeen(() => draw('off'), 2);
-  const [best, bestInk] = (ink2 ?? 0) > ink ? [second, ink2 ?? 0] : [first, ink];
-  if (bestInk < BLANK_INK) throw new BlankPicture();
+export async function drawBest(draw: (motion: Motion) => Promise<Uint8Array>, page: PageKind = {}): Promise<Uint8Array> {
+  const first = await drawPainted(() => draw('end'), PAINT_TRIES);
+  let [best, seen] = first;
+  if (page.moving && seen && (seen.unpainted || seen.flat || seen.ink < THIN_INK)) {
+    const [second, seen2] = await drawPainted(() => draw('off'), 2);
+    const fuller = seen2 !== undefined && !seen2.unpainted && (seen.unpainted || (seen.flat !== undefined && seen2.flat === undefined) || seen2.ink > seen.ink);
+    if (fuller) [best, seen] = [second, seen2];
+  }
+  if (!seen) return best;
+  if (seen.unpainted) throw new BlankPicture();
+  if (seen.flat && (page.content || seen.flat.every((c) => c >= NEAR_WHITE))) throw new BlankPicture();
   return best;
 }
 
-/** Draws up to `tries` times while the picture is flat. */
-async function drawSeen(draw: () => Promise<Uint8Array>, tries: number): Promise<[Uint8Array, number | undefined]> {
+/** Draws up to `tries` times while the frame was not drawn yet. */
+async function drawPainted(draw: () => Promise<Uint8Array>, tries: number): Promise<[Uint8Array, Seen | undefined]> {
   for (let i = 1; ; i++) {
     const png = await draw();
-    const ink = inkShare(png);
-    if (ink === undefined || ink >= BLANK_INK || i >= tries) return [png, ink];
+    const seen = look(png);
+    if (!seen?.unpainted || i >= tries) return [png, seen];
   }
+}
+
+/**
+ * At most this many browsers draw at the same time. Pictures from runs side by side wait their
+ * turn: three at once took 4.9 s against 1.7 s for one, and a crowded PC is what makes the browser
+ * take the picture before the frame is drawn.
+ */
+export const DRAWING_MAX = 2;
+let drawing = 0;
+const turns: (() => void)[] = [];
+
+/** Waits for a free place to draw. Resolves to the call that gives it back. A stopped drawing stops waiting. */
+async function drawTurn(signal: AbortSignal | undefined): Promise<() => void> {
+  if (signal?.aborted) throw new Error('stopped');
+  if (drawing < DRAWING_MAX) drawing++;
+  else {
+    await new Promise<void>((go, fail) => {
+      const onAbort = () => {
+        const k = turns.indexOf(wake);
+        if (k >= 0) turns.splice(k, 1);
+        fail(new Error('stopped'));
+      };
+      // The place is handed over as it is: the count stays the same.
+      const wake = () => {
+        signal?.removeEventListener('abort', onAbort);
+        go();
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      turns.push(wake);
+    });
+  }
+  let given = false;
+  return () => {
+    if (given) return;
+    given = true;
+    const next = turns.shift();
+    if (next) next();
+    else drawing--;
+  };
 }
 
 /** One start of the browser: the wrapped page in, the PNG out. */
 async function drawOnce(bin: string, page: string, size: { width: number; height: number }, signal?: AbortSignal): Promise<Uint8Array> {
+  const done = await drawTurn(signal);
+  try {
+    return await drawNow(bin, page, size, signal);
+  } finally {
+    done();
+  }
+}
+
+async function drawNow(bin: string, page: string, size: { width: number; height: number }, signal?: AbortSignal): Promise<Uint8Array> {
   if (signal?.aborted) throw new Error('stopped');
   const dir = mkdtempSync(join(tmpdir(), 'agent-picture-'));
   try {

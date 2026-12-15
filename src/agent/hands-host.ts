@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,8 +11,12 @@ import { join } from 'node:path';
  * through a private folder: the server writes `<id>.req`, the app answers with `<id>.res`.
  * The folder is made new at every start, readable by the owner's own account only.
  *
- * A call is carried out only while a turn is open. Anything written before the turn began is
- * thrown away, so a process left over from a stopped turn can do nothing.
+ * A call is carried out only while a turn is open, and only from the one process that serves
+ * that turn: each process is started with a token of its own (in its settings file, never on a
+ * command line), and the turn is opened with the token of the process that took it. A call with
+ * any other token, or none, is dropped unanswered. So a process left over from a stopped turn
+ * (one that has not ended yet, or its tool server) can do nothing in the next turn, even on the
+ * same folder. Anything written before the turn began is thrown away too.
  */
 
 export type ToolCall = (name: string, args: Record<string, unknown>) => Promise<string>;
@@ -32,6 +37,8 @@ export function writeWhole(path: string, text: string): void {
 export class HandsHost {
   readonly dir = mkdtempSync(join(tmpdir(), 'agent-hands-calls-'));
   private handler: ToolCall | undefined;
+  /** The token of the process serving the open turn. */
+  private token: Buffer | undefined;
   private timer: NodeJS.Timeout | undefined;
   private busy = new Set<string>();
 
@@ -47,17 +54,23 @@ export class HandsHost {
     }
   }
 
-  /** Opens a turn: until end(), tool calls go to this handler. Calls left from before are dropped unanswered. */
-  begin(handler: ToolCall): void {
+  /**
+   * Opens a turn: until end(), tool calls that carry `token` go to this handler. Calls left from
+   * before are dropped unanswered, and so is every call with another token. No token: no call is taken.
+   */
+  begin(handler: ToolCall, token: string | undefined): void {
     this.end();
     for (const f of this.list()) this.remove(f);
     this.handler = handler;
+    this.token = token ? Buffer.from(token) : undefined;
     this.timer = setInterval(() => this.sweep(), POLL_MS);
     this.timer.unref();
   }
 
+  /** Closes the turn. From here no call is taken, from that process or any other, until the next begin(). */
   end(): void {
     this.handler = undefined;
+    this.token = undefined;
     clearInterval(this.timer);
     this.timer = undefined;
   }
@@ -87,7 +100,13 @@ export class HandsHost {
     }
   }
 
-  /** Takes every call waiting in the folder. Each is read once, answered once and removed. */
+  private ours(token: unknown): boolean {
+    if (typeof token !== 'string' || !this.token) return false;
+    const given = Buffer.from(token);
+    return given.length === this.token.length && timingSafeEqual(given, this.token);
+  }
+
+  /** Takes every call waiting in the folder. Each is read once, answered once and removed. A call that is not ours is removed unanswered. */
   private sweep(): void {
     for (const f of this.list()) {
       if (!NAME.test(f) || this.busy.has(f)) continue;
@@ -95,16 +114,23 @@ export class HandsHost {
       const id = f.slice(0, -4);
       let name = '';
       let args: Record<string, unknown> = {};
+      let ours = false;
       try {
         const raw = readFileSync(join(this.dir, f), 'utf8');
+        const o = JSON.parse(raw) as { name?: unknown; args?: unknown; token?: unknown };
+        ours = this.ours(o.token);
         if (raw.length > REQ_MAX) throw new Error('too big');
-        const o = JSON.parse(raw) as { name?: unknown; args?: unknown };
         name = typeof o.name === 'string' ? o.name : '';
         if (o.args && typeof o.args === 'object' && !Array.isArray(o.args)) args = o.args as Record<string, unknown>;
       } catch {
         name = '';
       }
       this.remove(f);
+      if (!ours) {
+        // From a process that does not serve this turn (or unreadable, so not shown to be ours): never carried out, never answered.
+        this.busy.delete(f);
+        continue;
+      }
       const done = name ? this.call(name, args) : Promise.resolve({ text: 'That call could not be read.', isError: true });
       void done.then((r) => {
         try {

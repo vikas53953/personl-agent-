@@ -52,6 +52,12 @@ const DONE_RESULT: Record<ProposalKind, Result> = { mail: 'sent', event: 'added'
  * once, within the card's life, and only while its hash still matches.
  */
 export class Approvals {
+  /**
+   * For each turn with a card still waiting: the place of the owner's message it answers, in the order
+   * he sent them. In memory only. A card from before a restart has no place and counts as older than any.
+   */
+  private places = new Map<string, number>();
+
   constructor(
     private store: Store,
     private channel: ChannelAdapter,
@@ -69,6 +75,7 @@ export class Approvals {
   /**
    * One card per reminder, from a tainted turn (S2 law 4). Proposals from the same reply
    * share a turn key and do not replace each other; every older pending card is replaced.
+   * Given no place, the reply counts as the newest.
    */
   async proposeReminders(channel: Channel, to: string, requests: ReminderRequest[], tainted: boolean): Promise<void> {
     return this.proposeTurn(channel, to, requests, undefined, tainted);
@@ -77,6 +84,13 @@ export class Approvals {
   /**
    * Every card from one reply: at most one mail or event card (S2-M), then reminder cards.
    * A mail or event card is made in any turn, tainted or not (S2 law 5).
+   *
+   * These cards replace the waiting cards of every reply to an older message of his. With runs side
+   * by side a reply can come late: the long job he asked for first ends after the line he sent while
+   * it ran. Such a late reply replaces nothing of the newer one. Its cards are shown and wait for his
+   * tap beside the newer ones: each card is its own stored proposal with its own buttons, and only a
+   * tap on a card ever runs that card (law 5), so two turns' cards can wait together as the several
+   * cards of one turn already do.
    */
   async proposeTurn(
     channel: Channel,
@@ -86,10 +100,12 @@ export class Approvals {
     tainted: boolean,
     /** False once /stop has come: then no further card is made. */
     live: () => boolean = () => true,
+    /** The place of the message this reply answers, among his messages in the order he sent them. Without one the reply counts as the newest. */
+    place?: number,
   ): Promise<void> {
     if (requests.length === 0 && !write) return;
     const turn = newProposalId();
-    const replaced = this.replaceOlder(turn);
+    const replaced = this.replaceOlder(turn, place);
     if (write?.kind === 'mail') {
       const first = firstTimeAddresses(this.store, write.payload.to);
       await this.propose(channel, to, 'mail', write.payload, turn, tainted, (expires) => mailCard(write.payload, expires, this.tz, tainted, first), writeShown(write));
@@ -149,17 +165,31 @@ export class Approvals {
     this.store.addMessage(channel, { role: 'assistant', text: shown, ...(tainted ? { tainted: true } : {}) }, this.now());
   }
 
-  /** Marks every pending card from an earlier reply replaced, or expired if its time is up. Returns those to finish. */
-  private replaceOlder(turn: string): { p: Proposal; result: Result; line: string }[] {
+  /**
+   * Marks every pending card from a reply to an older message replaced, or expired if its time is up.
+   * A card whose reply answers a newer message than this one stays as it is. Returns those to finish.
+   */
+  private replaceOlder(turn: string, place?: number): { p: Proposal; result: Result; line: string }[] {
     const out: { p: Proposal; result: Result; line: string }[] = [];
     const t = this.now().getTime();
+    const waiting = new Set<string>([turn]);
     for (const p of this.store.proposalsWith('pending')) {
       if (p.turn === turn) continue;
       const late = p.expires.getTime() <= t;
+      const theirs = this.places.get(p.turn);
+      // Both places known, and theirs is the later message: this reply came late, and the newer card stays.
+      if (!late && place !== undefined && theirs !== undefined && theirs > place) {
+        waiting.add(p.turn);
+        continue;
+      }
       if (this.store.moveProposal(p.id, 'pending', late ? 'expired' : 'replaced')) {
         out.push(late ? { p, result: 'expired', line: CARD.expired } : { p, result: 'replaced', line: CARD.replaced });
       }
     }
+    // Only turns with a card still waiting are kept track of.
+    for (const k of [...this.places.keys()]) if (!waiting.has(k)) this.places.delete(k);
+    // A reply given no place is the newest there is: nothing waiting is newer, and every later reply replaces it.
+    if (place !== undefined) this.places.set(turn, place);
     return out;
   }
 

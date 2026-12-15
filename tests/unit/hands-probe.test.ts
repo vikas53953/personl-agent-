@@ -266,14 +266,18 @@ test('P5: a reminder set by a run that /stop ends after its picture went out is 
   const { app, hands, brain, store, texts } = await paired();
   brain.script.push('[[REMIND {"at":"2026-12-15T09:00","repeat":"none","text":"call the plumber","urgent":false}]]');
   hands.delayMs = 5;
+  // The run says when its picture is out, so /stop comes after that and before the run ends, however busy the PC is.
+  let out = (): void => {};
+  const pictureOut = new Promise<void>((r) => (out = r));
   hands.steps.push(async (call) => {
     await call('set_reminder', { at: '2026-12-15T09:00', text: 'call the plumber' });
     await call('send_picture', { html: '<b>poster</b>' });
+    out();
     await sleep(90);
     return 'done both';
   });
   const turn = app.enqueue(say('remind me tomorrow 9 am to call the plumber, and make a poster for it'));
-  await sleep(40);
+  await pictureOut;
   await app.enqueue(say('/stop'));
   await turn;
   await app.idle();
@@ -462,7 +466,9 @@ test('P14: closing the brain removes the temp folder it made', async () => {
   const b = new AgentBrain(undefined, 'low', process.execPath);
   await b.start();
   const cwd = (b as unknown as { cwd: string }).cwd;
-  assert.ok(existsSync(join(cwd, 'hands.json')));
+  // Each process gets a settings file of its own when it is started; one is made here as a start would.
+  const a = b.args();
+  assert.ok(existsSync(a[a.indexOf('--mcp-config') + 1]!));
   b.close();
   try {
     assert.ok(!existsSync(cwd), 'agent-hands-* stays in the temp folder after every run of the agent');

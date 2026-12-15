@@ -1,7 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deflateSync } from 'node:zlib';
-import { BLANK_INK, BlankPicture, browserRenderer, drawBest, findBrowser, inkShare, wrapHtml, type Motion } from '../../src/picture.js';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { deflateSync, inflateSync } from 'node:zlib';
+import { BLANK_INK, BlankPicture, UNPAINTED_RGB, browserRenderer, drawBest, findBrowser, inkShare, look, pageKind, wrapHtml, type Motion } from '../../src/picture.js';
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 // M10: an "animated infographic" came out as a blank white picture, twice. The browser takes the
 // picture at the first frame, when a page that fades or slides in still shows nothing.
@@ -38,38 +43,78 @@ test('M10-pic-1: the ink measure: a flat colour and a smooth gradient are blank,
 });
 
 const FLAT = png(100, 100, () => [255, 255, 255]);
+/** The frame was not drawn yet: every pixel is the outer page's own background. */
+const UNPAINTED = png(100, 100, () => [...UNPAINTED_RGB]);
 const FULL = png(100, 100, (x, y) => ((x >> 2) % 2 === (y >> 2) % 2 ? [0, 0, 0] : [255, 255, 255]));
 const THIN = png(400, 400, (x, y) => (x > 100 && x < 120 && y > 100 && y < 120 ? [0, 0, 0] : [255, 255, 255]));
+const GRADIENT = png(200, 200, (x, y) => [255 - y, 136, y]);
+const CARD = png(100, 100, () => [232, 93, 4]);
 const script = (...out: Uint8Array[]) => {
   const asked: Motion[] = [];
-  return { asked, draw: async (m: Motion) => (asked.push(m), out.shift() ?? FLAT) };
+  return { asked, draw: async (m: Motion) => (asked.push(m), out.shift() ?? UNPAINTED) };
 };
 
-test('M10-pic-1b: a flat picture (the frame was not drawn in time) is drawn again, and the first real one is sent', async () => {
-  const s = script(FLAT, FLAT, FULL);
+test('M10-pic-1b: a picture taken before the frame was drawn (all the outer page\'s own background) is drawn again, and the first real one is sent', async () => {
+  const s = script(UNPAINTED, UNPAINTED, FULL);
   assert.equal(await drawBest(s.draw), FULL);
   assert.deepEqual(s.asked, ['end', 'end', 'end']);
+  const n = script();
+  await assert.rejects(drawBest(n.draw), BlankPicture, 'a frame that never got drawn is refused');
+  assert.deepEqual(n.asked, ['end', 'end', 'end'], 'after a couple of tries');
+  const seen = look(UNPAINTED)!;
+  assert.equal(seen.unpainted, true);
+  assert.equal(look(FLAT)!.unpainted, false, 'a white page the model drew is not taken for an undrawn frame');
+  assert.equal(look(png(100, 100, (x, y) => (x === 50 && y === 50 ? [0, 0, 0] : [...UNPAINTED_RGB])))!.unpainted, false, 'one pixel of the page is enough');
 });
 
-test('M10-pic-1c: still flat after the tries at the finished frame: drawn with motion off; still flat: refused, nothing is sent', async () => {
-  const s = script(FLAT, FLAT, FLAT, FLAT, FULL);
-  assert.equal(await drawBest(s.draw), FULL);
-  assert.deepEqual(s.asked, ['end', 'end', 'end', 'end', 'off']);
+test('M10-pic-1c: a moving page still undrawn after the tries at the finished frame is drawn with motion off; still undrawn: refused, nothing is sent', async () => {
+  const s = script(UNPAINTED, UNPAINTED, UNPAINTED, FULL);
+  assert.equal(await drawBest(s.draw, { moving: true }), FULL);
+  assert.deepEqual(s.asked, ['end', 'end', 'end', 'off']);
   const none = script();
-  await assert.rejects(drawBest(none.draw), BlankPicture);
-  assert.deepEqual(none.asked, ['end', 'end', 'end', 'end', 'off', 'off'], 'a bounded number of tries');
+  await assert.rejects(drawBest(none.draw, { moving: true }), BlankPicture);
+  assert.deepEqual(none.asked, ['end', 'end', 'end', 'off', 'off'], 'a bounded number of tries');
 });
 
-test('M10-pic-1d: a thin picture is compared with motion off and the fuller one is kept; a full one is sent at once', async () => {
+test('M10-pic-1d: a thin picture of a moving page is compared with motion off and the fuller one is kept; a full one is sent at once', async () => {
   const thin = inkShare(THIN)!;
   assert.ok(thin > BLANK_INK && thin < 0.003, `the thin sample is thin but not blank (${thin})`);
   const thinFirst = script(THIN, FULL);
-  assert.equal(await drawBest(thinFirst.draw), FULL);
+  assert.equal(await drawBest(thinFirst.draw, { moving: true }), FULL);
   const thinBoth = script(THIN, THIN);
-  assert.equal(await drawBest(thinBoth.draw), THIN, 'thin but not blank: it is sent');
+  assert.equal(await drawBest(thinBoth.draw, { moving: true }), THIN, 'thin but not blank: it is sent');
   const full = script(FULL);
-  assert.equal(await drawBest(full.draw), FULL);
+  assert.equal(await drawBest(full.draw, { moving: true }), FULL);
   assert.deepEqual(full.asked, ['end'], 'one start of the browser for a normal picture');
+  const still = script(THIN);
+  assert.equal(await drawBest(still.draw), THIN);
+  assert.deepEqual(still.asked, ['end'], 'a page with no motion is not drawn again with motion off: it would come out the same');
+});
+
+test('M10-pic-1e: a gradient and a flat colour card are pictures, sent after one drawing; one flat colour is refused only when the page has words or draws nothing', async () => {
+  for (const [name, pic] of [['gradient', GRADIENT], ['colour card', CARD], ['tiny text', THIN]] as const) {
+    const s = script(pic);
+    assert.equal(await drawBest(s.draw), pic, name);
+    assert.deepEqual(s.asked, ['end'], `${name}: drawn once`);
+  }
+  const g = script(GRADIENT, GRADIENT);
+  assert.equal(await drawBest(g.draw, { moving: true, content: true }), GRADIENT, 'a moving gradient page is sent too');
+  const white = script(FLAT);
+  await assert.rejects(drawBest(white.draw), BlankPicture, 'a page that drew nothing (one flat white) is refused');
+  assert.deepEqual(white.asked, ['end'], 'at once: the frame was drawn, drawing it again shows the same');
+  await assert.rejects(drawBest(script(CARD).draw, { content: true }), BlankPicture, 'words that should show came out as one flat colour');
+  const hidden = script(CARD, FULL);
+  assert.equal(await drawBest(hidden.draw, { moving: true, content: true }), FULL, 'a moving page whose words end hidden is drawn with motion off');
+  assert.deepEqual(hidden.asked, ['end', 'off']);
+});
+
+test('M10-pic-1f: the page is read for motion and for words or images, never changed', () => {
+  assert.deepEqual(pageKind('<div style="height:100%;background:linear-gradient(#f80,#08f)"></div>'), { moving: false, content: false });
+  assert.deepEqual(pageKind('<html><head><title>Card</title><style>body{background:#e85d04}</style></head><body></body></html>'), { moving: false, content: false });
+  assert.deepEqual(pageKind('<!-- note --><body><script>document.body.innerHTML = "RAN"</script></body>'), { moving: false, content: false });
+  assert.deepEqual(pageKind('<style>.c{animation:in 1s}</style><p>Hello</p>'), { moving: true, content: true });
+  assert.deepEqual(pageKind('<body><svg width="10" height="10"></svg></body>'), { moving: false, content: true });
+  assert.deepEqual(pageKind('<body>&nbsp;</body>'), { moving: false, content: false });
 });
 
 test('M10-pic-2: the motion style stands in front of the model page, inside the frame; policy and sandbox are unchanged', () => {
@@ -149,4 +194,79 @@ test('M10-pic-8: pictures drawn at the same time all show the page (the frame is
   const render = browserRenderer();
   const inks = await Promise.all(Array.from({ length: 4 }, () => render(STILL, 1080, 1350).then((p) => inkShare(p)!)));
   for (const ink of inks) assert.ok(ink > 0.005, `a picture came out empty: ${inks.join(', ')}`);
+});
+
+test('M10-pic-9: a gradient page and a flat colour card are drawn and sent; a page that draws nothing is refused (real browser)', { skip: !HAS_BROWSER }, async () => {
+  const render = browserRenderer();
+  const gradient = look(await render('<style>html,body{margin:0;height:100%}body{background:linear-gradient(#ff8800,#0088ff)}</style>', 600, 600))!;
+  assert.equal(gradient.unpainted, false);
+  assert.equal(gradient.flat, undefined, 'the gradient shows');
+  const card = look(await render('<body style="margin:0;background:#e85d04"></body>', 600, 600))!;
+  assert.deepEqual(card.flat, [232, 93, 4], 'the colour card is sent as it is');
+  await assert.rejects(render('<html><body></body></html>', 600, 600), BlankPicture);
+});
+
+test('M10-pic-10: a page that sets no background is drawn on white, and its "prefers dark" styles stay off, as before (real browser)', { skip: !HAS_BROWSER }, async () => {
+  const shot = await browserRenderer()('<style>p{font:40px sans-serif;margin:100px}@media (prefers-color-scheme: dark){body{background:#000;color:#fff}}</style><p>Hello</p>', 400, 300);
+  const seen = look(shot)!;
+  assert.equal(seen.unpainted, false);
+  assert.ok(seen.ink > BLANK_INK);
+  const corner = cornerPixel(shot);
+  assert.ok(corner.every((v) => v >= 254), `the corner is ${corner.join(',')}: not white`);
+});
+
+/** The top-left pixel of an 8-bit PNG. With no row above and no pixel to the left, every filter leaves it as stored. */
+function cornerPixel(p: Uint8Array): number[] {
+  const buf = Buffer.from(p);
+  const data: Buffer[] = [];
+  for (let at = 8; at < buf.length; ) {
+    const len = buf.readUInt32BE(at);
+    if (buf.toString('latin1', at + 4, at + 8) === 'IDAT') data.push(buf.subarray(at + 8, at + 8 + len));
+    at += 12 + len;
+  }
+  const raw = inflateSync(Buffer.concat(data));
+  return [raw[1]!, raw[2]!, raw[3]!];
+}
+
+test('M10-pic-11: at most two browsers draw at once; a picture waiting its turn stops at once when it is stopped', { skip: process.platform === 'win32' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pic-queue-'));
+  try {
+    const log = join(dir, 'log');
+    const pic = join(dir, 'full.png');
+    writeFileSync(pic, FULL);
+    writeFileSync(log, '');
+    const bin = join(dir, 'browser.cjs');
+    // Stands in for the browser: notes its start and end, takes a while, writes the picture.
+    writeFileSync(bin, `#!${process.execPath}
+const fs = require('node:fs');
+const shot = process.argv.find((a) => a.startsWith('--screenshot=')).slice('--screenshot='.length);
+fs.appendFileSync(${JSON.stringify(log)}, '+');
+setTimeout(() => { fs.copyFileSync(${JSON.stringify(pic)}, shot); fs.appendFileSync(${JSON.stringify(log)}, '-'); }, 300);
+`);
+    chmodSync(bin, 0o755);
+    const render = browserRenderer(bin);
+    const t0 = Date.now();
+    const all = Promise.all([render('<b>1</b>'), render('<b>2</b>'), render('<b>3</b>'), render('<b>4</b>')]);
+    await sleep(100);
+    const ctl = new AbortController();
+    const waiting = render('<b>5</b>', 400, 300, ctl.signal);
+    ctl.abort();
+    const stoppedAt = Date.now();
+    await assert.rejects(waiting, /stopped/);
+    assert.ok(Date.now() - stoppedAt < 200, 'the waiting picture stopped at once');
+    const pics = await all;
+    assert.equal(pics.length, 4);
+    const marks = readFileSync(log, 'utf8');
+    let now = 0;
+    let most = 0;
+    for (const m of marks) {
+      now += m === '+' ? 1 : -1;
+      most = Math.max(most, now);
+    }
+    assert.equal(marks.replace(/-/g, '').length, 4, `four browsers started, the stopped one never did: ${marks}`);
+    assert.equal(most, 2, `at most two at once: ${marks}`);
+    assert.ok(Date.now() - t0 >= 550, 'four drawings of 0.3 s, two at a time');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { App } from '../../src/app.js';
 import { Store } from '../../src/store.js';
@@ -454,14 +454,18 @@ test('H-22: the tool server lists the tools and passes a call on; the app takes 
     writeFileSync(join(host.dir, 'aaaaaaaaaaaaaaaaaaaaaaaa.req'), JSON.stringify({ name: 'remember', args: { fact: 'stale' } }));
 
     const got: [string, Record<string, unknown>][] = [];
+    const token = 'a1'.repeat(24);
     host.begin(async (name, args) => {
       got.push([name, args]);
       if (name === 'boom') throw new Error('C:\\secret\\path token=abc');
       return 'Reacted.';
-    });
+    }, token);
+    // A call from another process (one with another token, or none) is dropped too, and never answered.
+    writeFileSync(join(host.dir, 'bbbbbbbbbbbbbbbbbbbbbbbb.req'), JSON.stringify({ name: 'remember', args: { fact: 'other process' }, token: 'b2'.repeat(24) }));
+    writeFileSync(join(host.dir, 'cccccccccccccccccccccccc.req'), JSON.stringify({ name: 'remember', args: { fact: 'no token' } }));
     // The real server file, as Claude Code starts it, talking to the real host.
     const file = fileURLToPath(new URL('../../src/agent/hands-mcp.js', import.meta.url));
-    const child = spawn(process.execPath, [file], { env: { ...process.env, HANDS_DIR: host.dir } });
+    const child = spawn(process.execPath, [file], { env: { ...process.env, HANDS_DIR: host.dir, HANDS_TOKEN: token } });
     const lines: string[] = [];
     let buf = '';
     child.stdout.setEncoding('utf8');
@@ -477,7 +481,8 @@ test('H-22: the tool server lists the tools and passes a call on; the app takes 
     for (let i = 0; i < 100 && lines.length < 2; i++) await new Promise((r) => setTimeout(r, 30));
     child.kill();
     const byId = new Map(lines.map((l) => JSON.parse(l) as { id: number; result: { content: { text: string }[]; isError: boolean } }).map((o) => [o.id, o.result]));
-    assert.deepEqual(got.map((g) => g[0]).sort(), ['boom', 'react'], 'the stale call was never carried out');
+    assert.deepEqual(got.map((g) => g[0]).sort(), ['boom', 'react'], 'the stale call and the calls of other processes were never carried out');
+    assert.ok(!existsSync(join(host.dir, 'bbbbbbbbbbbbbbbbbbbbbbbb.res')) && !existsSync(join(host.dir, 'cccccccccccccccccccccccc.res')), 'and never answered');
     assert.deepEqual(got.find((g) => g[0] === 'react'), ['react', { emoji: '👍' }]);
     assert.equal(byId.get(1)!.content[0]!.text, 'Reacted.');
     assert.equal(byId.get(2)!.isError, true);

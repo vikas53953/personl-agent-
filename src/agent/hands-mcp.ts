@@ -57,12 +57,16 @@ export async function answer(msg: Rpc, forward: Forward): Promise<object | undef
 /** How long one tool call may take inside the app (drawing a picture, a web lookup) before the server gives up on it. */
 const CALL_MS = 200_000;
 
-/** Passes a call to the app through the private folder: writes `<id>.req`, waits for `<id>.res`. */
-export function fileForward(dir: string, pollMs = 30, limitMs = CALL_MS): Forward {
+/**
+ * Passes a call to the app through the private folder: writes `<id>.req`, waits for `<id>.res`.
+ * Each call carries `token`, the one this server was started with. The app answers only calls
+ * with the token of the process serving the run open now; any other call is dropped unanswered.
+ */
+export function fileForward(dir: string, token: string, pollMs = 30, limitMs = CALL_MS): Forward {
   return async (name, args) => {
     const id = randomBytes(12).toString('hex');
     const res = join(dir, `${id}.res`);
-    writeFileSync(join(dir, `${id}.tmp`), JSON.stringify({ name, args }), { mode: 0o600 });
+    writeFileSync(join(dir, `${id}.tmp`), JSON.stringify({ name, args, token }), { mode: 0o600 });
     renameSync(join(dir, `${id}.tmp`), join(dir, `${id}.req`));
     for (const until = Date.now() + limitMs; Date.now() < until; ) {
       await new Promise((r) => setTimeout(r, pollMs));
@@ -91,4 +95,8 @@ export function serve(forward: Forward, input: NodeJS.ReadableStream = process.s
 }
 
 const dir = process.env.HANDS_DIR ?? '';
-if (process.argv[1] && /hands-mcp\.js$/.test(process.argv[1]) && dir) serve(fileForward(dir));
+if (process.argv[1] && /hands-mcp\.js$/.test(process.argv[1]) && dir) {
+  serve(fileForward(dir, process.env.HANDS_TOKEN ?? ''));
+  // Claude Code closes this input when it ends, or when it is killed: then nothing is left to answer, and a call still waiting is given up.
+  process.stdin.on('end', () => process.exit(0));
+}

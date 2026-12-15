@@ -124,7 +124,8 @@ async function main(): Promise<void> {
     authStatus: config.brain === 'plan' ? () => runAuthStatus(findClaude()) : undefined,
   });
   const deadman = new DeadMan(config.deadmanUrl);
-  const scheduler = new Scheduler(store, channels, config.timeZone, () => new Date(), google, brief, { buttons: true }, friend);
+  // Through the app's own way out, so a reminder that comes due while a job runs is known to sit below that job's status line.
+  const scheduler = new Scheduler(store, app.outbound, config.timeZone, () => new Date(), google, brief, { buttons: true }, friend);
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();

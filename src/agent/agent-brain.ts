@@ -1,9 +1,10 @@
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from './find-claude.js';
-import { ClaudeProc, STREAM_ARGS, resultOf } from './claude-proc.js';
+import { ClaudeProc, STREAM_ARGS, resultOf, type Spawn } from './claude-proc.js';
 import { escapeTags, mediaBlocks } from './claude-code-brain.js';
 import { AGENT_PROMPT } from './agent-prompt.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
@@ -44,12 +45,14 @@ export interface HandsRunner {
 
 /**
  * One lane: everything a run needs to itself, so that two runs side by side never share a tool
- * channel. Its own private folder for tool calls, its own settings file naming that folder, and
- * its own processes started with that file.
+ * channel. Its own private folder for tool calls and its own processes. Each process is started
+ * with a settings file of its own naming that folder and a token only that process is told; the
+ * run that takes the process opens the folder for that token alone. So a process of an earlier
+ * run on the same lane (stopped, not yet ended, or started again thinking harder) is shut out
+ * the moment its run ends, and the lane can go to the next run at once.
  */
 interface Lane {
   host: HandsHost;
-  config: string;
   proc: ClaudeProc;
   /** The same brain thinking harder, for a message it asked to think about (a picture, research, a plan). */
   deepProc: ClaudeProc;
@@ -78,6 +81,8 @@ export class AgentBrain implements HandsRunner, Brain {
   private textProc: ClaudeProc;
   private started = false;
   private closed = false;
+  /** How many settings files were written: each process gets its own, under a new number. */
+  private spawned = 0;
 
   constructor(
     private model: string | undefined,
@@ -94,9 +99,8 @@ export class AgentBrain implements HandsRunner, Brain {
     for (let k = 0; k < Math.max(1, laneCount); k++) {
       this.lanes.push({
         host: new HandsHost(),
-        config: join(this.cwd, k === 0 ? 'hands.json' : `hands-${k}.json`),
-        proc: new ClaudeProc(this.bin, () => [...this.pre, ...this.args(this.effort, k)], this.cwd, 'Claude Code', warm && k < WARM_LANES),
-        deepProc: new ClaudeProc(this.bin, () => [...this.pre, ...this.args(this.deepEffort, k)], this.cwd, 'Claude Code', warm && k < WARM_DEEP_LANES),
+        proc: new ClaudeProc(this.bin, () => this.spawn(this.effort, k), this.cwd, 'Claude Code', warm && k < WARM_LANES),
+        deepProc: new ClaudeProc(this.bin, () => this.spawn(this.deepEffort, k), this.cwd, 'Claude Code', warm && k < WARM_DEEP_LANES),
         busy: false,
       });
     }
@@ -108,23 +112,50 @@ export class AgentBrain implements HandsRunner, Brain {
     return this.lanes[0]!.host;
   }
 
-  /** Writes the settings file of each lane: where its tool server is and which folder that lane shares with the app. */
+  /** Readies the brain. The settings files are written as each process is started. */
   async start(): Promise<void> {
-    if (this.started) return;
-    for (const lane of this.lanes) {
-      const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: lane.host.dir } };
-      writeFileSync(lane.config, JSON.stringify({ mcpServers: { [HANDS_SERVER]: server } }), { mode: 0o600 });
-    }
     this.started = true;
   }
 
-  /** `lane`: which lane's settings file the process reads. Everything else is the same for every lane. */
+  /**
+   * Starts one process of a lane: a new settings file in the brain's private folder, naming the lane's
+   * folder and a new token, and the arguments that point to it. The token is tied to this one process;
+   * the file is removed when the process is gone.
+   */
+  private spawn(effort: string, lane: number): Spawn {
+    const token = randomBytes(24).toString('hex');
+    const config = this.settings(lane, token);
+    return {
+      args: [...this.pre, ...this.argsWith(effort, config)],
+      tag: token,
+      ended: () => rmSync(config, { force: true }),
+    };
+  }
+
+  /** Writes a settings file for one process: where its tool server is, which folder it shares with the app, and its token. */
+  private settings(lane: number, token: string): string {
+    const host = (this.lanes[lane] ?? this.lanes[0]!).host;
+    const config = join(this.cwd, `hands-${lane}-${++this.spawned}.json`);
+    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token } };
+    writeFileSync(config, JSON.stringify({ mcpServers: { [HANDS_SERVER]: server } }), { mode: 0o600 });
+    return config;
+  }
+
+  /**
+   * The arguments a process of `lane` is started with. Each call writes a new settings file with a new
+   * token, as starting a process does; one made here for a look is never used (it goes at close()).
+   */
   args(effort: string = this.effort, lane = 0): string[] {
+    return this.argsWith(effort, this.settings(lane, randomBytes(24).toString('hex')));
+  }
+
+  /** `config`: the settings file the process reads. Everything else is the same for every lane and process. */
+  private argsWith(effort: string, config: string): string[] {
     const a = [
       '-p',
       // None of Claude Code's own tools: no shell, no files, no web fetch.
       '--tools', '',
-      '--mcp-config', (this.lanes[lane] ?? this.lanes[0]!).config,
+      '--mcp-config', config,
       '--strict-mcp-config',
       '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS])),
       '--setting-sources', 'project',
@@ -228,8 +259,6 @@ export class AgentBrain implements HandsRunner, Brain {
   async run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; onStep?: (s: Step) => void }): Promise<BrainReply> {
     await this.start();
     const lane = await this.take(opts.deep === true, opts.signal);
-    // From here to end() the tool calls of this lane's process, and of no other, reach this run's `call`.
-    lane.host.begin(opts.call);
     try {
       const onStep = opts.onStep;
       const onLine = onStep
@@ -243,13 +272,16 @@ export class AgentBrain implements HandsRunner, Brain {
             }
           }
         : undefined;
-      const out = await (opts.deep ? lane.deepProc : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine);
+      // From the moment the process is taken to end(), its tool calls, and no other process's, reach this run's `call`.
+      const bind = (token: string | undefined) => lane.host.begin(opts.call, token);
+      const out = await (opts.deep ? lane.deepProc : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind);
       const parsed = resultOf(out);
       if (!parsed) throw new Error('claude -p returned something that is not JSON');
       // A run that used its tools and wrote no closing words is a complete answer (a picture, a reaction).
       if (parsed.is_error) throw new Error('claude -p failed'); // never carry model text into logs
       return this.asReply(parsed, (parsed.result ?? '').trim());
     } finally {
+      // The channel of this run's process is closed here: anything it still sends is dropped, so the lane is free at once.
       lane.host.end();
       this.release(lane);
     }

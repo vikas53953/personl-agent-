@@ -30,9 +30,11 @@ export const STEP_MOVED = 'Still working on it.';
 /** Live status: the line is changed at most once in this time. */
 export const STEP_GAP_MS = 1000;
 /**
- * Live status: an answer is written over the line only while the line is this young. After a
- * long job he may have looked away, and a changed message makes no sound on his phone: then
- * the line is taken away and the answer comes as a new message.
+ * Live status: an answer is written over a line that went out with a sound (a lookup line) only
+ * while the line is this young. After a long job he may have looked away, and a changed message
+ * makes no sound on his phone: then the line is taken away and the answer comes as a new message.
+ * A line that follows a job's steps went out without a sound, so an answer is never written over
+ * it, young or old: he would not hear the answer at all.
  */
 export const REPLACE_MAX_MS = 20_000;
 
@@ -49,6 +51,8 @@ interface Line {
   channel: Channel;
   /** The lookup it stands for, or 'step' once it follows a job's steps. */
   kind: Lookup | 'step';
+  /** It went out without a sound on his phone. An answer written into it would make none either. */
+  silent: boolean;
   /** The sent line's message id, or undefined when it cannot be edited (no id, no edit, not Telegram, send failed). */
   id: Promise<string | undefined>;
   /** An answer has had its chance at this line. Only the first one gets it. */
@@ -75,7 +79,8 @@ interface Line {
  *
  * M10, live status: with `steps` the same line also follows what a job is doing (step()).
  * It is changed as the step changes, at most about once a second, and at the end it is taken
- * away where the chat app can do that.
+ * away where the chat app can do that. Such a line goes out without a sound, so the answer is
+ * never written into it: the answer comes as a new message, the one thing that makes his phone ring.
  *
  * The line is never stored in the chat history and never spoken; the app's say() does both
  * for the answer before it comes here. Nothing in this class throws: when an edit fails the
@@ -125,7 +130,8 @@ export class StatusLine {
 
   private open(to: string, channel: Channel, kind: Lookup | 'step', text: string, replyTo?: string): void {
     this.unhold();
-    const id = (async () => this.channel.send({ channel, to, text, ...(replyTo ? { replyTo } : {}), ...(kind === 'step' ? { silent: true } : {}) }))().then(
+    const silent = kind === 'step';
+    const id = (async () => this.channel.send({ channel, to, text, ...(replyTo ? { replyTo } : {}), ...(silent ? { silent: true } : {}) }))().then(
       (sent) => {
         this.audit('send', `${channel} ${text.length} chars`);
         return sent ? sent : undefined;
@@ -133,7 +139,7 @@ export class StatusLine {
       () => undefined,
     );
     this.firstAt ??= Date.now();
-    this.live = { to, channel, kind, id, taken: false, passed: false, text, want: undefined, replyTo, timer: undefined, wroteAt: Date.now(), tail: Promise.resolve() };
+    this.live = { to, channel, kind, silent, id, taken: false, passed: false, text, want: undefined, replyTo, timer: undefined, wroteAt: Date.now(), tail: Promise.resolve() };
   }
 
   /**
@@ -226,7 +232,9 @@ export class StatusLine {
   /**
    * The turn's answer takes the line's place. True: the answer is now showing in that message
    * and nothing more must be sent. False: send it the normal way. Only the first answer after
-   * the line is tried, and only one that fits in a single Telegram message.
+   * the line is tried, and only one that fits in a single Telegram message. A line that went out
+   * without a sound (live status) never takes the answer: it is taken away first, and the answer
+   * then comes as a new message below, which he hears.
    */
   async replace(m: InboundMessage, text: string): Promise<boolean> {
     this.unhold();
@@ -239,8 +247,8 @@ export class StatusLine {
     // No id: the line cannot be edited. Not live any more: /stop got there first.
     if (id === undefined || this.live !== l) return false;
     const old = this.steps !== undefined && Date.now() - (this.firstAt ?? 0) > (this.steps.replaceMaxMs ?? REPLACE_MAX_MS);
-    if (l.passed || old || chunks(text).length !== 1) {
-      // Too long for one message, or too late to be seen there: it goes out below, and the line stops claiming to search.
+    if (l.passed || l.silent || old || chunks(text).length !== 1) {
+      // Too long for one message, too late to be seen there, or it would land unheard: it goes out below, and the line stops claiming to search.
       await this.close(l, id);
       return false;
     }

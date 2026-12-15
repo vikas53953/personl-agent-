@@ -109,6 +109,7 @@ for (let run = 1; run <= RUNS; run++) {
     const a = await liveApp(M365);
     try {
       const out = await a.say('can u create inforgrapic on m365 outage ? of todayy whiich even ggong on');
+      console.log(`HR-1.${run} steps:`, a.store.auditRows().filter((r) => r.kind === 'job' || r.kind === 'model' || r.kind === 'web').map((r) => r.detail).join(' | '));
       assert.equal(a.channel.photos.length >= 1, true, `no picture was sent. He got: ${JSON.stringify(out)}`);
       assert.ok(isPng(a.channel.photos[0]!), 'what was sent is not a real PNG');
       save(`HR-1-run${run}.png`, a.channel.photos[0]!);
@@ -211,6 +212,7 @@ for (let run = 1; run <= RUNS; run++) {
       const out = await a.say('plan my 4 week study schedule for the azure az-104 exam, 1 hour a day, and send it to me as an infographic');
       assert.ok(a.channel.photos.length >= 1, `no picture. He got: ${JSON.stringify(out)}`);
       save(`HR-8-run${run}.png`, a.channel.photos[0]!);
+      console.log(`HR-8.${run} steps:`, a.store.auditRows().filter((r) => r.kind === 'job' || r.kind === 'model' || r.kind === 'web').map((r) => r.detail).join(' | '));
       assert.equal(deeper(a), 1, 'it did not take more thinking time for a plan drawn as a picture');
     } finally {
       a.close();

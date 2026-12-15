@@ -40,8 +40,17 @@ export function resultOf(stdout: string): ClaudeResult | undefined {
   return undefined;
 }
 
+/**
+ * How one process is started: its arguments, or its arguments with a tag. A tag names that one
+ * process (the hands brain gives each process a token of its own); the request that takes the
+ * process is told it. `ended` is called once the process is gone.
+ */
+export type Spawn = string[] | { args: string[]; tag: string; ended?: () => void };
+
 interface Running {
   child: ChildProcessWithoutNullStreams;
+  /** The tag it was started with, if any. */
+  tag: string | undefined;
   stdout: string;
   startedAt: number;
   /** True once the output may hold the final result line. */
@@ -88,7 +97,8 @@ export class ClaudeProc {
 
   constructor(
     private bin: string,
-    private args: () => string[],
+    /** Called once for each process started, a spare too. */
+    private args: () => Spawn,
     private cwd: string,
     private label: string,
     private warm = false,
@@ -98,7 +108,13 @@ export class ClaudeProc {
   warmUp(): void {
     if (!this.warm || this.closed || (this.spare && this.fresh(this.spare))) return;
     if (this.spare) this.kill(this.spare.child);
-    this.spare = this.start();
+    try {
+      this.spare = this.start();
+    } catch {
+      // Its settings could not be written (a full disk): no spare now, the next request starts its own.
+      this.spare = undefined;
+      return;
+    }
     clearTimeout(this.recycle);
     // A process that has waited too long is replaced, in case its sign-in or connection went stale.
     this.recycle = setTimeout(() => {
@@ -150,8 +166,9 @@ export class ClaudeProc {
   /**
    * Sends one request and resolves to the whole output. `onLine`, when given, gets every complete
    * output line as it arrives (lines a spare printed while it waited come first), never a part of one.
+   * `onTake`, when given, is told the tag of the process that serves this request, before it gets its input.
    */
-  run(input: string, signal: AbortSignal | undefined, timeoutMs: number, blocks: object[] = [], onLine?: (line: string) => void): Promise<string> {
+  run(input: string, signal: AbortSignal | undefined, timeoutMs: number, blocks: object[] = [], onLine?: (line: string) => void, onTake?: (tag: string | undefined) => void): Promise<string> {
     if (this.closed) return Promise.reject(new Error('stopped'));
     if (signal?.aborted) return Promise.reject(new Error('stopped')); // no process is spent on a cancelled request
     let r = this.spare;
@@ -161,8 +178,15 @@ export class ClaudeProc {
       this.kill(r.child);
       r = undefined;
     }
-    if (!r || r.ended) r = this.start();
+    if (!r || r.ended) {
+      try {
+        r = this.start();
+      } catch {
+        return Promise.reject(new Error(`could not start ${this.label}`));
+      }
+    }
     const running = r;
+    onTake?.(running.tag);
     setImmediate(() => this.warmUp());
 
     return new Promise((resolve, reject) => {
@@ -193,14 +217,21 @@ export class ClaudeProc {
   }
 
   private start(): Running {
+    const how = this.args();
+    const [argv, tag, gone] = Array.isArray(how) ? [how, undefined, undefined] : [how.args, how.tag, how.ended];
     // No shell: arguments are passed as-is, so chat text can never become a command.
-    const child = spawn(this.bin, this.args(), { cwd: this.cwd, shell: false, windowsHide: true });
-    const r: Running = { child, stdout: '', startedAt: Date.now(), marked: false, hasResult: false, ended: undefined, onEnd: undefined, onLine: undefined, fed: 0 };
+    const child = spawn(this.bin, argv, { cwd: this.cwd, shell: false, windowsHide: true });
+    const r: Running = { child, tag, stdout: '', startedAt: Date.now(), marked: false, hasResult: false, ended: undefined, onEnd: undefined, onLine: undefined, fed: 0 };
     this.live.add(child);
     const end = (how: Error | 'closed') => {
       if (r.ended) return;
       r.ended = how;
       this.live.delete(child);
+      try {
+        gone?.();
+      } catch {
+        // cleaning up after a process must not break the request
+      }
       if (this.spare === r) this.spare = undefined;
       r.onEnd?.();
     };

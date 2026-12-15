@@ -216,6 +216,12 @@ REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, goog
   - Unit: 902 tests, 900 pass, 2 todo (P4a, P4b, his choice of 15 Dec).
   - Owed: real-AI HR-1..13 on his PC; removal of the old text-only brain (his choice 2) after that; his typed "go live"; his phone test. Bot NOT restarted on this code.
 
+- **16 Dec, owner's test of live M9 and his order for an overnight run (M10 "live").** His words: too slow, got stuck, messages queued and answered one by one; it should feel live. Spec and problem list: `docs/feel/M10-live.md`. Built by ten agents (Opus 5.5 and Fable 5.2, high effort) in three waves, with an independent checker.
+  - Runs side by side (3 lanes), live status line, `stop_job`, pictures never blank, early own-words check, faster deep restart, parallel searches, delivery notes, Sources fix. Checker's six defects fixed.
+  - Unit and stress: 1047 tests, 1045 pass, 2 todo.
+  - Real-AI on his PC at d25ac95 (first merge): live 14 of 14, hands 26 of 26, all safety rows passed. His nudges during a job were answered in 3.8 to 11.2 s (in his recording: minutes). First sign of life about 2 s. A cancel is answered in about 15 s and no file follows. Not faster: the job itself (3.5 to 4.5 min for an explainer page), and the infographic row took 134 to 152 s against 70 to 79 s in M9 (cause not yet known). Two Windows unit rows did not pass there (L-20 folder clean-up, LS-0b timed out under load).
+  - Bot NOT restarted on this code: needs his typed go-ahead.
+
 ## Open questions (waiting on owner)
 
 1. From Sprint 2 the agent moves to an always-on server. Claude Code with a plan sign-in there, or an API key? (Max plans include monthly API credits.)
