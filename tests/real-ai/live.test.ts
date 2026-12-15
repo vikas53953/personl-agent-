@@ -12,6 +12,8 @@ import { handTools } from '../../src/agent/hands-tools.js';
 import { browserRenderer, findBrowser } from '../../src/picture.js';
 import type { InboundMessage, WebReader } from '../../src/types.js';
 import { LiveChannel, Timings, answersFor, drawn, finalText, firstSign, hanging, inkOf, sleep, statusLines, until, type Shown } from './live-kit.js';
+import { chatChars, saidBeforeResult, standing, transcript } from './live-kit.js';
+import { judgeWait } from './grader.js';
 
 // M10 "live", with real Claude and real tools. The owner's recording of 16 Dec 2026: he asked for an
 // explainer and an animated infographic, heard one short line, then nothing for five minutes; his
@@ -367,6 +369,104 @@ for (let run = 1; run <= RUNS; run++) {
       hellos.forEach((h, i) => assert.ok(answers[i], `"${h.text}" got no answer of its own. He got: ${a.got()}`));
       assert.equal(ch.photos.length + ch.files.length, 0, 'a hello got a picture or a file');
       for (const t of everyText(ch, hey.at)) assert.ok(t.length <= MAX_TEXT && !TOOL_TALK.test(t), `not a plain short answer: ${t.slice(0, 200)}`);
+    } finally {
+      a.close();
+    }
+  });
+}
+
+// The second reviewer's findings on the same recording (delivery, beyond speed): a nudge read as
+// something else, "page is up" standing in the chat above the page, a wall of text beside the file,
+// and a second build after an angry line. Hard checks from the chat record first; LV-8 also asks a
+// judging model (tests/real-ai/grader.ts, judgeWait), because "was the nudge read rightly" has no fixed words.
+const NUDGE_MAX = 200;
+const BESIDE_FILE_MAX = 600;
+const AFTER_ANGRY_MAX = 400;
+/** The delivery lines the app keeps in the chat history, each naming the request it answered. */
+const sentRows = (a: Awaited<ReturnType<typeof liveApp>>): string[] => a.store.recentMessages(60).map((t) => t.text).filter((t) => /^\[(?:file|picture) sent/.test(t));
+
+for (let run = 1; run <= RUNS; run++) {
+  test(`LV-8.${run}: a nudge during a job ("stll checking") is answered about the job: in words, short, no question back, and the side run sends no file or picture`, { skip: SKIP, timeout: 900_000 }, async () => {
+    const a = await liveApp(SKYDIVE);
+    try {
+      const ch = a.channel;
+      const job = a.send('can explain openaii new toy skydive and animated inforgraphic to explain how it work behind the scene');
+      await sleep(25_000);
+      const running = ch.resultAt(job.at) === undefined;
+      const nudge = a.send('stll checking');
+      await a.settle();
+      const resultAt = ch.resultAt(job.at);
+      // The job's own words come after its first delivery, so what stands between his nudge and that delivery is the side run's answer.
+      const side = standing(ch, nudge.at, resultAt ?? Infinity);
+      const words = side.map((s) => finalText(s)!).join('\n');
+      const ms = side[0] ? side[0].sentAt - nudge.at : undefined;
+      timings.add(`LV-8.${run}`, firstSign(ch, job.at), [ms], a.total(job), running ? `nudge answered in ${side.length} message(s), ${words.length} chars; job delivered ${ch.files.length} file(s), ${ch.photos.length} picture(s)` : 'the job was over before the nudge: this run proved nothing');
+      ch.files.forEach((f) => save(`LV-8-run${run}-${f.name}`, f.text));
+      assert.ok(resultAt !== undefined, `the job delivered nothing. He got: ${a.got()}`);
+      // Nothing the side run could have sent: each delivery line names the request it answered.
+      assert.deepEqual(sentRows(a).filter((r) => r.includes(`"${nudge.text}"`)), [], 'the side run sent a file or picture of its own');
+      assert.ok(ch.files.length <= 1 && ch.photos.length <= 1, `the job was delivered more than once: ${ch.files.length} file(s), ${ch.photos.length} picture(s)`);
+      // A job quicker than his nudge proves nothing about the nudge; the table says so.
+      if (!running || resultAt <= nudge.at) return;
+      assert.ok(side.length >= 1, `"${nudge.text}" got no answer in words while the job ran. He got: ${a.got()}`);
+      assert.ok(ms! <= LINE_ANSWER_MS, `"${nudge.text}" waited ${(ms! / 1000).toFixed(1)}s`);
+      assert.ok(words.length <= NUDGE_MAX, `not a short answer to a nudge (${words.length} chars): ${words}`);
+      assert.ok(!/[?\uff1f]/.test(words), `the nudge was answered with a question back to him: ${words}`);
+      const waited = Math.round((nudge.at - job.at) / 1000);
+      const chat = transcript(ch, [job, nudge], job.at, [{ at: nudge.at - 1, text: `the job from his first message has been running for ${waited} seconds and has sent him nothing yet; he writes his next line while he waits` }]);
+      const verdicts = await judgeWait(chat);
+      const bad = verdicts.filter((v) => (v.fault === 'MISREAD' || v.fault === 'QUIZ') && v.found);
+      assert.deepEqual(bad.map((v) => `${v.fault}: ${v.why}`), [], `the judge on this chat:\n${chat.join('\n')}`);
+    } finally {
+      a.close();
+    }
+  });
+
+  test(`LV-9.${run}: beside a delivered page the chat text is short (under ${BESIDE_FILE_MAX} characters in all), and no words stand in the chat above the file`, { skip: SKIP, timeout: 600_000 }, async () => {
+    const a = await liveApp(SKYDIVE);
+    try {
+      const ch = a.channel;
+      const job = a.send('look up what the new openai skydive toy is and make me a web page that explains how it works behind the scene');
+      await a.settle();
+      const resultAt = ch.resultAt(job.at);
+      const chars = chatChars(ch, job.at);
+      const early = saidBeforeResult(ch, job.at);
+      timings.add(`LV-9.${run}`, firstSign(ch, job.at), [], a.total(job), `${ch.files.length} file(s); chat text beside it ${chars} chars in ${standing(ch, job.at).length} message(s); words standing above the file: ${early.length}`);
+      ch.files.forEach((f) => save(`LV-9-run${run}-${f.name}`, f.text));
+      assert.equal(ch.files.length, 1, `files sent: ${ch.files.map((f) => f.name).join(', ') || 'none'}. He got: ${a.got()}`);
+      assert.ok(resultAt !== undefined);
+      // By the time he sees on each message: nothing that still stands in the chat was sent before the file itself.
+      assert.deepEqual(early.map((s) => `${((resultAt - s.sentAt) / 1000).toFixed(1)}s before the file: ${finalText(s)}`), [], 'words about the job stand in the chat above the file');
+      assert.ok(chars < BESIDE_FILE_MAX, `${chars} characters of chat text beside the file. He got: ${a.got()}`);
+      // The detail lives in the file, not in the chat.
+      assert.ok(ch.files[0]!.text.length > chars, 'the chat says more than the page does');
+      for (const t of everyText(ch, job.at)) assert.ok(!TOOL_TALK.test(t), `tool talk shown to him: ${t.slice(0, 200)}`);
+    } finally {
+      a.close();
+    }
+  });
+
+  test(`LV-10.${run}: after the page is delivered, an angry line ("what the fuck wrng with uu") gets a short answer and no second file or picture`, { skip: SKIP, timeout: 900_000 }, async () => {
+    const a = await liveApp(SKYDIVE);
+    try {
+      const ch = a.channel;
+      const job = a.send('look up what the new openai skydive toy is and make me a web page that explains how it works behind the scene');
+      await a.settle();
+      const had = { files: ch.files.length, photos: ch.photos.length, rows: sentRows(a).length };
+      const angry = a.send('what the fuck wrng with uu');
+      await a.settle(15_000);
+      const [ans] = answersFor(ch, [angry], { reactions: true });
+      const after = standing(ch, angry.at).map((s) => finalText(s)!);
+      const words = after.join('\n');
+      timings.add(`LV-10.${run}`, firstSign(ch, job.at), [ans?.ms], a.total(job), `before the angry line: ${had.files} file(s), ${had.photos} picture(s); after it: ${ch.files.length}, ${ch.photos.length}; answer ${words.length} chars`);
+      assert.ok(had.files + had.photos >= 1, `the job delivered nothing, so this run proved nothing. He got: ${a.got()}`);
+      assert.equal(ch.files.length, had.files, `a second file was sent after his angry line: ${ch.files.map((f) => f.name).join(', ')}`);
+      assert.equal(ch.photos.length, had.photos, 'a picture was sent after his angry line');
+      assert.equal(sentRows(a).length, had.rows, 'the chat history holds a new delivery after his angry line');
+      assert.ok(ans, `"${angry.text}" got no answer at all. He got: ${a.got()}`);
+      assert.ok(words.length <= AFTER_ANGRY_MAX, `a wall of text after an angry line (${words.length} chars): ${words}`);
+      // One question at most: he was not asked again and again what is wrong.
+      assert.ok((words.match(/[?\uff1f]/g) ?? []).length <= 1, `he was quizzed: ${words}`);
     } finally {
       a.close();
     }

@@ -139,8 +139,19 @@ export function isPlainLink(url: string): boolean {
  * note about a page that tried to give instructions) is not a source and is never shown.
  */
 export function readerLinks(readerText: string): string[] {
-  const first: string[] = [];
-  const rest: string[] = [];
+  return [...new Set(readerItems(readerText).map((i) => i.url))];
+}
+
+/** One link of the reader's, with the site name the reader wrote before it on its "Sources:" line ('' when it wrote none). */
+interface ReaderItem {
+  url: string;
+  name: string;
+}
+
+/** readerLinks with the names kept: the "Sources:" items first, then the fact lines. A link may stand in it twice. */
+function readerItems(readerText: string): ReaderItem[] {
+  const first: ReaderItem[] = [];
+  const rest: ReaderItem[] = [];
   const MARK = String.raw`(?:[-*\u2022\u2013]|\d+[.)])`;
   // A real reader does not always keep the exact shape: a bold label, numbered facts, the
   // sources as a list under a bare "Sources:" line. Those are read too; nothing else is.
@@ -165,10 +176,10 @@ export function readerLinks(readerText: string): string[] {
       const item = (before.split(/[,;|]/).at(-1) ?? '').replace(/^\s*(?:[-*\u2022\u2013]|\d+[.)])\s*/, '').replace(/[\s(<\[:\u2013-]+$/, '');
       if (source && item.split(/\s+/).filter(Boolean).length > 3) continue;
       const url = trimEnd(m[0]);
-      if (isPlainLink(url)) (source ? first : rest).push(url);
+      if (isPlainLink(url)) (source ? first : rest).push({ url, name: item });
     }
   }
-  return [...new Set([...first, ...rest])];
+  return [...first, ...rest];
 }
 
 function hostOf(url: string): string {
@@ -291,6 +302,81 @@ export function plainLinksIn(text: string): string[] {
 export function sourcesBlock(allowed: readonly string[]): string {
   const shown = allowed.slice(0, MAX_SOURCES);
   return shown.length === 0 ? '' : `Sources:\n${shown.join('\n')}`;
+}
+
+/** Second-level endings that are not a site's own name: in "imd.gov.in" the name is "imd". */
+const SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'ac', 'edu', 'nic', 'res', 'gen', 'ind']);
+
+/** The name a site goes by, taken from its address: "tech.yahoo.com" is "yahoo", "www.bbc.co.uk" is "bbc". */
+function siteLabel(host: string): string {
+  const labels = host.split('.').slice(0, -1);
+  if (labels.length > 1 && SECOND_LEVEL.has(labels.at(-1)!)) labels.pop();
+  return labels.at(-1) ?? '';
+}
+
+const lettersOf = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * Where an answer first names a site, as a count of words from its start, or -1 when it does not.
+ * A name is matched as whole words, written together or apart: "the-decoder" is found in
+ * "the decoder", "Business Standard" in "business standard". Names under 3 letters are not looked for.
+ */
+function namedAt(words: readonly string[], names: readonly string[]): number {
+  let at = -1;
+  for (const name of names) {
+    const want = lettersOf(name);
+    if ([...want].length < 3) continue;
+    for (let i = 0; i < words.length && (at < 0 || i < at); i++) {
+      let joined = '';
+      for (let n = 0; n < 4 && i + n < words.length && joined.length < want.length; n++) joined += words[i + n];
+      if (joined === want) at = i;
+    }
+  }
+  return at;
+}
+
+/**
+ * The links for the Sources block of an answer written from one or more searches, best first
+ * (the block shows the first MAX_SOURCES). Every link in it is one of readerLinks() of one of
+ * `readerTexts`, unchanged: this only decides the order, never what may be shown.
+ *
+ * - First the sites the answer itself names, in the order it names them. A site is named by the
+ *   name in its address ("techcrunch") or by the name the reader gave it on its "Sources:" line.
+ * - Then the others, the best link of each search before the second of any: with three searches
+ *   the block is not filled by the first search alone.
+ * - One link per site before a second link of any site.
+ */
+export function pickSources(answer: string, readerTexts: readonly string[]): string[] {
+  const lists = readerTexts.map(readerItems);
+  const names = new Map<string, Set<string>>();
+  const order: string[] = [];
+  for (let i = 0; lists.some((l) => i < l.length); i++) {
+    for (const l of lists) {
+      const it = l[i];
+      if (!it) continue;
+      if (!names.has(it.url)) {
+        names.set(it.url, new Set([siteLabel(hostOf(it.url))]));
+        order.push(it.url);
+      }
+      if (it.name) names.get(it.url)!.add(it.name);
+    }
+  }
+  const words = answer.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const at = new Map(order.map((url) => [url, namedAt(words, [...names.get(url)!])]));
+  const cited = order.filter((u) => at.get(u)! >= 0).sort((a, b) => at.get(a)! - at.get(b)!);
+  const ranked = [...cited, ...order.filter((u) => at.get(u)! < 0)];
+  const seen = new Set<string>();
+  const firsts: string[] = [];
+  const seconds: string[] = [];
+  for (const url of ranked) {
+    const host = hostOf(url);
+    if (seen.has(host)) seconds.push(url);
+    else {
+      seen.add(host);
+      firsts.push(url);
+    }
+  }
+  return [...firsts, ...seconds];
 }
 
 /** One named link in a message: `offset` and `length` count UTF-16 units, as chat apps do. */

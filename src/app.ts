@@ -7,13 +7,14 @@ import { bubbles, unblock } from './bubbles.js';
 import { Burst } from './burst.js';
 import { StatusLine, type StepOptions } from './status-line.js';
 import { STOP_SAYS_NO_TEXT, stopSays } from './stop-says.js';
-import { guardLinks, guardRawReply, readerLinks, sourcesBlock } from './links.js';
+import { guardLinks, guardRawReply, pickSources, readerLinks, sourcesBlock } from './links.js';
+import { sentRow, sentSays, waitNote } from './job-notes.js';
 import { ReminderTaps } from './reminder-taps.js';
 import { Choices } from './choices.js';
 import { addAll, asksForReminderList, confirmation, extractReminders, listText, briefText, type ReminderRequest } from './reminders.js';
 import { asksToKeep, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS } from './memory.js';
 import { escapeTags } from './agent/claude-code-brain.js';
-import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives } from './agent/directives.js';
+import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { DEFAULT_BRIEF } from './scheduler.js';
 import { formatWhen, localIso } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type SignIn } from './google/oauth.js';
@@ -184,6 +185,13 @@ export interface AppOptions {
    * Tests shorten them.
    */
   liveStatus?: { holdMs?: number; gapMs?: number; replaceMaxMs?: number };
+  /**
+   * Hands: the own-words check (law 4) is asked for at the start of every message that is his own
+   * words, beside the run, so a reminder does not wait for it. A run that sets and keeps nothing
+   * drops it unused. Costs one more small model call per message. On by default; with false the
+   * check is asked for only when the run starts writing a reminder or memory call.
+   */
+  earlyCheck?: boolean;
 }
 
 /** S3 section T: what one turn said, for the voice reply after it. */
@@ -243,6 +251,8 @@ interface Job {
   beat: NodeJS.Timeout | undefined;
   /** Its own lines for what it did so far. A run that stops it shows them. */
   done: string[];
+  /** Ends the own-words check of this run if it is still being asked. Called when the run is over or stopped. */
+  check: AbortController;
 }
 
 /** How much of his request another run is shown. */
@@ -262,6 +272,8 @@ export const HANDS_AT_ONCE = LANES;
 const STATUS_HOLD_MS = 2000;
 /** Live status: how often the words of a step that is still going are looked at again. */
 const STATUS_BEAT_MS = 10_000;
+/** Hands: the tools that change a reminder or his memory. Each goes through the own-words check (law 4). */
+const OWN_WORDS_TOOLS = new Set(['set_reminder', 'remember', 'forget']);
 
 const SEARCH = /\[\[SEARCH\s+(\{.*?\})\s*\]\]/s;
 const GOOGLE = /\[\[(MAIL|CALENDAR)\s+(\{.*?\})\s*\]\]/s;
@@ -301,6 +313,10 @@ export const STOPPED_NOTE = 'Stopped: the owner sent /stop before I answered the
 export const STOPPED_MANY_NOTE = 'Stopped: the owner sent /stop. Every request above that I had not answered yet is cancelled.';
 /** Hands: said to the own-words check of a run that started while other runs were in flight. */
 const APART_NOTE = 'Earlier messages of his above that show no answer are being handled apart right now. Carry out only what his last message asks.';
+
+/** Hands: said to a run that was started again because it asked for more thinking time. */
+export const DEEP_NOTE = 'You asked for more thinking time for this message, and this run has it. There is no need to ask for it again.';
+const DEEP_REACTED_NOTE = 'Your reaction is already on his message.';
 
 /** How many of the latest chat messages are checked for outside text: about three exchanges. */
 const TAINT_CARRY = 6;
@@ -494,6 +510,7 @@ export class App {
   /** Cards of two turns are made one turn after the other. */
   private cardLine: Promise<void> = Promise.resolve();
   private liveStatus: { holdMs: number; steps: StepOptions };
+  private earlyCheck: boolean;
 
   constructor(
     private store: Store,
@@ -520,6 +537,7 @@ export class App {
     this.reactorMs = opts.reactorMs ?? REACTOR_TIMEOUT_MS;
     this.hands = opts.hands;
     this.picture = opts.picture;
+    this.earlyCheck = opts.earlyCheck ?? true;
     this.liveStatus = {
       holdMs: opts.liveStatus?.holdMs ?? STATUS_HOLD_MS,
       steps: { ...(opts.liveStatus?.gapMs !== undefined ? { gapMs: opts.liveStatus.gapMs } : {}), ...(opts.liveStatus?.replaceMaxMs !== undefined ? { replaceMaxMs: opts.liveStatus.replaceMaxMs } : {}) },
@@ -578,6 +596,7 @@ export class App {
       for (const j of this.jobs) {
         j.cancelled = true;
         j.flight?.abort();
+        j.check.abort();
       }
       this.jobs.clear();
       for (const f of this.flights) f.abort();
@@ -637,6 +656,7 @@ export class App {
     if (held) return held;
     this.markOvertaken(m);
     this.markWaited(m);
+    this.typingNow(m);
     // The reaction goes out now, before the message waits its turn, so he sees at once that it landed.
     if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId) && !/^\s*\//.test(m.text)) this.instantReact(m);
     const done = this.line(m);
@@ -669,6 +689,19 @@ export class App {
     return link.then(() => whole);
   }
 
+  /**
+   * First sign of life: "typing" the moment his message arrives, before it waits for a line typed right after it
+   * (burstMs) or for its place in line. From its turn on the sign is kept up by wholeTurn. Only ever to the paired owner.
+   */
+  private typingNow(m: InboundMessage): void {
+    if (/^\s*\//.test(m.text) || !this.gate.isPaired(m.channel) || !this.gate.isOwner(m.channel, m.senderId)) return;
+    try {
+      void this.channel.typing?.(m.senderId, m.channel).catch(() => undefined);
+    } catch {
+      // The sign is a nicety: his message still gets its turn.
+    }
+  }
+
   /** M2-9: the id to quote, once, when this message had to wait. */
   private quoteFor(m: InboundMessage): string | undefined {
     return m.messageId && this.waited.delete(m.messageId) ? m.messageId : undefined;
@@ -696,7 +729,7 @@ export class App {
       this.burst = new Burst(this.feel.burstMs, {
         owner: (m) => this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId),
         cardOpen: () => this.approvals.open().length > 0 || this.open.size > 0,
-        arrived: (m) => (this.markOvertaken(m), this.markWaited(m), this.instantReact(m)),
+        arrived: (m) => (this.markOvertaken(m), this.markWaited(m), this.typingNow(m), this.instantReact(m)),
         line: (m) => this.line(m),
         dropped: () => this.store.audit('stop', 'queued message dropped'),
       });
@@ -1337,16 +1370,20 @@ export class App {
   }
 
   /** The quarantined reader gets the search words only. Undefined means the search failed. */
-  private async lookUp(query: string, epoch: number): Promise<string | undefined> {
+  private async lookUp(query: string, epoch: number, /** Hands: the run that asked. When it is ended, so is the search. */ run?: AbortSignal): Promise<string | undefined> {
     const ctl = this.fly();
+    const onStop = () => ctl.abort();
+    if (run?.aborted) ctl.abort();
+    else run?.addEventListener('abort', onStop, { once: true });
     try {
       const r = await this.reader!.search(query, ctl.signal);
       this.store.audit('web', `search done, ${r.text.length} chars back`);
       return r.text;
     } catch (e) {
-      if (epoch === this.epoch) this.store.audit('error', `web: ${errText(e)}`);
+      if (epoch === this.epoch && !run?.aborted) this.store.audit('error', `web: ${errText(e)}`);
       return undefined;
     } finally {
+      run?.removeEventListener('abort', onStop);
       this.landed(ctl);
     }
   }
@@ -1448,6 +1485,9 @@ export class App {
    *   reminder, memory change or follow-up the model asks for is not carried out as asked.
    *   The text-only brain is asked once, seeing his own words only; what that reply asks for
    *   is carried out. Anything else: a reminder becomes a card, the rest is not done.
+   *   That one ask may be made ahead of time, beside the run, so a reminder does not wait for
+   *   it; its answer is still used only when a tool of the run asks for a reminder or memory
+   *   change, and is dropped otherwise.
    * - Law 5. A mail or event is only ever a card.
    * - One lookup call per message, none with a forwarded message, photo or file in view, and
    *   no memory in front of the model then, so nothing private can be put into search words
@@ -1467,7 +1507,7 @@ export class App {
     const fwd = m.forwarded === true;
     const ownerText = m.text.trim();
     const what = fwd ? 'a message he forwarded' : ownerText ? `"${ownerText.replace(/\s+/g, ' ').slice(0, JOB_SAYS_MAX)}"` : 'a photo, a file or a voice note he sent';
-    const job: Job = { m, turn: t, what, startedAt: this.now(), step: undefined, flight: undefined, cancelled: false, set: [], peers: new Set(), beat: undefined, done: [] };
+    const job: Job = { m, turn: t, what, startedAt: this.now(), step: undefined, flight: undefined, cancelled: false, set: [], peers: new Set(), beat: undefined, done: [], check: new AbortController() };
     for (const j of this.jobs) {
       j.peers.add(job);
       job.peers.add(j);
@@ -1481,6 +1521,8 @@ export class App {
     try {
       await run;
     } finally {
+      // The run is over, however it ended. An own-words check nothing asked for is ended here and leaves nothing behind.
+      job.check.abort();
       this.jobs.delete(job);
       job.flight = undefined;
       clearInterval(job.beat);
@@ -1507,6 +1549,8 @@ export class App {
     let fromUntrusted = fwd || media !== undefined;
     let lookedUp = false;
     let webText: string | undefined;
+    /** Every search result of this run, each on its own: the Sources block is picked from all of them. */
+    const webTexts: string[] = [];
     // Its own lines and the reminders it set are also the job's, so /stop and a run beside it can see them.
     const own: { lines: string[]; set: ReminderRequest[]; ids: number[] } = { lines: job.done, set: job.set, ids: [] };
     t.ownDone = own.lines;
@@ -1515,7 +1559,14 @@ export class App {
     let reacted: string | undefined;
     let delivered = 0;
     let acted = false;
+    /** A reminder or memory tool has been called, so the own-words check is in use. Such a run is never started again. */
+    let wanted = false;
     let checked: Promise<string[] | undefined> | undefined;
+    /** The model call of the own-words check. Asked once per message: beside the run from its start, or by the first tool that needs it. */
+    let asking: Promise<BrainReply | undefined> | undefined;
+    /** How many times the run was started for this message, and which of those starts put the reaction. */
+    let tries = 0;
+    let reactedIn = 0;
     /** False once the run is over, however it ended: a tool call still on its way then does nothing. */
     let open = true;
     /** A picture or file has started going out. Such a run is never started again. */
@@ -1538,16 +1589,50 @@ export class App {
     // The runs in flight when this one starts, in the order the model is shown them.
     const others = [...this.jobs].filter((j) => j !== job && !j.cancelled);
 
+    // Law 4: a forwarded message, or a photo or file with no words typed with it, holds no words of his own to go by.
+    const checkable = !(fwd || (media !== undefined && !typed));
+    /** The facts as the own-words check was shown them: a number it writes means that list, whatever a run beside this one dropped or kept since. */
+    let checkFacts = shownFacts;
+    /** A FORGET line of the check, with its number moved to where that same fact stands now. One that is gone gets a number the app turns down. */
+    const sameFact = (d: Directive, raw: string): string => {
+      if (d.name !== 'FORGET') return raw;
+      let n: unknown;
+      try {
+        n = (JSON.parse(d.json) as { n?: unknown }).n;
+      } catch {
+        return raw;
+      }
+      if (typeof n !== 'number' || !Number.isInteger(n)) return raw;
+      const fact = checkFacts[n - 1];
+      const now = fact ? this.store.facts().findIndex((f) => f.id === fact.id) : -1;
+      return `[[FORGET ${JSON.stringify({ n: now + 1 })}]]`;
+    };
+    /**
+     * The model call of the own-words check, and nothing more: the text-only brain reads the chat as of his
+     * message (his own typed lines, every answer hidden) and writes what those words ask for. It changes
+     * nothing by itself, so it can be asked ahead of time, beside the run, and a reminder then does not wait
+     * for a second model call in a row. What it wrote is carried out in ownWords() only, when a tool of the
+     * run asks for it. A run that never does drops it: the call is ended (handsTurn) and nothing is kept.
+     */
+    const askOwn = (): Promise<BrainReply | undefined> =>
+      (asking ??= (async () => {
+        // The facts as the check is shown them now (ask() reads the same list in this same step).
+        checkFacts = this.store.facts();
+        // With other runs beside this one, his earlier lines can stand there with no answer yet: they are those runs' to carry out.
+        const apart = job.peers.size > 0 ? `\n\n${APART_NOTE}` : '';
+        const clean = await this.ask(m, epoch, `${media ? CAPTION_NOTE : HIDDEN_NOTE}${apart}`, true, undefined, hisLines, true, job.check.signal);
+        // A call that came back is in the log, used or not: it was made on his plan.
+        if (clean && epoch === this.epoch) this.store.audit('model', `${clean.model} in=${clean.inputTokens} out=${clean.outputTokens}`);
+        return clean;
+      })().catch(() => undefined));
+
     /** Law 4: what his own words alone ask for, carried out once. Undefined: nothing, so the caller falls back to a card or a no. */
     const ownWords = (): Promise<string[] | undefined> =>
       (checked ??= (async () => {
-        if (fwd || (media !== undefined && !typed)) return undefined;
+        if (!checkable) return undefined;
         // As on the caption path (M7): the check reads his own typed lines and nothing else; every answer of the agent's is hidden.
-        // With other runs beside this one, his earlier lines can stand there with no answer yet: they are those runs' to carry out.
-        const apart = job.peers.size > 0 ? `\n\n${APART_NOTE}` : '';
-        const clean = await this.ask(m, epoch, `${media ? CAPTION_NOTE : HIDDEN_NOTE}${apart}`, true, undefined, hisLines, true);
+        const clean = await askOwn();
         if (!clean || stopped()) return undefined;
-        this.store.audit('model', `${clean.model} in=${clean.inputTokens} out=${clean.outputTokens}`);
         const text = clean.text.slice(0, MAX_REPLY);
         if (!OWN_LINES.test(text)) return undefined;
         this.store.audit('approval', 'hands: outside text in view, asked again with his own words only; his own request is carried out');
@@ -1560,7 +1645,11 @@ export class App {
           return extractMemory(l, this.store.facts()).remember.some((f) => have.has(f));
         };
         // Only the REMIND, REMEMBER and FORGET lines themselves count, each cut out of that reply.
-        const lines = findDirectives(text, ['REMIND', 'REMEMBER', 'FORGET']).map((d) => text.slice(d.start, d.end)).filter((l) => !again(l)).join('\n');
+        const lines = findDirectives(text, ['REMIND', 'REMEMBER', 'FORGET'])
+          .map((d) => ({ d, raw: text.slice(d.start, d.end) }))
+          .filter((x) => !again(x.raw))
+          .map((x) => sameFact(x.d, x.raw))
+          .join('\n');
         if (!lines) return [];
         const r = this.applyOwnDirectives(lines, false, ownerText, typed, true, history);
         own.lines.push(...r.lines);
@@ -1575,6 +1664,7 @@ export class App {
       const line = `[[${kind} ${JSON.stringify(json)}]]`;
       // Always (his choice, 15 Dec; closes probe P3): a reminder or memory change is never carried out as this run asked for it.
       // The run may have read text he did not write, now or long ago. What his own typed lines ask for is worked out apart, and that is done.
+      wanted = true;
       const done = await ownWords();
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       if (done) {
@@ -1603,6 +1693,11 @@ export class App {
       lookedUp = true;
     };
 
+    /** More thinking time is only for a run that has done nothing yet: one that sent, set or looked up something is not started again. */
+    const tooLate = (): boolean => sending || delivered > 0 || acted || lookedUp || wanted || cards.length > 0 || write !== undefined || asked !== undefined;
+    /** "typing" again after something of this run went out while it still works: the chat app takes the sign away with every message that arrives. */
+    const stillTyping = (): void => void this.channel.typing?.(m.senderId, m.channel).catch(() => undefined);
+
     const call = async (name: string, a: Record<string, unknown>): Promise<string> => {
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       switch (name) {
@@ -1610,6 +1705,9 @@ export class App {
           const emoji = s(a.emoji, 16);
           if (m.channel === 'telegram' && !TELEGRAM_REACTIONS.has(emoji)) throw new ToolRefused(`That emoji cannot be a reaction here. Pick one of: ${[...TELEGRAM_REACTIONS].join(' ')}`);
           if (!emoji) throw new ToolRefused('No emoji given.');
+          // One reaction per message: a run started again (more thinking time, or after a failure) does not put a second one over the first.
+          if (reacted && reactedIn !== tries) return 'Your reaction is already on his message. Go on.';
+          reactedIn = tries;
           reacted = emoji;
           this.answerPicked(latest);
           // Not waited for: a slow chat app must not hold the run. Whether it landed is checked when the reaction is the whole answer.
@@ -1646,8 +1744,9 @@ export class App {
           delivered++;
           t.answered = true;
           this.store.audit('send', `${m.channel} picture ${png.length} bytes`);
-          this.store.addMessage(m.channel, { role: 'assistant', text: caption ? `[picture sent: ${caption}]` : '[picture sent]', ...(fromUntrusted ? { tainted: true } : {}) }, this.now());
-          return 'The picture is in the chat now. He sees it with your caption.';
+          this.store.addMessage(m.channel, { role: 'assistant', text: sentRow('picture', caption, job.what, job.startedAt, this.now(), this.tz), ...(fromUntrusted ? { tainted: true } : {}) }, this.now());
+          stillTyping();
+          return sentSays('picture', job.startedAt, this.now());
         }
         case 'send_file': {
           const content = typeof a.content === 'string' ? a.content : '';
@@ -1663,8 +1762,9 @@ export class App {
           delivered++;
           t.answered = true;
           this.store.audit('send', `${m.channel} file ${content.length} chars`);
-          this.store.addMessage(m.channel, { role: 'assistant', text: `[file sent: ${fileName.replace(/[^\w.\- ]/g, '_')}]`, ...(fromUntrusted ? { tainted: true } : {}) }, this.now());
-          return 'The file is in the chat now.';
+          this.store.addMessage(m.channel, { role: 'assistant', text: sentRow('file', fileName.replace(/[^\w.\- ]/g, '_'), job.what, job.startedAt, this.now(), this.tz), ...(fromUntrusted ? { tainted: true } : {}) }, this.now());
+          stillTyping();
+          return sentSays('file', job.startedAt, this.now());
         }
         case 'web_search': {
           if (!this.reader) throw new ToolRefused('Web lookup is not available now. Say so if he asked for it.');
@@ -1674,18 +1774,23 @@ export class App {
           t.status?.show(m, 'web', this.quoteFor(m));
           const parts: string[] = [];
           const texts: string[] = [];
-          for (const q of queries) {
-            if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
-            const r = await this.lookUp(q, epoch);
+          // The searches of one call go out together, each to its own reader: one after the other, three of them took three times as long.
+          // They were all chosen before any result came back, so nothing one of them finds can shape another.
+          // A run that is stopped (stop_job) or given up on ends its searches with it, so none is left going unread.
+          const flight = job.flight?.signal;
+          const found = await Promise.all(queries.map((q) => this.lookUp(q, epoch, flight)));
+          queries.forEach((q, i) => {
+            const r = found[i];
             if (r === undefined) parts.push(`Search for "${escapeTags(q)}": failed.`);
             else {
               texts.push(r);
               parts.push(`Search for "${escapeTags(q)}":\n<web>\n${escapeTags(r)}\n</web>`);
             }
-          }
+          });
           if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
           if (texts.length === 0) throw new ToolRefused('The search failed just now. Tell him it did not work; do not answer from memory as if it had.');
           webText = texts.join('\n');
+          webTexts.push(...texts);
           outside = true;
           fromUntrusted = true;
           this.store.audit('web', 'hands: web text read; reminders and memory go by his own words only from here');
@@ -1743,7 +1848,7 @@ export class App {
         }
         case 'think_deeper': {
           if (deep) return 'You already have more thinking time for this message. Go on.';
-          if (sending || delivered > 0 || acted || lookedUp || checked || cards.length > 0 || write || asked) return 'Too late for this message: something was already done. Go on as you are.';
+          if (tooLate()) return 'Too late for this message: something was already done. Go on as you are.';
           restart = true;
           job.flight?.abort();
           throw new ToolRefused('Starting again with more thinking time.');
@@ -1819,25 +1924,37 @@ export class App {
         : [
             'Other work of yours for him is still running in the background, from his earlier messages:',
             ...others.map((j, i) => `${i + 1}. ${j.what}, started ${ago(this.now().getTime() - j.startedAt.getTime())}${this.stepOf(j) ? `, now: ${this.stepOf(j)}` : ''}.`),
-            'That work goes on by itself as he first asked for it, and its result arrives in this chat on its own when it is ready. It cannot be changed from here. Do not do it again here and do not send its result from here. Answer his new message now, and keep your words brief. If he asks how it is going, tell him from the lines above. If he wants that work cancelled, or something else instead of it, call stop_job first.',
+            waitNote(others.map((j) => j.startedAt), this.now()),
           ].join('\n');
     const note = [`${timeNote(this.now(), this.tz)}${memory}`, lookups, friendNote, seen, busy, voiceLine, t.note ?? ''].filter(Boolean).join('\n\n');
     // Live status: each step the run takes changes the turn's line. Fixed app words only, picked by the kind of step.
     const started = Date.now();
     const onStep = (step: Step): void => {
       if (stopped()) return;
+      // The run has started to write a reminder or memory call: its own-words check is asked for now, not only when the whole call has arrived.
+      if (step.kind === 'tool' && OWN_WORDS_TOOLS.has(step.name) && checkable) void askOwn();
       const words = stepWords(step, job.startedAt, this.now());
-      if (!words) return;
-      job.step = step;
-      // The line quotes his message when he has written again since, so he can tell which work it is about.
-      // The quote is not used up: the answer itself may still carry it.
-      const quote = m.messageId && this.waited.has(m.messageId) ? m.messageId : undefined;
-      t.status?.step(m, words, quote, Math.max(0, this.liveStatus.holdMs - (Date.now() - started)));
+      if (words) {
+        job.step = step;
+        // The line quotes his message when he has written again since, so he can tell which work it is about.
+        // The quote is not used up: the answer itself may still carry it.
+        const quote = m.messageId && this.waited.has(m.messageId) ? m.messageId : undefined;
+        t.status?.step(m, words, quote, Math.max(0, this.liveStatus.holdMs - (Date.now() - started)));
+      }
+      // More thinking time (his choice, 15 Dec), taken up the moment the brain starts to ask for it: the run is ended here and started again,
+      // without waiting for the rest of that reply to be written and for the tool call to come round. The same rule as in the tool itself.
+      if (step.kind === 'tool' && step.name === 'think_deeper' && !deep && !restart && !tooLate()) {
+        restart = true;
+        job.flight?.abort();
+      }
     };
     // During one long step the words can still change (how long it has been going): they are looked at again now and then.
     const beat = setInterval(() => (job.step ? onStep(job.step) : undefined), STATUS_BEAT_MS);
     beat.unref();
     job.beat = beat;
+
+    // Problem 8: his own words may ask for a reminder or a memory change, so the check of them is asked for now, beside the run.
+    if (this.earlyCheck && checkable) void askOwn();
 
     let reply: BrainReply | undefined;
     for (let attempt = 1; attempt <= 2 && !reply; attempt++) {
@@ -1845,8 +1962,11 @@ export class App {
       job.flight = ctl;
       asked = undefined;
       spoken = undefined;
+      tries++;
+      // A run started again for more thinking time is told so: it does not ask for it, or react, a second time.
+      const noteNow = deep ? [note, `${DEEP_NOTE}${reacted ? ` ${DEEP_REACTED_NOTE}` : ''}`].join('\n\n') : note;
       try {
-        reply = await hands.run(history, { note, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), call, onStep });
+        reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), call, onStep });
       } catch (e) {
         if (stopped()) return; // halted by /stop
         if (restart) {
@@ -1860,7 +1980,7 @@ export class App {
         this.store.audit('error', `hands attempt ${attempt}: ${errText(e)}`);
         ctl.abort(); // whatever that run still had going (a picture being drawn) is ended
         // A run that already sent, set or looked up something is not started again: it would do it twice.
-        if (sending || delivered > 0 || acted || lookedUp || checked || cards.length > 0 || write) break;
+        if (sending || delivered > 0 || acted || lookedUp || wanted || cards.length > 0 || write) break;
       } finally {
         if (job.flight === ctl) job.flight = undefined;
         // Any way out of the loop but a further try ends the look at the step.
@@ -1872,6 +1992,8 @@ export class App {
     if (job.cancelled) return;
     // The run is over. From here a tool call of it that is still on its way is refused, and no further step is shown.
     open = false;
+    // Its own-words check, if nothing asked for it, is ended now and not when the answer has gone out.
+    job.check.abort();
     t.status?.settle();
     if (epoch !== this.epoch) return;
     if (!reply) {
@@ -1892,7 +2014,8 @@ export class App {
     const tail = own.lines.filter(Boolean);
     if (webText !== undefined) {
       // A web answer: the app, not the model, decides which links are shown (src/links.ts).
-      const allowed = this.sources ? readerLinks(webText) : [];
+      // From every search of the run, the sites the answer names first.
+      const allowed = this.sources ? pickSources(text, webTexts) : [];
       const g = this.sources ? guardLinks(clean(guardRawReply(text, allowed)), allowed) : { text, cited: [] };
       const block = this.sources && (g.text || g.cited.length > 0) ? sourcesBlock(allowed) : '';
       const out = [[g.text, ...tail].filter(Boolean).join('\n'), block].filter(Boolean).join('\n\n');
@@ -1947,6 +2070,7 @@ export class App {
   private endJob(j: Job): void {
     j.cancelled = true;
     j.flight?.abort();
+    j.check.abort();
     j.turn.status?.stop(); // its line says so at once, as after /stop
     // It no longer counts as running: the next run is not told of it, and its place is free.
     this.jobs.delete(j);
@@ -1968,6 +2092,8 @@ export class App {
     history?: ChatTurn[],
     /** Hands: a check made beside the answer. When it fails nothing is said: the answer itself is on its way. */
     quiet = false,
+    /** Hands: ends the call when the run it was asked for is over. Nothing is said, logged or tried again then. */
+    signal?: AbortSignal,
   ): Promise<BrainReply | undefined> {
     const memory = withMemory ? `\n\n${memoryNote(this.store.facts(), this.tz)}` : '';
     const voice = `${this.of(m).note ? `\n\n${this.of(m).note}` : ''}${this.of(m).speech?.wanted ? `\n\n${SAY_NOTE}` : ''}`;
@@ -1984,20 +2110,30 @@ export class App {
     };
 
     for (let attempt = 1; attempt <= 2; attempt++) {
+      if (signal?.aborted) return undefined; // nobody waits for this answer any more: no model call is started
       const ctl = this.fly();
+      const onAbort = () => ctl.abort();
+      signal?.addEventListener('abort', onAbort, { once: true });
       // With quietWait no fixed line fills a long wait: "typing" is on show the whole time.
-      const slow = this.waitsQuietly(m) ? undefined : setTimeout(() => (telling = tell(TEXT.working)), this.slowMs);
+      const slow = quiet || this.waitsQuietly(m) ? undefined : setTimeout(() => (telling = tell(TEXT.working)), this.slowMs);
       try {
         const reply = await this.brain.reply(history ?? this.store.recentMessages(HISTORY_TURNS), { note, signal: ctl.signal, ...(attachments ? { attachments } : {}) });
         await telling; // the notice, if one is on its way, must land before the answer
+        if (quiet) {
+          // Hands: a check made beside the answer never picks the voice. The run itself does, when it is over,
+          // and a check that comes back after that must not change it.
+          reply.text = takeSay(reply.text).text;
+          return reply;
+        }
         return this.withoutSay(m, reply);
       } catch (e) {
-        if (epoch !== this.epoch) return undefined; // halted by /stop
+        if (epoch !== this.epoch || signal?.aborted) return undefined; // halted by /stop, or no longer needed
         this.store.audit('error', `brain attempt ${attempt}: ${errText(e)}`);
         if (attempt === 1) await tell(TEXT.brainRetry);
         if (epoch !== this.epoch) return undefined; // /stop arrived while the notice was going out
       } finally {
         clearTimeout(slow);
+        signal?.removeEventListener('abort', onAbort);
         this.landed(ctl);
       }
     }

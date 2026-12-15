@@ -181,7 +181,7 @@ test('L-1: a line he sends while a long job runs is answered at once, and the jo
   // Each reply is in the chat the model reads in the order it was sent.
   assert.deepEqual(
     store.recentMessages(6).map((t) => `${t.role}: ${t.text}`),
-    [`user: ${JOB}`, 'user: how long will it take?', 'assistant: two more minutes, it is being drawn', 'assistant: [picture sent: m365 outage]', 'assistant: there it is'],
+    [`user: ${JOB}`, 'user: how long will it take?', 'assistant: two more minutes, it is being drawn', `assistant: [picture sent: m365 outage | 00:00, a few seconds after he asked: "${JOB}"]`, 'assistant: there it is'],
   );
   assert.ok(store.recentMessages(6).every((t) => !t.tainted), 'nothing here was written from outside text');
   // With the job over, his next message is told of no other work.
@@ -343,8 +343,10 @@ test('L-6 (law 4): a reminder asked in a side run, while the job has web text in
     set = await call('set_reminder', { at: '2026-12-15T18:00', text: 'call mom' });
     return 'done';
   });
-  // The check of his own words, asked by the side run: it reads his typed lines and nothing else.
-  brain.script.push('[[REMIND {"at":"2026-12-15T18:00","text":"call mom"}]]');
+  // Each run's check of his own words is asked for when the run starts (M10 wave 2), so the job's comes first:
+  // his words asked for no memory change. Then the side run's: it reads his typed lines and nothing else.
+  brain.script.push('nothing to keep', '[[REMIND {"at":"2026-12-15T18:00","text":"call mom"}]]');
+  const before = brain.calls.length;
   const job = app.enqueue(say('what happened with m365 today'));
   await sleep(15);
   assert.deepEqual(asked, ['m365 outage'], 'the job has web text in view now');
@@ -358,8 +360,7 @@ test('L-6 (law 4): a reminder asked in a side run, while the job has web text in
   assert.deepEqual(check.map((t) => t.text), ['what happened with m365 today', 'remind me at 6 pm to call mom']);
   assert.match(brain.notes.at(-1)!, /being handled apart right now/, 'the check is told that his earlier line is another run\'s');
   assert.ok(!hands.runs[1]!.history.some((t) => t.text.includes('Teams and SharePoint')), 'the side run never had the web text in view');
-  // The job's own check: his words asked for no memory change.
-  brain.script.push('nothing to keep');
+  // The job's own check found no memory change in his words.
   d.open();
   await job;
   await app.idle();
@@ -370,7 +371,9 @@ test('L-6 (law 4): a reminder asked in a side run, while the job has web text in
   const rows = store.recentMessages(6);
   assert.equal(rows.find((t) => t.text.startsWith('done'))!.tainted, undefined);
   assert.equal(rows.find((t) => t.text.startsWith('teams and sharepoint'))!.tainted, true);
-  assert.deepEqual(brain.calls.at(-1)!.map((t) => t.text), ['what happened with m365 today'], 'the job\'s check reads the chat as of its own message');
+  assert.equal(brain.calls.length, before + 2, 'one check per run and no more');
+  assert.deepEqual(brain.calls[before]!.map((t) => t.text), ['what happened with m365 today'], 'the job\'s check reads the chat as of its own message');
+  assert.doesNotMatch(brain.notes[before]!, /being handled apart right now/, 'nothing was running beside the job when it started');
 });
 
 test('L-7 (law 4): a reminder the side run asks for that his own words do not ask is only a card, and the same reminder is not set twice by two runs', async () => {
@@ -456,7 +459,8 @@ test('L-9: the status line is sent once, changed as steps change at most once in
   hands.steps.push(async (_call, _h, opts) => {
     opts.onStep?.({ kind: 'tool', name: 'react' }); // shows nothing
     opts.onStep?.({ kind: 'text' }); // shows nothing
-    opts.onStep?.({ kind: 'tool', name: 'think_deeper' });
+    // Not think_deeper here: since M10 wave 2 that step starts the run again at once (L2-8 to L2-10 in live-fast.test.ts).
+    opts.onStep?.({ kind: 'tool', name: 'read_calendar' });
     await sleep(5);
     opts.onStep?.({ kind: 'tool', name: 'web_search' });
     opts.onStep?.({ kind: 'tool', name: 'send_file' });
@@ -479,7 +483,7 @@ test('L-9: the status line is sent once, changed as steps change at most once in
   assert.equal(edits.length, 3, `two step changes and the answer: ${edits.join(' | ')}`);
   assert.equal(edits.at(-1), 'all done, here is the short version', 'the answer is written over the line');
   const shown = [status.text, ...edits.slice(0, -1)];
-  for (const s of shown) assert.ok(s.length > 0 && s.length < 80 && !/think_deeper|web_search|send_file|send_picture|mcp__|[{}]/.test(s), `status words only: ${s}`);
+  for (const s of shown) assert.ok(s.length > 0 && s.length < 80 && !/think_deeper|read_calendar|web_search|send_file|send_picture|mcp__|[{}]/.test(s), `status words only: ${s}`);
   assert.equal(new Set(shown).size, shown.length, 'each change shows new words');
   assert.deepEqual(texts(), [status.text], 'nothing else was sent');
   assert.equal(channel.removed.length, 0);
@@ -654,11 +658,13 @@ test('L-16 (law 4): two runs check his own words at the same moment; each check 
   }
   // The checks answer in the order they were asked.
   brain.script.push('[[REMIND {"at":"2026-12-15T18:00","text":"call mom"}]]', '[[REMIND {"at":"2026-12-15T19:00","text":"call dad"}]]');
+  // Each check is asked for when its run starts (M10 wave 2), so both are already on their way before either tool call.
+  const before = brain.calls.length;
   const a = app.enqueue(say('remind me at 6 pm to call mom'));
   await sleep(10);
   const b = app.enqueue(say('and at 7 pm to call dad'));
   await sleep(10);
-  const before = brain.calls.length;
+  assert.equal(brain.calls.length, before + 2, 'both checks were asked for at the start of their runs');
   d.open();
   await Promise.all([a, b]);
   await app.idle();

@@ -115,6 +115,9 @@ async function main(): Promise<void> {
     friend,
     hands,
     picture: browser ? browserRenderer(browser) : undefined,
+    // The check of his own words is asked for beside every message of his, so a reminder does not wait for it (one more small model call per message).
+    // AGENT_EARLY_CHECK=0 asks for it only when a reminder or memory change is on its way: fewer calls on his plan, a few seconds slower then.
+    earlyCheck: process.env.AGENT_EARLY_CHECK?.trim() !== '0',
   });
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,

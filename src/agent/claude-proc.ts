@@ -117,6 +117,14 @@ export class ClaudeProc {
     return this.spare !== undefined && !this.spare.ended && this.fresh(this.spare);
   }
 
+  /**
+   * How long the waiting process has been up, in ms. Undefined when there is none to use.
+   * The longer it has waited, the surer it is past its slow start and answers at once.
+   */
+  spareAge(): number | undefined {
+    return this.spare !== undefined && this.hasSpare() ? Date.now() - this.spare.startedAt : undefined;
+  }
+
   /** A spare that has waited longer than this may hold a dead connection (the PC slept: timers did not run). */
   private fresh(r: Running): boolean {
     return Date.now() - r.startedAt <= MAX_WARM_MS + 30_000;

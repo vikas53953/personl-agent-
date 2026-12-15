@@ -24,8 +24,13 @@ export const PARTIAL_ARG = '--include-partial-messages';
 export const LANES = 3;
 /** How many lanes keep a started process ready. The first answers his message; the second answers a line he sends while the first is busy. */
 const WARM_LANES = 2;
-/** The first lane also keeps its thinking-harder process ready, so think_deeper does not pay for a cold start. */
-const WARM_DEEP = true;
+/**
+ * How many lanes also keep their thinking-harder process ready, so think_deeper does not pay for a cold start.
+ * The same lanes as above: a run that asks for more thinking time is started again on a lane that is free then,
+ * which is its own lane when another job holds the first one. With only the first lane ready, a picture asked
+ * for while a job runs paid for a whole cold start on top of its first short run.
+ */
+const WARM_DEEP_LANES = WARM_LANES;
 
 /** What answers a message with real tools: the app passes `call`, the runner lets the model use it while it works. */
 export interface HandsRunner {
@@ -91,7 +96,7 @@ export class AgentBrain implements HandsRunner, Brain {
         host: new HandsHost(),
         config: join(this.cwd, k === 0 ? 'hands.json' : `hands-${k}.json`),
         proc: new ClaudeProc(this.bin, () => [...this.pre, ...this.args(this.effort, k)], this.cwd, 'Claude Code', warm && k < WARM_LANES),
-        deepProc: new ClaudeProc(this.bin, () => [...this.pre, ...this.args(this.deepEffort, k)], this.cwd, 'Claude Code', warm && WARM_DEEP && k === 0),
+        deepProc: new ClaudeProc(this.bin, () => [...this.pre, ...this.args(this.deepEffort, k)], this.cwd, 'Claude Code', warm && k < WARM_DEEP_LANES),
         busy: false,
       });
     }
@@ -186,12 +191,16 @@ export class AgentBrain implements HandsRunner, Brain {
   /**
    * A free lane for one run. With none free the run waits its turn, oldest first.
    * A lane with a started process waiting is taken first, so a line he sends while a job runs is answered fast.
+   * Of several such lanes the one whose process has waited longest: the one that took the last message has only
+   * just started its next process, and that one may still be in its slow start.
    */
   private async take(deep: boolean, signal: AbortSignal | undefined): Promise<Lane> {
     for (;;) {
       if (signal?.aborted || this.closed) throw new Error('stopped');
       const free = this.lanes.filter((l) => !l.busy);
-      const lane = free.find((l) => (deep ? l.deepProc : l.proc).hasSpare()) ?? free[0];
+      const age = (l: Lane): number => (deep ? l.deepProc : l.proc).spareAge() ?? -1;
+      // Lanes are looked at in order, so with equal waits (and with no process waiting anywhere) the first free lane is taken.
+      const lane = free.reduce<Lane | undefined>((best, l) => (best === undefined || age(l) > age(best) ? l : best), undefined);
       if (lane) {
         lane.busy = true;
         return lane;

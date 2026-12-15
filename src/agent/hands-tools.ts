@@ -26,7 +26,7 @@ export function handTools(reactions: readonly string[]): HandTool[] {
     {
       name: 'send_picture',
       description:
-        'Make a real picture and send it to him as a photo: an infographic, a card, a chart, a poster, a diagram, a cheat sheet. You write the picture as one self-contained HTML page with inline CSS (inline SVG is fine); the app draws it at the given size and sends the image. No scripts, no web fonts, no outside images or links: nothing is fetched. Design it for the whole canvas, with large readable type for a phone. Default canvas 1080 x 1350. The picture is one still frame: animations and transitions are shown finished, hover does nothing, and what does not fit the canvas is cut off.',
+        'Make a real picture and send it to him as a photo: an infographic, a card, a chart, a poster, a diagram, a cheat sheet. You write the picture as one self-contained HTML page with inline CSS (inline SVG is fine); the app draws it at the given size and sends the image. No scripts, no web fonts, no outside images or links: nothing is fetched. Design it for the whole canvas, with large readable type for a phone. Default canvas 1080 x 1350. The picture is one still frame: animations and transitions are shown finished, hover does nothing, and what does not fit the canvas is cut off. It reaches him once, with your caption.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -40,7 +40,7 @@ export function handTools(reactions: readonly string[]): HandTool[] {
     },
     {
       name: 'send_file',
-      description: 'Send him a file he can open or save, of any kind you can write as text: a web page (.html), notes (.md, .txt), data (.csv, .json), a script or code file with its real ending (.py, .ps1, .sh, .js and so on). Use it instead of pasting long code or markup into the chat.',
+      description: 'Send him a file he can open or save, of any kind you can write as text: a web page (.html), notes (.md, .txt), data (.csv, .json), a script or code file with its real ending (.py, .ps1, .sh, .js and so on). Use it instead of pasting long code or markup into the chat. The file carries the detail: it reaches him once, with your caption, and your words beside it stay a line or two.',
       inputSchema: {
         type: 'object',
         properties: { name: str('File name with its ending, for example azure-outage.html'), content: str('The whole file as text.'), caption: str('Optional short line shown with the file.') },
@@ -79,7 +79,7 @@ export function handTools(reactions: readonly string[]): HandTool[] {
     },
     {
       name: 'set_reminder',
-      description: 'Set a reminder he asked for. The app shows its own "Reminder set" line under your reply, so do not repeat the details.',
+      description: 'Set a reminder he asked for. The app confirms it to him with its own "Reminder set" line under your reply. That line is the confirmation, so your words need not say it is set or repeat the details.',
       inputSchema: {
         type: 'object',
         properties: {

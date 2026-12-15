@@ -366,3 +366,55 @@ export async function until(ok: () => boolean, maxMs: number, everyMs = 20): Pro
   }
   return true;
 }
+
+// ---- What was said beside a delivery ----
+
+/** The app's own Sources line under a web answer: not the brain's words. */
+export const isSources = (text: string): boolean => /^Sources:/.test(text.trim());
+
+/**
+ * The text messages that stand in the chat at the end, oldest first by when they were first sent,
+ * sent in [since, before). A status line that was taken away is not among them. One that was
+ * written over with the answer is, at the time the line first went out: that is the time he sees on it.
+ */
+export function standing(ch: LiveChannel, since = 0, before = Infinity): Shown[] {
+  return ch
+    .textsShown()
+    .filter((s) => s.sentAt >= since && s.sentAt < before && (finalText(s) ?? '').trim() !== '')
+    .sort((a, b) => a.sentAt - b.sentAt);
+}
+
+/**
+ * How many characters of chat text he got beside a delivery, from `since` on: every text message
+ * that stands at the end and every caption of a picture or file. The app's Sources line is left out.
+ */
+export function chatChars(ch: LiveChannel, since = 0, before = Infinity): number {
+  const texts = standing(ch, since, before).map((s) => finalText(s)!).filter((t) => !isSources(t));
+  const captions = [...ch.photos, ...ch.files].filter((d) => d.at >= since && d.at < before).map((d) => d.caption ?? '');
+  return [...texts, ...captions].reduce((n, t) => n + t.trim().length, 0);
+}
+
+/**
+ * Words that stand in the chat with a time before the job's first file or picture: he reads them
+ * as said before the delivery ("page is up" four minutes before the page). A status line that was
+ * taken away is fine; one that was written over with the answer is caught here.
+ */
+export function saidBeforeResult(ch: LiveChannel, since = 0): Shown[] {
+  const resultAt = ch.resultAt(since);
+  return resultAt === undefined ? [] : standing(ch, since, resultAt).filter((s) => !isSources(finalText(s)!));
+}
+
+/**
+ * The chat as lines for a judging model, in the order things reached the screen: "owner: ..." for
+ * his lines, "jigri: ..." for each standing text message (at the time it last changed), and
+ * "note: ..." for a picture or file arriving. `his` are the messages he sent, with their times.
+ * `notes` are further facts for the judge, each put at its time.
+ */
+export function transcript(ch: LiveChannel, his: { text: string; at: number }[], since = 0, notes: { text: string; at: number }[] = []): string[] {
+  const rows: { at: number; line: string }[] = his.filter((h) => h.at >= since).map((h) => ({ at: h.at, line: `owner: ${h.text}` }));
+  for (const n of notes) rows.push({ at: n.at, line: `note: ${n.text}` });
+  for (const s of standing(ch, since)) if (!isSources(finalText(s)!)) rows.push({ at: changedAt(s), line: `jigri: ${finalText(s)!.replace(/\s*\n\s*/g, ' / ')}` });
+  for (const f of ch.files) if (f.at >= since) rows.push({ at: f.at, line: `note: a file reached him here: ${f.name}${f.caption ? `, with the caption "${f.caption}"` : ''}` });
+  for (const p of ch.photos) if (p.at >= since) rows.push({ at: p.at, line: `note: a picture reached him here${p.caption ? `, with the caption "${p.caption}"` : ''}` });
+  return rows.sort((a, b) => a.at - b.at).map((r) => r.line);
+}
