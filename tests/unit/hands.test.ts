@@ -327,7 +327,7 @@ test('H-12 (law 4): with his photo in view the brain sees the photo and may sear
   assert.equal(channel.photos.length, 1, 'a picture can still be made and sent: it goes to him only');
 });
 
-test('H-13: lines he sends while an answer is being made are each answered on their own, in order', async () => {
+test('H-13: lines he sends while an answer is being made are each answered on their own, by a run beside the one in flight (M10)', async () => {
   const { app, hands, channel, texts } = await paired();
   hands.delayMs = 30;
   hands.steps.push(async () => 'first answer');
@@ -337,10 +337,15 @@ test('H-13: lines he sends while an answer is being made are each answered on th
   const a = app.enqueue(say('i cant have no'));
   const b = app.enqueue(say('u cant tell me no'));
   const c = app.enqueue(say('u have too'));
+  await new Promise((r) => setTimeout(r, 5));
+  // His choice of 16 Dec ("it should be live"): a line sent during a run no longer waits for that run to end.
+  assert.equal(hands.runs.length, 3, 'the first run and two lines beside it; at most three at the same time');
+  assert.match(hands.runs[1]!.note!, /still running in the background/);
   await Promise.all([first, a, b, c]);
   await app.idle();
   assert.equal(hands.runs.length, 4, 'four lines, four answers (his choice, 15 Dec)');
-  assert.deepEqual(texts().filter((t) => !t.startsWith('Still')), ['first answer', 'answer 2 to: i cant have no', 'answer 3 to: u cant tell me no', 'answer 4 to: u have too']);
+  // Each run reads the chat as of its own line, so each line gets its own answer, whichever lands first.
+  assert.deepEqual(texts().filter((t) => !t.startsWith('Still')).sort(), ['answer 2 to: i cant have no', 'answer 3 to: u cant tell me no', 'answer 4 to: u have too', 'first answer']);
   assert.equal(channel.photos.length, 0);
 });
 

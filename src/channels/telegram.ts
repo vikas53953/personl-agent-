@@ -195,6 +195,7 @@ export class TelegramAdapter implements ChannelAdapter {
       // M2-9: the first piece quotes the message it answers; if that message is gone it is sent plain.
       if (m.replyTo && i === 0 && /^\d{1,15}$/.test(m.replyTo)) body.reply_parameters = { message_id: Number(m.replyTo), allow_sending_without_reply: true };
       if (rows.length > 0 && i === pieces.length - 1) body.reply_markup = { inline_keyboard: keyboard(rows) };
+      if (m.silent) body.disable_notification = true;
       const sent = (await this.retrying('sendMessage', body)) as { message_id?: number } | undefined;
       if (typeof sent?.message_id === 'number') id = String(sent.message_id);
     }
@@ -215,6 +216,12 @@ export class TelegramAdapter implements ChannelAdapter {
       link_preview_options: { is_disabled: true },
       reply_markup: { inline_keyboard: keyboard(buttonRows ?? []) },
     });
+  }
+
+  /** Takes one of the bot's own messages out of the chat. */
+  async remove(to: string, messageId: string): Promise<void> {
+    if (!/^\d{1,15}$/.test(messageId)) return;
+    await this.call('deleteMessage', { chat_id: to, message_id: Number(messageId) });
   }
 
   /** One emoji on the owner's message. Telegram takes only emoji from its own list; anything else is not sent. */

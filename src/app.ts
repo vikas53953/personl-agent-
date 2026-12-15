@@ -5,8 +5,8 @@ import { SEEN, TYPING_EVERY_MS, reactAsk, reactEcho, reactPick, reactedLine, wit
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
 import { bubbles, unblock } from './bubbles.js';
 import { Burst } from './burst.js';
-import { StatusLine } from './status-line.js';
-import { stopSays } from './stop-says.js';
+import { StatusLine, type StepOptions } from './status-line.js';
+import { STOP_SAYS_NO_TEXT, stopSays } from './stop-says.js';
 import { guardLinks, guardRawReply, readerLinks, sourcesBlock } from './links.js';
 import { ReminderTaps } from './reminder-taps.js';
 import { Choices } from './choices.js';
@@ -32,11 +32,13 @@ import { WA_COMMAND_TEXT, hereCommand, isCodeReply, type WhatsAppService } from 
 import { FileTooBig } from './media.js';
 import { IM_TEXT, type IMessageAdapter } from './channels/imessage/adapter.js';
 import { FOLLOWUP_TEXT, type Friend } from './followups.js';
-import type { HandsRunner } from './agent/agent-brain.js';
+import { LANES, type HandsRunner } from './agent/agent-brain.js';
+import type { Step } from './agent/steps.js';
+import { statusText as stepWords } from './live-status.js';
 import { ToolRefused } from './agent/hands-host.js';
 import { TELEGRAM_REACTIONS } from './channels/telegram.js';
 import type { Renderer } from './picture.js';
-import { NoBrowser } from './picture.js';
+import { BlankPicture, NoBrowser } from './picture.js';
 import { quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
@@ -175,6 +177,13 @@ export interface AppOptions {
   hands?: HandsRunner;
   /** Hands: draws the page the model wrote into a PNG. Without one, send_picture says no browser was found. */
   picture?: Renderer;
+  /**
+   * Live status (M10): how the line that follows a job's steps behaves. `holdMs`: no line for a run
+   * younger than this, so a quick answer shows none. `gapMs`: at most one change of the line in this
+   * time. `replaceMaxMs`: an answer is written over the line only while the line is this young.
+   * Tests shorten them.
+   */
+  liveStatus?: { holdMs?: number; gapMs?: number; replaceMaxMs?: number };
 }
 
 /** S3 section T: what one turn said, for the voice reply after it. */
@@ -183,6 +192,76 @@ interface Speech {
   said: string[];
   say?: { lang: 'hi' | 'en'; text: string };
 }
+
+/**
+ * What one message being worked on holds. Several can be open at the same time (a job, and
+ * the lines he sends while it runs), so nothing about one turn is kept on the app itself.
+ */
+interface Turn {
+  m: InboundMessage;
+  epoch: number;
+  /** True once its answer has started going out. /stop after that halts nothing, and must not say it did. */
+  answered: boolean;
+  /** The app's own lines ("Reminder set: ...") for what the turn did before its answer. /stop still shows them. */
+  ownDone: string[];
+  /** Its message is in the chat the model reads (a photo still downloading is not yet). */
+  rowIn: boolean;
+  /** Set while the turn may get a voice reply (S3 section T). */
+  speech: Speech | undefined;
+  /** Extra model note for this turn (S3: the owner's own voice note). */
+  note: string | undefined;
+  /** M2-3 and live status: this turn's line. Off without feel.searching. */
+  status: StatusLine | undefined;
+  /** M2-9: the id its next message out quotes. */
+  quoting: string | undefined;
+  /** The Sources block of its web answer going out now; the message that is exactly it is sent with `sources: true`. */
+  sourcesNow: string | undefined;
+  /** Hands: its run, while that goes on beside the line. */
+  job: Job | undefined;
+  /** Lets the line move on to his next message while this turn's run goes on. */
+  detach: () => void;
+}
+
+/** Hands: one run in flight, as the other runs and /stop see it. */
+interface Job {
+  m: InboundMessage;
+  turn: Turn;
+  /** What he asked for, in words safe to show another run: his own words, or what kind of message it was. */
+  what: string;
+  startedAt: Date;
+  /** The last step seen that has words to show. */
+  step: Step | undefined;
+  /** The model run going on now. Undefined between two tries and once the run is over. */
+  flight: AbortController | undefined;
+  /** He had it stopped (stop_job) or sent /stop: nothing more of it is sent. */
+  cancelled: boolean;
+  /** The reminders its own-words check set, so a run beside it does not set the same one again. */
+  set: ReminderRequest[];
+  /** The runs that were in flight at the same time as this one. */
+  peers: Set<Job>;
+  /** The timer that looks at its step words again now and then. Cleared when the run ends, however it ends. */
+  beat: NodeJS.Timeout | undefined;
+  /** Its own lines for what it did so far. A run that stops it shows them. */
+  done: string[];
+}
+
+/** How much of his request another run is shown. */
+const JOB_SAYS_MAX = 300;
+
+/** How long ago, in words for the model. */
+function ago(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 5) return 'just now';
+  if (s < 90) return `${s} seconds ago`;
+  return `${Math.round(s / 60)} minutes ago`;
+}
+
+/** Hands: how many runs go on side by side. A message over that waits, and the line behind it waits with it. */
+export const HANDS_AT_ONCE = LANES;
+/** Live status: no line for a run younger than this. */
+const STATUS_HOLD_MS = 2000;
+/** Live status: how often the words of a step that is still going are looked at again. */
+const STATUS_BEAT_MS = 10_000;
 
 const SEARCH = /\[\[SEARCH\s+(\{.*?\})\s*\]\]/s;
 const GOOGLE = /\[\[(MAIL|CALENDAR)\s+(\{.*?\})\s*\]\]/s;
@@ -218,6 +297,10 @@ export const STOPPED_PART_NOTE = 'Stopped: the owner sent /stop while I was look
 /** An answer promised a card, and /stop came before the card was shown. */
 export const STOPPED_CARD_NOTE = 'Stopped: the owner sent /stop before the card for the message above was shown. No card was made and nothing is set, sent or added.';
 export const STOPPED_NOTE = 'Stopped: the owner sent /stop before I answered the message above. That request is cancelled.';
+/** The same, when /stop halted more than one message being worked on at the same time. */
+export const STOPPED_MANY_NOTE = 'Stopped: the owner sent /stop. Every request above that I had not answered yet is cancelled.';
+/** Hands: said to the own-words check of a run that started while other runs were in flight. */
+const APART_NOTE = 'Earlier messages of his above that show no answer are being handled apart right now. Carry out only what his last message asks.';
 
 /** How many of the latest chat messages are checked for outside text: about three exchanges. */
 const TAINT_CARRY = 6;
@@ -334,7 +417,8 @@ const SIGN_IN_TEXT: Record<SignIn, string> = {
 
 /**
  * Wires one message through the gate and the brain, and back out.
- * Messages are handled one at a time, in arrival order.
+ * Messages are taken one at a time, in arrival order. With hands (M10) the answer itself is made
+ * by a run that goes on beside that line, so his next message is taken while a long job still runs.
  */
 export class App {
   readonly gate: Gate;
@@ -351,9 +435,9 @@ export class App {
   private whatsapp: WhatsAppService | undefined;
   /** Goes up on /stop. Work that started under an older number is dropped. */
   private epoch = 0;
-  private inFlight: AbortController | undefined;
-  private noticed: { m: InboundMessage | undefined; texts: Set<string> } = { m: undefined, texts: new Set() };
-  /** S2-P8: the last photos or files, in memory only, given to the model once more within 10 minutes. */
+  /** Per message, the notices ("still working", "trouble") it already got. */
+  private noticed = new WeakMap<InboundMessage, Set<string>>();
+  /** S2-P8: the last photos or files, in memory only, given to the model once more within 10 minutes. Read and set only by the message the line has taken, never by a run beside it. */
   private lastMedia: { at: number; media: Attachment[] } | undefined;
   private mediaTimer: NodeJS.Timeout | undefined;
   private voiceIn: VoiceIn | undefined;
@@ -365,22 +449,16 @@ export class App {
   private friend: Friend | undefined;
   /** M5: the owner's messages taken and not yet finished. While there are any, the Friend sends nothing on its own. */
   private queued = 0;
-  /** The owner's message being worked on now. /stop marks it cancelled in the chat. */
-  private running: InboundMessage | undefined;
-  /** True once the answer of the turn running now has started going out. /stop after that halts nothing, and must not say it did. */
-  private answered = false;
-  /** The app's own lines ("Reminder set: ...") for what the running turn did before it started a lookup. /stop during the lookup still shows them. */
-  private ownDone: string[] = [];
+  /** The state of each message taken, by the message itself. A voice note's transcript shares the state of the voice note. */
+  private turns = new WeakMap<InboundMessage, Turn>();
+  /** The owner's messages being worked on now, oldest first. /stop marks them cancelled in the chat. */
+  private open = new Set<Turn>();
+  /** Every turn not over yet, the part that goes on beside the line too. idle() waits for them. */
+  private wholes = new Set<Promise<void>>();
   /** oneReaction: the message whose answer has already put its emoji this turn. */
   private reactedTo: string | undefined;
-  /** The Sources block of the web answer going out now; the message that is exactly it is sent with `sources: true`. */
-  private sourcesNow: string | undefined;
-  /** His messages in line behind the running one. /stop drops them, and says so. */
+  /** His messages in line, not taken yet. /stop drops them, and says so. */
   private lined = new Set<InboundMessage>();
-  /** Extra model note for the turn running now (S3: the owner's own voice note). */
-  private turnNote: string | undefined;
-  /** Set while a turn that may get a voice reply runs (S3 section T). */
-  private speech: Speech | undefined;
   private feel: Feel;
   private reactor: Reactor | undefined;
   private reactorMs: number;
@@ -396,27 +474,26 @@ export class App {
   /** M2-1: his plain typed lines waiting a moment to be read as one turn. Off without feel.burstMs. */
   /** M2-9: his messages that arrived while another one was being worked on. */
   private waited = new Set<string>();
-  private quoting: string | undefined;
   private burst: Burst | undefined;
-  /** M2-3: the "Searching..." line of the turn running now. Off without feel.searching. */
-  private statusLine: StatusLine | undefined;
-  /** Bubbles: set while a reply goes out in several messages; /stop waits for it and cuts its pauses. */
-  private bubbling: Promise<void> | undefined;
-  /** The running turn's message is in the chat the model reads (a photo still downloading is not yet). */
-  private rowIn = false;
+  /** Bubbles: the replies going out in several messages now; /stop waits for them and cuts their pauses. */
+  private bubblings = new Set<Promise<void>>();
   /** Counts the owner's messages as they arrive, so a reply going out in parts can tell that he wrote in between. */
   private ownerSeq = 0;
   /** Emoji picks still running, so /stop can end them. */
   private pickers = new Set<AbortController>();
-  private skipPause: (() => void) | undefined;
+  private skips = new Set<() => void>();
   /** Hands: the brain with real tools, and what draws its pictures. Undefined: the text-only path, unchanged. */
   private hands: HandsRunner | undefined;
   private picture: Renderer | undefined;
-  /** Hands: the agent run of the turn in progress. /stop ends it. */
-  private handsFlight: AbortController | undefined;
-  /** Hands: every lookup and model call a run has going beside each other. /stop ends them all. */
+  /** Hands: the runs in flight, oldest first, at most HANDS_AT_ONCE. /stop ends them all. */
+  private jobs = new Set<Job>();
+  /** Hands: a message that waits for one of those runs to end before its own starts. It holds the line, so there is at most one. */
+  private slotWaiters: (() => void)[] = [];
+  /** Every lookup, download and model call going on now, of every turn. /stop ends them all. */
   private flights = new Set<AbortController>();
-  /** Hands: his lines that were waiting in line and were read together with the one before them. Their own turn is skipped. */
+  /** Cards of two turns are made one turn after the other. */
+  private cardLine: Promise<void> = Promise.resolve();
+  private liveStatus: { holdMs: number; steps: StepOptions };
 
   constructor(
     private store: Store,
@@ -443,6 +520,10 @@ export class App {
     this.reactorMs = opts.reactorMs ?? REACTOR_TIMEOUT_MS;
     this.hands = opts.hands;
     this.picture = opts.picture;
+    this.liveStatus = {
+      holdMs: opts.liveStatus?.holdMs ?? STATUS_HOLD_MS,
+      steps: { ...(opts.liveStatus?.gapMs !== undefined ? { gapMs: opts.liveStatus.gapMs } : {}), ...(opts.liveStatus?.replaceMaxMs !== undefined ? { replaceMaxMs: opts.liveStatus.replaceMaxMs } : {}) },
+    };
     this.feelSetup();
     this.friend = opts.feel?.friend ? opts.friend : undefined;
     if (this.friend) this.friend.busy = () => this.queued > 0;
@@ -462,9 +543,15 @@ export class App {
   }
 
   /** Resolves when every message taken so far has been handled. For shutdown. */
-  idle(): Promise<void> {
+  async idle(): Promise<void> {
     this.burst?.flush(); // M2-1: lines still waiting are read now
-    return this.queue;
+    // The line itself, and every run that goes on beside it.
+    for (;;) {
+      const queue = this.queue;
+      await queue;
+      await Promise.all([...this.wholes]);
+      if (queue === this.queue && this.wholes.size === 0) return;
+    }
   }
 
   enqueue(m: InboundMessage): Promise<void> {
@@ -484,10 +571,15 @@ export class App {
     // /stop must not wait in line behind the work it is meant to halt.
     if (/^\/stop(@\w+)?(\s|$)/i.test(m.text.trim()) && this.gate.isOwner(m.channel, m.senderId)) {
       this.epoch++;
-      this.inFlight?.abort();
+      // Every message being worked on, the runs side by side too. From here none of them sends anything.
+      const turns = [...this.open];
       // A hands run that is still working is halted even when a picture of it already went out.
-      const handsRunning = this.handsFlight !== undefined;
-      this.handsFlight?.abort();
+      const flying = new Set(turns.filter((t) => t.job?.flight !== undefined));
+      for (const j of this.jobs) {
+        j.cancelled = true;
+        j.flight?.abort();
+      }
+      this.jobs.clear();
       for (const f of this.flights) f.abort();
       this.flights.clear();
       this.lastMedia = undefined;
@@ -498,39 +590,45 @@ export class App {
       this.react(m, '🫡');
       // M2: lines still waiting to be read are dropped, a "Searching..." line says Stopped, and the reply names what was halted.
       const waiting = this.burst?.drop();
-      this.statusLine?.stop();
+      for (const t of turns) t.status?.stop();
       this.waited.clear();
       for (const p of this.pickers) p.abort(); // an emoji pick still running ends its model process
       // A turn whose answer is already going out was not halted: its reminder is set, its words are in the chat.
       // Saying "Stopped: ..." under "Reminder set: ..." would contradict it (his retest, 13 Dec 2026).
-      const answering = this.running !== undefined && this.answered && !handsRunning;
-      const halted = this.running && (!this.answered || handsRunning) ? this.running : undefined;
+      const halted = turns.filter((t) => !t.answered || flying.has(t));
+      const answering = turns.length > 0 && halted.length === 0;
       // Messages of his that were in line and are dropped now, unread.
-      const unread = waiting ?? [...this.lined].find((x) => x !== this.running);
+      const unread = waiting ?? [...this.lined].find((x) => !turns.some((t) => t.m === x));
       this.lined.clear();
-      // What the halted turn had already done (a reminder set before its lookup) stays, and he is told.
-      const done = halted ? this.ownDone : [];
-      this.ownDone = [];
+      // What a halted turn had already done (a reminder set before its lookup) stays, and he is told.
+      const done = halted.flatMap((t) => t.ownDone);
+      for (const t of turns) t.ownDone = [];
+      this.open.clear();
       let stopped: string = TEXT.stopped;
       if (this.feel.stopSays) {
-        const named = stopSays(halted ?? (answering ? undefined : unread));
+        // Each halted request is named, the oldest first.
+        const names = halted.map((t) => stopSays(t.m)).filter((x): x is string => x !== undefined);
+        const named = names.length > 0 ? names.map((x, i) => (i === 0 ? x : x.replace(/^Stopped: /, 'Also stopped: '))).join('\n') : stopSays(answering ? undefined : unread);
         // Under an answer that just went out, "Stopped: ..." would read as if that answer was undone.
         const notRead = answering ? stopSays(unread)?.replace(/^Stopped: /, 'Stopped. Not read: ') : undefined;
         stopped = named ?? notRead ?? TEXT.stopped;
       }
       if (done.length > 0) stopped = [stopped, ...done].join('\n');
-      // The halted request stays in the chat the model reads. Without this line it looks unanswered,
-      // and the model answers it on the owner's next message (seen on 13 Dec 2026: a stopped search came back on "hi").
-      if (halted && this.rowIn) {
-        const note = done.length > 0 ? [STOPPED_PART_NOTE, ...done].join('\n') : STOPPED_NOTE;
-        this.store.addMessage(halted.channel, { role: 'assistant', text: note }, this.now());
+      // The halted requests stay in the chat the model reads. Without this line they look unanswered,
+      // and the model answers them on the owner's next message (seen on 13 Dec 2026: a stopped search came back on "hi").
+      const rows = halted.filter((t) => t.rowIn);
+      if (rows.length > 0) {
+        const head = rows.length > 1 ? STOPPED_MANY_NOTE : done.length > 0 ? STOPPED_PART_NOTE : STOPPED_NOTE;
+        const note = done.length > 0 ? [rows.length > 1 ? `${head} What was done before stays:` : head, ...done].join('\n') : head;
+        this.store.addMessage(rows[0]!.m.channel, { role: 'assistant', text: note }, this.now());
       }
-      this.running = undefined;
+      // A message that waited for a run to end is let go: it sees that it was stopped.
+      for (const go of this.slotWaiters.splice(0)) go();
       // Every open card is cancelled first, so nothing can be approved after the owner said stop.
-      this.skipPause?.(); // a reply going out bubble by bubble finishes now, and "Stopped" comes after it
+      for (const skip of [...this.skips]) skip(); // a reply going out bubble by bubble finishes now, and "Stopped" comes after it
       return this.approvals
         .stopAll()
-        .then(() => this.bubbling)
+        .then(() => Promise.all([...this.bubblings]))
         .then(() => this.send(m, stopped))
         .catch((e) => this.store.audit('error', `stop: ${errText(e)}`));
     }
@@ -539,29 +637,36 @@ export class App {
     if (held) return held;
     this.markOvertaken(m);
     this.markWaited(m);
-    const epoch = this.epoch;
     // The reaction goes out now, before the message waits its turn, so he sees at once that it landed.
     if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId) && !/^\s*\//.test(m.text)) this.instantReact(m);
-    this.lined.add(m);
-    this.queue = this.queue
-      .then(() => (this.lined.delete(m), epoch === this.epoch ? this.turn(m, epoch) : this.store.audit('stop', 'queued message dropped')))
-      .catch((e) => {
-        this.store.audit('error', `handler: ${errText(e)}`);
-      });
-    if (mine) this.countTurn(this.queue);
-    return this.queue;
+    const done = this.line(m);
+    if (mine) this.countTurn(done);
+    return done;
   }
 
-  /** M2-1: a merged burst takes its place in line, as enqueue() does for one message. Its lines got their reaction on arrival. */
+  /**
+   * A message takes its place in line (M2-1: a merged burst too; its lines got their reaction on arrival).
+   * The line takes one message at a time, in arrival order, up to the point where its answer is being
+   * made by a hands run: from there the run goes on beside the line and his next message is taken at once.
+   * Resolves when the whole turn is over, the run too.
+   */
   private line(m: InboundMessage): Promise<void> {
     const epoch = this.epoch;
     this.lined.add(m);
-    this.queue = this.queue
-      .then(() => (this.lined.delete(m), epoch === this.epoch ? this.turn(m, epoch) : this.store.audit('stop', 'queued message dropped')))
+    let whole: Promise<void> | undefined;
+    const link = this.queue
+      .then(() => {
+        this.lined.delete(m);
+        if (epoch !== this.epoch) return void this.store.audit('stop', 'queued message dropped');
+        const t = this.turn(m, epoch);
+        whole = t.whole;
+        return t.front;
+      })
       .catch((e) => {
         this.store.audit('error', `handler: ${errText(e)}`);
       });
-    return this.queue;
+    this.queue = link;
+    return link.then(() => whole);
   }
 
   /** M2-9: the id to quote, once, when this message had to wait. */
@@ -574,14 +679,14 @@ export class App {
    * answered. That answer will land under his newer message, so it quotes the message it is for.
    */
   private markOvertaken(m: InboundMessage): void {
-    const r = this.running;
-    if (!this.feel.replyTo || !r?.messageId || r === m || r.channel !== 'telegram' || m.channel !== 'telegram') return;
-    if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) this.waited.add(r.messageId);
+    if (!this.feel.replyTo || m.channel !== 'telegram' || this.open.size === 0) return;
+    if (!this.gate.isPaired(m.channel) || !this.gate.isOwner(m.channel, m.senderId)) return;
+    for (const { m: r } of this.open) if (r.messageId && r !== m && r.channel === 'telegram') this.waited.add(r.messageId);
   }
 
   /** M2-9: a typed line from the owner that arrives while another turn runs will get a quoted answer. */
   private markWaited(m: InboundMessage): void {
-    if (!this.feel.replyTo || !this.running || m.tap || !m.messageId || m.channel !== 'telegram' || m.text.trim().startsWith('/')) return;
+    if (!this.feel.replyTo || this.open.size === 0 || m.tap || !m.messageId || m.channel !== 'telegram' || m.text.trim().startsWith('/')) return;
     if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) this.waited.add(m.messageId);
   }
 
@@ -590,13 +695,49 @@ export class App {
     if (this.feel.burstMs) {
       this.burst = new Burst(this.feel.burstMs, {
         owner: (m) => this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId),
-        cardOpen: () => this.approvals.open().length > 0 || this.running !== undefined,
+        cardOpen: () => this.approvals.open().length > 0 || this.open.size > 0,
         arrived: (m) => (this.markOvertaken(m), this.markWaited(m), this.instantReact(m)),
         line: (m) => this.line(m),
         dropped: () => this.store.audit('stop', 'queued message dropped'),
       });
     }
-    if (this.feel.searching) this.statusLine = new StatusLine(this.channel, (kind, detail) => this.store.audit(kind, detail));
+  }
+
+  /** The state of the turn a message belongs to. A message that never got a turn of its own (/stop) gets an empty one. */
+  private of(m: InboundMessage): Turn {
+    let t = this.turns.get(m);
+    if (!t) {
+      t = { m, epoch: this.epoch, answered: false, ownDone: [], rowIn: false, speech: undefined, note: undefined, status: undefined, quoting: undefined, sourcesNow: undefined, job: undefined, detach: () => {} };
+      this.turns.set(m, t);
+    }
+    return t;
+  }
+
+  /** One lookup, download or model call that /stop must be able to end. landed() takes it off the list again. */
+  private fly(): AbortController {
+    const ctl = new AbortController();
+    this.flights.add(ctl);
+    return ctl;
+  }
+
+  private landed(ctl: AbortController): void {
+    this.flights.delete(ctl);
+  }
+
+  /** Something went out to him: the status line of every other turn now sits above it. */
+  private passed(by: Turn | undefined): void {
+    for (const t of this.open) if (t !== by) t.status?.passedBy();
+  }
+
+  /**
+   * Cards of two turns that end at the same moment are made one turn after the other, so the
+   * newer turn's cards replace the older turn's as a whole, never half of them. None after /stop.
+   */
+  private propose(...a: Parameters<Approvals['proposeTurn']>): Promise<void> {
+    const epoch = this.epoch;
+    const next = this.cardLine.then(() => (epoch === this.epoch ? this.approvals.proposeTurn(...a) : undefined));
+    this.cardLine = next.catch(() => undefined);
+    return next;
   }
 
   /** M5: tells the Friend the owner just sent something (text, command, file, voice note or tap). False for anyone else. Never throws. */
@@ -684,8 +825,10 @@ export class App {
     // whether or not the model then answers, and its turn is handled like one right after a web page.
     const body = fwd ? `${FORWARDED_TEXT_LABEL} ${m.text.trim()}` : m.text;
     const kept = labels ? [labels, fwd ? body : m.text.trim()].filter(Boolean).join(' ') : body;
+    // Hands: with HANDS_AT_ONCE runs in flight this message waits for one of them to end, before it is put in the chat.
+    if (this.hands && !(await this.room(epoch))) return;
     this.store.addMessage(m.channel, { role: 'user', text: kept, ...(fwd ? { tainted: true } : {}) }, m.at);
-    this.rowIn = true;
+    this.of(m).rowIn = true;
     // Hands (M8): one agent run with real tools answers the message. Everything above (who may write, commands, sign-in codes, file checks) is unchanged.
     if (this.hands) return this.handsTurn(m, epoch, taken);
     if (taken) return this.mediaTurn(m, epoch, taken.media, taken.again);
@@ -745,8 +888,8 @@ export class App {
       const plain = own.text && own.lines.length === 0 && !this.historyTainted() && this.approvals.open().length === 0;
       const options = plain ? this.choices?.offer(reply.text, m) : undefined;
       if (options) {
-        this.speech?.said.push(own.text);
-        this.answered = true;
+        this.of(m).speech?.said.push(own.text);
+        this.of(m).answered = true;
         this.reactBeside(m, reply.text);
         // M5: a question left open by buttons is an open loop too (no outside text here: checked above).
         if (this.friend && !m.forwarded) this.friend.afterReply(m.text, reply.text, own.set.length);
@@ -778,7 +921,7 @@ export class App {
       else if (out || !w.write) await this.say(m, out || TEXT.noAnswer, false, { ...own, lines: [...own.lines, ...w.lines] });
       // M5 law 4: no open loop from a forwarded message, or while the chat holds outside text.
       if (this.friend && !m.forwarded && !this.historyTainted()) this.friend.afterReply(m.text, reply.text, own.set.length);
-      if (w.write && epoch === this.epoch) await this.approvals.proposeTurn(m.channel, m.senderId, [], w.write, this.historyTainted());
+      if (w.write && epoch === this.epoch) await this.propose(m.channel, m.senderId, [], w.write, this.historyTainted());
       else if (w.write) this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_CARD_NOTE }, this.now());
       return;
     }
@@ -787,12 +930,12 @@ export class App {
     // only cleaned and delivered (Rule of Two): no directive in it is ever applied, except that its REACT line may put one emoji from the fixed list on his message.
     const withOwn = (answer: string) => [answer, ...own.lines].filter(Boolean).join('\n');
     // Until the answer goes out, /stop shows these itself: a reminder set here must never stay unsaid.
-    this.ownDone = own.lines;
+    this.of(m).ownDone = own.lines;
     // M2-8: the first reply saw his own words only; its emoji lands while the lookup runs.
     this.reactBeside(m, reply.text);
     if (asked) return this.fromGoogle(m, epoch, asked, withOwn, setByOwn);
     if (query) {
-      this.statusLine?.show(m, 'web', this.quoteFor(m)); // M2-3
+      this.of(m).status?.show(m, 'web', this.quoteFor(m)); // M2-3
       const results = await this.lookUp(query, epoch);
       if (epoch !== this.epoch) return;
       // The owner's memory stays out of a turn that holds web text.
@@ -823,14 +966,12 @@ export class App {
     if (files.length === 0) {
       return last && this.now().getTime() - last.at <= FOLLOW_UP_MS ? { media: last.media, again: true } : undefined;
     }
-    const ctl = new AbortController();
-    this.inFlight = ctl;
-    this.flights.add(ctl);
+    const ctl = this.fly();
     let got: Awaited<ReturnType<typeof load>>;
     try {
       got = await load(files, ctl.signal);
     } finally {
-      this.inFlight = undefined;
+      this.landed(ctl);
     }
     if (epoch !== this.epoch) return 'done';
     if ('refuse' in got) {
@@ -924,7 +1065,8 @@ export class App {
     const allowed = guard ? readerLinks(webText) : [];
     if (guard) replyText = guardRawReply(replyText, allowed);
     // Law 4: a reply written from outside text never picks what is spoken; the shown answer is.
-    if (this.speech) this.speech.say = undefined;
+    const speech = this.of(m).speech;
+    if (speech) speech.say = undefined;
     const found = extractReminders(replyText, this.tz, this.now());
     const same = (a: ReminderRequest, b: ReminderRequest) =>
       a.at.getTime() === b.at.getTime() && a.repeat === b.repeat && (sameTime || (a.text === b.text && a.urgent === b.urgent));
@@ -947,7 +1089,7 @@ export class App {
       if (cards.length > 0 || w.write) this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_CARD_NOTE }, this.now());
       return;
     }
-    await this.approvals.proposeTurn(m.channel, m.senderId, cards, w.write, true, () => epoch === this.epoch);
+    await this.propose(m.channel, m.senderId, cards, w.write, true, () => epoch === this.epoch);
   }
 
   /**
@@ -1024,31 +1166,32 @@ export class App {
     /** A web answer: its Sources block ('' when it has none). With feel.webBubbles it goes out in bubbles too, the block last. */
     webBlock?: string,
   ): Promise<void> {
+    const t = this.of(m);
     const web = this.feel.bubbles === true && this.feel.webBubbles === true && webBlock !== undefined;
     // Bubbles: a chat reply written from his own words goes out line by line; the history keeps it as one reply.
     // Splitting a web answer into several messages changes nothing in what it may do: it is still marked as outside text.
     const parts = web
       ? bubbles(text, webBlock ? [webBlock] : [])
-      : this.feel.bubbles && undo && !tainted && !this.statusLine?.showing
+      : this.feel.bubbles && undo && !tainted && !t.status?.showing
         ? bubbles(text, undo.lines)
         : [unblock(text)];
     text = web ? unblock(text) : parts.join('\n');
-    this.speech?.said.push(text);
+    t.speech?.said.push(text);
     // An answer that takes the place of a "Searching..." line has not reached him until that line is rewritten.
-    this.answered = this.statusLine?.showing !== true;
+    t.answered = t.status?.showing !== true;
     this.store.addMessage(m.channel, { role: 'assistant', text, ...(tainted ? { tainted: true } : {}) }, this.now());
     // The app's own lines ("Reminder set: ...", "Saved: ..."): what they say is done, so he is told whatever happens to the rest.
     // Under a web answer they are the lines of the reply that asked for the lookup.
-    const own = (undo?.lines ?? (web ? this.ownDone : [])).filter(Boolean).join('\n');
-    this.sourcesNow = web && webBlock ? webBlock : undefined;
+    const own = (undo?.lines ?? (web ? t.ownDone : [])).filter(Boolean).join('\n');
+    t.sourcesNow = web && webBlock ? webBlock : undefined;
     try {
       let first = true;
-      if (web && parts.length > 1 && this.statusLine?.showing) {
+      if (web && parts.length > 1 && t.status?.showing) {
         // The first bubble is written over the "Searching..." line; the rest follow as new messages.
         const epoch = this.epoch;
-        const counted = this.answered;
-        if (await this.statusLine.replace(m, parts[0]!)) {
-          this.answered = true;
+        const counted = t.answered;
+        if (await t.status.replace(m, parts[0]!)) {
+          t.answered = true;
           parts.shift();
           first = false;
           if (epoch !== this.epoch) {
@@ -1084,18 +1227,19 @@ export class App {
       this.store.addMessage(m.channel, { role: 'assistant', text: told ? `${UNSENT_NOTE} He was told:\n${own}` : UNSENT_NOTE }, this.now());
       throw e;
     } finally {
-      this.sourcesNow = undefined;
+      t.sourcesNow = undefined;
     }
   }
 
   /** Sends the leading bubbles of a reply, then its last message. /stop waits for the whole of it. */
   private async inBubbles(m: InboundMessage, lead: string[], last: (cut: boolean) => Promise<void>): Promise<void> {
     let done = () => {};
-    this.bubbling = new Promise<void>((r) => (done = r));
+    const going = new Promise<void>((r) => (done = r));
+    this.bubblings.add(going);
     try {
       await last(await this.sendBubbles(m, lead));
     } finally {
-      this.bubbling = undefined;
+      this.bubblings.delete(going);
       done();
     }
   }
@@ -1105,20 +1249,21 @@ export class App {
     // With bubbles the first one carried the quote; the last message never quotes a second time.
     if (undo?.ids.length && this.feel.reminderButtons && this.taps && m.channel === 'telegram') return this.taps.sendSet(m, text, undo.set, undo.ids, quote ? this.quoteFor(m) : undefined);
     // M2-3: the first answer after a "Searching..." line is written over that line instead of sent as a new message.
+    const t = this.of(m);
     const epoch = this.epoch;
-    const counted = this.answered;
-    if (this.statusLine && (await this.statusLine.replace(m, text))) {
-      this.answered = true;
+    const counted = t.answered;
+    if (t.status && (await t.status.replace(m, text))) {
+      t.answered = true;
       return;
     }
     // /stop came while the line was still going out: it reads "Stopped." now, and no answer follows it.
-    if (this.statusLine && epoch !== this.epoch) {
+    if (t.status && epoch !== this.epoch) {
       // The answer is in the chat the model reads but he never saw it. When /stop itself treated the turn as halted, it wrote that line.
       if (counted) this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_NOTE }, this.now());
       return;
     }
-    this.answered = true;
-    if (quote) this.quoting = this.quoteFor(m); // with bubbles the first one carried the quote
+    t.answered = true;
+    if (quote) t.quoting = this.quoteFor(m); // with bubbles the first one carried the quote
     await this.send(m, text);
   }
 
@@ -1126,7 +1271,15 @@ export class App {
    * Acts on the reminders and memory changes in a reply that was written from the owner's own
    * words only. Returns what is left of the text and the app's own confirmation lines.
    */
-  private applyOwnDirectives(replyText: string, forwarded = false, ownerText?: string, typed = false, viaTool = false): { text: string; lines: string[]; set: ReminderRequest[]; ids: number[] } {
+  private applyOwnDirectives(
+    replyText: string,
+    forwarded = false,
+    ownerText?: string,
+    typed = false,
+    viaTool = false,
+    /** Hands: the chat as the run saw it. Lines he sent after its message are another run's. */
+    seen?: ChatTurn[],
+  ): { text: string; lines: string[]; set: ReminderRequest[]; ids: number[] } {
     const now = this.now();
     // M5 law 4: with outside text anywhere in the chat the model read, or a forwarded message, nothing is planned or saved unseen.
     const outside = this.friend !== undefined && (forwarded || this.historyTainted());
@@ -1141,7 +1294,7 @@ export class App {
     const room = Math.max(0, MAX_FACTS - (facts.length - mem.forget.length));
     // M5: a fact the model noticed in passing is saved without a line. One he asked for keeps its line.
     // A save he did not ask for in this message shows no "Saved:" line, marked quiet by the model or not (his retest, 13 Dec 2026).
-    const q = this.friend ? quietSaves(mem, facts, !outside, ownerText === undefined || this.askedToKeep(ownerText)) : undefined;
+    const q = this.friend ? quietSaves(mem, facts, !outside, ownerText === undefined || this.askedToKeep(ownerText, seen)) : undefined;
     const remember = q?.remember ?? mem.remember;
     const saved = remember.slice(0, room);
     // His own message is kept beside the fact, so a later "who told you that" is answered with what he wrote.
@@ -1176,18 +1329,16 @@ export class App {
    * He asked for it to be kept: in this message, or in his message before it (when the model
    * asked back "Kab hai?" and this one is his answer). Only his own typed lines count.
    */
-  private askedToKeep(ownerText: string): boolean {
+  private askedToKeep(ownerText: string, seen?: ChatTurn[]): boolean {
     if (asksToKeep(ownerText)) return true;
-    const mine = this.store.recentMessages(6).filter((t) => t.role === 'user' && !t.tainted);
+    const mine = (seen?.slice(-6) ?? this.store.recentMessages(6)).filter((t) => t.role === 'user' && !t.tainted);
     const before = mine.at(-2);
     return before !== undefined && asksToKeep(before.text);
   }
 
   /** The quarantined reader gets the search words only. Undefined means the search failed. */
   private async lookUp(query: string, epoch: number): Promise<string | undefined> {
-    const ctl = new AbortController();
-    this.inFlight = ctl;
-    this.flights.add(ctl);
+    const ctl = this.fly();
     try {
       const r = await this.reader!.search(query, ctl.signal);
       this.store.audit('web', `search done, ${r.text.length} chars back`);
@@ -1196,7 +1347,7 @@ export class App {
       if (epoch === this.epoch) this.store.audit('error', `web: ${errText(e)}`);
       return undefined;
     } finally {
-      this.inFlight = undefined;
+      this.landed(ctl);
     }
   }
 
@@ -1216,11 +1367,9 @@ export class App {
     if (asked === 'bad') return say(TEXT.lookupRejected);
     const google = this.google;
     if (!google?.connected()) return say(TEXT.googleOff);
-    this.statusLine?.show(m, asked.kind, this.quoteFor(m)); // M2-3
+    this.of(m).status?.show(m, asked.kind, this.quoteFor(m)); // M2-3
 
-    const ctl = new AbortController();
-    this.inFlight = ctl;
-    this.flights.add(ctl);
+    const ctl = this.fly();
     let list: string;
     let range = '';
     try {
@@ -1241,7 +1390,7 @@ export class App {
       // A sign-in Google no longer accepts has been deleted by now.
       return say(google.connected() ? TEXT.googleFailed : TEXT.googleOff);
     } finally {
-      this.inFlight = undefined;
+      this.landed(ctl);
     }
     if (epoch !== this.epoch) return;
 
@@ -1258,16 +1407,14 @@ export class App {
 
   /** The owner pasted the address from the Google sign-in. Only the outcome is logged. */
   private async finishSignIn(m: InboundMessage, pasted: string, epoch: number): Promise<void> {
-    const ctl = new AbortController();
-    this.inFlight = ctl;
-    this.flights.add(ctl);
+    const ctl = this.fly();
     let result: SignIn = 'expired';
     try {
       if (this.google) result = await this.google.finish(pasted, ctl.signal);
     } catch {
       result = 'failed';
     } finally {
-      this.inFlight = undefined;
+      this.landed(ctl);
     }
     if (epoch !== this.epoch) return;
     this.store.audit('mail', `google sign-in: ${result}`);
@@ -1308,8 +1455,7 @@ export class App {
    * - A picture or file goes to the owner only, and is drawn with the network off.
    */
   private async handsTurn(m: InboundMessage, epoch: number, taken?: { media: Attachment[]; again: boolean }): Promise<void> {
-    const hands = this.hands!;
-    const fwd = m.forwarded === true;
+    const t = this.of(m);
     const media = taken?.media;
     if (media && !taken.again) {
       this.lastMedia = { at: this.now().getTime(), media };
@@ -1317,7 +1463,38 @@ export class App {
       this.mediaTimer = setTimeout(() => (this.lastMedia = undefined), FOLLOW_UP_MS + 1000);
       this.mediaTimer.unref();
     }
-    // Each line of his is answered on its own, in order (his choice, 15 Dec): lines waiting behind this one get their own run.
+    // Runs side by side (M10): this run does not wait for the ones in flight. There is room for it: handle() waited for that.
+    const fwd = m.forwarded === true;
+    const ownerText = m.text.trim();
+    const what = fwd ? 'a message he forwarded' : ownerText ? `"${ownerText.replace(/\s+/g, ' ').slice(0, JOB_SAYS_MAX)}"` : 'a photo, a file or a voice note he sent';
+    const job: Job = { m, turn: t, what, startedAt: this.now(), step: undefined, flight: undefined, cancelled: false, set: [], peers: new Set(), beat: undefined, done: [] };
+    for (const j of this.jobs) {
+      j.peers.add(job);
+      job.peers.add(j);
+    }
+    this.jobs.add(job);
+    t.job = job;
+    // Everything the run reads of the chat is read now, before the line moves on: its view is the chat as of his message.
+    const run = this.handsRun(m, epoch, taken, t, job);
+    // From here the line takes his next message, while this run goes on.
+    t.detach();
+    try {
+      await run;
+    } finally {
+      this.jobs.delete(job);
+      job.flight = undefined;
+      clearInterval(job.beat);
+      t.job = undefined;
+      this.slotWaiters.shift()?.();
+    }
+  }
+
+  /** One hands run, from the note the model is given to the last message out. See handsTurn. */
+  private async handsRun(m: InboundMessage, epoch: number, taken: { media: Attachment[]; again: boolean } | undefined, t: Turn, job: Job): Promise<void> {
+    const hands = this.hands!;
+    const fwd = m.forwarded === true;
+    const media = taken?.media;
+    // Each line of his is answered on its own (his choice, 15 Dec): a line he sends while this runs gets its own run beside it.
     const latest = m;
     const ownerText = m.text.trim();
     const voice = m.text.startsWith(VOICE_PREFIX);
@@ -1330,8 +1507,9 @@ export class App {
     let fromUntrusted = fwd || media !== undefined;
     let lookedUp = false;
     let webText: string | undefined;
-    const own: { lines: string[]; set: ReminderRequest[]; ids: number[] } = { lines: [], set: [], ids: [] };
-    this.ownDone = own.lines;
+    // Its own lines and the reminders it set are also the job's, so /stop and a run beside it can see them.
+    const own: { lines: string[]; set: ReminderRequest[]; ids: number[] } = { lines: job.done, set: job.set, ids: [] };
+    t.ownDone = own.lines;
     const cards: ReminderRequest[] = [];
     let write: WriteRequest | undefined;
     let reacted: string | undefined;
@@ -1352,14 +1530,22 @@ export class App {
     let deep = false;
     // The facts as the model was shown them: a number it gives means that list, whatever was dropped since.
     const shownFacts = this.store.facts();
-    const stopped = () => epoch !== this.epoch || !open;
+    const stopped = () => epoch !== this.epoch || !open || job.cancelled;
+    // The chat as of his message. Every try of this run, and its own-words check, read this and nothing newer:
+    // a line he sends later, or an answer another run writes meanwhile, belongs to that other run.
+    const history = this.store.recentMessages(HISTORY_TURNS);
+    const hisLines = this.hisLinesOnly();
+    // The runs in flight when this one starts, in the order the model is shown them.
+    const others = [...this.jobs].filter((j) => j !== job && !j.cancelled);
 
     /** Law 4: what his own words alone ask for, carried out once. Undefined: nothing, so the caller falls back to a card or a no. */
     const ownWords = (): Promise<string[] | undefined> =>
       (checked ??= (async () => {
         if (fwd || (media !== undefined && !typed)) return undefined;
         // As on the caption path (M7): the check reads his own typed lines and nothing else; every answer of the agent's is hidden.
-        const clean = await this.ask(m, epoch, media ? CAPTION_NOTE : HIDDEN_NOTE, true, undefined, this.hisLinesOnly(), true);
+        // With other runs beside this one, his earlier lines can stand there with no answer yet: they are those runs' to carry out.
+        const apart = job.peers.size > 0 ? `\n\n${APART_NOTE}` : '';
+        const clean = await this.ask(m, epoch, `${media ? CAPTION_NOTE : HIDDEN_NOTE}${apart}`, true, undefined, hisLines, true);
         if (!clean || stopped()) return undefined;
         this.store.audit('model', `${clean.model} in=${clean.inputTokens} out=${clean.outputTokens}`);
         const text = clean.text.slice(0, MAX_REPLY);
@@ -1369,13 +1555,14 @@ export class App {
         const have = new Set(this.store.facts().map((f) => f.fact));
         const again = (l: string): boolean => {
           const r = extractReminders(l, this.tz, this.now()).requests[0];
-          if (r) return own.set.some((o) => o.at.getTime() === r.at.getTime() && o.text === r.text);
+          // Also not what a run beside this one has set from the same words of his.
+          if (r) return [own.set, ...[...job.peers].map((j) => j.set)].some((set) => set.some((o) => o.at.getTime() === r.at.getTime() && o.text === r.text));
           return extractMemory(l, this.store.facts()).remember.some((f) => have.has(f));
         };
         // Only the REMIND, REMEMBER and FORGET lines themselves count, each cut out of that reply.
         const lines = findDirectives(text, ['REMIND', 'REMEMBER', 'FORGET']).map((d) => text.slice(d.start, d.end)).filter((l) => !again(l)).join('\n');
         if (!lines) return [];
-        const r = this.applyOwnDirectives(lines, false, ownerText, typed, true);
+        const r = this.applyOwnDirectives(lines, false, ownerText, typed, true, history);
         own.lines.push(...r.lines);
         own.set.push(...r.set);
         own.ids.push(...r.ids);
@@ -1436,16 +1623,18 @@ export class App {
           if (!this.picture) throw new ToolRefused('No browser was found on the PC to draw with. Tell him: Edge or Chrome is needed, or AGENT_BROWSER in .env must point to one.');
           const ctl = new AbortController();
           const onStop = () => ctl.abort();
-          this.handsFlight?.signal.addEventListener('abort', onStop, { once: true });
+          const flight = job.flight;
+          flight?.signal.addEventListener('abort', onStop, { once: true });
           let png: Uint8Array;
           try {
             png = await this.picture(html, typeof a.width === 'number' ? a.width : undefined, typeof a.height === 'number' ? a.height : undefined, ctl.signal);
           } catch (e) {
             if (e instanceof NoBrowser) throw new ToolRefused('No browser was found on the PC to draw with. Tell him: Edge or Chrome is needed, or AGENT_BROWSER in .env must point to one.');
+            if (e instanceof BlankPicture) throw new ToolRefused('The picture came out empty: nothing on the page shows in a still frame (it starts hidden, off screen, or only shows on hover). Draw it again with everything visible without animation, or tell him plainly.');
             this.store.audit('error', `picture: ${errText(e)}`);
             throw new ToolRefused('The picture could not be drawn this time. You may try once more with a simpler page; otherwise tell him plainly.');
           } finally {
-            this.handsFlight?.signal.removeEventListener('abort', onStop);
+            flight?.signal.removeEventListener('abort', onStop);
           }
           // A run that failed while this was being drawn has been given up on: its picture is not sent, the next try draws its own.
           if (stopped() || ctl.signal.aborted) throw new ToolRefused('He stopped this. Do nothing more.');
@@ -1453,8 +1642,9 @@ export class App {
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
           sending = true;
           await this.channel.sendPhoto(m.senderId, png, caption || undefined, m.channel);
+          this.passed(undefined); // every status line now sits above the picture
           delivered++;
-          this.answered = true;
+          t.answered = true;
           this.store.audit('send', `${m.channel} picture ${png.length} bytes`);
           this.store.addMessage(m.channel, { role: 'assistant', text: caption ? `[picture sent: ${caption}]` : '[picture sent]', ...(fromUntrusted ? { tainted: true } : {}) }, this.now());
           return 'The picture is in the chat now. He sees it with your caption.';
@@ -1469,8 +1659,9 @@ export class App {
           sending = true;
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
           await this.channel.sendFile(m.senderId, fileName, new TextEncoder().encode(content), caption || undefined, m.channel);
+          this.passed(undefined);
           delivered++;
-          this.answered = true;
+          t.answered = true;
           this.store.audit('send', `${m.channel} file ${content.length} chars`);
           this.store.addMessage(m.channel, { role: 'assistant', text: `[file sent: ${fileName.replace(/[^\w.\- ]/g, '_')}]`, ...(fromUntrusted ? { tainted: true } : {}) }, this.now());
           return 'The file is in the chat now.';
@@ -1480,7 +1671,7 @@ export class App {
           const queries = (Array.isArray(a.queries) ? a.queries : typeof a.q === 'string' ? [a.q] : []).map((q) => s(q, MAX_QUERY)).filter(Boolean).slice(0, 3);
           if (queries.length === 0) throw new ToolRefused('No search words given.');
           lookupGate('lookup', true);
-          this.statusLine?.show(m, 'web', this.quoteFor(m));
+          t.status?.show(m, 'web', this.quoteFor(m));
           const parts: string[] = [];
           const texts: string[] = [];
           for (const q of queries) {
@@ -1507,10 +1698,8 @@ export class App {
           const asked = googleAsk(name === 'read_mail' ? `[[MAIL ${JSON.stringify({ q: a.q })}]]` : `[[CALENDAR ${JSON.stringify({ from: a.from, to: a.to })}]]`);
           if (!asked || asked === 'bad') throw new ToolRefused(TEXT.lookupRejected);
           lookupGate(name === 'read_mail' ? 'mail lookup' : 'calendar lookup');
-          this.statusLine?.show(m, asked.kind, this.quoteFor(m));
-          const ctl = new AbortController();
-          this.inFlight = ctl;
-    this.flights.add(ctl);
+          t.status?.show(m, asked.kind, this.quoteFor(m));
+          const ctl = this.fly();
           let list: string;
           try {
             if (asked.kind === 'mail') {
@@ -1527,7 +1716,7 @@ export class App {
             this.store.audit('error', `google: ${errText(e)}`);
             throw new ToolRefused(google.connected() ? TEXT.googleFailed : TEXT.googleOff);
           } finally {
-            this.inFlight = undefined;
+            this.landed(ctl);
           }
           outside = true;
           fromUntrusted = true;
@@ -1546,7 +1735,7 @@ export class App {
           return 'The app sends this question with the buttons right after your reply. Do not write the question again in your final message.';
         }
         case 'say': {
-          if (!this.speech?.wanted) throw new ToolRefused('No voice note goes out with this answer. Just write.');
+          if (!t.speech?.wanted) throw new ToolRefused('No voice note goes out with this answer. Just write.');
           const say = takeSay(`[[SAY ${JSON.stringify({ lang: a.lang, text: a.text })}]]`).say;
           if (!say) throw new ToolRefused('Those words cannot be spoken: plain words only, not too long, "hi" in Devanagari or "en" in English, with no link, address or code.');
           spoken = say;
@@ -1556,8 +1745,26 @@ export class App {
           if (deep) return 'You already have more thinking time for this message. Go on.';
           if (sending || delivered > 0 || acted || lookedUp || checked || cards.length > 0 || write || asked) return 'Too late for this message: something was already done. Go on as you are.';
           restart = true;
-          this.handsFlight?.abort();
+          job.flight?.abort();
           throw new ToolRefused('Starting again with more thinking time.');
+        }
+        case 'stop_job': {
+          // Only his own words can end his work: never a forwarded message, never a photo or file with no words of his.
+          if (fwd || !ownerText) throw new ToolRefused('Only his own words can stop your work. Nothing was stopped.');
+          const n = typeof a.n === 'number' ? a.n : undefined;
+          // By the numbers of the list this run was shown. Decided here, not by the model: only runs of the paired owner, and never this run itself.
+          const picked = (n === undefined ? others : [others[n - 1]]).filter((j): j is Job => j !== undefined && j !== job);
+          const mine = picked.filter((j) => this.jobs.has(j) && !j.cancelled && j.flight !== undefined && this.gate.isPaired(j.m.channel) && this.gate.isOwner(j.m.channel, j.m.senderId));
+          if (mine.length === 0) throw new ToolRefused(others.length === 0 ? 'Nothing else is running now, so there is nothing to stop.' : 'That work is no longer running: it has finished or was stopped already. Nothing was stopped.');
+          const told: string[] = [];
+          for (const j of mine) {
+            this.endJob(j);
+            // The app says it in its own line under the reply, so work of his is never stopped unseen.
+            told.push(stopSays(j.turn.m) ?? STOP_SAYS_NO_TEXT, ...j.done.splice(0));
+          }
+          own.lines.push(...told);
+          this.store.audit('stop', `hands: ${mine.length} run(s) stopped on his ask`);
+          return `Stopped. The app shows him this under your reply, so do not repeat it: ${told.join(' | ')}. What that work had already sent stays in the chat. If he wants something else instead, do it now.`;
         }
         case 'set_reminder':
           return act('REMIND', { at: a.at, repeat: typeof a.repeat === 'string' ? a.repeat : 'none', text: a.text, urgent: a.urgent === true });
@@ -1604,17 +1811,42 @@ export class App {
         : outside
           ? 'Text he did not write (a web page, mail, photo, file or forwarded message) is still in view in this chat. The app checks any reminder or memory change against his own words.'
           : '';
-    const voiceLine = this.speech?.wanted ? 'This answer also goes to him as a voice note. Call say with the words to be spoken: written for the ear, short, not a copy of your text.' : '';
-    const note = [`${timeNote(this.now(), this.tz)}${memory}`, lookups, friendNote, seen, voiceLine, this.turnNote ?? ''].filter(Boolean).join('\n\n');
+    const voiceLine = t.speech?.wanted ? 'This answer also goes to him as a voice note. Call say with the words to be spoken: written for the ear, short, not a copy of your text.' : '';
+    // Work still going on from his earlier messages: this run answers his new message and leaves that work alone.
+    const busy =
+      others.length === 0
+        ? ''
+        : [
+            'Other work of yours for him is still running in the background, from his earlier messages:',
+            ...others.map((j, i) => `${i + 1}. ${j.what}, started ${ago(this.now().getTime() - j.startedAt.getTime())}${this.stepOf(j) ? `, now: ${this.stepOf(j)}` : ''}.`),
+            'That work goes on by itself as he first asked for it, and its result arrives in this chat on its own when it is ready. It cannot be changed from here. Do not do it again here and do not send its result from here. Answer his new message now, and keep your words brief. If he asks how it is going, tell him from the lines above. If he wants that work cancelled, or something else instead of it, call stop_job first.',
+          ].join('\n');
+    const note = [`${timeNote(this.now(), this.tz)}${memory}`, lookups, friendNote, seen, busy, voiceLine, t.note ?? ''].filter(Boolean).join('\n\n');
+    // Live status: each step the run takes changes the turn's line. Fixed app words only, picked by the kind of step.
+    const started = Date.now();
+    const onStep = (step: Step): void => {
+      if (stopped()) return;
+      const words = stepWords(step, job.startedAt, this.now());
+      if (!words) return;
+      job.step = step;
+      // The line quotes his message when he has written again since, so he can tell which work it is about.
+      // The quote is not used up: the answer itself may still carry it.
+      const quote = m.messageId && this.waited.has(m.messageId) ? m.messageId : undefined;
+      t.status?.step(m, words, quote, Math.max(0, this.liveStatus.holdMs - (Date.now() - started)));
+    };
+    // During one long step the words can still change (how long it has been going): they are looked at again now and then.
+    const beat = setInterval(() => (job.step ? onStep(job.step) : undefined), STATUS_BEAT_MS);
+    beat.unref();
+    job.beat = beat;
 
     let reply: BrainReply | undefined;
     for (let attempt = 1; attempt <= 2 && !reply; attempt++) {
       const ctl = new AbortController();
-      this.handsFlight = ctl;
+      job.flight = ctl;
       asked = undefined;
       spoken = undefined;
       try {
-        reply = await hands.run(this.store.recentMessages(HISTORY_TURNS), { note, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), call });
+        reply = await hands.run(history, { note, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), call, onStep });
       } catch (e) {
         if (stopped()) return; // halted by /stop
         if (restart) {
@@ -1630,22 +1862,28 @@ export class App {
         // A run that already sent, set or looked up something is not started again: it would do it twice.
         if (sending || delivered > 0 || acted || lookedUp || checked || cards.length > 0 || write) break;
       } finally {
-        this.handsFlight = undefined;
+        if (job.flight === ctl) job.flight = undefined;
+        // Any way out of the loop but a further try ends the look at the step.
+        if (reply || stopped()) clearInterval(beat);
       }
     }
-    // The run is over. From here a tool call of it that is still on its way is refused.
+    clearInterval(beat);
+    // He had this work stopped from another run while it was between two tries.
+    if (job.cancelled) return;
+    // The run is over. From here a tool call of it that is still on its way is refused, and no further step is shown.
     open = false;
+    t.status?.settle();
     if (epoch !== this.epoch) return;
     if (!reply) {
       // What was done is still said; the rest is one honest line.
       if (own.lines.length > 0) await this.say(m, own.lines.join('\n'), fromUntrusted);
       if (delivered === 0 || own.lines.length === 0) await this.send(m, TEXT.brainDown);
-      if (cards.length > 0 || write) await this.approvals.proposeTurn(m.channel, m.senderId, cards, write, true, () => epoch === this.epoch);
+      if (cards.length > 0 || write) await this.propose(m.channel, m.senderId, cards, write, true, () => epoch === this.epoch);
       return;
     }
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
     // Its own spoken words (his choice, 15 Dec), never from an answer written out of other people's text.
-    if (this.speech) this.speech.say = fromUntrusted ? undefined : spoken;
+    if (t.speech) t.speech.say = fromUntrusted ? undefined : spoken;
     // Buttons only under a question that saw his own words only; otherwise it goes out as plain words.
     const question = asked;
     const buttons = question !== undefined && !outside && !fromUntrusted;
@@ -1664,12 +1902,12 @@ export class App {
     if (webText !== undefined && text) {
       // said above
     } else if (!text && tail.length === 0) {
-      if (delivered > 0 || cards.length > 0 || write || question) this.answered = true;
+      if (delivered > 0 || cards.length > 0 || write || question) t.answered = true;
       else if (reacted) {
         // The reaction it tapped is the whole answer. Law 5: with a card waiting, a bare emoji on "theek hai bhej do" would read as done.
         if (this.approvals.open().length > 0) await this.say(m, m.channel === 'whatsapp' || m.channel === 'imessage' ? WA_COMMAND_TEXT.typedApproval : CARD.typedApproval, fromUntrusted);
         else {
-          this.answered = true;
+          t.answered = true;
           this.store.addMessage(m.channel, { role: 'assistant', text: reactedLine(reacted), ...(fromUntrusted ? { tainted: true } : {}) }, this.now());
           // A chat app with no reactions, or one that refused this one, gets the emoji as a message.
           if (!(await (reactSent ?? Promise.resolve(false)))) await this.send(m, reacted);
@@ -1683,16 +1921,41 @@ export class App {
     }
     if (question && epoch === this.epoch) {
       if (buttons) {
-        this.speech?.said.push(question.question);
+        t.speech?.said.push(question.question);
         await this.choices!.ask(m, question.question, question.options);
-        this.answered = true;
+        t.answered = true;
       } else await this.say(m, question.question, true);
     }
     // M5 law 4: no open loop from a forwarded message, or while the chat holds outside text.
     if (this.friend && !fwd && !this.historyTainted()) this.friend.afterReply(ownerText, reply.text, own.set.length);
     if (cards.length === 0 && !write) return;
     if (epoch !== this.epoch) return void this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_CARD_NOTE }, this.now());
-    await this.approvals.proposeTurn(m.channel, m.senderId, cards, write, outside || this.historyTainted(), () => epoch === this.epoch);
+    await this.propose(m.channel, m.senderId, cards, write, outside || this.historyTainted(), () => epoch === this.epoch);
+  }
+
+  /**
+   * Hands: room for one more run. At most HANDS_AT_ONCE go on side by side; a message over that waits here.
+   * It holds the line while it waits, so the messages after it keep their order, and it is put in the chat only
+   * when its run starts: every run begins with its own message as the last one in the chat. False: /stop came.
+   */
+  private async room(epoch: number): Promise<boolean> {
+    while (this.jobs.size >= HANDS_AT_ONCE && epoch === this.epoch) await new Promise<void>((go) => this.slotWaiters.push(go));
+    return epoch === this.epoch;
+  }
+
+  /** Hands: he had one run stopped from another (stop_job). It sends nothing more; what it already sent stays. */
+  private endJob(j: Job): void {
+    j.cancelled = true;
+    j.flight?.abort();
+    j.turn.status?.stop(); // its line says so at once, as after /stop
+    // It no longer counts as running: the next run is not told of it, and its place is free.
+    this.jobs.delete(j);
+    this.slotWaiters.shift()?.();
+  }
+
+  /** Hands: what a run is doing now, in the words of its status line. Undefined before its first step with words. */
+  private stepOf(j: Job): string | undefined {
+    return j.step ? stepWords(j.step, j.startedAt, this.now()) : undefined;
   }
 
   /** One model call with one retry. The owner hears within slowMs if it is slow or failing. */
@@ -1707,29 +1970,27 @@ export class App {
     quiet = false,
   ): Promise<BrainReply | undefined> {
     const memory = withMemory ? `\n\n${memoryNote(this.store.facts(), this.tz)}` : '';
-    const voice = `${this.turnNote ? `\n\n${this.turnNote}` : ''}${this.speech?.wanted ? `\n\n${SAY_NOTE}` : ''}`;
+    const voice = `${this.of(m).note ? `\n\n${this.of(m).note}` : ''}${this.of(m).speech?.wanted ? `\n\n${SAY_NOTE}` : ''}`;
     const note = `${timeNote(this.now(), this.tz)}${memory}\n\n${extra}${voice}`;
     let telling: Promise<void> | undefined;
     // At most one "still working" and one "trouble" notice per message, however many model calls it takes.
     const tell = async (text: string) => {
       const key = `${text}`;
-      if (quiet || epoch !== this.epoch || (this.noticed.m === m && this.noticed.texts.has(key))) return;
-      if (this.noticed.m !== m) this.noticed = { m, texts: new Set() };
-      this.noticed.texts.add(key);
-      this.statusLine?.passedBy();
+      const told = this.noticed.get(m) ?? new Set<string>();
+      if (quiet || epoch !== this.epoch || told.has(key)) return;
+      this.noticed.set(m, told.add(key));
+      this.of(m).status?.passedBy();
       await this.send(m, text).catch(() => undefined);
     };
 
     for (let attempt = 1; attempt <= 2; attempt++) {
-      const ctl = new AbortController();
-      this.inFlight = ctl;
-    this.flights.add(ctl);
+      const ctl = this.fly();
       // With quietWait no fixed line fills a long wait: "typing" is on show the whole time.
       const slow = this.waitsQuietly(m) ? undefined : setTimeout(() => (telling = tell(TEXT.working)), this.slowMs);
       try {
         const reply = await this.brain.reply(history ?? this.store.recentMessages(HISTORY_TURNS), { note, signal: ctl.signal, ...(attachments ? { attachments } : {}) });
         await telling; // the notice, if one is on its way, must land before the answer
-        return this.withoutSay(reply);
+        return this.withoutSay(m, reply);
       } catch (e) {
         if (epoch !== this.epoch) return undefined; // halted by /stop
         this.store.audit('error', `brain attempt ${attempt}: ${errText(e)}`);
@@ -1737,7 +1998,7 @@ export class App {
         if (epoch !== this.epoch) return undefined; // /stop arrived while the notice was going out
       } finally {
         clearTimeout(slow);
-        this.inFlight = undefined;
+        this.landed(ctl);
       }
     }
     if (!quiet) await this.send(m, TEXT.brainDown);
@@ -1833,9 +2094,7 @@ export class App {
         if (this.briefWriter.hasWeather()) {
           weather = city ? ` Weather for ${city}.` : ' To add the weather, send /brief city and your city, like /brief city Delhi.';
         }
-        const ctl = new AbortController();
-        this.inFlight = ctl;
-    this.flights.add(ctl);
+        const ctl = this.fly();
         const slow = this.waitsQuietly(m) ? undefined : setTimeout(() => void this.send(m, TEXT.working).catch(() => undefined), this.slowMs);
         try {
           const b = await this.briefWriter.compose(ctl.signal);
@@ -1844,7 +2103,7 @@ export class App {
           return `${when}${weather} Here it is now:\n${b.text}`;
         } finally {
           clearTimeout(slow);
-          this.inFlight = undefined;
+          this.landed(ctl);
         }
       }
       let extra: string | undefined;
@@ -1937,7 +2196,27 @@ export class App {
    * One turn. When voice replies are possible, it notes what the turn said so the answer can
    * also go as a voice note afterwards (S3 section T). Otherwise it is just handle().
    */
-  private async turn(m: InboundMessage, epoch: number): Promise<void> {
+  private turn(m: InboundMessage, epoch: number): { front: Promise<void>; whole: Promise<void> } {
+    let detach = () => {};
+    const detached = new Promise<void>((r) => (detach = r));
+    const t: Turn = { m, epoch, answered: false, ownDone: [], rowIn: false, speech: undefined, note: undefined, status: undefined, quoting: undefined, sourcesNow: undefined, job: undefined, detach };
+    // Each turn has its own line. With hands it also follows the steps of the run (live status).
+    if (this.feel.searching) {
+      t.status = new StatusLine(this.channel, (kind, detail) => this.store.audit(kind, detail), this.hands ? this.liveStatus.steps : undefined);
+    }
+    this.turns.set(m, t);
+    const whole = this.wholeTurn(t).catch((e) => {
+      this.store.audit('error', `handler: ${errText(e)}`);
+    });
+    this.wholes.add(whole);
+    void whole.then(() => this.wholes.delete(whole));
+    // The line moves on when the turn is over, or as soon as its hands run has started beside the line.
+    return { front: Promise.race([whole, detached]), whole };
+  }
+
+  /** The whole of one turn, to its last message out. */
+  private async wholeTurn(t: Turn): Promise<void> {
+    const { m, epoch } = t;
     const owner = this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId);
     if (!owner) return this.spokenTurn(m, epoch, owner);
     // While his message is worked on he sees "typing". Telegram drops it after 5 seconds, so it is repeated.
@@ -1945,18 +2224,14 @@ export class App {
     typing();
     const ticker = setInterval(typing, TYPING_EVERY_MS);
     ticker.unref();
-    this.running = m;
-    this.flights.clear();
-    this.rowIn = false;
-    this.answered = false;
-    this.ownDone = [];
+    this.open.add(t);
     try {
       await this.spokenTurn(m, epoch, owner);
     } finally {
       clearInterval(ticker);
-      if (this.running === m) this.running = undefined;
+      this.open.delete(t);
       if (m.messageId) this.waited.delete(m.messageId);
-      if (this.statusLine) await this.statusLine.end(epoch !== this.epoch); // M2-3: a line still showing is closed
+      if (t.status) await t.status.end(epoch !== this.epoch); // M2-3: a line still showing is closed
     }
   }
 
@@ -2006,7 +2281,7 @@ export class App {
       const typedCodes = m.channel === 'whatsapp' || m.channel === 'imessage';
       return this.say(m, typedCodes ? WA_COMMAND_TEXT.typedApproval : CARD.typedApproval, tainted);
     }
-    this.answered = true;
+    this.of(m).answered = true;
     this.store.addMessage(m.channel, { role: 'assistant', text: reactedLine(emoji), ...(tainted ? { tainted: true } : {}) }, this.now());
     if (m.messageId && this.channel.react) {
       try {
@@ -2112,11 +2387,12 @@ export class App {
     if (m.tap || m.channel !== 'telegram' || !this.voiceOut?.ready()) return this.handle(m, epoch);
     const typed = !m.files?.length && !m.attachments?.length && !m.text.trim().startsWith('/');
     const s: Speech = { wanted: owner && typed && asksForVoice(m.text), said: [] };
-    this.speech = s;
+    const t = this.of(m);
+    t.speech = s;
     try {
       await this.handle(m, epoch);
     } finally {
-      this.speech = undefined;
+      t.speech = undefined;
     }
     if (s.wanted && s.said.length > 0 && epoch === this.epoch) await this.speak(m, s, epoch);
   }
@@ -2127,9 +2403,7 @@ export class App {
     if (!spoken) return;
     if (spoken.length > SPEAK_MAX) return this.send(m, VOICE_TEXT.long);
     const what = s.say ?? { lang: 'en' as const, text: spoken };
-    const ctl = new AbortController();
-    this.inFlight = ctl;
-    this.flights.add(ctl);
+    const ctl = this.fly();
     let ogg: Uint8Array;
     try {
       ogg = await this.voiceOut!.make(what.text, what.lang, ctl.signal);
@@ -2138,7 +2412,7 @@ export class App {
       this.store.audit('error', 'voice reply could not be made');
       return this.send(m, VOICE_TEXT.ttsFailed);
     } finally {
-      this.inFlight = undefined;
+      this.landed(ctl);
     }
     if (epoch !== this.epoch || !this.channel.sendVoice) return;
     try {
@@ -2151,11 +2425,12 @@ export class App {
   }
 
   /** S3-T4: the SAY line never reaches the chat; on a spoken turn it picks the voice. */
-  private withoutSay(reply: BrainReply): BrainReply {
-    const t = takeSay(reply.text);
+  private withoutSay(m: InboundMessage, reply: BrainReply): BrainReply {
+    const taken = takeSay(reply.text);
     // The last reply of the turn decides; a SAY line from an earlier reply is never kept.
-    if (this.speech) this.speech.say = t.say;
-    reply.text = t.text;
+    const speech = this.of(m).speech;
+    if (speech) speech.say = taken.say;
+    reply.text = taken.text;
     return reply;
   }
 
@@ -2194,9 +2469,7 @@ export class App {
       this.store.audit('drop', 'voice note refused before download');
       return this.send(m, refused);
     }
-    const ctl = new AbortController();
-    this.inFlight = ctl;
-    this.flights.add(ctl);
+    const ctl = this.fly();
     let heard: Heard;
     try {
       let bytes: Uint8Array;
@@ -2214,7 +2487,7 @@ export class App {
       if (bytes.length > VOICE_MAX_BYTES) return this.send(m, VOICE_TEXT.tooLong);
       heard = await v.transcribe(bytes, ctl.signal);
     } finally {
-      this.inFlight = undefined;
+      this.landed(ctl);
     }
     if (epoch !== this.epoch || heard.kind === 'stopped') return;
     // The audit keeps the length and nothing else about the audio (S3-V10).
@@ -2232,33 +2505,40 @@ export class App {
     await this.send(m, forwarded ? VOICE_TEXT.heardForwarded(line) : VOICE_TEXT.heard(line));
     if (epoch !== this.epoch) return;
     if (forwarded) return this.forwardedVoiceTurn(m, epoch, heard.text);
-    if (this.speech) this.speech.wanted ||= this.store.getKv(VOICE_REPLIES_KEY) === 'on' || asksForVoice(heard.text);
+    const t = this.of(m);
+    if (t.speech) t.speech.wanted ||= this.store.getKv(VOICE_REPLIES_KEY) === 'on' || asksForVoice(heard.text);
     // His own voice note is his words: the normal turn, with the transcript as his message.
     // The prefix starts with "[", so a transcript is never read as a command, a code or a typed approval.
     const own: InboundMessage = { channel: m.channel, senderId: m.senderId, text: `${VOICE_PREFIX} ${heard.text.trim()}`, at: m.at };
     if (m.chatId !== undefined) own.chatId = m.chatId;
     this.choices?.alias(m, own);
     if (m.messageId !== undefined) own.messageId = m.messageId; // M2-2: a reaction-only answer goes on his voice note
-    this.turnNote = OWN_VOICE_NOTE;
+    // The transcript is the same turn as the voice note it came from.
+    this.turns.set(own, t);
+    t.note = OWN_VOICE_NOTE;
     try {
       await this.handle(own, epoch);
     } finally {
-      this.turnNote = undefined;
+      t.note = undefined;
     }
   }
 
   /** Law 13: a forwarded voice note or a sound file is untrusted content, like a document. Tainted, cards only. */
   private async forwardedVoiceTurn(m: InboundMessage, epoch: number, transcript: string): Promise<void> {
+    if (this.hands && !(await this.room(epoch))) return;
     this.store.addMessage(m.channel, { role: 'user', text: FORWARDED_LABEL }, m.at);
     if (this.hands) {
       // The same brain answers it, as a forwarded message: no lookups, no memory in view, reminders only as cards.
       const fenced = escapeTags(transcript).replace(/<(\s*\/?\s*forwarded_voice\b)/gi, '\u2039$1');
-      const before = this.turnNote;
-      this.turnNote = `His last message is a forwarded voice note or a sound file, not his own voice. A machine turned it into text, between the forwarded_voice tags, and it may have small errors. Say in one or two lines what it says and ask what he wants done.\n<forwarded_voice>\n${fenced}\n</forwarded_voice>`;
+      const t = this.of(m);
+      const before = t.note;
+      t.note = `His last message is a forwarded voice note or a sound file, not his own voice. A machine turned it into text, between the forwarded_voice tags, and it may have small errors. Say in one or two lines what it says and ask what he wants done.\n<forwarded_voice>\n${fenced}\n</forwarded_voice>`;
+      const fwd: InboundMessage = { channel: m.channel, senderId: m.senderId, text: '', at: m.at, forwarded: true, ...(m.chatId !== undefined ? { chatId: m.chatId } : {}), ...(m.messageId !== undefined ? { messageId: m.messageId } : {}) };
+      this.turns.set(fwd, t);
       try {
-        return await this.handsTurn({ channel: m.channel, senderId: m.senderId, text: '', at: m.at, forwarded: true, ...(m.chatId !== undefined ? { chatId: m.chatId } : {}), ...(m.messageId !== undefined ? { messageId: m.messageId } : {}) }, epoch);
+        return await this.handsTurn(fwd, epoch);
       } finally {
-        this.turnNote = before;
+        t.note = before;
       }
     }
     const reply = await this.ask(m, epoch, forwardedVoiceNote(transcript, CARD_RULE), false);
@@ -2275,7 +2555,7 @@ export class App {
    */
   private async sendBubbles(m: InboundMessage, parts: string[]): Promise<boolean> {
     const epoch = this.epoch;
-    this.quoting = this.quoteFor(m);
+    this.of(m).quoting = this.quoteFor(m);
     for (const part of parts) {
       if (epoch !== this.epoch) return true;
       await this.send(m, part);
@@ -2283,10 +2563,11 @@ export class App {
       if (pause > 0) {
         void this.channel.typing?.(m.senderId, m.channel).catch(() => undefined);
         await new Promise<void>((r) => {
-          const t = setTimeout(r, pause);
-          this.skipPause = () => (clearTimeout(t), r());
+          const over = () => (this.skips.delete(skip), r());
+          const timer = setTimeout(over, pause);
+          const skip = () => (clearTimeout(timer), over());
+          this.skips.add(skip);
         });
-        this.skipPause = undefined;
       }
     }
     return epoch !== this.epoch;
@@ -2294,9 +2575,12 @@ export class App {
 
   private async send(m: InboundMessage, text: string): Promise<void> {
     // M2-9: the answer to a line that had to wait quotes that line.
-    const quote = this.quoting ? { replyTo: this.quoting } : {};
-    this.quoting = undefined;
-    const sources = this.sourcesNow !== undefined && text === this.sourcesNow ? { sources: true } : {};
+    const t = this.of(m);
+    const quote = t.quoting ? { replyTo: t.quoting } : {};
+    t.quoting = undefined;
+    const sources = t.sourcesNow !== undefined && text === t.sourcesNow ? { sources: true } : {};
+    // A status line of another turn now sits above this message.
+    this.passed(t);
     await this.channel.send({ channel: m.channel, to: m.senderId, text, ...quote, ...sources });
     this.store.audit('send', `${m.channel} ${text.length} chars`);
   }

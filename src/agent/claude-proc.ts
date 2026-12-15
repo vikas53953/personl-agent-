@@ -51,6 +51,26 @@ interface Running {
   /** Set when the process ended or could not start. */
   ended: Error | 'closed' | undefined;
   onEnd: (() => void) | undefined;
+  /** Gets each complete output line while a request is in flight. */
+  onLine: ((line: string) => void) | undefined;
+  /** Where the next line not yet given to onLine starts in stdout. */
+  fed: number;
+}
+
+/** Gives every complete line not yet given out. A line still being written waits for its newline. */
+function feed(r: Running): void {
+  while (r.onLine) {
+    const nl = r.stdout.indexOf('\n', r.fed);
+    if (nl < 0) return;
+    const line = r.stdout.slice(r.fed, nl).replace(/\r$/, '');
+    r.fed = nl + 1;
+    if (line.trim() === '') continue;
+    try {
+      r.onLine(line);
+    } catch {
+      // A listener that throws must not break the run.
+    }
+  }
 }
 
 /**
@@ -119,7 +139,11 @@ export class ClaudeProc {
     force.unref();
   }
 
-  run(input: string, signal: AbortSignal | undefined, timeoutMs: number, blocks: object[] = []): Promise<string> {
+  /**
+   * Sends one request and resolves to the whole output. `onLine`, when given, gets every complete
+   * output line as it arrives (lines a spare printed while it waited come first), never a part of one.
+   */
+  run(input: string, signal: AbortSignal | undefined, timeoutMs: number, blocks: object[] = [], onLine?: (line: string) => void): Promise<string> {
     if (this.closed) return Promise.reject(new Error('stopped'));
     if (signal?.aborted) return Promise.reject(new Error('stopped')); // no process is spent on a cancelled request
     let r = this.spare;
@@ -140,6 +164,7 @@ export class ClaudeProc {
         done = true;
         clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
+        running.onLine = undefined; // nothing more is given out once the request is over
         // A process that printed its answer but does not exit is ended here.
         if (err || !running.ended) this.kill(running.child);
         if (err) reject(err);
@@ -149,6 +174,10 @@ export class ClaudeProc {
       const timer = setTimeout(() => finish(new Error(`${this.label} timed out`)), timeoutMs);
       const settle = () => (running.ended instanceof Error && !running.hasResult ? finish(running.ended) : finish());
       signal?.addEventListener('abort', onAbort, { once: true });
+      if (onLine) {
+        running.onLine = onLine;
+        feed(running);
+      }
       if (running.ended) return settle();
       running.onEnd = settle;
       running.child.stdin.end(userLine(input, blocks));
@@ -158,7 +187,7 @@ export class ClaudeProc {
   private start(): Running {
     // No shell: arguments are passed as-is, so chat text can never become a command.
     const child = spawn(this.bin, this.args(), { cwd: this.cwd, shell: false, windowsHide: true });
-    const r: Running = { child, stdout: '', startedAt: Date.now(), marked: false, hasResult: false, ended: undefined, onEnd: undefined };
+    const r: Running = { child, stdout: '', startedAt: Date.now(), marked: false, hasResult: false, ended: undefined, onEnd: undefined, onLine: undefined, fed: 0 };
     this.live.add(child);
     const end = (how: Error | 'closed') => {
       if (r.ended) return;
@@ -172,6 +201,7 @@ export class ClaudeProc {
     child.stdout.on('data', (d: string) => {
       const tail = r.stdout.slice(-RESULT_MARK.length);
       r.stdout += d;
+      feed(r);
       if (r.hasResult) return;
       if (!r.marked && (tail + d).includes(RESULT_MARK)) r.marked = true;
       // The answer is complete once the result line is in. Do not wait for the process to exit.

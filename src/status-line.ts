@@ -23,22 +23,59 @@ export const STATUS_DONE: Record<Lookup, string> = {
   calendar: 'Checked your calendar.',
 };
 
+/** The same for a line that followed a job's steps, when the chat app cannot take the line away. */
+export const STEP_DONE = 'Done.';
+/** The same for a line that was sent again further down while the job goes on. */
+export const STEP_MOVED = 'Still working on it.';
+/** Live status: the line is changed at most once in this time. */
+export const STEP_GAP_MS = 1000;
+/**
+ * Live status: an answer is written over the line only while the line is this young. After a
+ * long job he may have looked away, and a changed message makes no sound on his phone: then
+ * the line is taken away and the answer comes as a new message.
+ */
+export const REPLACE_MAX_MS = 20_000;
+
+/** Given for a turn whose line follows the steps of a job (live status). Without it the line is the lookup line only. */
+export interface StepOptions {
+  /** At least this long between two changes of the line. Default STEP_GAP_MS. */
+  gapMs?: number;
+  /** An answer may take the line's place only while the first line of the turn is younger than this. Default REPLACE_MAX_MS. */
+  replaceMaxMs?: number;
+}
+
 interface Line {
   to: string;
   channel: Channel;
-  kind: Lookup;
+  /** The lookup it stands for, or 'step' once it follows a job's steps. */
+  kind: Lookup | 'step';
   /** The sent line's message id, or undefined when it cannot be edited (no id, no edit, not Telegram, send failed). */
   id: Promise<string | undefined>;
   /** An answer has had its chance at this line. Only the first one gets it. */
   taken: boolean;
   /** Another message went out below the line: an answer edited in above it would be missed. */
   passed: boolean;
+  /** The words on show, or on their way. */
+  text: string;
+  /** Live status: the newest words not written yet, and the timer that will write them. */
+  want: string | undefined;
+  /** Live status: the message the line quotes when it is sent again further down. */
+  replyTo: string | undefined;
+  timer: NodeJS.Timeout | undefined;
+  wroteAt: number;
+  /** Live status: the changes of the line, one after the other. Whatever ends the line waits for them, so a late one never lands on top of the answer. */
+  tail: Promise<void>;
 }
 
 /**
  * M2-3, the "Searching..." line. When a web, mail or calendar lookup starts, one short line
  * goes out at once, so the wait is not silent. When the answer is ready it is written over
- * that same message instead of arriving as a new one. One line at a time: turns run one by one.
+ * that same message instead of arriving as a new one. One line at a time for one turn; each
+ * turn has its own, so a job and a line answered beside it never share one.
+ *
+ * M10, live status: with `steps` the same line also follows what a job is doing (step()).
+ * It is changed as the step changes, at most about once a second, and at the end it is taken
+ * away where the chat app can do that.
  *
  * The line is never stored in the chat history and never spoken; the app's say() does both
  * for the answer before it comes here. Nothing in this class throws: when an edit fails the
@@ -46,16 +83,33 @@ interface Line {
  */
 export class StatusLine {
   private live: Line | undefined;
+  /** When the first line of this turn went out. */
+  private firstAt: number | undefined;
+  /** A first step that waits a moment before it is shown: a quick answer shows no line at all. */
+  private held: { m: InboundMessage; text: string; replyTo: string | undefined } | undefined;
+  private holdTimer: NodeJS.Timeout | undefined;
+  /** The run is over or was stopped: no further step is shown. */
+  private over = false;
 
   constructor(
     private channel: ChannelAdapter,
     /** Fixed words only. A chat app's error can carry an address with the bot token in it. */
     private audit: (kind: 'send' | 'error', detail: string) => void = () => {},
+    private steps?: StepOptions,
   ) {}
 
   /** True while a line is on show that nothing has replaced or closed yet. */
   get showing(): boolean {
     return this.live !== undefined;
+  }
+
+  private get gap(): number {
+    return this.steps?.gapMs ?? STEP_GAP_MS;
+  }
+
+  /** The router's edit takes no channel, and WhatsApp "edits" by sending again: only a Telegram line is edited. */
+  private editable(m: InboundMessage): boolean {
+    return this.channel.edit !== undefined && m.channel === 'telegram';
   }
 
   /**
@@ -64,19 +118,109 @@ export class StatusLine {
    */
   show(m: InboundMessage, kind: Lookup, replyTo?: string): void {
     if (this.live) return;
-    const text = STATUS[kind];
-    // The router's edit takes no channel, and WhatsApp "edits" by sending again: only a Telegram line is edited.
-    const editable = this.channel.edit !== undefined && m.channel === 'telegram';
     // A line that could never be changed would hang there claiming to search: it is not sent at all.
-    if (!editable) return;
-    const id = (async () => this.channel.send({ channel: m.channel, to: m.senderId, text, ...(replyTo ? { replyTo } : {}) }))().then(
+    if (!this.editable(m)) return;
+    this.open(m.senderId, m.channel, kind, STATUS[kind], replyTo);
+  }
+
+  private open(to: string, channel: Channel, kind: Lookup | 'step', text: string, replyTo?: string): void {
+    this.unhold();
+    const id = (async () => this.channel.send({ channel, to, text, ...(replyTo ? { replyTo } : {}), ...(kind === 'step' ? { silent: true } : {}) }))().then(
       (sent) => {
-        this.audit('send', `${m.channel} ${text.length} chars`);
-        return editable && sent ? sent : undefined;
+        this.audit('send', `${channel} ${text.length} chars`);
+        return sent ? sent : undefined;
       },
       () => undefined,
     );
-    this.live = { to: m.senderId, channel: m.channel, kind, id, taken: false, passed: false };
+    this.firstAt ??= Date.now();
+    this.live = { to, channel, kind, id, taken: false, passed: false, text, want: undefined, replyTo, timer: undefined, wroteAt: Date.now(), tail: Promise.resolve() };
+  }
+
+  /**
+   * Live status: the job is at a new step. `text` is fixed app words for that step, never
+   * anything the model or a stranger wrote. The first one sends the line (after `holdMs`, and
+   * only if the run is still going then); later ones change it, at most once in the gap time,
+   * and the newest words win. A line that something else was sent below is taken away and
+   * shown again at the bottom, where he reads. Returns at once.
+   */
+  step(m: InboundMessage, text: string, replyTo?: string, holdMs = 0): void {
+    if (this.over || !text || !this.editable(m)) return;
+    const l = this.live;
+    if (l) {
+      if (l.taken) return;
+      l.want = text;
+      l.replyTo = replyTo;
+      return this.pump(l);
+    }
+    if (holdMs > 0 && this.firstAt === undefined) {
+      this.held = { m, text, replyTo };
+      this.holdTimer ??= setTimeout(() => {
+        this.holdTimer = undefined;
+        const h = this.held;
+        this.held = undefined;
+        if (h && !this.over && !this.live) this.open(h.m.senderId, h.m.channel, 'step', h.text, h.replyTo);
+      }, holdMs);
+      this.holdTimer.unref();
+      return;
+    }
+    this.open(m.senderId, m.channel, 'step', text, replyTo);
+  }
+
+  /**
+   * Writes the newest words now, or sets a timer for when the gap is over. A line that something
+   * else was sent below is not changed up there: it is taken away and sent again at the bottom.
+   */
+  private pump(l: Line): void {
+    if (l.timer || l.want === undefined || this.live !== l || l.taken) return;
+    const wait = l.wroteAt + this.gap - Date.now();
+    if (wait > 0) {
+      l.timer = setTimeout(() => {
+        l.timer = undefined;
+        this.pump(l);
+      }, wait);
+      l.timer.unref();
+      return;
+    }
+    const text = l.want;
+    l.want = undefined;
+    if (l.passed) {
+      this.live = undefined;
+      void l.id.then((id) => this.close(l, id, false, true)).catch(() => undefined);
+      return this.open(l.to, l.channel, 'step', text, l.replyTo);
+    }
+    if (text === l.text) return;
+    l.text = text;
+    l.kind = 'step';
+    l.wroteAt = Date.now();
+    l.tail = l.tail.then(async () => {
+      const id = await l.id;
+      if (id === undefined || this.live !== l || l.taken) return;
+      try {
+        await this.channel.edit!(l.to, id, text);
+      } catch {
+        // Best effort. The next step tries again.
+      }
+    });
+  }
+
+  private unhold(): void {
+    clearTimeout(this.holdTimer);
+    this.holdTimer = undefined;
+    this.held = undefined;
+  }
+
+  /** No further change of this line's words is started. */
+  private quiet(l: Line): void {
+    clearTimeout(l.timer);
+    l.timer = undefined;
+    l.want = undefined;
+  }
+
+  /** The run is over: steps not shown yet are dropped. A line on show stays, for the answer to take its place or end() to close. */
+  settle(): void {
+    this.over = true;
+    this.unhold();
+    if (this.live) this.quiet(this.live);
   }
 
   /**
@@ -85,15 +229,19 @@ export class StatusLine {
    * the line is tried, and only one that fits in a single Telegram message.
    */
   async replace(m: InboundMessage, text: string): Promise<boolean> {
+    this.unhold();
     const l = this.live;
     if (!l || l.taken || l.to !== m.senderId || l.channel !== m.channel) return false;
     l.taken = true;
+    this.quiet(l);
     const id = await l.id;
+    await l.tail;
     // No id: the line cannot be edited. Not live any more: /stop got there first.
     if (id === undefined || this.live !== l) return false;
-    if (l.passed || chunks(text).length !== 1) {
-      // Too long for one message: it goes out below, and the line stops claiming to search.
-      await this.close(l, id, STATUS_DONE[l.kind]);
+    const old = this.steps !== undefined && Date.now() - (this.firstAt ?? 0) > (this.steps.replaceMaxMs ?? REPLACE_MAX_MS);
+    if (l.passed || old || chunks(text).length !== 1) {
+      // Too long for one message, or too late to be seen there: it goes out below, and the line stops claiming to search.
+      await this.close(l, id);
       return false;
     }
     // From here the answer owns the message: a /stop that lands now leaves it alone.
@@ -116,26 +264,45 @@ export class StatusLine {
 
   /** /stop: the line says so at once. Never waited for. */
   stop(): void {
+    this.over = true;
+    this.unhold();
     const l = this.live;
     if (!l) return;
     this.live = undefined;
-    void l.id.then((id) => (id === undefined ? undefined : this.channel.edit!(l.to, id, STATUS.stopped))).catch(() => undefined);
+    this.quiet(l);
+    void l.id.then((id) => (id === undefined ? undefined : l.tail.then(() => this.channel.edit!(l.to, id, STATUS.stopped)))).catch(() => undefined);
   }
 
   /** The turn is over. A line still on show is closed, so it never hangs there claiming to search. */
   async end(stopped = false): Promise<void> {
+    this.over = true;
+    this.unhold();
     const l = this.live;
     if (!l) return;
+    this.quiet(l);
     const id = await l.id;
     if (this.live !== l) return;
-    await this.close(l, id, stopped ? STATUS.stopped : STATUS_DONE[l.kind]);
+    await this.close(l, id, stopped);
   }
 
-  private async close(l: Line, id: string | undefined, text: string): Promise<void> {
+  /**
+   * The line's last state. After /stop it says "Stopped.". A live status line is taken away where
+   * the chat app can do that: it was only ever about the wait. Otherwise it says what was done.
+   */
+  private async close(l: Line, id: string | undefined, stopped = false, moved = false): Promise<void> {
     if (this.live === l) this.live = undefined;
+    this.quiet(l);
     if (id === undefined) return;
+    await l.tail;
+    if (!stopped && this.steps && this.channel.remove) {
+      try {
+        return await this.channel.remove(l.to, id);
+      } catch {
+        // It could not be taken away: its words are changed instead.
+      }
+    }
     try {
-      await this.channel.edit!(l.to, id, text);
+      await this.channel.edit!(l.to, id, stopped ? STATUS.stopped : moved ? STEP_MOVED : l.kind === 'step' ? STEP_DONE : STATUS_DONE[l.kind]);
     } catch {
       // Best effort. The answer, if there was one, has gone out on its own.
     }

@@ -2,7 +2,7 @@
  * Hands: the tools the brain can call. Each is a real tool call the model makes while it
  * works, not a line of text the app has to pick out of its reply afterwards.
  *
- * What a tool may do is decided in the app (src/hands.ts), never here and never by the prompt:
+ * What a tool may do is decided in the app (src/app.ts, handsRun), never here and never by the prompt:
  * the descriptions only tell the model what each one is for.
  */
 
@@ -26,7 +26,7 @@ export function handTools(reactions: readonly string[]): HandTool[] {
     {
       name: 'send_picture',
       description:
-        'Make a real picture and send it to him as a photo: an infographic, a card, a chart, a poster, a diagram, a cheat sheet. You write the picture as one self-contained HTML page with inline CSS (inline SVG is fine); the app draws it at the given size and sends the image. No scripts, no web fonts, no outside images or links: nothing is fetched. Design it for the whole canvas, with large readable type for a phone. Default canvas 1080 x 1350.',
+        'Make a real picture and send it to him as a photo: an infographic, a card, a chart, a poster, a diagram, a cheat sheet. You write the picture as one self-contained HTML page with inline CSS (inline SVG is fine); the app draws it at the given size and sends the image. No scripts, no web fonts, no outside images or links: nothing is fetched. Design it for the whole canvas, with large readable type for a phone. Default canvas 1080 x 1350. The picture is one still frame: animations and transitions are shown finished, hover does nothing, and what does not fit the canvas is cut off.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -70,6 +70,12 @@ export function handTools(reactions: readonly string[]): HandTool[] {
       name: 'think_deeper',
       description: 'Call this first, before any other tool and before writing, when what he asks needs real thought: a picture or infographic, research, a plan, a hard question. The app then starts you again on this message with more thinking time. Not for normal chat, a quick fact or a reminder: those must stay fast.',
       inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'stop_job',
+      description:
+        'End other work of yours that is still running in the background (the numbered list in <context>), when he asks to cancel it or wants something else instead of it. Give its number from that list, or leave the number out to end all of it. What that work already sent stays in the chat; the app shows him its own "Stopped" line. To replace the work, call this first and then do the new work yourself.',
+      inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'Number of the work in the list in <context>. Leave it out to end all of it.' } } },
     },
     {
       name: 'set_reminder',

@@ -83,6 +83,8 @@ export interface OutboundMessage {
   replyTo?: string;
   /** The text is the app's own Sources block under a web answer. Only then may an adapter show its links as site names. */
   sources?: boolean;
+  /** Sent without a sound on his phone (the live status line). An adapter without that ignores it. */
+  silent?: boolean;
 }
 
 /** One per chat app. All app-specific rules stay inside the adapter. */
@@ -93,6 +95,8 @@ export interface ChannelAdapter {
   send(m: OutboundMessage): Promise<string | undefined>;
   /** Changes a sent message's text and removes its buttons, or sets the given rows of buttons instead. */
   edit?(to: string, messageId: string, text: string, buttonRows?: Button[][]): Promise<void>;
+  /** Takes a sent message of the app's own out of the chat (the live status line, once the answer is there). */
+  remove?(to: string, messageId: string): Promise<void>;
   /** Sends a voice note (Ogg Opus bytes). Only Telegram has it; the bytes are not kept (S3-T6). */
   sendVoice?(to: string, ogg: Uint8Array): Promise<void>;
   /** Hands: sends a picture (PNG or JPEG bytes) with an optional caption. Resolves to the sent message's id when there is one. */

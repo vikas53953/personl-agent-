@@ -8,6 +8,7 @@ import { escapeTags, mediaBlocks } from './claude-code-brain.js';
 import { AGENT_PROMPT } from './agent-prompt.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
 import { HANDS_SERVER, allowedToolNames, handTools } from './hands-tools.js';
+import { stepOf, type Step } from './steps.js';
 import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
 import type { Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
 
@@ -17,10 +18,37 @@ const TEXT_TIMEOUT_MS = 90_000;
 /** How many steps (a tool call and its result is one) the brain may take for one message. */
 export const MAX_STEPS = 14;
 
+/** Claude Code's switch for output lines while a message is still being written (only with stream-json output). */
+export const PARTIAL_ARG = '--include-partial-messages';
+/** How many runs can go on side by side. Each has its own lane; the app starts no more than this. */
+export const LANES = 3;
+/** How many lanes keep a started process ready. The first answers his message; the second answers a line he sends while the first is busy. */
+const WARM_LANES = 2;
+/** The first lane also keeps its thinking-harder process ready, so think_deeper does not pay for a cold start. */
+const WARM_DEEP = true;
+
 /** What answers a message with real tools: the app passes `call`, the runner lets the model use it while it works. */
 export interface HandsRunner {
-  /** `deep`: this run thinks harder (the brain asked for it with think_deeper). */
-  run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean }): Promise<BrainReply>;
+  /**
+   * `deep`: this run thinks harder (the brain asked for it with think_deeper).
+   * `onStep`: called for each step the run takes while it works (a tool it starts, text it writes).
+   * Several runs may be going at the same time; each one's tool calls reach its own `call` only.
+   */
+  run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; onStep?: (s: Step) => void }): Promise<BrainReply>;
+}
+
+/**
+ * One lane: everything a run needs to itself, so that two runs side by side never share a tool
+ * channel. Its own private folder for tool calls, its own settings file naming that folder, and
+ * its own processes started with that file.
+ */
+interface Lane {
+  host: HandsHost;
+  config: string;
+  proc: ClaudeProc;
+  /** The same brain thinking harder, for a message it asked to think about (a picture, research, a plan). */
+  deepProc: ClaudeProc;
+  busy: boolean;
 }
 
 /** Said to the brain on a message it writes on its own (check-in, morning brief): the same Jigri, tools off. */
@@ -31,17 +59,20 @@ export const TEXT_ONLY_NOTE = 'For this message your tools are off: nothing can 
  * several steps and call the tools in hands-tools.ts. It still has none of Claude Code's own
  * tools (no shell, no file access, no web fetch), no saved session and none of the owner's
  * plugins: the only things it can do are the tools the app serves, and the app checks each call.
+ *
+ * Lanes (M10): up to LANES runs go on side by side, so a line he sends while a job runs is
+ * answered at once. Each run takes a lane of its own for as long as it lasts. No port is opened
+ * for any of it (law S-3): every lane talks to the app through its own private folder.
  */
 export class AgentBrain implements HandsRunner, Brain {
   private cwd = mkdtempSync(join(tmpdir(), 'agent-hands-'));
-  private config = join(this.cwd, 'hands.json');
-  private proc: ClaudeProc;
-  /** The same brain thinking harder, for a message it asked to think about (a picture, research, a plan). */
-  private deepProc: ClaudeProc;
+  private lanes: Lane[] = [];
+  /** Runs waiting for a lane, oldest first. The app starts no more runs than there are lanes, so this is empty in normal use. */
+  private waiting: (() => void)[] = [];
   /** The same brain with no tools at all, for the lines it writes on its own. */
   private textProc: ClaudeProc;
-  readonly host = new HandsHost();
   private started = false;
+  private closed = false;
 
   constructor(
     private model: string | undefined,
@@ -51,26 +82,44 @@ export class AgentBrain implements HandsRunner, Brain {
     /** The tool server file. Tests point it elsewhere. */
     private serverFile: string = fileURLToPath(new URL('./hands-mcp.js', import.meta.url)),
     private deepEffort: string = 'high',
+    /** Arguments put before the brain's own. Tests run a script in place of Claude Code with it. */
+    private pre: string[] = [],
+    laneCount = LANES,
   ) {
-    this.proc = new ClaudeProc(this.bin, () => this.args(), this.cwd, 'Claude Code', warm);
-    this.deepProc = new ClaudeProc(this.bin, () => this.args(this.deepEffort), this.cwd, 'Claude Code');
-    this.textProc = new ClaudeProc(this.bin, () => this.textArgs(), this.cwd, 'Claude Code');
+    for (let k = 0; k < Math.max(1, laneCount); k++) {
+      this.lanes.push({
+        host: new HandsHost(),
+        config: join(this.cwd, k === 0 ? 'hands.json' : `hands-${k}.json`),
+        proc: new ClaudeProc(this.bin, () => [...this.pre, ...this.args(this.effort, k)], this.cwd, 'Claude Code', warm && k < WARM_LANES),
+        deepProc: new ClaudeProc(this.bin, () => [...this.pre, ...this.args(this.deepEffort, k)], this.cwd, 'Claude Code', warm && WARM_DEEP && k === 0),
+        busy: false,
+      });
+    }
+    this.textProc = new ClaudeProc(this.bin, () => [...this.pre, ...this.textArgs()], this.cwd, 'Claude Code');
   }
 
-  /** Writes the one settings file the brain's process reads: where its tool server is and which folder it shares with the app. */
+  /** The first lane's tool folder. */
+  get host(): HandsHost {
+    return this.lanes[0]!.host;
+  }
+
+  /** Writes the settings file of each lane: where its tool server is and which folder that lane shares with the app. */
   async start(): Promise<void> {
     if (this.started) return;
-    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: this.host.dir } };
-    writeFileSync(this.config, JSON.stringify({ mcpServers: { [HANDS_SERVER]: server } }), { mode: 0o600 });
+    for (const lane of this.lanes) {
+      const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: lane.host.dir } };
+      writeFileSync(lane.config, JSON.stringify({ mcpServers: { [HANDS_SERVER]: server } }), { mode: 0o600 });
+    }
     this.started = true;
   }
 
-  args(effort: string = this.effort): string[] {
+  /** `lane`: which lane's settings file the process reads. Everything else is the same for every lane. */
+  args(effort: string = this.effort, lane = 0): string[] {
     const a = [
       '-p',
       // None of Claude Code's own tools: no shell, no files, no web fetch.
       '--tools', '',
-      '--mcp-config', this.config,
+      '--mcp-config', (this.lanes[lane] ?? this.lanes[0]!).config,
       '--strict-mcp-config',
       '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS])),
       '--setting-sources', 'project',
@@ -81,6 +130,9 @@ export class AgentBrain implements HandsRunner, Brain {
       '--effort', effort,
       '--system-prompt', AGENT_PROMPT,
       ...STREAM_ARGS,
+      // Live status: the output also says when the model starts a tool call, not only when the call is written out in full.
+      // A long picture page then shows its step while it is still being written.
+      PARTIAL_ARG,
     ];
     if (this.model) a.push('--model', this.model);
     return a;
@@ -131,30 +183,87 @@ export class AgentBrain implements HandsRunner, Brain {
     };
   }
 
-  async run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean }): Promise<BrainReply> {
+  /**
+   * A free lane for one run. With none free the run waits its turn, oldest first.
+   * A lane with a started process waiting is taken first, so a line he sends while a job runs is answered fast.
+   */
+  private async take(deep: boolean, signal: AbortSignal | undefined): Promise<Lane> {
+    for (;;) {
+      if (signal?.aborted || this.closed) throw new Error('stopped');
+      const free = this.lanes.filter((l) => !l.busy);
+      const lane = free.find((l) => (deep ? l.deepProc : l.proc).hasSpare()) ?? free[0];
+      if (lane) {
+        lane.busy = true;
+        return lane;
+      }
+      await new Promise<void>((go, fail) => {
+        const onAbort = () => {
+          this.waiting = this.waiting.filter((w) => w !== wake);
+          fail(new Error('stopped'));
+        };
+        const wake = () => {
+          signal?.removeEventListener('abort', onAbort);
+          go();
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+        this.waiting.push(wake);
+      });
+    }
+  }
+
+  private release(lane: Lane): void {
+    lane.busy = false;
+    this.waiting.shift()?.();
+  }
+
+  async run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; onStep?: (s: Step) => void }): Promise<BrainReply> {
     await this.start();
-    this.host.begin(opts.call);
+    const lane = await this.take(opts.deep === true, opts.signal);
+    // From here to end() the tool calls of this lane's process, and of no other, reach this run's `call`.
+    lane.host.begin(opts.call);
     try {
-      const out = await (opts.deep ? this.deepProc : this.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments));
+      const onStep = opts.onStep;
+      const onLine = onStep
+        ? (line: string) => {
+            const step = stepOf(line);
+            if (!step) return;
+            try {
+              onStep(step);
+            } catch {
+              // showing a step is a nicety: it must never break the run
+            }
+          }
+        : undefined;
+      const out = await (opts.deep ? lane.deepProc : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine);
       const parsed = resultOf(out);
       if (!parsed) throw new Error('claude -p returned something that is not JSON');
       // A run that used its tools and wrote no closing words is a complete answer (a picture, a reaction).
       if (parsed.is_error) throw new Error('claude -p failed'); // never carry model text into logs
       return this.asReply(parsed, (parsed.result ?? '').trim());
     } finally {
-      this.host.end();
+      lane.host.end();
+      this.release(lane);
     }
   }
 
   warmUp(): void {
-    if (this.started) this.proc.warmUp();
+    if (!this.started) return;
+    // Only the lanes made warm start a process here; for the others this does nothing.
+    for (const lane of this.lanes) {
+      lane.proc.warmUp();
+      lane.deepProc.warmUp();
+    }
   }
 
   close(): void {
-    this.proc.close();
-    this.deepProc.close();
+    this.closed = true;
+    for (const lane of this.lanes) {
+      lane.proc.close();
+      lane.deepProc.close();
+      lane.host.stop();
+    }
+    for (const wake of this.waiting.splice(0)) wake();
     this.textProc.close();
-    this.host.stop();
     try {
       // On Windows the folder stays in use for a moment after the brain's process is ended, so it is tried a few times.
       rmSync(this.cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

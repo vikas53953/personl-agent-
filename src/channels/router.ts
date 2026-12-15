@@ -87,6 +87,13 @@ export class ChannelRouter implements ChannelAdapter {
     await a.edit?.(to, id, text, buttonRows);
   }
 
+  /** Only where the chat app can take a message away; elsewhere it fails, and the caller changes the text instead. */
+  async remove(to: string, messageId: string): Promise<void> {
+    const [a, id] = this.split(messageId);
+    if (!a.remove) throw new Error('this chat app cannot take a message away');
+    await a.remove(to, id);
+  }
+
   async ack(ackId: string, text?: string): Promise<void> {
     const [a, id] = this.split(ackId);
     await a.ack?.(id, text);
