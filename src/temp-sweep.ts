@@ -1,9 +1,10 @@
 import { readdirSync, rmSync, statSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /** The working folders the agent makes in the temp folder. Each is made new at every start. */
-const OURS = /^agent-(brain|hands|hands-calls|reader|reactor|picture)-[A-Za-z0-9_]{4,12}$/;
+const OURS = /^agent-(brain|hands|hands-calls|reader|reactor|picture|grader|measure|spike)-[A-Za-z0-9_]{4,12}$/;
 const DAY_MS = 24 * 60 * 60_000;
 
 /**
@@ -33,4 +34,19 @@ export function sweepTemp(dir: string = tmpdir(), now: number = Date.now()): num
     }
   }
   return removed;
+}
+
+/**
+ * Removes a working folder at close. On Windows a folder stays in use for a moment after its
+ * process is ended and the plain removal gives up at once there, so a second try goes on in
+ * the background and waits. What is still left is taken by the sweep of a later start.
+ */
+export function removeDir(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true });
+    return;
+  } catch {
+    // tried again below
+  }
+  rm(path, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }).catch(() => undefined);
 }

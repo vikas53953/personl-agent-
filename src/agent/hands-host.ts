@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { removeDir } from '../temp-sweep.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -77,11 +78,7 @@ export class HandsHost {
 
   stop(): void {
     this.end();
-    try {
-      rmSync(this.dir, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 });
-    } catch {
-      // the system cleans its temp folder
-    }
+    removeDir(this.dir);
   }
 
   private list(): string[] {

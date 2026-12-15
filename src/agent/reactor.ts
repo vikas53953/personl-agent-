@@ -1,4 +1,5 @@
 import { mkdtempSync } from 'node:fs';
+import { removeDir } from '../temp-sweep.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
@@ -118,5 +119,6 @@ export class ClaudeCodeReactor implements Reactor {
 
   close(): void {
     this.proc.close();
+    removeDir(this.cwd);
   }
 }
