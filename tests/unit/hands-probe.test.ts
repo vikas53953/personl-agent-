@@ -234,7 +234,9 @@ async function afterForward() {
   return { ...p, web };
 }
 
-test('P4a (H-L3): on his next plain message the forwarded text is still in view, so a lookup is still refused', async () => {
+// Owner's choice, 15 Dec 2026 (card "Choose how strict Jigri is after a forwarded message": "Keep it as today"): memory and web search
+// return on his next plain message after a forward. Accepted and written down in docs/feel/M8-hands.md; kept here as a todo so it is not forgotten.
+test.todo('P4a (H-L3): on his next plain message the forwarded text is still in view, so a lookup is still refused', async () => {
   const { app, hands, web } = await afterForward();
   let r = '';
   hands.steps.push(async (call, history) => {
@@ -247,7 +249,9 @@ test('P4a (H-L3): on his next plain message the forwarded text is still in view,
   assert.match(r, /^REFUSED:/);
 });
 
-test('P4b (H-L3): on his next plain message the forwarded text is still in view, so memory is still kept out', async () => {
+// Owner's choice, 15 Dec 2026 (card "Choose how strict Jigri is after a forwarded message": "Keep it as today"): memory and web search
+// return on his next plain message after a forward. Accepted and written down in docs/feel/M8-hands.md; kept here as a todo so it is not forgotten.
+test.todo('P4b (H-L3): on his next plain message the forwarded text is still in view, so memory is still kept out', async () => {
   const { app, hands } = await afterForward();
   await app.enqueue(say('what do you make of that?'));
   assert.ok(!hands.runs.at(-1)!.note!.includes('HDFC'), 'his memory and a stranger\'s text are in front of the model together, with lookups on');
