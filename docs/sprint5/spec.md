@@ -74,7 +74,7 @@ Not in this sprint: errands (CR-12 to CR-14), calls (CR-15).
   - Where this chat cannot take a picture or a file (WhatsApp, or no browser found on the PC), the run's note in `<context>` says so in one line before anything is written.
   - A print that is stopped or runs out of time: the browser is ended and waited for before its working folder is removed and its place in the line is given to the next one (pictures too).
 - S5-L2. One line in the brain's working notes says where the edge is: a result he will keep or look at (a comparison, an itinerary, a schedule, a multi-day plan, a long how-to) that would run longer than a phone screen goes as a picture or a PDF with a line or two beside it; a short answer, and anything he will copy and paste (a post, a mail, a message), stays in the chat. The persona part of the prompt (his Sharp Friend prompt) is not touched.
-- S5-L3. A PDF made from text he did not write is like any other file: it can be sent, and it does not act. The "[file sent ...]" line the chat keeps for a PDF also holds what the PDF says, the first 2000 characters of the page's text (choice 23), so a later question about it can be answered; he is never shown that line. Whenever text he did not write was in view of the run (read by it, or still in the chat it was given), the line is kept marked as written from outside text, as any such answer is, so nothing in it can act later.
+- S5-L3. A PDF made from text he did not write is like any other file: it can be sent, and it does not act. The "[file sent ...]" line the chat keeps for a PDF also holds what the PDF says, the first 12,000 characters of the page's text (choice 23), so a later question about it can be answered; he is never shown that line. Whenever text he did not write was in view of the run (read by it, or still in the chat it was given), the line is kept marked as written from outside text, as any such answer is, so nothing in it can act later.
 
 ## Choices taken for him (to change if he wants)
 
@@ -100,7 +100,7 @@ Not in this sprint: errands (CR-12 to CR-14), calls (CR-15).
 20. CR-10: only Gmail's own failure notice in the same mail thread counts as "came back". A notice from any other sender is ignored, so a forged "delivery failed" mail cannot make Jigri tell him a false thing. Bounces reported only by another mail system are not caught.
 21. CR-10: a "delayed, still trying" notice is not reported; only a final failure is.
 22. CR-11: a PDF carries no tappable link, like a picture. A web page could otherwise get a hidden link into a file Jigri sends. Addresses can be printed as text; sources still come as links in the chat.
-23. CR-11: Jigri keeps the text of a PDF it sent (first 2000 characters, never shown) so it can answer questions about it.
+23. CR-11: Jigri keeps the text of a PDF it sent (first 12,000 characters, never shown) so it can answer questions about it.
 
 ## Known open items carried from Sprint 4 (not changed here unless listed above)
 
@@ -176,7 +176,7 @@ Fixed:
 - LB3: a page's own `@page` size gave one non-A4 sheet past the 20-page limit. Anything but A4 is refused with what to do.
 - LB4: a Devanagari or Gurmukhi name reached Telegram as underscores. Letters and digits of any script are kept, in the chat line too.
 - LB5: the over-10-MB advice blamed images; it names shadows, filters and gradients first.
-- LB6: nothing of a PDF's text was kept, so "day 2 pe lunch kahan?" could not be answered. The chat line keeps the first 2000 characters (choice 23), marked whenever outside text was in view. Unit row L3 had forbidden any kept text and was changed.
+- LB6: nothing of a PDF's text was kept, so "day 2 pe lunch kahan?" could not be answered. The chat line keeps the first 12,000 characters (choice 23), marked whenever outside text was in view. Unit row L3 had forbidden any kept text and was changed.
 - LB10: on WhatsApp or with no browser the brain learned that a file cannot go only after writing the whole page. The run's note says it up front.
 - Prompt: the one line of S5-L2 now says where the edge is (kept or looked at: a file; copied and pasted: the chat). Its exact text in unit row L2 and the D-10 budget (112 characters more) were changed with it.
 - Tests: S5R-13 and S5R-14 need exactly one delivery, assert A4 for a PDF and log the time from his message to the delivery; new S5R-16 (a post to copy stays in the chat) and S5R-17 (a question about the PDF is answered from what it says, no second file). Unit rows L1-a (the chat line now ends with the PDF's text) and L1-c (the new advice for size) were changed.
@@ -192,7 +192,7 @@ Milestone 4 (long results as files):
 - A page that sets its own widths against the default style (`white-space:nowrap`, a fixed grid or flex row, its own `max-width`) is taken at its word and refused rather than fitted: the brain has to write it again. A long address inside a table cell does not break and can do the same.
 - A page written for 1080 px and fitted to the sheet is narrowed, not scaled: it is whole, but may not look as designed.
 - Links inside the PDF itself (to a heading) are removed with the others. The PDF's reading structure still calls the words a link; nothing can be tapped.
-- The kept text is the page's own text in the order it was written (hidden parts too), first 2000 characters: a question about the end of a long PDF may not be answerable from it. With nothing outside in view it is unmarked, as any answer of Jigri's is.
+- The kept text is the page's own text in the order it was written (hidden parts too), first 12,000 characters: a question about the end of a long PDF may not be answerable from it. With nothing outside in view it is unmarked, as any answer of Jigri's is.
 - A white page with white or hidden text prints as an empty-looking sheet and goes out: only a print with nothing drawn at all is refused.
 - A browser that is not gone 5 seconds after it was ended gives its place in the line back anyway; a folder still busy after the tries is taken by the sweep at a later start.
 - A file name keeps right-to-left letters (only the override characters are taken out).

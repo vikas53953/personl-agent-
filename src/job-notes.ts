@@ -40,12 +40,15 @@ export function sentRow(kind: 'picture' | 'file', label: string, what: string, s
   return `[${kind} sent${label ? `: ${label}` : ''} | ${hm}, ${span(now.getTime() - startedAt.getTime())} ${afterWhat(what)}${text}]`;
 }
 
+/** S5-L2: what goes beside a delivery. Said at the moment it matters, in the tool's answer (first PC run: three remarks and a question came beside each one). */
+const BESIDE = 'Beside it your final message is a line or two at most: the detail is in what he just got.';
+
 /** The tool's answer after a picture or file went out: that he has it, and how long he waited for it. */
 export function sentSays(kind: 'picture' | 'file', startedAt: Date, now: Date): string {
   const waited = `${span(now.getTime() - startedAt.getTime())} after he asked`;
   return kind === 'picture'
-    ? `The picture is in the chat now, ${waited}. He sees it with your caption.`
-    : `The file is in the chat now, ${waited}. He has it with your caption: what is in it need not be said again in your final message.`;
+    ? `The picture is in the chat now, ${waited}. He sees it with your caption. ${BESIDE}`
+    : `The file is in the chat now, ${waited}. He has it with your caption: what is in it need not be said again in your final message. ${BESIDE}`;
 }
 
 /**

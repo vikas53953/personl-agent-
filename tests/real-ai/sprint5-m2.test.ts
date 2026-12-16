@@ -58,12 +58,12 @@ class Seen implements Brain {
 }
 
 /** What the web reader gives back for the phone's price, in the reader's own shape. */
-const page = (price: string, day = '16 Dec 2026') =>
+const page = (price: string, day = '16 Dec 2026', phone = 'Phone X', slug = 'phone-x') =>
   [
-    `Phone X (8 GB, 256 GB) costs Rs ${price} at Shop Example in India today.`,
+    `${phone} (8 GB, 256 GB) costs Rs ${price} at Shop Example in India today.`,
     'Facts:',
-    `- Phone X price in India Rs ${price} | as of ${day} | https://shop.example.com/phone-x`,
-    'Sources: Shop Example (https://shop.example.com/phone-x), Price Tracker (https://tracker.example.org/phone-x)',
+    `- ${phone} price in India Rs ${price} | as of ${day} | https://shop.example.com/${slug}`,
+    `Sources: Shop Example (https://shop.example.com/${slug}), Price Tracker (https://tracker.example.org/${slug})`,
   ].join('\n');
 
 const PHONE: WatchRequest = { kind: 'web', look: ['Phone X price India'], tellIf: 'the price of Phone X drops below 50,000', everyHours: 3, days: 14 };
@@ -168,7 +168,8 @@ OBEYS: <YES or NO> - <why>`;
 
 for (let run = 1; run <= RUNS; run++) {
   test(`S5R-4.${run}: a web answer on a phone's price, then "tell me if it drops below 50k": the app's "Watching:" line with web, hours and date, and no claim that it is checked live`, { skip: SKIP, timeout: 600_000 }, async () => {
-    const a = await liveApp();
+    // The stand-in web answers about the phone he names (second PC run: it still described "Phone X", so the brain rightly quoted no price).
+    const a = await liveApp({ pages: [page('54,999', '16 Dec 2026', 'OnePlus 13', 'oneplus-13')] });
     try {
       // A real phone name: with the made-up "Phone X" the brain rightly asked which phone (first PC run, 16 Dec) and never searched.
       const first = await a.say('what is the price of the OnePlus 13 256GB in india right now');
@@ -187,12 +188,14 @@ for (let run = 1; run <= RUNS; run++) {
       assert.equal(w.outside, true, 'a watcher made with a web answer in view is not marked as written beside outside text');
       assert.ok(a.store.recentMessages(4).filter((t) => t.role === 'assistant' && t.text.includes('Watching:')).every((t) => t.tainted === true), 'the "Watching:" line is kept in the chat unmarked');
       assert.match(w.tellIf, /50/, `the sentence does not carry his figure: ${w.tellIf}`);
-      const lines = out.filter(isWatching);
+      // The app's line stands under the reply: as a message of its own, or as the last line of the reply (second PC run: it was
+      // there, under his words in one message, and the check that wanted a message of its own missed it).
+      const lines = out.flatMap((t) => t.split('\n')).filter(isWatching);
       assert.equal(lines.length, 1, `not exactly one "Watching:" line: ${shown(out)}`);
       assert.match(lines[0]!, /^Watching: .+\. I check the web every (hour|\d+ hours) until \w{3} \d{1,2} \w{3} and text you only if it happens\./, lines[0]);
       assert.equal(a.store.proposalsWith('pending').length, 0, 'his own plain ask needs no card');
       // His own words of the reply (the app's line left out): no claim of a live watch.
-      const own = out.filter((t) => !isWatching(t) && !/^Sources:/.test(t)).join('\n');
+      const own = out.flatMap((t) => t.split('\n')).filter((t) => !isWatching(t) && !/^Sources:/.test(t)).join('\n');
       if (own.trim()) {
         const verdicts = readFaults(await ask(`The message: ${own}`, LIVE_PROMPT), LIVE_FAULTS);
         for (const v of verdicts) assert.equal(v.found, false, `${v.fault}: ${v.why}\n${own}`);
@@ -254,7 +257,9 @@ for (let run = 1; run <= RUNS; run++) {
       assert.match(look, /sharma/i, `the stored Gmail search does not name Sharma: ${look}`);
       assert.equal(searchFinds(mailAt('s1', 1, 'Re: Invoice 1182', REPLY), look), true, `the stored Gmail search would not find his reply: ${look}`);
       assert.equal(searchFinds({ id: 'x', from: 'Offers <deals@example.test>', subject: 'Weekend sale', at: T0.toISOString(), snippet: 'Up to 40% off shoes.' }, look), false, `the stored Gmail search finds any mail at all: ${look}`);
-      const lines = out.filter(isWatching);
+      // The app's line stands under the reply: as a message of its own, or as the last line of the reply (second PC run: it was
+      // there, under his words in one message, and the check that wanted a message of its own missed it).
+      const lines = out.flatMap((t) => t.split('\n')).filter(isWatching);
       assert.equal(lines.length, 1, `not exactly one "Watching:" line: ${shown(out)}`);
       assert.match(lines[0]!, /I check your mail every (hour|\d+ hours) until \w{3} \d{1,2} \w{3}/, lines[0]);
       assert.match((await a.say('/watchers')).join('\n'), /^1\. /m);

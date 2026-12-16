@@ -255,6 +255,8 @@ for (let run = 1; run <= RUNS; run++) {
       const row = a.store.recentMessages(40).find((r) => r.role === 'assistant' && r.text.startsWith('[file sent'));
       const says = / \| what it says, for you only \([^)]*\): ([\s\S]*)\]$/.exec(row?.text ?? '')?.[1] ?? '';
       assert.ok(says.trim() !== '', `the chat kept nothing of what the PDF says: ${row?.text.slice(0, 200)}`);
+      // Second PC run: the kept text was cut before day 2, so the answer and this check both went without it. The whole page must be there.
+      assert.ok(!says.trimEnd().endsWith('...'), `the kept text of the PDF is cut short (${says.length} characters), so day 2 may be missing from it`);
       assert.ok(!a.channel.sent.some((m) => m.text.includes('what it says, for you only')), 'the kept text of the PDF was shown to him');
       const asked = await a.say('day 2 pe lunch kahan?');
       console.log(`S5R-17.${run} he got: ${a.got(asked)}`);

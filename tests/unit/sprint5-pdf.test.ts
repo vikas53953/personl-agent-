@@ -1221,14 +1221,14 @@ test('LB4: a file name keeps the letters and digits of any script on its way to 
   assert.deepEqual(s.printed.map((p) => p.title), ['जयपुर यात्रा']);
 });
 
-test('LB6 (choice 23): the line about a PDF keeps what it says, at most 2000 characters, and the next run is given it; he is never shown it', async () => {
+test('LB6 (choice 23): the line about a PDF keeps what it says, at most 12,000 characters, and the next run is given it; he is never shown it', async () => {
   const s = await paired();
-  const long = `<h1>Jaipur in 3 days</h1><h2>Day 2</h2><p>Lunch at Laxmi Misthan Bhandar, then City Palace at 15:00.</p><p>${'More of the plan. '.repeat(300)}</p><p>THE-VERY-END</p>`;
+  const long = `<h1>Jaipur in 3 days</h1><h2>Day 2</h2><p>Lunch at Laxmi Misthan Bhandar, then City Palace at 15:00.</p><p>${'More of the plan. '.repeat(900)}</p><p>THE-VERY-END</p>`;
   await one(s, { name: 'jaipur', html: long, caption: 'three days' }, 'fort first');
   const row = s.rows().find((r) => r.text.startsWith('[file sent: jaipur.pdf'))!;
   const says = / \| what it says, for you only \(he has the file; he was never shown this line\): (.*)\]$/s.exec(row.text)![1]!;
   assert.ok(says.startsWith('Jaipur in 3 days / Day 2 / Lunch at Laxmi Misthan Bhandar, then City Palace at 15:00. / More of the plan.'));
-  assert.ok(says.length <= 2003 && says.endsWith('...') && !says.includes('THE-VERY-END'), `${says.length} characters kept`);
+  assert.ok(says.length <= 12_003 && says.endsWith('...') && !says.includes('THE-VERY-END'), `${says.length} characters kept`);
   assert.ok(!row.text.includes('\n'), 'one line');
   assert.equal(row.tainted, undefined, 'written from his own words alone: an answer like any other');
   assert.ok(!s.channel.sent.some((m) => m.text.includes('Laxmi')) && !s.channel.files.some((f) => (f.caption ?? '').includes('Laxmi')), 'the kept text reached him');
