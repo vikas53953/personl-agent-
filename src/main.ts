@@ -125,7 +125,7 @@ async function main(): Promise<void> {
   const errandsSwitch = process.env.AGENT_ERRANDS?.trim() !== '0';
   const errands =
     hands && browser && errandsSwitch
-      ? { browser: errandBrowser({ profileDir: join(config.dataDir, 'errand-profile'), bin: browser }), runner: new ErrandRunner(config.model, config.effort), writer }
+      ? { browser: errandBrowser({ profileDir: join(config.dataDir, 'errand-profile'), bin: browser }), runner: new ErrandRunner(config.model, config.effort, undefined, undefined, [], config.timeZone), writer }
       : undefined;
   const errandsOff = errands ? undefined : !errandsSwitch ? 'errands are switched off in this setup' : !browser ? 'no browser was found on the PC' : 'errands need the brain with tools';
   const app = new App(store, brain, channels, () => new Date(), {
@@ -204,11 +204,12 @@ async function main(): Promise<void> {
     receipts?.stop(); // an inbox check being made is given up; it runs again after the next start
     watch?.stop();
     deadman.stop();
-    // S6-E8: an errand's runner and browser end now; after the restart one line says it was cut off.
-    void app.stopErrand();
+    // S6-E8: an errand's runner and browser end now (the runner's process tree ended, the browser closed, their folders
+    // removed) and the app waits for that before it leaves; after the restart one line says it was cut off.
+    const errandDown = app.stopErrand().catch(() => undefined);
     // A message already taken from Telegram will not be sent again, so it is answered before leaving, within reason.
     const wait = new Promise((r) => setTimeout(r, 20_000));
-    void Promise.race([app.idle(), wait]).finally(() => {
+    void Promise.race([Promise.all([app.idle(), errandDown]), wait]).finally(() => {
       if (brain instanceof ClaudeCodeBrain) brain.close();
       reactor?.close();
       hands?.close();

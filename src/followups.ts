@@ -196,6 +196,11 @@ export function notPlain(text: string, inside = false): boolean {
   return (!inside && (APP_LINE.test(text) || WATCH_LINE.test(text) || MORE_LINE.test(text))) || SENSITIVE.test(text);
 }
 
+/** True when a line starts like one of the app's own lines (the cards', the watchers', the receipts'). */
+export function appLineStart(text: string): boolean {
+  return APP_LINE.test(text) || WATCH_LINE.test(text) || MORE_LINE.test(text);
+}
+
 /**
  * The text of a follow-up as it will be sent, or undefined when it may not be planned:
  * one line of 1 to 200 characters, no directive brackets, no link, bare domain or handle,

@@ -91,6 +91,8 @@ const CODE_STEPS: FakeStep[] = [
   { tool: 'hand_over', args: { kind: 'code', question: 'The page asks for the code sent to his phone.', n: { label: 'One-time code' } } },
 ];
 const ORDER_TASK = 'Check the status of order 7781 on acct.test';
+/** The hand-over question, as S6-E6 now words it: "{host} asks for a one-time code. ..." (was a fixed line). */
+const CODE_ASKED = ERRAND_TEXT.code('').trim().split('.')[0]!;
 const posted = (k: { web: { reached: { method: string; url: string }[] } }, url: string) => k.web.reached.some((r) => r.method === 'POST' && r.url === url);
 
 test('B1 truth: he approved, the app pressed "Book now" and the booking reached the site, he sends /stop while the page settles: he is told "Nothing was submitted."', T, async () => {
@@ -109,7 +111,7 @@ test('B1 truth: he approved, the app pressed "Book now" and the booking reached 
     const end = k.texts(since).find((t) => t.startsWith('The errand stopped:'));
     assert.ok(end, JSON.stringify(k.texts(since)));
     assert.ok(posted(k, 'https://book.test/book'), 'the booking went to the site');
-    assert.doesNotMatch(end!, /Nothing was submitted\./, `the booking went out, but he was told: ${end}`);
+    assert.doesNotMatch(end!, /Nothing was (submitted|sent)\./, `the booking went out, but he was told: ${end}`);
   } finally {
     await k.done();
   }
@@ -129,7 +131,7 @@ test('B2 truth after a restart: shutdown while an approved press settles keeps a
     await k.app.errandIdle();
     const line = restartLine(k.store.getKv(ERRAND_KEY), 'Asia/Kolkata');
     assert.ok(line, 'a record is kept for the restart line');
-    assert.doesNotMatch(line!, /Nothing was submitted\./, `the booking went out, but after the restart he would read: ${line}`);
+    assert.doesNotMatch(line!, /Nothing was (submitted|sent)\./, `the booking went out, but after the restart he would read: ${line}`);
   } finally {
     await k.done();
   }
@@ -159,7 +161,7 @@ test('B4 Telegram fails to send the hand-over question: the runner is told the e
     const orig = k.channel.send.bind(k.channel);
     let failed = false;
     k.channel.send = async (m: OutboundMessage) => {
-      if (!failed && m.text.startsWith(ERRAND_TEXT.code)) {
+      if (!failed && m.text.includes(CODE_ASKED)) {
         failed = true;
         throw new Error('network down');
       }
@@ -202,7 +204,7 @@ test('B5 Telegram fails once on the closing line: the result of the errand (here
     await k.tapPress(card!, 'approve');
     await k.app.errandIdle();
     assert.ok(failed && posted(k, 'https://book.test/book'));
-    const told = k.texts(since).some((t) => /^Submitted: "Book now"/m.test(t));
+    const told = k.texts(since).some((t) => /^Pressed "Book now"/m.test(t));
     const kept = k.store.getKv(ERRAND_KEY) !== undefined;
     assert.ok(told || kept, `the booking went out; he was told: ${JSON.stringify(k.texts(since).slice(-3))}`);
   } finally {
@@ -226,10 +228,12 @@ test('B7 a hand-over waits for a code and he asks "how is it going?": the questi
     k.fake.script([...CODE_STEPS, { tool: 'look' }, { tool: 'finish', args: { done: false, report: 'Code wrong.' } }]);
     const since = k.channel.sent.length;
     await k.ask('check my order', { task: ORDER_TASK });
-    assert.ok(await until(() => k.texts(since).some((t) => t.startsWith(ERRAND_TEXT.code)), 30_000));
+    assert.ok(await until(() => k.texts(since).some((t) => t.includes(CODE_ASKED)), 30_000));
     const runs = k.hands.runs.length;
     k.hands.steps.push(async () => 'It is waiting for the code from your phone.');
     const out = await k.say('how is it going?');
+    // S6-E6 now: the hand-over keeps waiting for a code after his ordinary message; "skip" ends the wait.
+    await k.say('skip');
     await k.app.errandIdle();
     assert.ok(k.hands.runs.length > runs || out.length > 0, `his question went into the site as a code, and nothing answered him: ${JSON.stringify(k.fake.log().find((l) => l.tool === 'hand_over')?.text)}`);
   } finally {

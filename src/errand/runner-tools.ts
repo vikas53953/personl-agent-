@@ -22,17 +22,17 @@ export function errandTools(): HandTool[] {
     },
     {
       name: 'look',
-      description: 'Read the page in view: its address, title, text, and a numbered list of what can be operated (links, buttons, fields, lists, boxes). The numbers hold until the page changes; look again after anything changed it. Not counted as an action.',
+      description: 'Read the page in view: its address, title, text, and a numbered list of what can be operated (links, buttons, fields, lists, boxes). It starts at what is on screen; scroll and look again to see more. The numbers hold until the page changes; look again after anything changed it. Not counted as an action.',
       inputSchema: { type: 'object', properties: {} },
     },
     {
       name: 'see',
-      description: 'A screenshot of the page in view, for when the text alone does not tell you enough. Not counted as an action.',
+      description: 'A screenshot of the page in view, for when the text alone does not tell you enough. Refused while a code or a password shows on the page. Not counted as an action.',
       inputSchema: { type: 'object', properties: {} },
     },
     {
       name: 'click',
-      description: 'Click thing number n from the last look. A click that would submit, book, pay or the like is refused: ask for it with press_final.',
+      description: 'Click thing number n from the last look. A click that would submit, book, pay or the like is refused as needing his approval: then call press_final with the same number, do not click it again.',
       inputSchema: { type: 'object', properties: { n: num('The number from the last look.') }, required: ['n'] },
     },
     {
@@ -43,7 +43,7 @@ export function errandTools(): HandTool[] {
     {
       name: 'choose',
       description: 'Pick an option in list number n, or tick ("yes") or untick ("no") box number n.',
-      inputSchema: { type: 'object', properties: { n: num('The number of the list or box.'), option: str('The option as the list shows it, or yes or no for a box.') }, required: ['n', 'option'] },
+      inputSchema: { type: 'object', properties: { n: num('The number of the list or box.'), option: str('The option as the list shows it, or yes or no for a box. A list the page draws itself: click it open, look, and click the option instead.') }, required: ['n', 'option'] },
     },
     {
       name: 'scroll',
@@ -57,13 +57,13 @@ export function errandTools(): HandTool[] {
     },
     {
       name: 'wait',
-      description: 'Wait up to 10 seconds for the page (a result loading).',
+      description: 'Wait up to 10 seconds for the page (a result loading, suggestions under a field you typed in).',
       inputSchema: { type: 'object', properties: { seconds: num('1 to 10.') } },
     },
     {
       name: 'press_final',
       description:
-        'Ask the owner to approve one press that commits something (submit, book, pay, sign up, send, cancel) or that was refused as needing his approval. The app shows him the page and what was filled in, and waits. If he approves, the app presses it and you are told; look at the page then to see what came. If he does not, the errand ends. Ask only when everything the task needs is filled in. enter true: the press is Enter in field n.',
+        'Ask the owner to approve one press that commits something (submit, book, pay, sign up, send, cancel) or that was refused as needing his approval. The app shows him the page and what was filled in, and waits. If he approves, the app presses it and you are told; look at the page then to see what came. If he taps Cancel, the errand ends. Ask only when everything the task needs is filled in; only the press that commits should need a card (3 at most). enter true: the press is Enter in field n.',
       inputSchema: {
         type: 'object',
         properties: { n: num('The number of the button or link (or of the field, with enter true).'), what: str('One short line saying what the press does, for example "books the 9:30 table for 2".'), enter: { type: 'boolean' } },
@@ -73,10 +73,10 @@ export function errandTools(): HandTool[] {
     {
       name: 'hand_over',
       description:
-        'The page asks for something only the owner can give: a one-time code sent to his phone or mail ("code"), or letters to read off a picture ("captcha"). The app asks him and types his answer into field n itself; you never see it. A captcha that is a tick box or a picture grid cannot be handed over: finish and say so.',
+        'The page asks for something only the owner can give: a one-time code ("code"), or letters to read off a picture ("captcha"). The app asks him in its own words and types his answer into field n itself; you never see it. A captcha that is a tick box or a picture grid cannot be handed over: finish and say so.',
       inputSchema: {
         type: 'object',
-        properties: { kind: { type: 'string', enum: ['code', 'captcha'] }, question: str('One short line: what the page asks for.'), n: num('The number of the field it goes into.') },
+        properties: { kind: { type: 'string', enum: ['code', 'captcha'] }, question: str('One short line: what the page asks for, and where the page says the code was sent, if it says so.'), n: num('The number of the field it goes into.') },
         required: ['kind', 'question', 'n'],
       },
     },

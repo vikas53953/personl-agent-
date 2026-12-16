@@ -8,9 +8,9 @@ import { escapeTags } from '../agent/claude-code-brain.js';
 import { withLastLine } from '../actions/proposal.js';
 import { formatTime } from '../time.js';
 import { plain } from '../followups.js';
-import { ErrandBrowser, LIMITS, outsideText, type ActResult, type Limits, type TestPages } from './session.js';
+import { ErrandBrowser, ErrandBusy, LIMITS, outsideText, type ActResult, type Limits, type PressResult, type TestPages } from './session.js';
 import type { RunnerLike } from './runner.js';
-import { ERRAND_TEXT, PRESS_CARD, factLines, jigriLine, lineNote, pressCard, requestOf, runnerNote, taskShort, type ErrandRequest } from './texts.js';
+import { ERRAND_TEXT, PRESS_CARD, factLines, jigriLine, lineNote, pressCard, pressLine, quoteSafe, requestOf, runnerNote, taskShort, type ErrandRequest, type PressFact, type PressState } from './texts.js';
 
 /**
  * Sprint 6, milestone 2 (S6-E3 to S6-E8): one errand from start to end.
@@ -62,28 +62,24 @@ export interface ErrandSetup {
 /** The store key of the record that survives a restart (S6-E8). */
 export const ERRAND_KEY = 'errand_open';
 
-/** One press he approved that went out. */
-export interface Press {
-  words: string;
-  host: string;
-  at: Date;
-}
-
 /** What is kept in the store while an errand runs, to say after a restart that it was cut off (S6-E8). */
 export interface ErrandRecord {
   what: string;
   startedAt: string;
-  presses: { words: string; host: string; at: string }[];
+  /** Every press, written down the moment before it was made. A record of an older version has no state: it was sent. */
+  presses: { words: string; host: string; at: string; state?: PressState; to?: string }[];
+  /** The errand ended, but its lines of fact could not be sent: the restart line tells them. */
+  untold?: boolean;
 }
 
 /** The narrow interface to the app. Every line goes to the chat the errand was asked in. */
 export interface ErrandIO {
-  /** A message to him, kept in the chat as written from outside text. */
+  /** A message to him, kept in the chat as written from outside text. Throws when it did not go out. */
   send(text: string): Promise<void>;
-  /** A photo with an optional caption. Not kept in the chat. */
-  photo(png: Uint8Array, caption?: string): Promise<void>;
-  /** A card with buttons, kept in the chat as `shown` (marked). Resolves to its message id; throws when it did not go out. */
-  card(text: string, buttons: Button[], shown: string): Promise<string | undefined>;
+  /** A photo with an optional caption. Not kept in the chat. Resolves to its message id when known. */
+  photo(png: Uint8Array, caption?: string): Promise<string | undefined | void>;
+  /** A card with buttons, kept in the chat as `shown` (marked), as a reply to `replyTo` (its screenshot). Resolves to its message id; throws when it did not go out. */
+  card(text: string, buttons: Button[], shown: string, replyTo?: string): Promise<string | undefined>;
   /** Changes a card's words and takes its buttons away. */
   edit(messageId: string, text: string): Promise<void>;
   /** A line kept in the chat the brain reads, not sent. `user`: in his place (the code he gave). */
@@ -92,7 +88,7 @@ export interface ErrandIO {
   status(words: string): void;
   statusEnd(stopped: boolean): Promise<void>;
   /** Jigri's line: the brain with its tools off, given this note. Undefined when it could not be written. */
-  write(note: string): Promise<string | undefined>;
+  write(note: string, signal?: AbortSignal): Promise<string | undefined>;
   audit(line: string): void;
   /** Keeps (or with undefined removes) the record that survives a restart. */
   save(record: ErrandRecord | undefined): void;
@@ -110,8 +106,8 @@ export interface ErrandParams extends ErrandRequest {
   limits?: Partial<ErrandLimits>;
 }
 
-/** What a wait for him ended with. */
-type Outcome = { kind: 'approve' | 'cancel' | 'expired' | 'stopped' } | { kind: 'text'; text: string };
+/** What a wait for him ended with. `gone`: the runner ended while a card was open. */
+type Outcome = { kind: 'approve' | 'cancel' | 'expired' | 'stopped' | 'gone' } | { kind: 'text'; text: string };
 
 interface Waiting {
   kind: 'card' | 'code';
@@ -121,6 +117,24 @@ interface Waiting {
 
 const OVER = 'The errand is over. Stop now and write nothing more.';
 const int = (v: unknown): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : undefined);
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** S6-E6: what may be taken as a code: one word of 3 to 12 letters and digits, or "skip". */
+export const CODE_SHAPE = /^(?:[A-Za-z0-9]{3,12}|skip)$/i;
+/** How long a runner that died by itself is given before the errand ends: a shutdown (Ctrl+C reaches it first) keeps the record. */
+const RUNNER_GONE_MS = 1500;
+/** The closing parts are each tried this often when the chat app fails (S6-E7). */
+const TRIES = 3;
+
+/** What the brain is shown of a running errand (S6-A7): fixed words only, never a host or page words. */
+const PHASE: Record<string, string> = {
+  'starting the browser': 'starting',
+  'opening a page': 'reading a page',
+  'reading the page': 'reading a page',
+  'clicking through': 'reading a page',
+  'filling the form': 'filling a form',
+  'waiting for your tap': 'waiting for his tap',
+  'waiting for you': 'waiting for his code',
+};
 
 /** The production browser of an errand: a new profile under the data folder. `testPages` is for tests only; src/main.ts never sets it. */
 export function errandBrowser(o: { profileDir: string; bin?: string; testPages?: TestPages; resolver?: (host: string) => Promise<string[]>; limits?: Partial<Limits> }): (audit: (line: string) => void) => Promise<ErrandSession> {
@@ -135,21 +149,27 @@ export class Errand {
   private readonly limits: ErrandLimits;
   private readonly now: () => Date;
   private session: ErrandSession | undefined;
+  /** Ends the runner (finish's grace, a stop). */
   private readonly ctl = new AbortController();
+  /** Aborted only by stop(): Jigri's line being written is given up (S6-E7). */
+  private readonly halt = new AbortController();
   private chain: Promise<unknown> = Promise.resolve();
   private calls = 0;
   private cards = 0;
   private hands = 0;
-  private readonly presses: Press[] = [];
+  private readonly presses: PressFact[] = [];
   private report: { done: boolean; text: string } | undefined;
   /** Why it ended, when it did not end by finish. */
   private why: string | undefined;
-  /** Stopped by him: the browser is closed at once, no last screenshot. */
+  /** The app's own first line of the end, in place of "The errand stopped: ..." (the code that did not come). */
+  private endLine: string | undefined;
+  /** Stopped by him: the browser is closed at once, no last screenshot, nothing but the fixed words after it. */
   private fast = false;
   /** The app is shutting down: nothing more is sent, and the record stays for the restart line. */
   private quiet = false;
   private waiting: Waiting | undefined;
   private words = 'Starting the browser';
+  private phaseWords = 'starting';
   private lastAddress = '';
   private closed = false;
   private running: Promise<void> | undefined;
@@ -165,9 +185,14 @@ export class Errand {
     return taskShort(this.o.task);
   }
 
-  /** What the status line says now. */
+  /** What the status line says now (he sees it: it names the host). */
   get doing(): string {
     return this.words;
+  }
+
+  /** What the brain's context may say of it: fixed words only ("reading a page", "waiting for his tap"), never a host (law 4). */
+  get phase(): string {
+    return this.phaseWords;
   }
 
   /** It waits for his next message (a code): the app hands that message to take(). */
@@ -186,12 +211,14 @@ export class Errand {
 
   /**
    * Ends the errand (S6-E8): /stop, stop_job, a limit, shutdown. The runner is ended and an open card closed
-   * at once. `fast`: he stopped it, the browser closes now. `quiet`: shutdown, nothing more is sent.
+   * at once. `fast`: he stopped it, the browser closes now, and nothing but the fixed words follow. `quiet`:
+   * shutdown, nothing more is sent.
    */
   stop(reason: string, how: { fast?: boolean; quiet?: boolean } = {}): Promise<void> {
     this.why ??= reason;
     if (how.fast) this.fast = true;
     if (how.quiet) this.quiet = true;
+    if (how.fast || how.quiet) this.halt.abort();
     this.waiting?.settle({ kind: 'stopped' });
     this.ctl.abort();
     if ((how.fast || how.quiet) && this.session) void this.session.end(reason).catch(() => undefined);
@@ -206,20 +233,25 @@ export class Errand {
     return true;
   }
 
-  /** His next plain message while a hand-over waits (S6-E6). True when it was taken: it reaches no brain. */
+  /**
+   * His next plain message while a hand-over waits (S6-E6). True when it was taken: it looks like a code (one word
+   * of 3 to 12 letters and digits, or "skip") and reaches no brain. Anything else is an ordinary message.
+   */
   take(text: string): boolean {
     const w = this.waiting;
-    if (!w || w.kind !== 'code') return false;
-    w.settle({ kind: 'text', text });
+    const t = text.trim().replace(/\.$/, '');
+    if (!w || w.kind !== 'code' || !CODE_SHAPE.test(t)) return false;
+    w.settle({ kind: 'text', text: t });
     return true;
   }
 
   private record(): ErrandRecord {
-    return { what: this.what, startedAt: this.startedAt.toISOString(), presses: this.presses.map((p) => ({ words: p.words, host: p.host, at: p.at.toISOString() })) };
+    return { what: this.what, startedAt: this.startedAt.toISOString(), presses: this.presses.map((p) => ({ words: p.words, host: p.host, at: p.at.toISOString(), state: p.state, ...(p.to ? { to: p.to } : {}) })) };
   }
 
   private status(doing: string, host?: string): void {
     this.words = host ? `On ${host}, ${doing}` : `${doing.charAt(0).toUpperCase()}${doing.slice(1)}`;
+    this.phaseWords = PHASE[doing] ?? 'reading a page';
     try {
       this.o.io.status(this.words);
     } catch {
@@ -232,8 +264,8 @@ export class Errand {
     this.status('starting the browser');
     try {
       this.session = await this.o.browser((l) => this.o.io.audit(l));
-    } catch {
-      this.why ??= 'the browser did not start';
+    } catch (e) {
+      this.why ??= e instanceof ErrandBusy ? 'the browser of the errand before was still closing; ask me again in a moment' : 'the browser did not start';
       return this.close();
     }
     if (this.why) return this.close();
@@ -244,10 +276,18 @@ export class Errand {
     try {
       await this.o.runner.run(this.o.task, this.o.site, (n, a) => this.call(n, a), this.ctl.signal, wallMs);
     } catch (e) {
-      if (!this.report && !this.why) this.why = e instanceof Error && /timed out/.test(e.message) ? 'it took too long' : 'the helper that works the browser stopped';
+      if (!this.report && !this.why) {
+        const timedOut = e instanceof Error && /timed out/.test(e.message);
+        // On Ctrl+C the runner gets the signal too and may die before the app's shutdown says so: a moment's wait
+        // lets the shutdown keep the record for the restart line.
+        if (!timedOut) await sleep(RUNNER_GONE_MS);
+        this.why ??= timedOut ? 'it took too long' : 'the helper that works the browser stopped';
+      }
     } finally {
       clearInterval(watch);
     }
+    // The runner is gone: a card or a hand-over still open is closed now, not after its 10 minutes.
+    this.waiting?.settle({ kind: 'gone' });
     if (!this.report && !this.why) this.why = 'it ended without saying what it found';
     await this.chain.catch(() => undefined);
     return this.close();
@@ -329,6 +369,11 @@ export class Errand {
   /** After an action: the errand ends when the browser says it is over; the status line and the last address follow the page. */
   private async after(r: ActResult, doing: string): Promise<void> {
     const s = this.session!;
+    // S6-E7: a form a press under rule (b) sent without a card is told at the end.
+    for (const f of r.sentWithoutCard ?? []) {
+      this.presses.push({ words: f.words, host: f.host, at: this.now(), state: 'auto' });
+      this.o.io.save(this.record());
+    }
     if (r.over || s.over) {
       void this.stop(s.over && s.over !== 'closed' ? s.over : 'its limits ran out');
       return;
@@ -359,9 +404,10 @@ export class Errand {
   }
 
   /**
-   * S6-E5. The screenshot is taken first; then askFinal gives the words, the host, what was filled and a token;
-   * nothing looks at or acts on the page from there to pressApproved, which is called only after his tap on
-   * Approve of this card. Cancel, the end of the card's 10 minutes, or a stop press nothing and end the errand.
+   * S6-E5. The screenshot is taken first; then askFinal gives the words, the host, where the form goes, what was
+   * filled and a token; nothing looks at or acts on the page from there to pressApproved, which is called only
+   * after his tap on Approve of this card. Cancel, the end of the card's 10 minutes, or a stop press nothing and
+   * end the errand. S6-E7: the press is written down (and kept for a restart) the moment before the app makes it.
    */
   private async pressFinal(s: ErrandSession, a: Record<string, unknown>): Promise<string> {
     if (this.cards >= this.limits.cards) return `No more approval cards in this errand (${this.limits.cards} at most). Finish and say what is left to do.`;
@@ -376,17 +422,20 @@ export class Errand {
     if (!ask.ok || !ask.token) return ask.says;
     this.cards++;
     const id = randomBytes(6).toString('hex');
-    const card = pressCard({ words: ask.words ?? 'unnamed', host: ask.host ?? '', filled: ask.filled ?? [] }, runnerNote(outsideText(String(a.what ?? ''))), new Date(this.now().getTime() + this.limits.cardMs), this.o.tz);
-    const host = ask.host || undefined;
-    this.status('waiting for your tap', host);
-    this.o.io.audit(`errand: card for "${ask.words}" on ${ask.host}`);
+    const words = ask.words ?? 'unnamed';
+    const pageHost = ask.host ?? '';
+    const card = pressCard({ words, host: pageHost, ...(ask.to ? { to: ask.to } : {}), hidden: ask.hidden ?? 0, filled: ask.filled ?? [] }, runnerNote(outsideText(String(a.what ?? ''))), new Date(this.now().getTime() + this.limits.cardMs), this.o.tz);
+    this.status('waiting for your tap', pageHost || undefined);
+    // Law 8: the audit line has the session's masked words (never what was typed, also when the page wrote it on the button).
+    this.o.io.audit(`errand: card for "${ask.auditWords ?? words}" on ${pageHost}`);
     let mid: string | undefined;
     let got: Outcome;
     s.pauseClock();
     try {
-      if (shot.png) await this.o.io.photo(shot.png).catch(() => undefined);
+      // The card goes as a reply to its screenshot, so the two stay together (S6-E5).
+      const photoId = shot.png ? ((await this.o.io.photo(shot.png).catch(() => undefined)) ?? undefined) : undefined;
       try {
-        mid = await this.o.io.card(card, [{ label: PRESS_CARD.approve, data: `er:${id}:a` }, { label: PRESS_CARD.cancel, data: `er:${id}:c` }], `Card shown: errand press "${ask.words}" on ${ask.host}`);
+        mid = await this.o.io.card(card, [{ label: PRESS_CARD.approve, data: `er:${id}:a` }, { label: PRESS_CARD.cancel, data: `er:${id}:c` }], `Card shown: errand press "${quoteSafe(words)}" on ${pageHost}`, photoId);
       } catch {
         void this.stop('the app could not show the approval card');
         return OVER;
@@ -398,43 +447,60 @@ export class Errand {
     const edit = (line: string) => (mid ? this.o.io.edit(mid, withLastLine(card, line)).catch(() => undefined) : Promise.resolve());
     if (got.kind !== 'approve') {
       const [line, result, reason] =
-        got.kind === 'cancel' ? [PRESS_CARD.cancelled, 'cancelled', 'you tapped Cancel'] : got.kind === 'expired' ? [PRESS_CARD.expired, 'expired', 'the card ran out after 10 minutes'] : [PRESS_CARD.stopped, 'stopped', undefined];
+        got.kind === 'cancel'
+          ? [PRESS_CARD.cancelled, 'cancelled', 'you tapped Cancel']
+          : got.kind === 'expired'
+            ? [PRESS_CARD.expired, 'expired', 'the card ran out after 10 minutes']
+            : got.kind === 'gone'
+              ? [PRESS_CARD.gone, 'stopped', 'the helper that works the browser stopped']
+              : [PRESS_CARD.stopped, 'stopped', undefined];
       await edit(line);
       this.o.io.keep('assistant', `Card result: ${result}`);
       this.o.io.audit(`errand: card ${result}, nothing pressed`);
       if (reason) void this.stop(reason);
       return `Nothing was pressed. ${OVER}`;
     }
-    // His tap on Approve of this one card: the app presses, once, if the page and the control are as they were.
+    // His tap on Approve of this one card: written down first, then the app presses, once, if the page and the control are as they were.
     await edit(PRESS_CARD.pressing);
-    const r = await s.pressApproved(ask.token);
-    if (r.ok) {
-      const at = this.now();
-      this.presses.push({ words: ask.words ?? 'unnamed', host: ask.host ?? '', at });
+    const p: PressFact = { words, host: pageHost, at: this.now(), state: 'pressing' };
+    this.presses.push(p);
+    this.o.io.save(this.record());
+    const r: PressResult = await s.pressApproved(ask.token);
+    const clicked = r.clicked ?? r.ok;
+    if (!clicked) {
+      this.presses.splice(this.presses.indexOf(p), 1);
       this.o.io.save(this.record());
-      await edit(PRESS_CARD.pressed(formatTime(at, this.o.tz)));
-      this.o.io.keep('assistant', 'Card result: pressed');
-    } else {
       await edit(PRESS_CARD.notPressed);
       this.o.io.keep('assistant', 'Card result: not pressed');
+    } else {
+      const sent = r.sentTo ?? [];
+      const loaded = r.loaded ?? (r.ok && !r.over);
+      p.state = sent.length ? 'sent' : loaded ? 'none' : 'unseen';
+      if (sent.length) p.to = sent.slice(0, 3).join(' and ');
+      this.o.io.save(this.record());
+      const time = formatTime(p.at, this.o.tz);
+      await edit(p.state === 'sent' ? PRESS_CARD.sent(time, p.to!) : p.state === 'none' ? PRESS_CARD.notReached(time) : PRESS_CARD.unseen(time));
+      this.o.io.keep('assistant', 'Card result: pressed');
     }
     await this.after(r, 'reading the page');
     if (r.over) return OVER;
-    return r.ok ? `He approved, and the app pressed it. ${r.says} Look at the page to see what came.` : `He approved, but ${r.says.charAt(0).toLowerCase()}${r.says.slice(1)}`;
+    if (!clicked) return `He approved, but ${r.says.charAt(0).toLowerCase()}${r.says.slice(1)}`;
+    return `He approved, and the app pressed it. ${r.says} Look at the page to see what came.`;
   }
 
   /**
-   * S6-E6. The app asks him in its own frame; his next plain message within 5 minutes is typed into field n by
-   * the app. The runner is never told it: the code is registered as a secret first, so the session hides it in
-   * every answer and refuses a screenshot while it shows. The chat keeps "[code given to the errand]" (app.ts).
+   * S6-E6. The app asks him in its own words, naming the site; the runner's line is not shown. Only a message that
+   * looks like a code is taken (take()), within 5 minutes; the app types it into field n and answers "Got it.". The
+   * runner is never told it: the code is registered as a secret first, so the session hides it in every answer and
+   * refuses a screenshot while it shows. The chat keeps "[code given to the errand]" (app.ts). The 5 minutes run
+   * out, or the question cannot be sent: the errand ends there.
    */
   private async handOver(s: ErrandSession, a: Record<string, unknown>): Promise<string> {
     if (this.hands >= this.limits.handOvers) return `No more hand-overs in this errand (${this.limits.handOvers} at most). Finish and say what is left to do.`;
     const kind = a.kind === 'code' || a.kind === 'captcha' ? a.kind : undefined;
     const n = int(a.n);
     if (!kind || n === undefined) return 'Give the kind (code or captcha), the question and the number of the field.';
-    const note = runnerNote(outsideText(String(a.question ?? '')));
-    const host = (await s.currentHost().catch(() => '')) || undefined;
+    const host = (await s.currentHost().catch(() => '')) || 'The site';
     let shot: Uint8Array | undefined;
     if (kind === 'captcha') {
       const r = await s.see();
@@ -442,32 +508,45 @@ export class Errand {
       shot = r.png;
     }
     this.hands++;
-    const ask = [kind === 'code' ? ERRAND_TEXT.code : ERRAND_TEXT.captcha, ...(note ? [`Jigri's note: "${note}"`] : [])].join('\n');
-    this.status('waiting for you', host);
+    const ask = kind === 'code' ? ERRAND_TEXT.code(host) : ERRAND_TEXT.captcha(host);
+    this.status('waiting for you', host === 'The site' ? undefined : host);
     this.o.io.audit(`errand: hand-over (${kind})`);
     let got: Outcome;
     s.pauseClock();
     try {
-      if (shot) await this.o.io.photo(shot, ask);
-      else await this.o.io.send(ask);
+      try {
+        if (shot) await this.o.io.photo(shot, ask);
+        else await this.o.io.send(ask);
+      } catch {
+        this.endSoon(`the app could not send you the question for the ${kind === 'code' ? 'code' : 'letters'}`);
+        return OVER;
+      }
       got = await this.wait('code', randomBytes(6).toString('hex'), this.limits.handMs);
-    } catch {
-      got = { kind: 'stopped' };
     } finally {
       s.resumeClock();
     }
-    if (got.kind === 'stopped') return OVER;
     if (got.kind === 'expired') {
-      await this.o.io.send(ERRAND_TEXT.codeLate).catch(() => undefined);
-      return 'He did not answer within 5 minutes. Finish and say the site needed it.';
+      this.endLine = ERRAND_TEXT.codeLate;
+      this.endSoon('no code came within 5 minutes');
+      return OVER;
     }
-    const text = got.kind === 'text' ? got.text.trim().slice(0, 200) : '';
-    if (!text || /^skip\.?$/i.test(text)) return 'He skipped it. Finish and say the site needed it.';
-    s.registerSecret(text);
-    const r = await s.type(n, text);
+    if (got.kind !== 'text') return OVER;
+    await this.o.io.send(ERRAND_TEXT.codeGot).catch(() => undefined);
+    if (/^skip$/i.test(got.text)) return 'He skipped it. Finish and say the site needed it.';
+    s.registerSecret(got.text);
+    const r = await s.type(n, got.text);
     await this.after(r, 'filling the form');
     if (r.over) return OVER;
     return `He gave it, and the app typed it into field ${n}. ${r.says}`;
+  }
+
+  /**
+   * Ends the errand from inside a tool call: the runner is told it is over in this call's answer, every later call
+   * answers the same, and the runner is ended if it does not stop by itself.
+   */
+  private endSoon(reason: string): void {
+    this.why ??= reason;
+    setTimeout(() => this.ctl.abort(), this.limits.graceMs).unref();
   }
 
   private finish(a: Record<string, unknown>): string {
@@ -477,7 +556,21 @@ export class Errand {
     return 'Noted. The errand is over: stop now and write nothing more.';
   }
 
-  /** S6-E7: the end, however it came. The last page is read before the browser closes; then the lines go out in order. */
+  /** One closing part, tried again when the chat app fails (S6-E7). False when it could not be sent, or the app is shutting down. */
+  private async sendPart(part: () => Promise<unknown>): Promise<boolean> {
+    for (let i = 0; i < TRIES; i++) {
+      if (this.quiet) return false;
+      try {
+        await part();
+        return true;
+      } catch {
+        if (i < TRIES - 1) await sleep(400 * (i + 1));
+      }
+    }
+    return false;
+  }
+
+  /** S6-E7: the end, however it came. The last page is read before the browser closes; then the parts go out in order, each on its own. */
   private async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -492,37 +585,59 @@ export class Errand {
     if (s) await s.end(this.why ?? 'finished').catch(() => undefined);
     await this.o.io.statusEnd(this.fast).catch(() => undefined);
     this.o.io.audit(`errand: ended (${this.why ?? (this.report?.done ? 'done' : 'finished, not done')})`);
-    if (this.quiet) return;
-    const fact = factLines(this.presses, address, this.o.tz);
-    try {
-      if (this.why || !this.report) {
-        await this.o.io.send([ERRAND_TEXT.stopped(this.why ?? 'it ended without saying what it found'), ...fact].join('\n'));
-      } else {
-        const r = this.report;
-        const written = await this.o.io.write(lineNote(this.o.task, this.o.outside, r.done, r.text, escapeTags)).catch(() => undefined);
-        await this.o.io.send(jigriLine(written) ?? (r.done ? ERRAND_TEXT.doneFallback : ERRAND_TEXT.notDoneFallback));
-        await this.o.io.send(fact.join('\n'));
-      }
-      if (shot) await this.o.io.photo(shot);
-    } catch {
-      this.o.io.audit('errand: its last lines could not all be sent');
+    // A press whose result was never seen is told so.
+    for (const p of this.presses) if (p.state === 'pressing') p.state = 'unseen';
+    if (this.quiet) return this.o.io.save(this.record()); // kept for the restart line
+    const fact = factLines(this.presses, address, this.o.tz, this.now());
+    const told = await this.closing(fact, shot);
+    if (this.quiet) return this.o.io.save(this.record());
+    this.o.io.save(told ? undefined : { ...this.record(), untold: true });
+    if (!told) this.o.io.audit('errand: its lines of fact could not be sent; the next start tells them');
+  }
+
+  /** The closing parts. True once the lines of fact went out. After his /stop, only the fixed words and the lines of fact. */
+  private async closing(fact: string[], shot: Uint8Array | undefined): Promise<boolean> {
+    const io = this.o.io;
+    const ended = () => [this.endLine ?? ERRAND_TEXT.stopped(this.why ?? 'it ended without saying what it found'), ...fact].join('\n');
+    if (this.why || !this.report) {
+      const ok = await this.sendPart(() => io.send(ended()));
+      if (ok && shot && !this.fast) await this.sendPart(() => io.photo(shot));
+      return ok;
     }
-    this.o.io.save(undefined);
+    const r = this.report;
+    // Jigri's line is given up the moment he stops the errand.
+    const stopped = new Promise<undefined>((go) => (this.halt.signal.aborted ? go(undefined) : this.halt.signal.addEventListener('abort', () => go(undefined), { once: true })));
+    const written = await Promise.race([io.write(lineNote(this.o.task, this.o.outside, r.done, r.text, escapeTags), this.halt.signal).catch(() => undefined), stopped]);
+    if (this.halt.signal.aborted) return this.quiet ? false : this.sendPart(() => io.send(ended()));
+    await this.sendPart(() => io.send(jigriLine(written) ?? (r.done ? ERRAND_TEXT.doneFallback : ERRAND_TEXT.notDoneFallback)));
+    if (this.halt.signal.aborted) return this.quiet ? false : this.sendPart(() => io.send(ended()));
+    const ok = await this.sendPart(() => io.send(fact.join('\n')));
+    if (ok && shot && !this.halt.signal.aborted) await this.sendPart(() => io.photo(shot));
+    return ok;
   }
 }
 
-/** S6-E8: the one line after a restart, from what was kept. */
-export function restartLine(raw: string | undefined, tz: string): string | undefined {
+/** S6-E8: the one line after a restart, from what was kept. A press under way when it stopped is said so; a time not of today has its date. */
+export function restartLine(raw: string | undefined, tz: string, now: Date = new Date()): string | undefined {
   if (!raw) return undefined;
   try {
     const r = JSON.parse(raw) as Partial<ErrandRecord>;
     const what = typeof r.what === 'string' ? plain(r.what).slice(0, 130) : 'an errand';
-    const presses = (Array.isArray(r.presses) ? r.presses : [])
-      .filter((p) => p && typeof p.words === 'string' && typeof p.host === 'string' && typeof p.at === 'string')
-      .map((p) => ERRAND_TEXT.submitted(plain(p.words).slice(0, 130), plain(p.host).slice(0, 200), formatTime(new Date(p.at), tz)));
-    return ERRAND_TEXT.restart(what, presses);
+    const states: PressState[] = ['pressing', 'sent', 'none', 'unseen', 'auto'];
+    const facts = (Array.isArray(r.presses) ? r.presses : [])
+      .filter((p) => p && typeof p.words === 'string' && typeof p.host === 'string' && typeof p.at === 'string' && !Number.isNaN(new Date(p.at).getTime()))
+      .map((p) =>
+        pressLine(
+          { words: plain(p.words).slice(0, 130), host: plain(p.host).slice(0, 200), at: new Date(p.at), state: p.state && states.includes(p.state) ? p.state : 'sent', ...(typeof p.to === 'string' ? { to: plain(p.to).slice(0, 200) } : {}) },
+          tz,
+          now,
+          true,
+        ),
+      );
+    const said = facts.length ? facts.join(' ') : ERRAND_TEXT.nothing;
+    return r.untold ? ERRAND_TEXT.untold(what, said) : ERRAND_TEXT.restart(what, said);
   } catch {
-    return ERRAND_TEXT.restart('an errand', []);
+    return ERRAND_TEXT.restart('an errand', ERRAND_TEXT.nothing);
   }
 }
 

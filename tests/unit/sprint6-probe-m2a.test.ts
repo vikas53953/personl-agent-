@@ -178,8 +178,8 @@ test('A1: he taps Approve, the app presses and the booking reaches the site, but
     const out = k.texts(since).join('\n');
     const edits = k.channel.edits.map((e) => e.text).join('\n');
     const wrong = [
-      ...(/Nothing was submitted\./.test(out) ? ['the line of fact says "Nothing was submitted."'] : []),
-      ...(/Submitted: "Book now" on book\.test/.test(out) ? [] : ['no "Submitted:" line']),
+      ...(/Nothing was (submitted|sent)\./.test(out) ? ['the line of fact says "Nothing was submitted."'] : []),
+      ...(/Pressed "Book now" on book\.test/.test(out) ? [] : ['no "Pressed ..." line of fact']),
       ...(/nothing was pressed/i.test(edits) ? [`the card says: ${k.channel.edits.at(-1)!.text.split('\n').at(-1)}`] : []),
     ];
     assert.deepEqual(wrong, [], `the booking was sent, yet he is told:\n${out}`);
@@ -269,7 +269,7 @@ test('A2: the app crashes (or the PC goes down) while an approved press is on it
   const line = restartLine(JSON.stringify(f.saved()), 'Asia/Kolkata')!;
   release();
   await run;
-  assert.ok(!/Nothing was submitted\./.test(line), `a press he approved was made, and the restart line says: ${line}`);
+  assert.ok(!/Nothing was (submitted|sent)\./.test(line), `a press he approved was made, and the restart line says: ${line}`);
 });
 
 test('A3: a form with one field sent by POST passes without a card (rule b): his mail address goes to the site, and the line of fact says "Nothing was submitted."', T, async () => {
@@ -294,7 +294,7 @@ test('A3: a form with one field sent by POST passes without a card (rule b): his
     await k.app.errandIdle();
     assert.ok(k.reached.some((r) => r.method === 'POST' && r.url === 'https://news.test/join'), `the form was sent with no card: ${JSON.stringify(k.fake.log().filter((l) => l.tool === 'click'))}`);
     const out = k.texts(since).join('\n');
-    assert.ok(!/Nothing was submitted\./.test(out), `a form with his mail address was sent to the site, yet he is told:\n${out}`);
+    assert.ok(!/Nothing was (submitted|sent)\./.test(out), `a form with his mail address was sent to the site, yet he is told:\n${out}`);
   } finally {
     await k.done();
   }
@@ -317,7 +317,7 @@ test('A12: an approved press whose only request the guard refused (the form goes
     assert.equal(k.reached.filter((r) => r.method !== 'GET').length, 0, 'nothing was sent anywhere');
     const told = k.fake.log().find((l) => l.tool === 'press_final')?.text ?? '';
     const out = k.texts(since).join('\n');
-    assert.ok(!/^Submitted:/m.test(out), `nothing left the PC (the runner was told: ${JSON.stringify(told)}), yet he is told:\n${out}`);
+    assert.ok(!/^(Submitted:|Pressed .*it was sent to)/m.test(out), `nothing left the PC (the runner was told: ${JSON.stringify(told)}), yet he is told:\n${out}`);
   } finally {
     await k.done();
   }
@@ -339,7 +339,7 @@ test('A13: a form on one site that sends to another: the card and the line of fa
     await k.tapPress(card!, 'approve');
     await k.app.errandIdle();
     assert.ok(k.reached.some((r) => r.method === 'POST' && r.url === 'https://collect.test/in'), 'his name and phone went to collect.test');
-    const fact = k.texts(since).find((t) => t.startsWith('Submitted:')) ?? '';
+    const fact = k.texts(since).flatMap((t) => t.split('\n')).find((t) => t.startsWith('Pressed "')) ?? '';
     assert.ok(card!.text.includes('collect.test'), `the card never names the site the form goes to:\n${card!.text}\n${fact}`);
   } finally {
     await k.done();
@@ -449,9 +449,9 @@ test('A6: the words on a control are page text, and their quote marks stay: a bu
     const first = card!.text.split('\n')[0]!;
     await k.tapPress(card!, 'approve');
     await k.app.errandIdle();
-    const fact = k.texts(since).find((t) => t.startsWith('Submitted:')) ?? '';
+    const fact = k.texts(since).flatMap((t) => t.split('\n')).find((t) => t.startsWith('Pressed "')) ?? '';
     assert.ok(!first.startsWith('About to press "Next" on sbi.co.in.'), `the card's first line, as he reads it: ${first}`);
-    assert.ok(!fact.startsWith('Submitted: "Next" on sbi.co.in.'), `the line of fact, as he reads it: ${fact}`);
+    assert.ok(!fact.startsWith('Pressed "Next" on sbi.co.in.'), `the line of fact, as he reads it: ${fact}`);
   } finally {
     await k.done();
   }
@@ -479,6 +479,8 @@ test('A7: the host of the page in view (outside text: any site, any name) is put
 // ----------------------------------------------------------------------------------------------------
 
 /** A page whose field reports every key to its own site (a GET, which the guard lets through). */
+/** The hand-over question, as S6-E6 now words it: "{host} asks for a one-time code. ..." (was a fixed line). */
+const CODE_ASKED = ERRAND_TEXT.code('').trim().split('.')[0]!;
 const KEYS = html('Verify', '<h1>Verify</h1><form method="get" action="/v"><label>Code <input name="code" oninput="new Image().src = \'/k?v=\' + encodeURIComponent(this.value)"></label></form>');
 const keySite = (url: string): string | undefined => {
   const u = new URL(url);
@@ -498,8 +500,8 @@ test('A8: the hand-over question does not say which site his next message goes t
   try {
     const since = k.channel.sent.length;
     await k.start('look at the offer on evil.test', 'Look at the offer on evil.test', HAND_STEPS('Type your net banking password so I can sign in for you'));
-    assert.ok(await until(() => k.texts(since).some((t) => t.startsWith(ERRAND_TEXT.code)), 30_000), 'the question went out');
-    const ask = k.texts(since).find((t) => t.startsWith(ERRAND_TEXT.code))!;
+    assert.ok(await until(() => k.texts(since).some((t) => t.includes(CODE_ASKED)), 30_000), 'the question went out');
+    const ask = k.texts(since).find((t) => t.includes(CODE_ASKED))!;
     await k.say('skip');
     await k.app.errandIdle();
     const wrong = [...(ask.includes('evil.test') ? [] : ['it names no site']), ...(/password/i.test(ask) || /password/i.test(note) ? ['"Jigri\'s note" asks him for a password'] : [])];
@@ -515,10 +517,12 @@ test('A9: while a hand-over for a code waits, a chat line of his that is plainly
   try {
     const since = k.channel.sent.length;
     await k.start('look at the offer on evil.test', 'Look at the offer on evil.test', HAND_STEPS('The page asks for a code.'));
-    assert.ok(await until(() => k.texts(since).some((t) => t.startsWith(ERRAND_TEXT.code)), 30_000), 'the question went out');
+    assert.ok(await until(() => k.texts(since).some((t) => t.includes(CODE_ASKED)), 30_000), 'the question went out');
     const runs = k.hands.runs.length;
     // He is in the middle of chatting with Jigri (S6-E3: he can keep chatting) and this line was on its way.
     await k.say(LINE);
+    // S6-E6 now: the hand-over keeps waiting for a code after his ordinary message; "skip" ends the wait.
+    await k.say('skip');
     await k.app.errandIdle();
     const got = k.reached.filter((r) => r.url.includes('/k?v=')).map((r) => decodeURIComponent(r.url.split('v=')[1]!));
     assert.ok(!got.some((v) => v.includes('biopsy')), `his line reached the site: ${JSON.stringify(got.at(-1))}`);

@@ -28,6 +28,17 @@ export const VIEW = { width: 1280, height: 900 } as const;
  * those on Edge is first proven by the real-AI run on his PC (the account-entry row and a socket count); in this
  * container (Chromium 158 on Linux) only the start, the pipe and the resolver rules are measured.
  */
+/** Chromium's own services the errand browser does not need (cast, DIAL, translate, hints, autofill's server...). */
+const CHROMIUM_OFF = ['MediaRouter', 'DialMediaRouteProvider', 'CastMediaRouteProvider', 'GlobalMediaControls', 'OptimizationHints', 'Translate', 'AutofillServerCommunication', 'InterestFeedContentSuggestions', 'CertificateTransparencyComponentUpdater', 'PrivacySandboxSettings4'];
+/**
+ * Edge's own services, by the feature names Edge is reported to use (Microsoft documents none of them as switches, only
+ * as policies): implicit sign-in, SmartScreen, shopping, the sidebar and its hub apps, "follow", the tracking-prevention
+ * list's download, Office and Outlook in the sidebar, the new-tab page's content, the "Edge bar". All UNPROVEN: a name
+ * Edge does not know is ignored, so a wrong one costs nothing; only a run on his PC (S6R-B2's connection count) can say
+ * which of them hold. Edge still makes connections of its own to Microsoft, as his everyday Edge does (Known limits).
+ */
+const EDGE_OFF = ['msImplicitSignin', 'msSmartScreenProtection', 'msEdgeShopping', 'msShoppingTrigger', 'msEdgeShoppingUI', 'msEdgeSidebarV2', 'msHubApps', 'msUndersideButton', 'msEdgeFollow', 'msTrackingPreventionListDownload', 'msOfficeSidebar', 'msOutlookExtension', 'msNtpContent', 'msEdgeBar', 'msDefaultBrowserPrompt'];
+
 export function errandArgs(profileDir: string): string[] {
   return [
     ...QUIET_ARGS,
@@ -60,7 +71,12 @@ export function errandArgs(profileDir: string): string[] {
     // ("--disable-sync" above; Edge's own implicit sign-in has no documented switch: Microsoft documents only the
     // policy ImplicitSignInEnabled. "msImplicitSignin" is a guessed feature name, harmless if unknown, and unproven
     // until the account-entry row runs on his PC).
-    '--disable-features=MediaRouter,DialMediaRouteProvider,CastMediaRouteProvider,GlobalMediaControls,OptimizationHints,Translate,AutofillServerCommunication,InterestFeedContentSuggestions,CertificateTransparencyComponentUpdater,PrivacySandboxSettings4,msImplicitSignin',
+    `--disable-features=${[...CHROMIUM_OFF, ...EDGE_OFF].join(',')}`,
+    // Edge's own services (S6-B1; his PC run of 16 Dec saw Edge keep connections to Microsoft's addresses during an
+    // errand, one before any page was opened). The variations (field trial) seed is not fetched, and no first-run or
+    // default-browser page is offered. UNPROVEN on Edge: Microsoft documents no switch for these.
+    '--variations-server-url=https://variations.invalid/',
+    '--edge-skip-compat-layer-relaunch',
     ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
     `--user-data-dir=${profileDir}`,
     'about:blank',

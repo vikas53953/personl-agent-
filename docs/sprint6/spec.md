@@ -165,6 +165,36 @@ Fixed:
 - Also: page words cannot imitate the app's own lines in `look` (every single value on one line, the page's text quoted line by line).
 - Tests: builder rows B6-a, B6-b (rule (b) and the words), B6-c (the one-request window), B1-d (the profile), B5 (`look` from the screen), B7 (what counts as an action) were changed to the new rows.
 
+### Independent review, milestone 2
+
+Two checkers handed back failing probes: `tests/unit/sprint6-probe-m2a.test.ts` (safety, A1 to A14), `sprint6-probe-m2b.test.ts` (behaviour, B1 to B11). The lead rewrote S6-E5 (the card), S6-E6 (the hand-over) and S6-E7 (the end) after them; the probes' wording checks follow the new rows (see the test contract).
+
+Fixed:
+- A1, B1 (serious): a press he approved that reached the site was told as "Nothing was submitted." when the errand ended while the result loaded (a limit, /stop, a crash). A press is written down the moment before the app makes it; what the guard let leave after it decides the line of fact ("sent to {host}", "nothing reached the site", "I did not see the result"), and the card says the same.
+- A2, B2: the record for the restart line held no press while one was on its way. The press is saved before the click; the restart line says a press was under way and to check the site.
+- A3: a one-field form sent without a card was told as "Nothing was submitted.". It is told: "Sent without asking: ... (a one-field form)."; with nothing sent at all, "Nothing was sent.".
+- A4 (law 8): the errand's audit line for a card held what was typed when the page wrote it on the button. It uses the session's masked words.
+- A5: Jigri's line could start like the errand's own lines ("Nothing was pressed", the fallback, the hand-over lines). The starts are built from every fixed line of the errand's, with the older ones.
+- A6: quote marks in a control's words let a button finish the app's sentence. They are turned on the card, in the lines of fact and in the chat line.
+- A7 (law 4): the host of the page in view went into the brain's note. The brain is told fixed words ("reading a page", "filling a form", "waiting for his tap", "waiting for his code"); the status line he sees keeps the host.
+- A8: the hand-over question did not name the site, and the runner's note under it could ask for a password. The app's question names the site and the runner's line is not shown; a runner's note that speaks of a secret is left out of a card too.
+- A9, B7: any message of his during a hand-over was typed into the site. Only a code-shaped message is taken (one word of 3 to 12 letters and digits, or "skip"), answered "Got it."; anything else goes to Jigri as usual.
+- A10: after /stop, Jigri's line, the lines of fact and the picture still came. The writer is given up at once, nothing but the fixed stopped words and the lines of fact go out, and they go before the reply to /stop.
+- A11 (law 4): the runner had the app's whole environment (the chat app's token, the Google secret). It and its tool server get a short allow-list (row K-10).
+- A12: an approved press whose only sending the guard refused was told as submitted. It is told "Pressed ..., but nothing reached the site."; the browser's own error page is never given as "Page:".
+- A13: a form that sends to another site was approved "on {page host}". The card says "This sends what is filled in to {host}." and the line of fact names where it went.
+- A14: a form of hidden values only showed "Filled in: nothing.". The card says how many values the page adds of its own.
+- B3: when the 5 minutes for a code ran out he was told the errand goes on, while the runner was told to finish. He is told it stops there, and it does.
+- B4: a question for a code that could not be sent left the errand running with a wrong reason at its end. The errand ends with that reason.
+- B5: one failed send at the end lost the result and its record. Each closing part is sent on its own and tried again; the record is cleared only after the lines of fact went out, else the restart line tells them.
+- B6: Jigri's line fell back for ordinary result words ("PIN code", "OTP", "UPI", "Rs.54,999"). Those pass unless the line asks him for one; the fallback no longer promises a picture.
+- B8: the restart line read "Submitted before that: Submitted: ...". It has one wording per press, with the date when it was not today.
+- B9: the card was not a reply to its screenshot. It is.
+- B10: a page that opened its tab 700 ms after the click was missed (a fixed short wait). A click waits up to 3 s for a tab its page opens, and a new tab counts as loading until it has loaded once.
+- B11: the runner's working folders (agent-errand-*) were never swept. They are; shutdown waits for the errand's end (runner and browser ended, folders removed) within the existing cap, and a runner that dies first on Ctrl+C leaves the record for the restart line.
+- Also, seen and not probed: a runner that dies while a card is open closes the card at once ("The helper stopped. Nothing was pressed.") and ends the errand (row K-11); an errand asked for while the one before still closes waits for its close. The runner's prompt now says how to find a site with no start address, its limits, what Cancel and "needs his approval" mean, the date format, and how to work page-drawn lists, suggestions, `wait` and `see`; its input has today's date and his time zone. More of Edge's own services are switched off by name (unproven, see Known limits).
+- Tests: builder rows K-3, K-5, K-6, K-7, E3, E4, E5-a, E6 and the "Nothing was submitted" checks of E5-b, E7-a, E7-b, E8-a, E8-b, E8-c were changed to the new rows; K-10 and K-11 are new. Real-AI rows S6R-1 to S6R-8 follow the new wording and the checker's list; S6R-9 and S6R-10 are new.
+
 ## Known limits
 
 (Filled per milestone.)
@@ -189,17 +219,24 @@ Milestone 1 (the locked browser):
 - `see` is the visible part of the page (1280 x 900), not the whole page.
 - The bytes read are what the browser reports per page, frame and worker; the working time is checked at the start of each action.
 - Service workers are held and switched off by the same auto-attach as workers; no row proves it.
+- Edge makes connections of its own to Microsoft during an errand (seen on his PC: 150.171.x, 40.99.x, 20.x, 23.212.x on port 443, one before any page was opened), as his everyday Edge does. They carry no page data the app can see, and they are not stopped. The feature names that switch off Edge's own services (SmartScreen, shopping, the sidebar, "follow", the tracking-prevention list, Office and Outlook, the new-tab page's content) and the variations address are guesses Microsoft does not document; which of them hold is unproven.
 - On Windows, ending the tree after the browser has closed by itself finds no children to end (taskkill follows the tree from the browser's own process); a helper that outlives it ends when its pipe closes. A profile folder still held at the close is removed by retries in the background; one left after those stays in the profile folder's parent until it is cleared.
 
 Milestone 2 (the errand):
-- The press card is two messages: the screenshot as a photo, then the text card with Approve and Cancel under it. The chat app puts no buttons under a photo with a long caption.
+- The press card is two messages: the screenshot as a photo, then the text card with Approve and Cancel under it, sent as a reply to the photo. The chat app puts no buttons under a photo with a long caption.
 - The press card's buttons belong to the errand, not to the card store: they are not kept across a restart (no errand is resumed, so nothing could be pressed by them anyway). The start card (kind "errand") is a normal card and lives 15 minutes like the others.
 - `stop_job` cannot end an errand while outside text is in view, as for every job (the errand's own lines are outside text). `/stop` always ends it.
-- The code he hands over is hidden from the runner like a password: the runner reads "[hidden]" where a page shows it, and `see` is refused while it shows as typed. A site that shows the code back cannot be checked by a picture.
+- What a press sent is what the guard let leave after the click: every request that sends data and every new page, until the page settled. In the build container the pages are served by the app itself, so "sent" means the browser handed the request to the app; on his PC it means the request left the PC. A press that ended before anything left and before the page settled is told "I did not see the result".
+- A one-field form sent without a card is told when its sending left during the action that pressed it; a sending the page tries after that action is stopped by the guard (S6-B6 c) and so was never sent.
+- The code he hands over is hidden from the runner like a password: the runner reads "[hidden]" where a page shows it, and `see` is refused while it shows as typed. A site that shows the code back cannot be checked by a picture. Only a code of 3 to 12 letters and digits can be handed over; a code with a dash or a space is not taken (he can type it without).
 - A captcha that is a tick box or a picture grid is not attempted; the runner finishes and says so.
-- Jigri's line falls back to fixed words when it holds a link, a "[", a directive or starts like one of the app's lines; then he gets only the fixed words and the line of fact.
+- Jigri's line falls back to fixed words when it holds a link, a site name, a "[", a directive, asks him for a secret, or starts like one of the app's lines; then he gets only the fixed words and the line of fact. The starts are taken from every fixed line of the errand's, so a natural first word such as "Started" or "Got it." makes it fall back.
+- The closing parts are each tried 3 times. When the lines of fact still cannot be sent, they are told after the next start; Jigri's line and the picture are then lost.
+- A runner that dies by itself is given 1.5 s before the errand ends, so a shutdown that reaches it first keeps the record for the restart line.
 - The runner's working time is the session's (12 minutes, waiting for him not counted). Its own clock as a process is that plus the longest the cards and hand-overs can wait plus 5 minutes; it is ended past that. At most 150 tool calls and 160 turns.
-- One tool call of the runner may take up to 11 minutes inside the app (a card waiting for him). That needs Claude Code to wait that long for a tool; the app sets `MCP_TOOL_TIMEOUT` for the runner to 12 minutes. That Claude Code honours it is assumed, not measured here.
+- One tool call of the runner may take up to 11 minutes inside the app (a card waiting for him). That needs Claude Code to wait that long for a tool; the app sets `MCP_TOOL_TIMEOUT` for the runner to 12 minutes. Row S6R-9 checks a 3-minute wait on the real Claude Code; it has not run yet.
+- The runner's environment is an allow-list (K-10). If Claude Code needs another variable to sign in on some PC, the runner will not start there and the errand ends with "the helper that works the browser stopped".
+- A click that changes nothing waits up to 3 s for a tab its page may open; on a page where many clicks change nothing that costs time.
 - The runner gets the same model and effort as the brain.
-- The status line names the host of the page in view as the page reports it; a page in another tab does not show until it is the one in view.
-- The real-AI rows S6R-1 to S6R-8 are written and compile, and their kit is run by unit rows with fake processes; they have not been run with his subscription (there is no sign-in in the build container). Nothing of this milestone has run on Windows.
+- The status line names the host of the page in view as the page reports it; a page in another tab does not show until it is the one in view. The brain's note says only what kind of step the errand is at.
+- The real-AI rows S6R-1 to S6R-10 are written and compile, and their kit is run by unit rows with fake processes; they have not been run with his subscription (there is no sign-in in the build container). Nothing of this milestone has run on Windows.

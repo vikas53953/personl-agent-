@@ -182,7 +182,7 @@ export function errandTimes(ch: LiveChannel, t0: number): ErrandTimes {
   return {
     status: secs(shown.find((s) => s.silent)?.sentAt),
     card: secs(first((t) => t.startsWith('About to press'))),
-    result: secs(first((t) => /^(Submitted:|Nothing was submitted\.|The errand stopped:)/m.test(t))),
+    result: secs(first((t) => /^(Pressed "|Sent without asking:|Nothing was sent\.|The errand stopped:|No code came)/m.test(t))),
   };
 }
 

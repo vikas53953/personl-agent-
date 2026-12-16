@@ -115,6 +115,8 @@ export class ClaudeProc {
     private warm = false,
     /** More environment for every process started (the errand's runner sets its tool wait). The CLAUDE.md switch is always on. */
     private extraEnv: NodeJS.ProcessEnv = {},
+    /** The environment to start from in place of the app's whole one (the errand's runner gets a short allow-list). */
+    private baseEnv?: () => NodeJS.ProcessEnv,
   ) {}
 
   /** Start the spare now, so even the first message is fast. A spare that went stale (a sleep of the PC) is replaced. */
@@ -241,7 +243,7 @@ export class ClaudeProc {
     const how = this.args();
     const [argv, tag, gone] = Array.isArray(how) ? [how, undefined, undefined] : [how.args, how.tag, how.ended];
     // No shell: arguments are passed as-is, so chat text can never become a command.
-    const child = spawn(this.bin, argv, { cwd: this.cwd, shell: false, windowsHide: true, env: claudeEnv({ ...process.env, ...this.extraEnv }) });
+    const child = spawn(this.bin, argv, { cwd: this.cwd, shell: false, windowsHide: true, env: claudeEnv({ ...(this.baseEnv ? this.baseEnv() : process.env), ...this.extraEnv }) });
     const r: Running = { child, tag, stdout: '', startedAt: Date.now(), marked: false, hasResult: false, ended: undefined, onEnd: undefined, onLine: undefined, fed: 0 };
     this.live.add(child);
     const end = (how: Error | 'closed') => {

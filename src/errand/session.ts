@@ -89,6 +89,18 @@ export interface ActResult {
   final?: boolean;
   /** The errand is over (a limit, a refusal that ends it, closed). */
   over?: boolean;
+  /** Forms a press that passed rule (b) sent without a card during this action (S6-E7: "Sent without asking"). */
+  sentWithoutCard?: { words: string; host: string }[];
+}
+
+/** What an approved press did (S6-E7): the click went out, where sending went, and whether the result loaded. */
+export interface PressResult extends ActResult {
+  /** The app's click (or Enter) reached the page. False: nothing was pressed. */
+  clicked?: boolean;
+  /** Hosts that requests sending data (or a new page) went to after the press, as the guard let them through. */
+  sentTo?: string[];
+  /** The page settled after the press and the errand was not over: the result was seen. */
+  loaded?: boolean;
 }
 
 export interface LookResult extends ActResult {
@@ -115,6 +127,8 @@ export interface Filled {
   label: string;
   value: string;
   kind: FieldKind;
+  /** The whole value's length, when the value shown was cut at 60 characters. */
+  length?: number;
 }
 
 /** The answer to "is press N final, and why" (milestone 2's press_final). */
@@ -126,6 +140,12 @@ export interface FinalAsk {
   /** The words on the control as he would see them: the visible text, and the screen readers' name beside it when the two differ; cleaned, each at most 60 characters. */
   words?: string;
   host?: string;
+  /** Where the control's form sends to, when it sends one (S6-E5: said on the card when it is another host). */
+  to?: string;
+  /** Values the form sends that the page set itself and does not show (hidden inputs). */
+  hidden?: number;
+  /** The words with every text the errand typed masked, for audit lines (S6-B8). */
+  auditWords?: string;
   filled?: Filled[];
   /** To press it after his approval, once, if the page, the control, where its form goes, how, and every value in it are still the same. Given for any control. */
   token?: string;
@@ -202,6 +222,8 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** How long a click waits for a tab its page opens (S6-B3). */
+const POPUP_MS = 3000;
 
 interface Tab {
   targetId: string;
@@ -217,6 +239,8 @@ interface Tab {
   errorPage?: boolean;
   /** Its page crashed or stopped answering. */
   crashed?: boolean;
+  /** The tab whose page opened this one (a new tab from a click). */
+  opener?: string;
 }
 
 let active: ErrandBrowser | undefined;
@@ -281,6 +305,11 @@ export class ErrandBrowser {
   /** A page-level address was refused during this action: the page stays where it was. */
   private topRefused = false;
   private closedAccounts: number | undefined;
+  /** While an approved press settles: the hosts the guard let sending (or a new page) go to (S6-E7). */
+  private recording: { sent: string[] } | undefined;
+  /** The control whose form a press that passed rule (b) may send once, and the forms that did go without a card. */
+  private oneFor: { words: string; host: string } | undefined;
+  private readonly autoSent: { words: string; host: string }[] = [];
 
   private constructor(
     private readonly driver: Driver,
@@ -397,7 +426,7 @@ export class ErrandBrowser {
     const p = e.params as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
     switch (e.method) {
       case 'Target.attachedToTarget':
-        void this.attach(p.sessionId as string, p.targetInfo as { targetId: string; type: string; url: string }, !!p.waitingForDebugger);
+        void this.attach(p.sessionId as string, p.targetInfo as { targetId: string; type: string; url: string; openerId?: string }, !!p.waitingForDebugger);
         return;
       case 'Target.detachedFromTarget':
         this.detach(p.sessionId as string);
@@ -462,7 +491,7 @@ export class ErrandBrowser {
     return s ? this.tabs.get(s.targetId) : undefined;
   }
 
-  private async attach(sessionId: string, info: { targetId: string; type: string; url: string }, waiting: boolean): Promise<void> {
+  private async attach(sessionId: string, info: { targetId: string; type: string; url: string; openerId?: string }, waiting: boolean): Promise<void> {
     const d = this.driver;
     // Sent in order without waiting for each answer: a held target answers some of them only once it runs, and the
     // browser handles one session's commands in the order they came, so all of them are in place before it runs.
@@ -471,7 +500,8 @@ export class ErrandBrowser {
     this.bySession.set(sessionId, { type: info.type, targetId: info.targetId });
     const autoAttach = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
     if (info.type === 'page') {
-      const tab: Tab = { targetId: info.targetId, sessionId, loading: false, doc: 0, opened: ++this.tabOrder, url: info.url };
+      // A tab a page opened counts as loading until its first page has loaded once (a click waits for it, S6-B3).
+      const tab: Tab = { targetId: info.targetId, sessionId, loading: !!info.openerId, doc: 0, opened: ++this.tabOrder, url: info.url, ...(info.openerId ? { opener: info.openerId } : {}) };
       this.tabs.set(info.targetId, tab);
       send('Page.enable');
       send('Network.enable');
@@ -570,10 +600,19 @@ export class ErrandBrowser {
       } else await fail('BlockedByClient');
       return;
     }
+    const sends = method !== 'GET' && method !== 'HEAD';
     const v = await this.guard.request({ url, method, topLevel });
     if (!v.ok) {
       this.refusal(v.why, url, topLevel);
       return void (await fail('BlockedByClient'));
+    }
+    // S6-E7: what left the PC, as the guard let it through. After an approved press: every sending and every new page.
+    // Otherwise a sending that passed is the one form a press under rule (b) may send: it went without a card.
+    const host = parseAddress(url);
+    if (this.recording && (sends || topLevel) && host) this.recording.sent.push(plainHost(host));
+    else if (sends && !this.guard.sendingOpen && this.oneFor) {
+      this.autoSent.push(this.oneFor);
+      this.oneFor = undefined;
     }
     const serve = this.opts.testPages;
     if (serve) {
@@ -618,11 +657,16 @@ export class ErrandBrowser {
   /** One audit line: secrets hidden, every text the errand typed masked (S6-B8: never typed text), one line. */
   private audit(line: string): void {
     try {
-      const typed = [...this.typed].map((t) => t.trim()).filter((t) => t.length >= 3);
-      this.opts.audit?.(oneLine(hideIn(this.hide(line), typed, '[typed text]')));
+      this.opts.audit?.(oneLine(this.masked(line)));
     } catch {
       // the log's fault never stops the errand
     }
+  }
+
+  /** Secrets hidden and every text the errand typed masked: what an audit line may hold (S6-B8). */
+  private masked(text: string): string {
+    const typed = [...this.typed].map((t) => t.trim()).filter((t) => t.length >= 3);
+    return hideIn(this.hide(text), typed, '[typed text]');
   }
 
   private refusal(why: Refusal, url: string, topLevel = true): void {
@@ -773,8 +817,10 @@ export class ErrandBrowser {
     await sleep(100);
     const tab = this.current;
     if (this.topRefused && tab?.errorPage) {
-      // The browser shows its own error page for a refused address: the page before it comes back instead.
+      // The browser shows its own error page for a refused address: the page before it comes back instead. Going back
+      // sends nothing of the press: it is not recorded as sent.
       this.topRefused = false;
+      this.recording = undefined;
       const h = await this.driver.send<{ currentIndex: number; entries: Array<{ id: number }> }>('Page.getNavigationHistory', {}, tab.sessionId).catch(() => undefined);
       const prev = h?.entries[h.currentIndex - 1];
       if (prev) await this.driver.send('Page.navigateToHistoryEntry', { entryId: prev.id }, tab.sessionId).catch(() => undefined);
@@ -783,6 +829,22 @@ export class ErrandBrowser {
       const t1 = Date.now();
       while (tab.loading && Date.now() - t1 < SETTLE_MS && !this.overWhy) await sleep(100);
     }
+  }
+
+  /**
+   * After a click that changed nothing yet: a page may open its new tab a moment later (a script after a timer, a
+   * slow PC). Waits up to 3 s for a tab opened by the page that was clicked, until the page itself changes; a new
+   * tab then becomes the page in view and is waited for until it has loaded once. No fixed short sleep (S6-B3).
+   */
+  private async newTab(b: { sig: string; doc: number; tab: string | undefined }, opened: number): Promise<void> {
+    const popup = () => [...this.tabs.values()].some((t) => t.opened > opened && t.opener === b.tab);
+    const t0 = Date.now();
+    while (!popup() && !this.overWhy && Date.now() - t0 < POPUP_MS) {
+      if (this.current?.targetId !== b.tab || (this.current?.doc ?? 0) !== b.doc || this.current?.loading) return;
+      if (Date.now() - t0 > 300 && (await this.signature()) !== b.sig) return;
+      await sleep(150);
+    }
+    if (popup()) await this.settle();
   }
 
   /**
@@ -799,7 +861,10 @@ export class ErrandBrowser {
       await this.end(`it took more than ${this.limits.actions} actions`);
       return this.overResult();
     }
-    if (!opts.keepSending) this.guard.stopSending();
+    if (!opts.keepSending) {
+      this.guard.stopSending();
+      this.oneFor = undefined;
+    }
     this.notes.length = 0;
     this.noted.clear();
     this.topRefused = false;
@@ -814,9 +879,11 @@ export class ErrandBrowser {
       // Fixed words: an error from the browser is never handed on (it could hold what was typed).
       r = { ok: false, says: 'That did not work: the browser did not do it.' };
     }
-    if (this.overWhy) return this.overResult();
+    const auto = this.autoSent.splice(0);
+    const sentWithoutCard = auto.length ? { sentWithoutCard: auto } : {};
+    if (this.overWhy) return { ...this.overResult(), ...sentWithoutCard };
     const extra = this.notes.length ? `\n${this.notes.join('\n')}` : '';
-    return { ...r, says: this.outside(r.says + extra) };
+    return { ...r, says: this.outside(r.says + extra), ...sentWithoutCard };
   }
 
   private async before(): Promise<{ sig: string; doc: number; tab: string | undefined }> {
@@ -941,7 +1008,10 @@ export class ErrandBrowser {
         return { refused: { ok: false, final: true, says }, how: '' };
       }
     }
-    if (desc.submits && raw.method !== 'get') this.guard.allowOne(raw.action, raw.method === 'post' ? 'POST' : raw.method);
+    if (desc.submits && raw.method !== 'get') {
+      this.guard.allowOne(raw.action, raw.method === 'post' ? 'POST' : raw.method);
+      this.oneFor = { words, host: await this.pageHost() };
+    }
     return { how };
   }
 
@@ -1106,10 +1176,12 @@ export class ErrandBrowser {
     if (j.refused) return j.refused;
     const words = this.wordsLine(raw);
     const b = await this.before();
+    const opened = this.tabOrder;
     await this.mouseClick(a.x, a.y);
     if (raw.realBox) await this.inPage('mark', { n, gen: this.gen });
     this.audit(`errand: press ${raw.kind} "${words}"${j.how}`);
     await this.settle();
+    await this.newTab(b, opened);
     const changed = await this.changed(b);
     return { ok: true, says: `Pressed "${words}".${changed === 'none' ? ' Nothing changed on the page.' : changed === 'new page' ? ' A new page opened.' : ' The page changed.'}`, changed };
   }
@@ -1287,7 +1359,9 @@ export class ErrandBrowser {
     const list = [...raw.fields.filter((f) => f.filled || f.tag === 'select'), ...raw.others.filter((f) => this.byErrand(f))];
     return list.map((f) => {
       const kind = fieldKind(f.tag, f.type, f.hints);
-      return { label: this.line(f.label, 80), value: shownValue({ kind, value: oneLine(this.outside(f.value)), filled: f.filled }), kind };
+      const full = oneLine(this.outside(f.value));
+      const cutAt = kind !== 'password' && full.length > 60;
+      return { label: this.line(f.label, 80), value: shownValue({ kind, value: full, filled: f.filled }), kind, ...(cutAt ? { length: full.length } : {}) };
     });
   }
 
@@ -1307,6 +1381,8 @@ export class ErrandBrowser {
     const verdict = raw.realBox && !opts.enter ? { final: false, reasons: [] as FinalReason[] } : finalPress(this.desc(raw));
     const host = await this.pageHost();
     const words = this.wordsLine(raw);
+    const action = raw.submits && raw.action ? parseAddress(raw.action) : undefined;
+    const to = action && (action.protocol === 'http:' || action.protocol === 'https:') ? plainHost(action) : undefined;
     const token = randomBytes(12).toString('hex');
     this.tokens.set(token, { targetId: this.current!.targetId, doc: this.current!.doc, gen: this.gen, n, enter: !!opts.enter, key: raw.key });
     return {
@@ -1316,6 +1392,9 @@ export class ErrandBrowser {
       reasons: verdict.reasons,
       words,
       host,
+      ...(to ? { to } : {}),
+      hidden: raw.submits ? raw.hidden : 0,
+      auditWords: this.masked(words),
       filled: this.filledList(raw),
       token,
     };
@@ -1327,8 +1406,10 @@ export class ErrandBrowser {
    * and method of its form, same values, hidden ones too). The page may then send for 15 seconds. Not counted as an
    * action.
    */
-  pressApproved(token: string): Promise<ActResult> {
-    return this.act(
+  async pressApproved(token: string): Promise<PressResult> {
+    let clicked = false;
+    const rec = { sent: [] as string[] };
+    const r = await this.act(
       async () => {
         const t = this.tokens.get(token);
         this.tokens.delete(token);
@@ -1339,21 +1420,28 @@ export class ErrandBrowser {
         if ('error' in a || a.ctl.key !== t.key) return { ok: false, says: 'Nothing was pressed: the control or the form changed since.' };
         const words = this.wordsLine(a.ctl);
         const b = await this.before();
+        const opened = this.tabOrder;
         if (t.enter) {
           const focus = await this.focusField(t.n, false);
           if (focus) return focus;
-          this.guard.allowSending(SENDING_MS);
-          await this.key('Enter', 'Enter', 13, '\r');
-        } else {
-          this.guard.allowSending(SENDING_MS);
-          await this.mouseClick(a.x, a.y);
         }
+        // From here what leaves is recorded: the click (or Enter) goes out now (S6-E7).
+        this.recording = rec;
+        this.guard.allowSending(SENDING_MS);
+        clicked = true;
+        if (t.enter) await this.key('Enter', 'Enter', 13, '\r');
+        else await this.mouseClick(a.x, a.y);
         this.audit(`errand: press ${t.enter ? 'enter' : a.ctl.kind} "${words}" (approved by him)`);
         await this.settle();
-        return { ok: true, says: `Pressed "${words}" (approved).`, changed: await this.changed(b) };
+        await this.newTab(b, opened);
+        if (this.recording === rec) this.recording = undefined;
+        const went = [...new Set(rec.sent)];
+        return { ok: true, says: `Pressed "${words}" (approved). ${went.length ? `It was sent to ${went.join(', ')}.` : 'Nothing reached the site: no sending left the browser.'}`, changed: await this.changed(b) };
       },
       { count: false, keepSending: true },
     );
+    if (this.recording === rec) this.recording = undefined;
+    return { ...r, clicked, sentTo: [...new Set(rec.sent)], loaded: clicked && r.ok && !r.over };
   }
 
   /** Registers a secret: every text the session returns has it replaced by "[hidden]", and `see` is refused while it shows. */
@@ -1425,9 +1513,11 @@ export class ErrandBrowser {
    */
   async currentAddress(): Promise<string> {
     const tab = this.current;
-    if (!tab || this.overWhy) return '';
-    const r = await this.driver.send<{ frameTree: { frame: { url: string } } }>('Page.getFrameTree', {}, tab.sessionId, PAGE_MS).catch(() => undefined);
+    if (!tab || this.overWhy || tab.errorPage) return '';
+    const r = await this.driver.send<{ frameTree: { frame: { url: string; unreachableUrl?: string } } }>('Page.getFrameTree', {}, tab.sessionId, PAGE_MS).catch(() => undefined);
     const url = r?.frameTree.frame.url ?? '';
+    // Never the browser's own error page (S6-E7): the errand keeps the last real address.
+    if (r?.frameTree.frame.unreachableUrl || !/^https?:/i.test(url)) return '';
     return cut(oneLine(this.hide(url)), 500);
   }
 

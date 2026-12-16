@@ -349,6 +349,8 @@ function ago(ms: number): string {
 
 /** Hands: how many runs go on side by side. A message over that waits, and the line behind it waits with it. */
 export const HANDS_AT_ONCE = LANES;
+/** How long /stop, and a new errand, wait at most for an errand's end (its fixed words, its browser closed). */
+const ERRAND_STOP_MS = 15_000;
 /** Live status: no line for a run younger than this. */
 const STATUS_HOLD_MS = 2000;
 /** Live status: how often the words of a step that is still going are looked at again. */
@@ -619,6 +621,8 @@ export class App {
   private errandsOff: string | undefined;
   /** The errand running now (one at a time): where it was asked, and whether it was asked with outside text in view. */
   private errand: { e: Errand; channel: Channel; to: string; outside: boolean; done: Promise<void>; status: StatusLine | undefined } | undefined;
+  /** The last errand's end, lines and browser close included: the next one waits for it. */
+  private errandClosing: Promise<unknown> = Promise.resolve();
   /** The chat app itself. Only the status lines write through it: a line is not a message that another line sits above. */
   private raw: ChannelAdapter;
   /** The chat app with every new message noted (see watched). Everything in the app sends through it. */
@@ -757,7 +761,8 @@ export class App {
       this.friend?.stop(); // a check-in being written is not sent
       this.watchers?.stop(); // a watcher's check being made now is given up; it is made again at the next tick
       // S6-E8: the errand's runner and browser end at once, and its open card is closed.
-      void this.errand?.e.stop('you sent /stop', { fast: true });
+      // Its fixed words go out before the reply to /stop, and nothing of it comes after (S6-E7).
+      const errandStopped = this.errand ? Promise.race([this.errand.e.stop('you sent /stop', { fast: true }), new Promise<void>((go) => setTimeout(go, ERRAND_STOP_MS).unref())]) : undefined;
       this.store.audit('stop', 'owner sent /stop');
       this.react(m, '🫡');
       // M2: lines still waiting to be read are dropped, a "Searching..." line says Stopped, and the reply names what was halted.
@@ -801,7 +806,7 @@ export class App {
       return this.approvals
         .stopAll()
         .then(() => Promise.all([...this.bubblings]))
-        .then(() => this.send(m, stopped))
+        .then(() => (errandStopped ? errandStopped.then(() => this.send(m, stopped)) : this.send(m, stopped)))
         .catch((e) => this.store.audit('error', `stop: ${errText(e)}`));
     }
     // S6-E6: while an errand waits for a code, his next plain message is the code. It is typed into the page by the
@@ -2503,7 +2508,7 @@ export class App {
     // Work still going on from his earlier messages: this run answers his new message and leaves that work alone.
     // S6-E3: a running errand is in that list too, as its last number, with its status line's words.
     const errandRow = shownErrand
-      ? `${others.length + 1}. an errand on a website${shownErrand.outside ? ' (asked for while text he did not write was in view)' : `: "${shownErrand.e.what}"`}, started ${ago(this.now().getTime() - shownErrand.e.startedAt.getTime())}, now: ${shownErrand.e.doing}. It goes on by itself and sends its own result; stop_job with this number ends it.`
+      ? `${others.length + 1}. an errand on a website${shownErrand.outside ? ' (asked for while text he did not write was in view)' : `: "${shownErrand.e.what}"`}, started ${ago(this.now().getTime() - shownErrand.e.startedAt.getTime())}, now: ${shownErrand.e.phase}. It goes on by itself and sends its own result; stop_job with this number ends it.`
       : undefined;
     const busy =
       others.length === 0 && !errandRow
@@ -2677,12 +2682,13 @@ export class App {
         this.store.audit('send', `${channel} ${text.length} chars`);
       },
       photo: async (png, caption) => {
-        if (!this.channel.sendPhoto) return;
-        await this.channel.sendPhoto(to, png, caption, channel);
+        if (!this.channel.sendPhoto) return undefined;
+        const id = await this.channel.sendPhoto(to, png, caption, channel);
         this.store.audit('send', `${channel} errand picture`);
+        return id;
       },
-      card: async (text, buttons, shown) => {
-        const id = await this.channel.send({ channel, to, text, buttons });
+      card: async (text, buttons, shown, replyTo) => {
+        const id = await this.channel.send({ channel, to, text, buttons, ...(replyTo ? { replyTo } : {}) });
         this.store.addMessage(channel, { role: 'assistant', text: shown, tainted: true }, this.now());
         this.store.audit('send', `${channel} errand card`);
         return id;
@@ -2699,19 +2705,26 @@ export class App {
         else await status.end();
       },
       // Jigri's line: the brain with its tools off (as watchers write), given the task and the report, marked.
-      write: async (note) => {
+      write: async (note, signal) => {
         const writer = setup.writer ?? this.brain;
-        const r = await writer.reply([{ role: 'user', text: ERRAND_ASK }], { note });
+        const r = await writer.reply([{ role: 'user', text: ERRAND_ASK }], { note, ...(signal ? { signal } : {}) });
         this.store.audit('model', `${r.model} in=${r.inputTokens} out=${r.outputTokens}`);
         return r.text;
       },
       audit: (line) => this.store.audit('errand', line),
       save: (record) => (record ? this.store.setKv(ERRAND_KEY, JSON.stringify(record)) : this.store.deleteKv(ERRAND_KEY)),
     };
-    const e = new Errand({ ...r, outside, io, runner: setup.runner, browser: setup.browser, tz: this.tz, now: this.now, ...(setup.limits ? { limits: setup.limits } : {}) });
+    // An errand asked for while the one before still closes waits for its close (its browser is one at a time).
+    const before = this.errandClosing;
+    const browser = async (audit: (line: string) => void) => {
+      await Promise.race([before, new Promise<void>((go) => setTimeout(go, ERRAND_STOP_MS).unref())]);
+      return setup.browser(audit);
+    };
+    const e = new Errand({ ...r, outside, io, runner: setup.runner, browser, tz: this.tz, now: this.now, ...(setup.limits ? { limits: setup.limits } : {}) });
     const done = e.start().catch((err: unknown) => this.store.audit('error', `errand: ${errText(err)}`));
     const held = { e, channel, to, outside, done, status };
     this.errand = held;
+    this.errandClosing = done;
     void done.then(() => {
       if (this.errand === held) this.errand = undefined;
     });
@@ -2748,10 +2761,12 @@ export class App {
   private handOver(m: InboundMessage): boolean {
     const held = this.errand;
     if (!held || !this.gate.isPaired(m.channel) || !this.gate.isOwner(m.channel, m.senderId)) return false;
-    if (held.channel !== m.channel || held.to !== m.senderId || (m.chatId !== undefined && m.chatId !== m.senderId)) return false;
+    // Only from his own private chat: a message with no chat id is not taken.
+    if (held.channel !== m.channel || held.to !== m.senderId || m.chatId === undefined || m.chatId !== m.senderId) return false;
     if (m.forwarded || m.unsupported || m.files?.length || m.attachments?.length || m.viaTap || m.reaction) return false;
     const text = m.text.trim();
     if (!text || text.startsWith('/') || m.text.startsWith(VOICE_PREFIX)) return false;
+    // Only what looks like a code is taken; anything else is an ordinary message, and the hand-over keeps waiting.
     if (!held.e.take(text)) return false;
     this.store.addMessage(m.channel, { role: 'user', text: ERRAND_TEXT.codeKept }, this.now());
     this.store.audit('errand', 'his answer to a hand-over went to the errand');
@@ -2760,7 +2775,7 @@ export class App {
 
   /** S6-E8: after a restart no errand is resumed. One line says it was cut off and what, if anything, had been submitted. */
   private async errandCutOff(): Promise<void> {
-    const line = restartLine(this.store.getKv(ERRAND_KEY), this.tz);
+    const line = restartLine(this.store.getKv(ERRAND_KEY), this.tz, this.now());
     if (!line) return;
     this.store.deleteKv(ERRAND_KEY);
     const main = this.channel.channel;
@@ -2775,9 +2790,13 @@ export class App {
     }
   }
 
-  /** S6-E8: shutdown ends the errand's runner and browser at once and sends nothing; the restart line tells him. */
+  /**
+   * S6-E8: shutdown ends the errand's runner and browser at once and sends nothing; the restart line tells him.
+   * Resolves once the runner is ended (its process tree), the browser closed and their folders removed.
+   */
   async stopErrand(): Promise<void> {
     await this.errand?.e.stop('the app was shut down', { quiet: true });
+    await this.errand?.done;
   }
 
   /** Resolves when the errand running now (if any) has ended and sent its last lines. For tests and shutdown. */

@@ -30,6 +30,35 @@ const MCP_TOOL_TIMEOUT_MS = 12 * 60_000;
 /** A hard cap on the model's turns, so a runner that only looks cannot go on for ever (the app also counts its calls). */
 export const RUNNER_MAX_TURNS = 160;
 
+/**
+ * The environment of the runner and its tool server (law 4, A11): a short allow-list, never the app's whole one. What
+ * Claude Code needs to find itself, sign in with his subscription and run on Windows and Linux: the path, his home and
+ * profile folders, the temp and system folders, the locale, the proxy and certificate settings, and Claude Code's own
+ * settings (CLAUDE_*, ANTHROPIC_*). Never the chat app's token, the Google client, another service's key or anything
+ * else of the app's. Names are matched without case (Windows spells them either way).
+ */
+const RUNNER_ENV = new Set(
+  [
+    'PATH', 'PATHEXT', 'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'ALLUSERSPROFILE',
+    'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432', 'COMMONPROGRAMFILES', 'COMMONPROGRAMFILES(X86)', 'COMMONPROGRAMW6432',
+    'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'COMSPEC', 'PUBLIC', 'OS', 'PROCESSOR_ARCHITECTURE', 'NUMBER_OF_PROCESSORS',
+    'TEMP', 'TMP', 'TMPDIR', 'USER', 'USERNAME', 'LOGNAME', 'SHELL', 'LANG', 'LANGUAGE', 'TZ', 'TERM',
+    'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR',
+    'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_USE_ENV_PROXY',
+  ].map((k) => k.toUpperCase()),
+);
+const RUNNER_ENV_PREFIX = /^(CLAUDE_|ANTHROPIC_|LC_)/i;
+
+/** The runner's environment from `base` (the app's): only the allow-listed names. */
+export function runnerEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (v === undefined) continue;
+    if (RUNNER_ENV.has(k.toUpperCase()) || RUNNER_ENV_PREFIX.test(k)) out[k] = v;
+  }
+  return out;
+}
+
 /** What runs one errand's runner. Tests give a scripted one. */
 export interface RunnerLike {
   /** Resolves with the runner's closing text when its process ends; rejects when it fails or is stopped. */
@@ -45,7 +74,15 @@ export class ErrandRunner implements RunnerLike {
     private serverFile: string = fileURLToPath(new URL('../agent/hands-mcp.js', import.meta.url)),
     /** Arguments put before the runner's own. Tests run a script in place of Claude Code with it. */
     private pre: string[] = [],
+    /** His time zone: the runner is told today's date in it. */
+    private tz: string = Intl.DateTimeFormat().resolvedOptions().timeZone,
+    private now: () => Date = () => new Date(),
   ) {}
+
+  /** The one message the runner is sent for this task. */
+  input(task: string, site: string | undefined): string {
+    return runnerInput(task, site, { now: this.now(), tz: this.tz });
+  }
 
   /** The arguments the runner is started with, given its settings file. The same for every errand. */
   args(config: string): string[] {
@@ -76,9 +113,9 @@ export class ErrandRunner implements RunnerLike {
     const config = join(cwd, 'errand.json');
     const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, HANDS_TOOLS: 'errand', HANDS_CALL_MS: String(RUNNER_CALL_MS) } };
     writeFileSync(config, JSON.stringify({ mcpServers: { [ERRAND_SERVER]: server } }), { mode: 0o600 });
-    const proc = new ClaudeProc(this.bin, () => ({ args: [...this.pre, ...this.args(config)], tag: token, ended: () => rmSync(config, { force: true }) }), cwd, 'the errand runner', false, { MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS) });
+    const proc = new ClaudeProc(this.bin, () => ({ args: [...this.pre, ...this.args(config)], tag: token, ended: () => rmSync(config, { force: true }) }), cwd, 'the errand runner', false, { MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS) }, () => runnerEnv());
     try {
-      const out = await proc.run(runnerInput(task, site), signal, timeoutMs, [], undefined, (tag) => host.begin(call, tag));
+      const out = await proc.run(this.input(task, site), signal, timeoutMs, [], undefined, (tag) => host.begin(call, tag));
       const parsed = resultOf(out);
       if (!parsed || parsed.is_error) throw new Error('the errand runner failed'); // never its text in a log
       return (parsed.result ?? '').trim();

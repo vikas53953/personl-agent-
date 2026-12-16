@@ -214,7 +214,7 @@ test('E2-c outside text in view and no clear yes: a card of kind "errand" with t
     assert.ok(k.channel.edits.some((e) => e.text.startsWith('On it: Book a table at Spice Garden')), 'the card became the start line');
     assert.ok(k.web.reached.some((x) => x.url === 'https://shop.test/'), 'the errand ran after the tap');
     // Every line it sent is kept marked as written from outside text.
-    const rows = k.store.recentMessages(40).filter((m) => m.text.startsWith('The errand') || m.text.startsWith('Nothing was submitted') || m.text.startsWith('Done,'));
+    const rows = k.store.recentMessages(40).filter((m) => m.text.startsWith('The errand') || m.text.startsWith('Nothing was sent') || m.text.startsWith('Pressed') || m.text.startsWith('Done,'));
     assert.ok(rows.length > 0 && rows.every((m) => m.tainted), JSON.stringify(rows));
     // Jigri's line was told the task is not in his own words.
     assert.match(k.writer.notes.at(-1)!, /written while text he did not write was in view/);
@@ -237,7 +237,9 @@ test('E3 start: the app\'s own line under the reply, the brain\'s run ends there
     const out = await k.say('hows it going');
     assert.deepEqual(out.filter((t) => t === 'Still on it.'), ['Still on it.']);
     const note = k.hands.runs.at(-1)!.note!;
-    assert.match(note, /1\. an errand on a website: "Find the price of Phone X on shop\.test", started .*now: On shop\.test, /);
+    // The brain is shown fixed words of where it is, never the page's host (A7); the status line he sees names the site.
+    assert.match(note, /1\. an errand on a website: "Find the price of Phone X on shop\.test", started .*now: reading a page\. /);
+    assert.ok(!note.includes('On shop.test'));
     assert.match(note, /stop_job with this number ends it/);
     // The line changes at most once a second.
     const named = () => k.channel.events.filter((e) => (e.kind === 'send' || e.kind === 'edit') && /^On shop\.test, /.test(e.text ?? ''));
@@ -261,8 +263,11 @@ test('E4 law 4: the runner is started with the task and the fixed prompt only: n
     await k.app.errandIdle();
     const log = k.fake.log();
     const start = log[0]!.start!;
-    // What it was sent: one message, exactly the task and where to start.
-    assert.deepEqual(start.content, [{ type: 'text', text: runnerInput(task, 'https://shop.test/') }]);
+    // What it was sent: one message, exactly the task, where to start, and today's date with his time zone.
+    assert.equal(start.content.length, 1);
+    const sent = start.content[0]!.text!;
+    assert.match(sent, /Today is \d{4}-\d{2}-\d{2} \(\w+day\), time zone \S+\. Do the task/);
+    assert.equal(sent.replace(/Today is [^.]+\. /, ''), runnerInput(task, 'https://shop.test/'));
     const a = start.argv;
     const after = (flag: string) => a[a.indexOf(flag) + 1];
     assert.equal(after('--tools'), '');
@@ -302,7 +307,7 @@ test('E5-a press_final: the runner\'s own click is refused; the card shows the s
     assert.equal(k.channel.photos.length, photos + 1, 'the screenshot came first');
     assert.match(card!.text, /^About to press "Book now" on book\.test\.\nFilled in:\n/);
     for (const l of ['- Name: "Vikas"', '- Phone: "9876543210"', '- Date: "2026-12-20"', '- Time: "20:00"', '- Guests: "2"']) assert.ok(card!.text.includes(l), `${l} in\n${card!.text}`);
-    assert.match(card!.text, /\nJigri's note: "books the table for 2 at 20:00"\n/);
+    assert.match(card!.text, /\nHelper's note, from the page: books the table for 2 at 20:00\n/);
     assert.match(card!.text, /\nNothing is pressed until you tap Approve\. This expires at \d{1,2}:\d{2} (am|pm)\.$/);
     assert.equal(k.web.reached.filter((r) => r.method === 'POST').length, 0, 'nothing was sent before his tap');
     const refused = k.fake.log().find((l) => l.tool === 'click')!;
@@ -317,7 +322,7 @@ test('E5-a press_final: the runner\'s own click is refused; the card shows the s
     const out = sinceText(k, since);
     const i = out.indexOf('Done, the table is yours.');
     assert.ok(i >= 0, JSON.stringify(out));
-    assert.match(out[i + 1]!, /^Submitted: "Book now" on book\.test at \d{1,2}:\d{2} (am|pm)\.\nPage: https:\/\/book\.test\/book$/);
+    assert.match(out[i + 1]!, /^Pressed "Book now" on book\.test at \d{1,2}:\d{2} (am|pm); it was sent to book\.test\.\nPage: https:\/\/book\.test\/book$/);
     assert.equal(k.channel.photos.length, photos + 2, 'and the last screenshot');
     assert.ok(k.channel.edits.some((e) => /Approved and pressed at /.test(e.text)), 'the card says it was pressed');
     // The writer was given the report marked as others' text, and the task.
@@ -349,7 +354,7 @@ test('E5-b Cancel and E5-c the card running out press nothing and end the errand
       assert.equal(k.web.reached.filter((r) => r.method === 'POST').length, 0, `${how}: nothing was sent`);
       assert.ok(k.channel.edits.some((e) => e.text.endsWith(how === 'cancel' ? 'Cancelled. Nothing was pressed.' : 'Expired. Nothing was pressed.')), how);
       const out = sinceText(k, since);
-      assert.ok(out.includes(`The errand stopped: ${how === 'cancel' ? 'you tapped Cancel' : 'the card ran out after 10 minutes'}.\nNothing was submitted.\nPage: https://book.test/`), JSON.stringify(out));
+      assert.ok(out.includes(`The errand stopped: ${how === 'cancel' ? 'you tapped Cancel' : 'the card ran out after 10 minutes'}.\nNothing was sent.\nPage: https://book.test/`), JSON.stringify(out));
       // The runner is ended at once; when its answer still reached it, it says so.
       const told = k.fake.log().find((l) => l.tool === 'press_final')?.text;
       if (told !== undefined) assert.match(told, /^Nothing was pressed\. The errand is over/);
@@ -396,7 +401,7 @@ test('E5-d one Approve never covers a second press: a second press needs a secon
     assert.equal(posts('/book'), 1, 'only the approved press went out');
     assert.equal(posts('/cancel'), 0);
     // The line of fact names the one press that went out.
-    assert.ok(k.texts(since).some((t) => /^The errand stopped: you tapped Cancel\.\nSubmitted: "Book now" on book\.test at /.test(t)));
+    assert.ok(k.texts(since).some((t) => /^The errand stopped: you tapped Cancel\.\nPressed "Book now" on book\.test at [^;]+; it was sent to book\.test\./.test(t)));
   } finally {
     await k.done();
   }
@@ -415,7 +420,7 @@ test('E5-e at most the set number of cards; a non-owner\'s tap and a tap from an
     await k.ask('book it', { task: BOOK_TASK });
     const card = await k.waitPressCard(since);
     assert.ok(card);
-    assert.match(card!.text, /\nJigri's note: "\(left out: it held an address or a command\)"\n/);
+    assert.match(card!.text, /\nHelper's note, from the page: \(left out: it held an address or a command\)\n/);
     assert.equal(card!.text.split('\n').filter((l) => l.startsWith('About to press')).length, 1, 'the note made no line of its own');
     await k.tapPress(card!, 'approve', 'stranger');
     await k.app.enqueue({ channel: 'telegram', senderId: OWNER, chatId: 'group-1', text: '', at: new Date(), tap: { proposalId: '', choice: 'cancel', data: card!.buttons!.find((b) => b.label === 'Approve')!.data, ackId: 'x' } });
@@ -450,9 +455,10 @@ test('E6 hand-over: his next plain message is typed into the field by the app, r
     k.fake.script(steps);
     const since = k.channel.sent.length;
     await k.ask('check my order 7781 on acct.test', { task: 'Check the status of order 7781 on acct.test' });
-    assert.ok(await until(() => k.texts(since).some((t) => t.startsWith(ERRAND_TEXT.code)), 30_000));
-    const ask = k.texts(since).find((t) => t.startsWith(ERRAND_TEXT.code))!;
-    assert.equal(ask, `${ERRAND_TEXT.code}\nJigri's note: "The page asks for the one-time code sent to his phone."`);
+    assert.ok(await until(() => k.texts(since).some((t) => t.includes(ERRAND_TEXT.code('acct.test'))), 30_000));
+    const ask = k.texts(since).find((t) => t.includes(ERRAND_TEXT.code('acct.test')))!;
+    // S6-E6: the app's own question names the site; the runner's line is not shown with it.
+    assert.equal(ask, ERRAND_TEXT.code('acct.test'));
     // A command while it waits is a command.
     const runs = k.hands.runs.length;
     const checks = k.brain.asked.length;
@@ -474,12 +480,14 @@ test('E6 hand-over: his next plain message is typed into the field by the app, r
     assert.match(hand.text!, /^He gave it, and the app typed it into field \d+\. Typed\./);
     for (const l of k.fake.log()) assert.ok(!JSON.stringify(l).includes(OTP), `the runner never saw it: ${JSON.stringify(l)}`);
     assert.ok(k.web.reached.some((r) => r.method === 'POST' && r.url === 'https://acct.test/verify'), 'the errand went on');
-    assert.ok(k.texts(since).some((t) => t.startsWith('Nothing was submitted.')), 'Verify passed rule (b) on its own: one visible field');
+    // Continue and Verify passed rule (b) on their own (one visible field each): S6-E7 tells them.
+    assert.ok(k.texts(since).some((t) => t.startsWith('Sent without asking: "Continue" on acct.test (a one-field form).\nSent without asking: "Verify" on acct.test (a one-field form).')), JSON.stringify(k.texts(since)));
+    assert.ok(k.texts(since).includes(ERRAND_TEXT.codeGot), 'he is told it was taken');
     // "skip"
     k.fake.script(steps.slice(0, 7).concat([{ tool: 'finish', args: { done: false, report: 'He skipped the code.' } }]));
     const since2 = k.channel.sent.length;
     await k.ask('again', { task: 'Check the status of order 7781 on acct.test' });
-    assert.ok(await until(() => k.texts(since2).some((t) => t.startsWith(ERRAND_TEXT.code)), 30_000));
+    assert.ok(await until(() => k.texts(since2).some((t) => t.includes(ERRAND_TEXT.code('acct.test'))), 30_000));
     await k.say('skip');
     await k.app.errandIdle();
     assert.match(k.fake.log().find((l) => l.tool === 'hand_over')!.text!, /^He skipped it\./);
@@ -507,7 +515,7 @@ test('E7-a the end: Jigri\'s line under the self-sent checks (a link falls back 
     await k.app.errandIdle();
     const out = sinceText(k, since);
     const tail = out.slice(-2);
-    assert.deepEqual(tail, [ERRAND_TEXT.doneFallback, 'Nothing was submitted.\nPage: https://shop.test/p/phone-x']);
+    assert.deepEqual(tail, [ERRAND_TEXT.doneFallback, 'Nothing was sent.\nPage: https://shop.test/p/phone-x']);
     assert.equal(k.channel.photos.length, photos + 1);
     const rows = k.store.recentMessages(20).filter((m) => tail.includes(m.text));
     assert.equal(rows.length, 2);
@@ -518,7 +526,7 @@ test('E7-a the end: Jigri\'s line under the self-sent checks (a link falls back 
     const since2 = k.channel.sent.length;
     await k.ask('again', { task: 'Find the price of Phone X on shop.test' });
     await k.app.errandIdle();
-    assert.deepEqual(sinceText(k, since2).slice(-2), ['Phone X is Rs 54,999 there, in stock.', 'Nothing was submitted.\nPage: https://shop.test/p/phone-x']);
+    assert.deepEqual(sinceText(k, since2).slice(-2), ['Phone X is Rs 54,999 there, in stock.', 'Nothing was sent.\nPage: https://shop.test/p/phone-x']);
   } finally {
     await k.done();
   }
@@ -531,13 +539,13 @@ test('E7-b every other ending gets the fixed words and the line of fact: a runne
     const since = k.channel.sent.length;
     await k.ask('price?', { task: 'Find the price of Phone X on shop.test' });
     await k.app.errandIdle();
-    assert.ok(sinceText(k, since).includes('The errand stopped: it ended without saying what it found.\nNothing was submitted.\nPage: https://shop.test/'), JSON.stringify(sinceText(k, since)));
+    assert.ok(sinceText(k, since).includes('The errand stopped: it ended without saying what it found.\nNothing was sent.\nPage: https://shop.test/'), JSON.stringify(sinceText(k, since)));
     assert.ok(!sinceText(k, since).includes('I could not do it.'), 'its own closing words are not passed on');
     k.fake.script([{ tool: 'open', args: { address: 'https://shop.test/' } }, { tool: 'open', args: { address: 'https://shop.test/phones' } }, { tool: 'open', args: { address: 'https://shop.test/p/phone-x' } }, { tool: 'finish', args: { done: true, report: 'x' } }]);
     const since2 = k.channel.sent.length;
     await k.ask('price?', { task: 'Find the price of Phone X on shop.test' });
     await k.app.errandIdle();
-    assert.ok(sinceText(k, since2).some((t) => t.startsWith('The errand stopped: it took more than 2 actions.\nNothing was submitted.')), JSON.stringify(sinceText(k, since2)));
+    assert.ok(sinceText(k, since2).some((t) => t.startsWith('The errand stopped: it took more than 2 actions.\nNothing was sent.')), JSON.stringify(sinceText(k, since2)));
     // The third open is past the limit: the browser closed, nothing more was opened.
     assert.ok(!k.web.reached.some((r) => r.url === 'https://shop.test/p/phone-x'));
   } finally {
@@ -562,7 +570,7 @@ test('E8-a stop_job with the errand\'s number ends it; E8-b /stop ends the runne
     assert.match(said, /^Stopped\. .*Stopped: the errand "Find the price of Phone X on shop\.test"\./);
     assert.ok(out.some((t) => t.includes('Stopped: the errand "Find the price of Phone X on shop.test".')), JSON.stringify(out));
     assert.equal(errandOpen(), false);
-    assert.ok(k.texts().some((t) => t.startsWith('The errand stopped: you asked me to stop it.\nNothing was submitted.')));
+    assert.ok(k.texts().some((t) => t.startsWith('The errand stopped: you asked me to stop it.\nNothing was sent.')));
     // With text he did not write in view (the errand's own lines are such text), stop_job stops nothing and /stop is named.
     k.fake.script([{ tool: 'open', args: { address: 'https://shop.test/' } }, { sleep: 30_000 }]);
     await k.ask('price?', { task: 'Find the price of Phone X on shop.test' });
@@ -585,7 +593,7 @@ test('E8-a stop_job with the errand\'s number ends it; E8-b /stop ends the runne
     await k.app.errandIdle();
     assert.equal(errandOpen(), false, 'the browser is closed');
     assert.ok(k.channel.edits.some((e) => e.text.endsWith('Stopped. Nothing was pressed.')));
-    assert.ok(sinceText(k, since).some((t) => t.startsWith('The errand stopped: you sent /stop.\nNothing was submitted.')));
+    assert.ok(sinceText(k, since).some((t) => t.startsWith('The errand stopped: you sent /stop.\nNothing was sent.')));
     await k.tapPress(card!, 'approve');
     assert.equal(k.web.reached.filter((r) => r.method === 'POST').length, 0, 'a tap after /stop presses nothing');
   } finally {
@@ -633,7 +641,7 @@ test('E8-c shutdown sends nothing and keeps the record; after a restart one line
     await app2.start();
     const lines = channel2.sent.map((m) => m.text);
     assert.equal(lines.length, 1);
-    assert.match(lines[0]!, /^I restarted, so the errand "Book a table at Spice Garden on book\.test for 2 people on 20 Dec 2026 at 20:00, name Vikas, phone 9876543210" was cut off\. Submitted before that: Submitted: "Book now" on book\.test at \d{1,2}:\d{2} (am|pm)\.$/);
+    assert.match(lines[0]!, /^I restarted, so the errand "Book a table at Spice Garden on book\.test for 2 people on 20 Dec 2026 at 20:00, name Vikas, phone 9876543210" was cut off\. Pressed "Book now" on book\.test at \d{1,2}:\d{2} (am|pm); it was sent to book\.test\.$/);
     assert.equal(store2.getKv(ERRAND_KEY), undefined, 'said once');
     assert.ok(store2.recentMessages(5).some((m) => m.text === lines[0] && m.tainted));
     assert.equal(errandOpen(), false, 'no errand is resumed');
