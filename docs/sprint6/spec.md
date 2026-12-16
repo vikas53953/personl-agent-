@@ -30,6 +30,8 @@ An errand is the first thing Jigri does that both reads pages written by strange
 A library the errand is built on: `src/errand/` (driver, guard, page view, press rules). Proven with the real Chromium, on pages the tests feed in through the driver itself (no test server, no port).
 
 - S6-B1. Start. The PC's own Edge or Chrome (found as `findBrowser` finds it), headless, driven over the pipe. A profile folder of its own under the data folder (`errand-profile`), never his own browser profile. No extensions, no sync, no sign-in to the browser, no first-run pages. One browser at a time; it is closed when the errand ends and its process tree is ended as pictures do it.
+  - Proven on his PC on 16 Dec (Edge 159, Node 24): the pipe works and the browser listens on no TCP port. Found there and now part of this row: a new, empty Edge profile picked up an account entry by itself (most likely his Windows account) and tried to reach Edge's sync service; and the browser opened local-discovery sockets (UDP 5353). So the start also switches off Edge's automatic sign-in, sync, and device discovery (cast, DIAL, mDNS), and a row checks that the errand profile holds no account entry after a run.
+  - The browser says what it is except for one word: the "Headless" in its name is dropped, because many sites refuse a browser that says it (choice 22).
 - S6-B2. The guard. Every request the browser makes, of any kind (page, script, image, XHR, frame), passes one check before it leaves:
   - only `http:` and `https:`; never `file:`, `chrome:`, `edge:`, `about:` other than `about:blank`, `data:` as a page, `javascript:`, `view-source:`, `ftp:`, `blob:` of another origin;
   - never this PC or his network: `localhost`, a name with no dot, `.local`, `.internal`, `.lan`, `.home`, `.corp`, `.intranet`, and any address in a private, loopback, link-local, carrier-NAT, unique-local, multicast or cloud-metadata range (IPv4 and IPv6, also written as a number, in hex or octal, or as an IPv4-mapped IPv6 address);
@@ -115,6 +117,7 @@ A library the errand is built on: `src/errand/` (driver, guard, page view, press
 19. The address is "+jigri" on his Gmail until he connects a mailbox of its own. No paid mail domain.
 20. New mail at that address is told to him at most 3 times a day, never at night.
 21. No mail is sent from that address.
+22. The errand browser calls itself Edge (or Chrome), not "HeadlessChrome". Nothing else about it is disguised, and it does not try to get past a site's bot checks.
 
 ## Independent review
 
