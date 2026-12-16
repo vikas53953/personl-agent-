@@ -373,10 +373,14 @@ export function fitHeight(first: Uint8Array, long: Uint8Array, asked: number): n
   if (!Number.isInteger(scale) || scale < 1) return undefined;
   let same = 0;
   for (let y = 0; y < a.height; y++) if (a.marks[y] === b.marks[y]) same++;
-  if (same < a.height * 0.97) return undefined;
   const last = b.marks[b.height - 1];
   let end = b.height;
   while (end > 0 && b.marks[end - 1] === last) end--;
+  // Two drawings of one page are not always the same to the pixel (letters can come out a shade apart), so a page
+  // that ends well inside the long sheet only has to look much the same at the top. One that reaches the bottom of
+  // the long sheet may be a page that stretches (a pinned footer moves, the rest stays): there the top must match.
+  const reachesBottom = end >= b.height * 0.94;
+  if (same < a.height * (reachesBottom ? 0.97 : 0.8)) return undefined;
   // Nothing but one repeated row: there is no end to find.
   if (end === 0) return undefined;
   if (end <= a.height + FIT_SLACK * scale) return undefined;
