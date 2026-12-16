@@ -13,6 +13,8 @@ export interface InboundMessage {
   chatId?: string;
   /** The chat app's id of this message, when it has one. Used to react to it. */
   messageId?: string;
+  /** M11: the ids of his earlier lines that were read together with this one as one turn. */
+  joinedIds?: string[];
   /** Photos and documents (Sprint 2, P rows). Bytes stay in memory for the one turn (law 12). */
   attachments?: Attachment[];
   /**

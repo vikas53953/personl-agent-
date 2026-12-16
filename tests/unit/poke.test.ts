@@ -8,7 +8,7 @@ import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import { AGENT_PROMPT, agentPrompt } from '../../src/agent/agent-prompt.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import { handTools } from '../../src/agent/hands-tools.js';
-import { MAX_BUBBLES_POKE, bubbles } from '../../src/bubbles.js';
+import { MAX_BUBBLES_POKE, bubbles, plain } from '../../src/bubbles.js';
 import { textOf } from '../../src/agent/steps.js';
 import { namesDay, saysTime, shortWhen } from '../../src/time.js';
 import { Friend } from '../../src/followups.js';
@@ -338,7 +338,7 @@ test('P-20: a link on its own line is its own message, also when the words aroun
 });
 
 test('P-21: bold marks are taken off chat lines, and left alone in a block or a list', () => {
-  assert.deepEqual(bubbles('gate **B12**\nboards __9:40__', [], 3, true), ['gate B12', 'boards 9:40']);
+  assert.deepEqual(bubbles('gate **B12**\nboards **9:40**', [], 3, true), ['gate B12', 'boards 9:40']);
   assert.deepEqual(bubbles('2 * 3 * 4 is 24', [], 3, true), ['2 * 3 * 4 is 24']);
   assert.deepEqual(bubbles('<block>use **kwargs here</block>', [], 3, true), ['use **kwargs here']);
   assert.deepEqual(bubbles('gate **B12**', [], 4), ['gate **B12**']);
@@ -395,7 +395,7 @@ test('P-26: no eyes with the look before M11, on a command, or on a tap', async 
 test('P-27: a long answer is shown while it is written, then sent as usual; a short one just arrives', async () => {
   const k = await paired({ ...LIVE, liveWriting: true });
   k.hands.streams = true;
-  k.hands.streamMs = 150;
+  k.hands.streamMs = 300;
   const long = '<block>a vpn wraps your traffic in an encrypted tunnel to a server somewhere else. sites see that server\'s address, not yours. your provider only sees you talking to the vpn. **that** is the whole trick.</block>';
   k.hands.steps.push(async () => long);
   await k.app.enqueue(say('how does a vpn hide my ip'));
@@ -423,7 +423,10 @@ test('P-28: nothing is shown early from a forwarded message or once outside text
 });
 
 test('P-29: draftText and textOf', () => {
-  assert.equal(draftText('hello [[REACT {"emoji":"👍"}]] there'), 'hello  there');
+  assert.equal(draftText('hello\n[[REACT {"emoji":"👍"}]]\nthere'), 'hello\n\nthere');
+  assert.equal(draftText('a [[REMEMBER {"fact":"x ]] y"}]] tail'), 'a');
+  assert.equal(draftText('hello ['), 'hello');
+  assert.equal(draftText('call __init__ and 2**10'), 'call __init__ and 2**10');
   assert.equal(draftText('hello [[REACT {"emo'), 'hello');
   assert.equal(draftText('<block>one **two**</block'), 'one two');
   assert.deepEqual(textOf('{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}}'), { add: 'hi' });
@@ -469,4 +472,73 @@ test('P-31: Telegram: the eyes come off with an empty reaction list; a draft goe
   } finally {
     globalThis.fetch = real;
   }
+});
+
+// ---- From the second independent check ----
+
+test('P-32: bold marks go only where they stand around words', () => {
+  for (const same of ['call __init__ first', 'if __name__ == "__main__" then run it', '2**10 is 1024 and 2**20 is about a million', 'f(*args, **kwargs) and g(**opts)', 'its in https://github.com/x/y/blob/main/pkg/__init__.py line 4', '2 * 3 * 4 is 24', 'snake_case_name here'])
+    assert.equal(plain(same), same);
+  assert.equal(plain('gate **B12** now'), 'gate B12 now');
+  assert.equal(plain('**read_mail** is the tool'), 'read_mail is the tool');
+  assert.equal(plain('boards **9:40**, **gate B12**.'), 'boards 9:40, gate B12.');
+});
+
+test('P-33: a link stays alone also under a long answer; a status line or a forward does not bring the marks back', async () => {
+  const long = Array.from({ length: 8 }, (_, i) => `line ${i} ${'word '.repeat(18).trim()}`).join('\n');
+  const out = bubbles(`${long}\nhttps://example.com/a`, [], 3, true);
+  assert.equal(out.length, 2);
+  assert.equal(out[1], 'https://example.com/a');
+  const k = await paired();
+  k.hands.steps.push(async () => 'this is **spam**');
+  await k.app.enqueue(say('Dear customer, you have won a prize. Send your details today. Regards', { forwarded: true }));
+  assert.ok(k.texts().some((t) => t.includes('this is spam')), JSON.stringify(k.texts()));
+});
+
+test('P-34: words written before a tool call give way in the preview, and the answer after it is previewed again', async () => {
+  const k = await paired({ ...LIVE, liveWriting: true });
+  const narration = 'ok let me think about what you asked here, this is going to take a moment while i look at the whole thing';
+  const answer = 'right, here is the real answer to what you asked, written out in one long line that keeps on going for a while';
+  k.hands.run = async (_h, opts) => {
+    opts.onText?.(narration);
+    opts.onText?.('');
+    await opts.call('react', { emoji: '👍' });
+    await new Promise((r) => setTimeout(r, 1100));
+    opts.onText?.(answer);
+    return { text: answer, model: 'fake', inputTokens: 1, outputTokens: 1 };
+  };
+  await k.app.enqueue(say('think about it'));
+  assert.deepEqual(k.channel.drafts.map((d) => d.text), [narration, '...', answer]);
+  assert.equal(k.texts().length, 1);
+});
+
+test('P-35: eyes: a line still waiting keeps them; lines read as one turn all lose them; a list answer and /stop take them off', async () => {
+  const k = await paired({ ...POKE_ON, burstMs: 0, bubbleMs: 0 });
+  k.hands.delays.push(60, 120);
+  k.hands.steps.push(async () => 'answer A');
+  k.hands.steps.push(async () => 'answer B');
+  const a = say('question a');
+  const b = say('question b');
+  const ra = k.app.enqueue(a);
+  await new Promise((r) => setTimeout(r, 10));
+  const rb = k.app.enqueue(b);
+  await ra;
+  await new Promise((r) => setTimeout(r, 15));
+  const of = (id: string) => k.channel.reactions.filter((r) => r.messageId === id).map((r) => r.emoji);
+  assert.deepEqual(of(a.messageId!), ['👀', '']);
+  assert.deepEqual(of(b.messageId!), ['👀'], 'B is still being answered');
+  await rb;
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(of(b.messageId!), ['👀', '']);
+
+  const j = await paired({ ...POKE_ON, burstMs: 60, bubbleMs: 0 });
+  j.hands.steps.push(async () => 'one answer');
+  const l1 = say('hii');
+  const l2 = say('how are you');
+  const p1 = j.app.enqueue(l1);
+  const p2 = j.app.enqueue(l2);
+  await Promise.all([p1, p2]);
+  await j.app.idle();
+  await new Promise((r) => setTimeout(r, 15));
+  for (const l of [l1, l2]) assert.deepEqual(j.channel.reactions.filter((r) => r.messageId === l.messageId).map((r) => r.emoji), ['👀', ''], l.text);
 });

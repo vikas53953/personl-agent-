@@ -271,18 +271,22 @@ export class AgentBrain implements HandsRunner, Brain {
       const onLine =
         onStep || onText
           ? (line: string) => {
+              // Showing a step or the words so far is a nicety: neither may break the run, or the other.
               try {
-                if (onText) {
-                  const t = textOf(line);
-                  if (t && 'start' in t) {
-                    soFar = '';
-                    if (t.start === 'other') onText('');
-                  } else if (t && soFar.length < 8192) onText((soFar += t.add));
-                }
                 const step = onStep ? stepOf(line) : undefined;
                 if (step) onStep!(step);
               } catch {
-                // showing a step or the words so far is a nicety: it must never break the run
+                // nothing
+              }
+              try {
+                if (!onText) return;
+                const t = textOf(line);
+                if (t && 'start' in t) {
+                  soFar = '';
+                  onText(''); // a new block: what was written before it is not the answer's end
+                } else if (t && soFar.length < 8192) onText((soFar += t.add));
+              } catch {
+                // nothing
               }
             }
           : undefined;

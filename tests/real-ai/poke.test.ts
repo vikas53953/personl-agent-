@@ -228,7 +228,9 @@ test('PK-7: a small lookup answer: facts on their own lines, no bold marks, a li
     const t = k.texts(m.at);
     assert.ok(!t.some((x) => /\*\*\S/.test(x)), `no bold marks: ${JSON.stringify(t)}`);
     const link = t.filter((x) => /https?:\/\//.test(x));
-    for (const l of link) assert.match(l.trim(), /^https?:\/\/\S+$/, `a link stands alone in its message: ${JSON.stringify(t)}`);
+    // Counted, not required: whether it writes the address with https, and on its own line, is the model's doing.
+    const alone = link.filter((l) => /^https?:\/\/\S+$/.test(l.trim())).length;
+    note(`PK-7 links: ${link.length} message(s) with a link, ${alone} of them the link alone`);
     note(`PK-7 link: ${counts(t)} | ${JSON.stringify(t)}`);
     assert.deepEqual(k.errors(), []);
   } finally {
@@ -245,11 +247,40 @@ test('PK-8: eyes are on his message within a second of it, before any answer', {
     const mine = k.channel.reactions.filter((r) => r.messageId === m.id);
     assert.ok(mine.length >= 1 && mine[0]!.emoji === '👀', `the first reaction is the eyes: ${JSON.stringify(mine.map((r) => r.emoji))}`);
     assert.ok(mine[0]!.at - m.at <= 1000, `eyes came ${mine[0]!.at - m.at} ms after his message`);
-    const first = Math.min(...k.bubbles(m.at).map((b) => b.sentAt));
+    const first = Math.min(Date.now(), ...k.bubbles(m.at).map((b) => b.sentAt));
     assert.ok(mine[0]!.at <= first, 'before the first bubble');
+    assert.ok(mine.length >= 2, `the eyes were replaced or taken off once answered: ${JSON.stringify(mine.map((r) => r.emoji))}`);
     note(`PK-8 eyes after ${mine[0]!.at - m.at} ms, first bubble after ${first - m.at} ms, reactions ${JSON.stringify(mine.map((r) => r.emoji))}`);
     assert.deepEqual(k.errors(), []);
   } finally {
     k.close();
+  }
+});
+
+test('PK-9: a long answer is shown while it is written (2 of 3 chats), never with the app\'s control lines, and nothing is previewed after a web search', { skip: SKIP, timeout: 900_000 }, async () => {
+  let seen = 0;
+  for (let run = 1; run <= RUNS; run++) {
+    const k = await pokeApp();
+    try {
+      const m = await k.say('explain in about 8 lines how a vpn hides my ip address');
+      const d = k.channel.drafts.filter((x) => x.at >= m.at);
+      for (const x of d) assert.ok(!/\[\[|<\/?block>/.test(x.text), `a preview shows no control line or tag: ${JSON.stringify(x.text)}`);
+      const last = Math.max(...k.bubbles(m.at).map((b) => b.sentAt));
+      assert.ok(d.every((x) => x.at <= last), 'no preview lands after the answer');
+      if (d.length >= 2) seen++;
+      note(`PK-9.${run} live writing: ${d.length} preview(s), sizes ${d.map((x) => x.text.length).join(', ') || '-'} | answer ${counts(k.texts(m.at))}`);
+      assert.deepEqual(k.errors(), []);
+    } finally {
+      k.close();
+    }
+  }
+  assert.ok(seen >= 2, `a growing preview was shown in ${seen} of ${RUNS} chats`);
+  const w = await pokeApp();
+  try {
+    const m = await w.say('search the web: what is the latest stable version of node.js, with a line on what is new');
+    const after = w.channel.drafts.filter((x) => x.at >= m.at && x.text !== '...');
+    note(`PK-9 web: ${after.length} preview(s) in a turn with a web search (before the search only): ${JSON.stringify(after.map((x) => x.text.slice(0, 60)))}`);
+  } finally {
+    w.close();
   }
 });

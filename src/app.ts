@@ -3,7 +3,7 @@ import type { Store } from './store.js';
 import { Gate } from './gate.js';
 import { SEEN, TYPING_EVERY_MS, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
-import { MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
+import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
 import { Burst } from './burst.js';
 import { StatusLine, type StepOptions } from './status-line.js';
 import { STOP_SAYS_NO_TEXT, stopSays } from './stop-says.js';
@@ -306,14 +306,18 @@ export const HANDS_AT_ONCE = LANES;
 /** M11, live writing: an answer shorter than this just arrives; a longer one is shown while it is written. */
 export const DRAFT_MIN_CHARS = 80;
 /** M11, live writing: at least this long between two updates of the preview. */
-export const DRAFT_EVERY_MS = 400;
+export const DRAFT_EVERY_MS = 1000;
 /** M11, live writing: the words so far as he may see them: no control lines of the app, no block tags, no bold marks, no half-written tag at the end. */
 export function draftText(soFar: string): string {
   return soFar
-    .replace(/\[\[[\s\S]*?(\]\]|$)/g, '')
+    .replace(/\[\[[^\n]*/g, '') // a control line runs to the end of its line
+    .replace(/\[$/, '')
     .replace(/<\/?block>/gi, '\n')
     .replace(/<\/?[a-z]*$/i, '')
-    .replace(/(\*\*|__)/g, '')
+    .split('\n')
+    .map(plain)
+    .join('\n')
+    .replace(/(^|\s)\*\*(?=\S)/g, '$1') // bold that is opened and not yet closed
     .replace(/\n{3,}/g, '\n\n')
     .trim()
     .slice(0, 4000);
@@ -683,6 +687,7 @@ export class App {
       this.react(m, '🫡');
       // M2: lines still waiting to be read are dropped, a "Searching..." line says Stopped, and the reply names what was halted.
       const waiting = this.burst?.drop();
+      this.eyesOff(m, true); // M11: nothing is being read any more
       for (const t of turns) t.status?.stop();
       this.waited.clear();
       for (const p of this.pickers) p.abort(); // an emoji pick still running ends its model process
@@ -1330,7 +1335,7 @@ export class App {
       ? bubbles(text, webBlock ? [webBlock] : [], this.maxBubbles, this.feel.poke === true)
       : this.feel.bubbles && undo && !tainted && !t.status?.showing
         ? bubbles(text, undo.lines, this.maxBubbles, this.feel.poke === true)
-        : [unblock(text)];
+        : [this.feel.poke ? unblock(text).split('\n').map(plain).join('\n') : unblock(text)];
     text = web ? unblock(text) : parts.join('\n');
     t.speech?.said.push(text);
     const sent = text;
@@ -1868,7 +1873,17 @@ export class App {
           reacted = emoji;
           this.answerPicked(latest);
           // Not waited for: a slow chat app must not hold the run. Whether it landed is checked when the reaction is the whole answer.
-          reactSent = latest.messageId && this.channel.react ? this.putReaction(latest, emoji).then(() => true, () => false) : Promise.resolve(false);
+          reactSent =
+            latest.messageId && this.channel.react
+              ? this.putReaction(latest, emoji).then(
+                  () => true,
+                  () => {
+                    // M11: the emoji did not land, so the eyes put on arrival would stay for good. They come off.
+                    if (this.feel.eyes && latest.messageId) void this.channel.unreact?.(latest.senderId, latest.messageId, latest.channel).catch(() => undefined);
+                    return false;
+                  },
+                )
+              : Promise.resolve(false);
           return 'Reacted.';
         }
         case 'send_picture': {
@@ -2124,18 +2139,35 @@ export class App {
 
     // M11, live writing: a longer answer shows in the chat while it is written. Only words written from his own lines:
     // never once text he did not type is in view, and never the app's control lines. It is a preview; the answer is sent as always.
+    // One preview bubble per message of his. A block of text that a tool call follows was not the answer: the bubble then shows
+    // "..." until the answer is written into it or sent. Telegram takes a preview away by itself after 30 seconds or when a message is sent.
     const draftId = (Date.now() % 2_000_000_000) + 1;
     let drafted = 0;
     let draftAt = 0;
+    let shown = false;
+    /** The preview calls, one after the other, so an older one cannot land on a newer one or on the answer. */
+    let drafting: Promise<void> = Promise.resolve();
+    const preview = (text: string): void => {
+      drafting = drafting.then(() => this.channel.draft!(m.senderId, draftId, text, m.channel)).catch(() => undefined);
+    };
     const onText =
       this.feel.liveWriting && this.channel.draft && m.channel === 'telegram' && !fwd && media === undefined
         ? (soFar: string): void => {
-            if (!open || stopped() || outside || fromUntrusted || this.historyTainted()) return;
+            if (soFar === '') {
+              // A new block begins: the count starts over, and words already shown give way.
+              drafted = 0;
+              if (shown && open && !stopped()) preview('...');
+              shown = false;
+              return;
+            }
+            if (!open || stopped() || outside || fromUntrusted) return;
             const text = draftText(soFar);
             if (text.length < DRAFT_MIN_CHARS || text.length <= drafted || Date.now() - draftAt < DRAFT_EVERY_MS) return;
+            if (this.historyTainted()) return;
             drafted = text.length;
             draftAt = Date.now();
-            void this.channel.draft!(m.senderId, draftId, text, m.channel).catch(() => undefined);
+            shown = true;
+            preview(text);
           }
         : undefined;
 
@@ -2146,6 +2178,7 @@ export class App {
       asked = undefined;
       spoken = undefined;
       tries++;
+      drafted = 0;
       // A run started again for more thinking time is told so: it does not ask for it, or react, a second time.
       const noteNow = deep ? [note, `${DEEP_NOTE}${reacted ? ` ${DEEP_REACTED_NOTE}` : ''}`].join('\n\n') : note;
       try {
@@ -2175,6 +2208,8 @@ export class App {
     if (job.cancelled) return;
     // The run is over. From here a tool call of it that is still on its way is refused, and no further step is shown.
     open = false;
+    // M11: a preview still on its way lands before the answer, never after it. Not waited for long.
+    if (onText) await Promise.race([drafting, new Promise<void>((r) => setTimeout(r, 1500).unref())]);
     // Its own-words check, if nothing asked for it, is ended now and not when the answer has gone out.
     job.check.abort();
     t.status?.settle();
@@ -2580,6 +2615,7 @@ export class App {
     } finally {
       clearInterval(ticker);
       this.open.delete(t);
+      this.eyesOff(m); // M11: also for a message no model run answered (a list, a pasted code, a refused file)
       if (m.messageId) this.waited.delete(m.messageId);
       if (t.status) await t.status.end(epoch !== this.epoch); // M2-3: a line still showing is closed
     }
@@ -2720,11 +2756,12 @@ export class App {
 
   /**
    * M11: the answer for `m` is there. The eyes come off his message unless the answer put its own emoji.
-   * When no other job is running they come off every message that still has them (lines read as one turn keep only the last id).
+   * `all`: /stop, every message that still has them.
    */
-  private eyesOff(m: InboundMessage): void {
+  private eyesOff(m: InboundMessage, all = false): void {
     if (this.eyed.size === 0) return;
-    const ids = this.jobs.size === 0 ? [...this.eyed] : m.messageId && this.eyed.has(m.messageId) ? [m.messageId] : [];
+    // Only this message's eyes, and those of the lines read with it as one turn. A line still waiting for its turn keeps its own.
+    const ids = all ? [...this.eyed] : [m.messageId, ...(m.joinedIds ?? [])].filter((id): id is string => id !== undefined && this.eyed.has(id));
     for (const id of ids) {
       this.eyed.delete(id);
       if (this.answerReacted.has(id) || !this.channel.unreact) continue;

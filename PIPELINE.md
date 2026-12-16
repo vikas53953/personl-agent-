@@ -237,7 +237,8 @@ REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, goog
   - Unit: 1078 tests, 1076 pass, 2 todo (rows P-1 to P-19).
   - Milestone 2 built: a link on its own line is always its own message, bold marks are taken off chat lines, one prompt sentence for "also remember" (rows P-20 to P-23, PK-6, PK-7). Unit: 1082 tests, 1080 pass, 2 todo.
   - Milestone 3 built: eyes on his message at once (taken off or replaced when answered), status line only for jobs over 20 s, a long answer shown while it is written (Telegram sendMessageDraft; never with outside text in view). Rows P-24 to P-31, PK-8. Unit: 1090 tests, 1088 pass, 2 todo.
-  - Owed: real-AI rows PK-1 to PK-8 with the hands and live suites on his PC; a second independent check (milestones 2 and 3); his phone test, which is the only way to judge live writing. Bot NOT restarted on this code: needs his typed go-ahead.
+  - Second independent check (milestones 2 and 3): no law 4 leak; 14 smaller defects fixed (eyes left on or taken off too early, a preview of words never sent, bold stripping that changed code, a link folded into a long answer). Rows P-32 to P-35, PK-9. Unit: 1094 tests, 1092 pass, 2 todo.
+  - Owed: real-AI rows PK-1 to PK-9 with the hands and live suites on his PC; his phone test, which is the only way to judge live writing. Bot NOT restarted on this code: needs his typed go-ahead.
 
 ## Open questions (waiting on owner)
 

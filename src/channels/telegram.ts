@@ -243,8 +243,9 @@ export class TelegramAdapter implements ChannelAdapter {
     try {
       await this.call('sendMessageDraft', { chat_id: Number(to), draft_id: draftId, text: text.slice(0, 4096) });
     } catch (e) {
-      // A server or chat that does not know the method: not tried again in this run of the app. The answer goes out the usual way.
-      this.noDraft = true;
+      // A server or chat that does not know the method (400, 404): not tried again in this run of the app. The answer goes out the usual way.
+      // A busy moment or a network slip (429, 5xx, no answer) switches nothing off.
+      if (e instanceof TelegramError && (e.code === 400 || e.code === 404)) this.noDraft = true;
       throw e;
     }
   }
