@@ -25,9 +25,9 @@ Not in this sprint: errands (CR-12 to CR-14), calls (CR-15).
 
 ## Milestone 1: what he left open (CR-8)
 
-- S5-F1. A thread he left open is one of: (a) a question with buttons (`ask_choice`) that got no tap and no typed answer; (b) an approval card (mail, event, reminder) that ran out with no tap. The app notes it when it happens. A reminder with no time (the "open loop" of M5) stays as it is.
-- S5-F2. The next day, inside 09:00 to 19:30 his time, the app sends one short line about the newest such thread, written by the brain with its tools off, as the daily check-in is written. It is told what was left open in the app's own words. For a card or a question born with text he did not write in view, the brain is told only its kind ("a mail draft you prepared"), never its words. If the brain answers SKIP or fails, nothing is sent and the thread is closed.
-- S5-F3. Never twice for the same thing: once the line is sent, or skipped, that thread is closed for good. A thread is dropped unsent the moment he comes back to it: he taps, or the same kind of thing is asked or carried out again. A thread older than 48 hours is dropped unsent. Older open threads are dropped when a newer one is nudged: one nudge, not a list.
+- S5-F1. A thread he left open is one of: (a) a question with buttons (`ask_choice`) that got no tap and no typed answer (anything he sends while its buttons work, or later that same day, counts as his answer); (b) an approval card (mail, event, reminder) that ran out with no tap. The app notes it when it happens. A card or a question born with text he did not write in view (a forwarded message, a mail, a web page, a photo or file, or an answer written from one) is never noted, and it does not close or replace a thread of his own: a forwarded message alone can never cause a stored thread or a line sent on Jigri's own (choice 16). A reminder with no time (the "open loop" of M5) stays as it is.
+- S5-F2. The next day, inside 09:00 to 19:30 his time, the app sends one short line about the newest such thread, written by the brain with its tools off, as the daily check-in is written. It is told what was left open, and on which day ("yesterday", or "on Wednesday" when the line goes two days later), in the app's own words. The chat it reads, like the check-in's, hides every line written from outside text and every answer of Jigri's in the 40 messages after one: a run with tools reads 20 messages and may retell that text in an answer that is not marked. If the brain answers SKIP or fails, nothing is sent and the thread is closed.
+- S5-F3. Never twice for the same thing: once the line is sent, or the brain says SKIP or fails, that thread is closed for good. A line held back (he wrote or is being answered, it got too late in the day, /stop, or another line or the daily limit came first while it was being written) puts the thread back, to go later while it is under 48 hours. A thread found half written after a restart is dropped, never sent. A thread is dropped unsent the moment he comes back to it: he taps, or the same kind of thing is asked or carried out again. A thread older than 48 hours is dropped unsent. Older open threads are dropped when a newer one is nudged: one nudge, not a list. A newer one, open or not yet due, keeps its own day.
 - S5-F4. This line takes the place of that day's check-in (never both on one day) and counts inside the daily limit of 3 self-sent lines. It obeys `/followups off`, is never sent while he is being answered or within two minutes of his last message, and passes the checks every self-sent line gets (no link, handle, command, app-like line, word for a secret). It never acts: no tool, no reminder, no memory change.
 - S5-F5. His reactions reach the app (Telegram `message_reaction`). A thumbs-down on a line Jigri sent on its own (check-in, follow-up, the nudge of S5-F2, the welcome nudge) means fewer of that kind: each one doubles the shortest gap between two lines of that kind (1 day, 2, 4, up to 8 days), and the next line of that kind is written with a note that he thumbed the last one down. A thumbs-up or heart on such a line halves the gap again. A reaction on any other message changes nothing and never acts. A reminder, the brief and a watcher's alert are not "nudges": a thumbs-down there changes nothing.
 - S5-F6. `/followups` shows the gap when it is longer than a day ("Check-ins: at most every 4 days, after your thumbs-down."). `/followups on` sets it back to one day.
@@ -76,6 +76,7 @@ Not in this sprint: errands (CR-12 to CR-14), calls (CR-15).
 13. CR-10: no link under a mail receipt (Gmail gives none that proves delivery); an event receipt carries Google's own link.
 14. CR-11: a PDF is A4, at most 20 pages.
 15. CR-11 against his own prompt: his Sharp Friend prompt says an ask for real information gets one complete block. With this sprint a result longer than a phone screen goes as a picture or PDF. The line is in the working notes, not in his prompt.
+16. CR-8: a card or question that came up while text he did not write was in view is never nudged about. Safest reading of law 4: a forwarded message alone must not make Jigri text first.
 
 ## Known open items carried from Sprint 4 (not changed here unless listed above)
 
@@ -86,6 +87,26 @@ Not in this sprint: errands (CR-12 to CR-14), calls (CR-15).
 
 Two checkers per milestone, one Fable 5.2 and one Opus 5.5, neither the builder, each handing back failing probes (law 4 first). Findings are fixed or listed below as known limits.
 
+### Independent review, milestone 1
+
+Two checkers handed back failing probes: `tests/unit/sprint5-probe-a.test.ts` (safety and data), `sprint5-probe-b.test.ts` (behaviour and timing).
+
+Fixed:
+- A1 (serious, law 4): the line and the daily check-in hid answers only six messages after outside text, but a run with tools reads twenty, so an unmarked answer that retold a forwarded message reached the brain that writes a line on its own. Now every answer in the 40 messages after outside text is hidden from both. And by choice 16 such a card is not noted at all.
+- A2: a command glued to punctuation ("(/followups off", "movie?/stop") passed the check; it is now caught as Telegram reads it.
+- A3: a line could be the app's own card line ("Sent at 10:00.", "Expired. ..."); those starts are now refused.
+- A4: a follow-up delivered while the line was written made a fourth self-sent line that day; the gap and the limit are now looked at again before it goes.
+- A5 = B2: nudging an older thread wiped a newer one that was not due yet; every thread newer than the one nudged is kept.
+- B1: a typed answer after the buttons stopped still left the question open, and the brain was told he did not reply. Anything he sends that same day closes it; the brain is no longer told he did not reply.
+- B3, B4: a line held back (he wrote, too late in the day) lost its thread. It is now put back; closed only on send, SKIP or failure; one found half written after a restart is dropped.
+- B5: the brain was told "yesterday" on a line that went two days later; it is now told the day.
+- Tests: the real-AI rows no longer count question marks (a grader judges "one question"); S5R-2 follows choice 16; a SKIP on day 3 of S5R-3 says what it did not prove.
+
 ## Known limits
 
-(filled in as milestones are checked)
+- Telegram delivers reactions (`message_reaction`) in private chats per its Bot API documentation and third-party library docs; not yet seen on his phone.
+- A mail counts as "carried out" only through a newer mail card. A mail he sends himself from Gmail does not close the thread; the brain sees only the chat.
+- A message of his from the morning after a question on is not taken as its answer by the app; the brain that writes the line reads the chat and should say SKIP. A message he sends while the line is being written holds it back and puts it back.
+- Hiding answers for 40 messages after outside text covers a retelling of it; a retelling of a retelling further on is not caught by a mark. Nothing in a self-sent line can act, so at worst it is said to him.
+- A card made from an unmarked retelling after the outside text has left the 20 messages a run reads is noted like any card of his.
+- Reminder cards come almost only with outside text in view, so under choice 16 a reminder thread is rare (his own words with an own-words check that did not match).

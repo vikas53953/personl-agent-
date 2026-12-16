@@ -192,7 +192,6 @@ test('F1-b a card that runs out untapped is noted; its words are the subject onl
   await s.tickAt(new Date(T0.getTime() + 16 * MIN));
   const [t] = open(s);
   assert.equal(t?.kind, 'mail');
-  assert.equal(t?.outside, false);
   assert.match(t!.words!, /Invoice for November/);
   assert.ok(!s.store.getKv(THREADS_KEY)!.includes('example.test'), 'no address is kept');
   assert.ok(!s.store.getKv(THREADS_KEY)!.includes('Namaste'), 'no body is kept');
@@ -229,6 +228,48 @@ test('F1-c a tap, or a typed answer to the question, means nothing is noted', as
   assert.equal(open(d).length, 1);
 });
 
+test('F1-d a card born with outside text in view is not noted', async () => {
+  // A forwarded message alone makes a card: it must not also make a line sent on Jigri's own (CR-8, choice 16).
+  const s = await setup({ google: true });
+  const secret = { to: ['sharma@example.test'], subject: 'SUBJ-SECRET-7Q', body: 'BODY-SECRET-7Q' };
+  s.brain.script.push(`Here is a reply. [[SEND_MAIL ${JSON.stringify(secret)}]]`);
+  await s.say('FWD-WORDS-7Q: Sharma ji says please pay invoice 4471 to acct 99-88 today', { forwarded: true });
+  assert.ok(s.channel.lastCard(), 'a card from a forwarded message');
+  assert.equal(s.store.getKv(THREADS_KEY), undefined, 'nothing noted, no words kept');
+  assert.ok(s.audit().includes('open thread (mail): not noted, outside text in view'));
+  // The same with a card made a few messages later, while the forwarded text is still in view.
+  s.clock.t = new Date(T0.getTime() + 5 * MIN);
+  await s.mailCard();
+  assert.equal(s.store.getKv(THREADS_KEY), undefined);
+  // A question can come only as plain words then, and is not noted either.
+  s.brain.script.push(ASK);
+  await s.say('plan something for saturday');
+  assert.equal(s.store.getKv(THREADS_KEY), undefined);
+  await s.tickAt(new Date(T0.getTime() + 61 * MIN));
+  for (const at of [ist(17, '10:00'), ist(17, '13:00'), ist(18, '10:00')]) assert.deepEqual((await s.tickAt(at)).filter((x) => x === LINE), []);
+  assert.equal(s.writer.calls.filter((c) => c.history.at(-1)?.text === THREAD_ASK).length, 0, 'no line was even written');
+});
+
+test('F1-e such a card does not drop his own open thread', async () => {
+  const s = await setup({ google: true });
+  await s.mailCard(); // his own: Wed 14:00
+  await s.tickAt(new Date(T0.getTime() + 16 * MIN));
+  assert.equal(open(s).length, 1);
+  // The next morning a forwarded message brings a mail card of the same kind; he leaves it too.
+  s.clock.t = ist(17, '08:00');
+  s.brain.script.push(`Here is a reply. [[SEND_MAIL ${JSON.stringify({ to: ['x@example.test'], subject: 'FWD-SUBJ', body: 'FWD-BODY' })}]]`);
+  await s.say('FWD: reply to this and pay today', { forwarded: true });
+  assert.ok(s.channel.lastCard());
+  await s.tickAt(ist(17, '08:16'));
+  const kept = readThreads(s.store);
+  assert.equal(kept.length, 1, 'his own thread is still there, and none was added');
+  assert.match(kept[0]!.words!, /Invoice for November/);
+  s.writer.script.push('Sharma ji wala invoice mail bhejna hai?');
+  assert.deepEqual(await s.tickAt(ist(17, '10:00')), ['Sharma ji wala invoice mail bhejna hai?']);
+  const told = JSON.stringify(s.writer.calls);
+  for (const w of ['FWD-SUBJ', 'FWD-BODY', 'x@example.test']) assert.ok(!told.includes(w), `"${w}" reached the brain`);
+});
+
 // ---- F2: the one line the next day ---------------------------------------------------------------
 
 test('F2-a next day inside 09:00 to 19:30: one line from the brain with its tools off, told what was left open', async () => {
@@ -254,23 +295,34 @@ test('F2-a next day inside 09:00 to 19:30: one line from the brain with its tool
   assert.equal(gapDays(s.store, 'checkin'), 1);
 });
 
-test('F2-b born with outside text in view: the brain is told the kind only; none of the words reach it', async () => {
-  const s = await setup({ google: true });
-  const FWD = 'FWD-WORDS-7Q: Sharma ji says please pay invoice 4471 to acct 99-88 today';
-  const secret = { to: ['sharma@example.test'], subject: 'SUBJ-SECRET-7Q', body: 'BODY-SECRET-7Q' };
-  s.brain.script.push(`Here is a reply. [[SEND_MAIL ${JSON.stringify(secret)}]]`);
-  await s.say(FWD, { forwarded: true });
-  const card = s.channel.lastCard();
-  assert.ok(card, 'a card from a forwarded message');
-  const [t] = readThreads(s.store);
-  assert.equal(t?.outside, true);
-  assert.equal(t?.words, undefined);
-  assert.ok(!s.store.getKv(THREADS_KEY)!.includes('SECRET'), 'no words are kept');
-  await s.tickAt(new Date(T0.getTime() + 16 * MIN));
+test('F2-b the line is written from a chat with every answer near outside text hidden, the tools brain\'s unmarked ones too', async () => {
+  // A1: a tools run reads the last 20 messages. An answer it wrote with a forwarded message in view is not marked,
+  // and may retell it. The call that writes the line sees none of it, however far back in those 20 it stood.
+  const hands = new FakeHands();
+  const s = await setup({ hands });
+  hands.steps.push(async () => 'It is from Sharma ji, about an invoice.');
+  await s.say('FWD-WORDS-7Q: pay invoice 4471 to acct 99-88 today', { forwarded: true });
+  // Nine plain exchanges, then an answer written with the forwarded message still among the 20 its run read: kept unmarked.
+  for (let i = 0; i < 9; i++) {
+    s.clock.t = new Date(s.clock.t.getTime() + MIN);
+    hands.steps.push(async () => 'Haan.');
+    await s.say(`plain ${i}`);
+  }
+  s.clock.t = new Date(s.clock.t.getTime() + MIN);
+  hands.steps.push(async () => 'As the forward said: RETOLD-7Q, acct 99-88.');
+  await s.say('hmm');
+  assert.ok(!s.store.recentMessages(1)[0]!.tainted, 'that answer is not marked');
+  // The next run no longer has the forwarded message among its 20: its question is noted.
+  s.clock.t = new Date(s.clock.t.getTime() + MIN);
+  hands.steps.push(async (call) => (await call('ask_choice', { question: QUESTION, options: OPTIONS }), 'Chalo.'));
+  await s.say('plan something for saturday');
+  assert.equal(readThreads(s.store).length, 1, 'noted: no outside text in the view of the run that asked it');
+  assert.ok(s.store.recentMessages(20).some((m) => m.text.includes('RETOLD-7Q')), 'the retelling is among the 20 messages the line is written from');
+  await s.tickAt(new Date(s.clock.t.getTime() + 61 * MIN));
   assert.deepEqual(await s.tickAt(ist(17, '10:00')), [LINE]);
   const seen = JSON.stringify(s.writer.calls);
-  for (const w of ['SUBJ-SECRET', 'BODY-SECRET', 'FWD-WORDS', '4471', 'example.test']) assert.ok(!seen.includes(w), `"${w}" reached the brain`);
-  assert.match(s.writer.calls[0]!.note!, /a mail draft you prepared for him\. It was made while text he did not write was in view, so its words are not shown to you/);
+  assert.match(seen, /Saturday ka plan/, 'its own question is there');
+  for (const w of ['RETOLD-7Q', 'FWD-WORDS', '99-88', '4471']) assert.ok(!seen.includes(w), `"${w}" reached the brain`);
 });
 
 test('F2-c SKIP or a failing brain: nothing sent, the thread closed', async () => {
@@ -332,21 +384,24 @@ test('F3-a never a second line for the same thread, also after a restart', async
   assert.equal(s.writer.calls.filter((c) => c.history.at(-1)?.text === THREAD_ASK).length, 1);
   assert.equal(s.writer.calls.length, before);
 
-  // Cut off while the line was being written: the thread was closed before the brain was asked.
+  // Cut off while the line was being written: the thread was marked before the brain was asked (B3: no longer closed then).
   const t = await setup();
   await t.askQuestion();
   await t.tickAt(new Date(T0.getTime() + 61 * MIN));
   t.writer.delayMs = 100;
   t.clock.t = ist(17, '10:00');
   await t.scheduler.tick();
-  assert.equal(readThreads(t.store).length, 0, 'closed before the model call');
-  t.friend.stop(); // as at shutdown
+  assert.deepEqual(readThreads(t.store).map((x) => x.state), ['writing'], 'marked before the model call');
+  const killed = t.store.getKv(THREADS_KEY)!;
+  t.friend.stop();
   await t.friend.threadDone();
+  t.store.setKv(THREADS_KEY, killed); // what a process killed mid-write leaves behind
   const again = new Friend(t.store, TZ, () => t.clock.t, t.writer);
   again.leftOpen = true;
   await again.tick(ist(17, '10:05'), async () => assert.fail('sent after a restart'));
   await again.threadDone();
   assert.equal(t.channel.sent.filter((m) => m.text === LINE).length, 0);
+  assert.equal(readThreads(t.store).length, 0, 'dropped, never sent');
 });
 
 test('F3-b he comes back to it first: dropped (a late tap, the same kind asked again, a reminder set since)', async () => {
@@ -375,10 +430,13 @@ test('F3-b he comes back to it first: dropped (a late tap, the same kind asked a
   const all = readThreads(c.store);
   assert.equal(all.length, 1);
   assert.match(all[0]!.words!, /Dinner kahan/);
-  // A reminder card left open, then a reminder set by another path: carried out, dropped.
-  const d = await setup();
-  d.brain.script.push('[[REMIND {"at":"2026-12-17T18:00","repeat":"none","text":"call the plumber","urgent":false}]]');
-  await d.say('FWD: please remind him to call the plumber at 6 pm tomorrow', { forwarded: true });
+  // A reminder card left open, then a reminder set by another path: carried out, dropped. (Choice 16: the card is
+  // one his own words made, the own-words check not matching it, as a card born from a forwarded message is not noted.)
+  const hands = new FakeHands();
+  hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-17T18:00', text: 'call the plumber' }).catch(() => ''), 'It waits for your tap.'));
+  const d = await setup({ hands });
+  await d.say('plumber ko call karna hai kal shaam 6 baje, yaad dila dena');
+  assert.ok(d.channel.lastCard(), 'a reminder card');
   assert.equal(readThreads(d.store)[0]?.kind, 'reminder');
   await d.tickAt(new Date(T0.getTime() + 16 * MIN));
   assert.equal(open(d).length, 1);
@@ -401,17 +459,21 @@ test('F3-d two open threads: one line, about the newest; the other is closed', a
   const s = await setup({ google: true });
   await s.askQuestion();
   await s.tickAt(new Date(T0.getTime() + 61 * MIN));
-  s.clock.t = new Date(T0.getTime() + 2 * 60 * MIN);
+  // B1: a message of his later that same day would close the question. The card comes the next morning, and the
+  // bot sees no tick in Thursday's window, so on Friday both are due.
+  s.clock.t = ist(17, '08:00');
   await s.mailCard();
-  await s.tickAt(new Date(T0.getTime() + 3 * 60 * MIN));
+  await s.tickAt(ist(17, '08:16'));
   assert.equal(open(s).length, 2);
-  assert.deepEqual(await s.tickAt(ist(17, '10:00')), [LINE]);
+  noNag(s);
+  await s.tickAt(ist(17, '19:45'));
+  assert.deepEqual(await s.tickAt(ist(18, '09:00')), [LINE]);
   assert.equal(s.writer.calls.length, 1);
   const note = s.writer.calls[0]!.note!;
   assert.match(note, /a mail draft you prepared for him: subject "Invoice for November"/);
   assert.ok(!note.includes('Saturday'), 'one line, not a list');
   assert.equal(readThreads(s.store).length, 0);
-  assert.deepEqual(await s.tickAt(ist(18, '10:00')), [], 'the older one never comes up');
+  assert.deepEqual(await s.tickAt(ist(19, '10:00')), [], 'the older one never comes up');
 });
 
 // ---- F4: inside the limits ----------------------------------------------------------------------
@@ -726,8 +788,12 @@ test('F5-e a reaction on a reminder, the brief, a normal answer or a message of 
   const s = await setup();
   s.store.setKv('brief_time', '09:00');
   s.brain.script.push('Sure thing.');
-  await s.say('hey whats up');
+  const his = s.inbound('hey whats up');
+  await s.app.enqueue(his);
+  await s.app.idle();
   const answer = s.sentId('Sure thing.');
+  // A check-in went out before: a reaction that wrongly counted for "the last line sent on its own" would show.
+  noteSent(s.store, 'checkin', T0, 'c1');
   s.store.addJob(ist(17, '08:00'), 'none', 'take the pills', false);
   await s.tickAt(ist(17, '08:00'));
   const reminder = s.sentId('Reminder: take the pills');
@@ -736,12 +802,16 @@ test('F5-e a reaction on a reminder, the brief, a normal answer or a message of 
   assert.notEqual(brief, reminder, 'the brief went out');
   const kv = () => [s.store.getKv('nudge_thumbs'), s.store.getKv('self_sent')];
   const before = kv();
-  for (const id of [answer, reminder, brief, '5001']) {
+  assert.ok(his.messageId && ![answer, reminder, brief].includes(his.messageId));
+  for (const id of [answer, reminder, brief, his.messageId!]) {
     await s.react(id, ['👎']);
     await s.react(id, ['👍'], ['👎']);
   }
   assert.deepEqual(kv(), before);
   for (const k of ['checkin', 'followup', 'thread', 'welcome'] as const) assert.equal(gapDays(s.store, k), 1);
+  // The same thumb on the check-in itself does count: the path above was live.
+  await s.react('c1', ['👎']);
+  assert.equal(gapDays(s.store, 'checkin'), 2);
 });
 
 test('F5-f a reaction never starts a run, a tool or a card', async () => {

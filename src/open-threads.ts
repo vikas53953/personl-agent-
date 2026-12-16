@@ -1,5 +1,5 @@
 import type { Store } from './store.js';
-import { wall, wallToUtc } from './time.js';
+import { dayKey, wall, wallToUtc } from './time.js';
 import { inNudgeWindow } from './welcome.js';
 
 /**
@@ -8,11 +8,13 @@ import { inNudgeWindow } from './welcome.js';
  *
  * One kv row, `open_threads`, holds them. A thread starts as `waiting` when the question or card goes
  * out, and becomes `open` when its buttons stop working with no tap and no answer. The Friend's tick
- * sends one line about the newest open thread and closes every thread at that moment, before the
- * brain is asked, so a thread is never brought up twice, a restart included.
+ * picks the newest open thread, closes the older ones and marks the pick `writing` before the brain is
+ * asked. It is closed for good when the line goes, or the brain says SKIP or fails. A line held back
+ * (he wrote, he is being answered, too late in the day, stopped) puts it back as `open`. One found
+ * `writing` with no line being written (a restart) is dropped, so a line never goes twice.
  *
- * Law 4: for a question or card born with text he did not write in view, no words are kept here,
- * only its kind. What the brain is told then is the kind alone.
+ * Law 4 (CR-8, choice 16): a question or card born with text he did not write in view is never noted,
+ * so a forwarded message alone can never lead to a line sent on Jigri's own.
  */
 
 export type ThreadKind = 'question' | 'mail' | 'event' | 'reminder';
@@ -25,10 +27,8 @@ export interface Thread {
   at: string;
   /** When its buttons stop working (ISO): it is open from then on, when nothing answered it. */
   until: string;
-  state: 'waiting' | 'open';
-  /** Born with text he did not write in view: no words are kept, only the kind. */
-  outside: boolean;
-  /** What it was, in the app's own short words. Never set when `outside`. */
+  state: 'waiting' | 'open' | 'writing';
+  /** What it was, in the app's own short words. */
   words?: string;
   /** Reminder cards: the highest reminder id when it went out. A higher one later means a reminder got set: closed. */
   job?: number;
@@ -56,8 +56,9 @@ export function readThreads(store: Store): Thread[] {
         !Number.isNaN(Date.parse(t.at)) &&
         typeof t.until === 'string' &&
         !Number.isNaN(Date.parse(t.until)) &&
-        (t.state === 'waiting' || t.state === 'open') &&
-        typeof t.outside === 'boolean',
+        (t.state === 'waiting' || t.state === 'open' || t.state === 'writing') &&
+        // A row kept before CR-8 choice 16 that was born with outside text in view is not brought up.
+        t.outside !== true,
     );
   } catch {
     return [];
@@ -86,7 +87,7 @@ export function threadState(t: Thread, now: Date, tz: string): 'wait' | 'go' | {
   return inNudgeWindow(now, tz) ? 'go' : 'wait';
 }
 
-/** The kind as the brain may be told it when the words are not to be shown. */
+/** The kind, as the brain is told it before the words (or alone, when the card could not be read). */
 const KIND_ONLY: Record<ThreadKind, string> = {
   question: 'a question you asked him with answer buttons',
   mail: 'a mail draft you prepared for him',
@@ -96,20 +97,20 @@ const KIND_ONLY: Record<ThreadKind, string> = {
 
 /** What happened to it, in plain words, the same whatever was in it. */
 const LEFT: Record<ThreadKind, string> = {
-  question: 'He never tapped an answer and did not reply to it.',
+  // Not "and did not reply": a message of his from the next morning on may still answer it; the chat shows that.
+  question: 'He never tapped an answer.',
   mail: 'The card ran out without his tap, so nothing was sent.',
   event: 'The card ran out without his tap, so nothing was added.',
   reminder: 'The card ran out without his tap, so it was not set.',
 };
 
-/**
- * What was left open, in the app's own words, for the brain. A thread born with outside text in view is
- * told by its kind only: its words were never kept.
- */
+/** What was left open, in the app's own words, for the brain. */
 export function describeThread(t: Thread): string {
-  if (t.outside || !t.words) {
-    const hidden = t.outside ? ' It was made while text he did not write was in view, so its words are not shown to you: do not guess them, name it only by its kind.' : '';
-    return `${KIND_ONLY[t.kind]}.${hidden} ${LEFT[t.kind]}`;
-  }
-  return `${KIND_ONLY[t.kind]}: ${t.words}. ${LEFT[t.kind]}`;
+  return t.words ? `${KIND_ONLY[t.kind]}: ${t.words}. ${LEFT[t.kind]}` : `${KIND_ONLY[t.kind]}. ${LEFT[t.kind]}`;
+}
+
+/** When it was left, in the app's own words for the brain: "yesterday", or "on Wednesday" when it is two days back. */
+export function leftWhen(at: Date, now: Date, tz: string): string {
+  if (dayKey(threadDue(at, tz), tz) === dayKey(now, tz)) return 'yesterday';
+  return `on ${new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'long' }).format(at)}`;
 }

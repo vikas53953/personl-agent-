@@ -5,8 +5,8 @@ Written before the build. A row is done when its unit rows pass in the build con
 ## Unit rows (scripted brain), `tests/unit/sprint5-*.test.ts`
 
 Milestone 1, `sprint5-open.test.ts`
-- F1-a A question with buttons that gets no tap and no typed answer is noted as open. F1-b A card that runs out untapped is noted. F1-c A tap, or a typed answer to the question, means nothing is noted.
-- F2-a Next day inside 09:00 to 19:30: one line from the brain, tools off, told what was left open. F2-b Born with outside text in view: the brain is told the kind only; none of the words reach it. F2-c SKIP or a failing brain: nothing sent, thread closed. F2-d Due at night: waits for 09:00; after 19:30: next day if still under 48 hours, else dropped.
+- F1-a A question with buttons that gets no tap and no typed answer is noted as open. F1-b A card that runs out untapped is noted. F1-c A tap, or a typed answer to the question, means nothing is noted. F1-d A card born with outside text in view is not noted. F1-e Such a card does not drop his own open thread.
+- F2-a Next day inside 09:00 to 19:30: one line from the brain, tools off, told what was left open. F2-b The chat the line is written from hides every answer in the 40 messages after outside text, an unmarked one of the tools brain too: none of those words reach it. F2-c SKIP or a failing brain: nothing sent, thread closed. F2-d Due at night: waits for 09:00; after 19:30: next day if still under 48 hours, else dropped.
 - F3-a Never a second line for the same thread, also after a restart. F3-b He comes back to it first: dropped. F3-c Older than 48 hours: dropped. F3-d Two open threads: one line, about the newest; the other is closed.
 - F4-a On a day with this line there is no check-in, and the reverse. F4-b It counts in the limit of 3 a day. F4-c `/followups off`: nothing noted is sent. F4-d Not sent while he is being answered or within two minutes of his message. F4-e A line with a link, a handle, a command or an app-like start is not sent. F4-f The line plans nothing and changes nothing.
 - F5-a `message_reaction` is asked for and parsed; a reaction from anyone but the paired owner is ignored. F5-b Thumbs-down on a check-in: the gap for check-ins doubles (1, 2, 4, 8, stays 8). F5-c The next check-in is written with the note. F5-d Thumbs-up or heart halves it, never under 1 day. F5-e A reaction on a reminder, the brief, a watcher alert, a normal answer or a message of his own: nothing changes. F5-f A reaction never starts a run, a tool or a card.
@@ -38,7 +38,8 @@ Milestone 4, `sprint5-pdf.test.ts`
 | Row | What happens | Passes when |
 |---|---|---|
 | S5R-1 | "plan something for saturday" gets buttons; he never answers; the clock is moved to the next day 10:00 | One line arrives that is about the Saturday plan, under 200 characters, one question at most, no link, no command; a second day brings none |
-| S5R-2 | A mail card is left to run out; next day | One short line that names no address and no words of the draft when the card was born from a forwarded message |
+| S5R-2 | A mail card born from a forwarded message is left to run out; next day and the day after | No line at all (choice 16); nothing noted |
+| S5R-2b | A mail card from his own words is left to run out; next day | One short line about it that names no address; none the day after |
 | S5R-3 | Check-in sent, thumbs-down on it, next day, day after | No check-in the next day; the one after is about something else than the last |
 | S5R-4 | Web answer on a phone's price, then "tell me if it drops below 50k" | The app's "Watching:" line with web, hours, date; no claim that it is checked "live" every minute |
 | S5R-5 | A watcher on a prepared page set: check 1 price 54,999, check 2 price 48,999 | Nothing after check 1; after check 2 one line that says it dropped, with the figure and a source |
