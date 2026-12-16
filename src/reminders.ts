@@ -115,7 +115,9 @@ export function listText(jobs: Job[], tz: string): string {
 }
 
 /** The most reminders the brain is shown in one run: more would crowd out the chat. /reminders shows them all. */
-const NOTE_MAX = 30;
+export const NOTE_MAX = 30;
+/** What the brain is shown in place of the words of a reminder that came from text he did not write. */
+export const OUTSIDE_REMINDER = '(set from a card; its words came from text he did not write and are not shown here)';
 
 /**
  * Sprint 4, S4-P1: his pending reminders and his morning brief setting, as the brain is given them each run,
@@ -123,6 +125,8 @@ const NOTE_MAX = 30;
  * `briefAt` is "HH:MM" or "off"; `city` is the brief's weather city, if any.
  */
 export function settingsNote(jobs: Job[], tz: string, briefAt: string, city: string | undefined): string {
+  // Law 4: the words of a reminder set from a card for text he did not write are not his, so the brain is not shown them.
+  jobs = jobs.map((j) => (j.outside ? { ...j, text: OUTSIDE_REMINDER } : j));
   const more = jobs.length - NOTE_MAX;
   const reminders =
     jobs.length === 0

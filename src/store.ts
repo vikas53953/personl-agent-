@@ -134,6 +134,8 @@ export interface Job {
   repeat: Repeat;
   text: string;
   urgent: boolean;
+  /** Its words came from a card made while text he did not write was in view (law 4). His tap set it; the words are not his. */
+  outside?: boolean;
 }
 
 interface JobRow {
@@ -142,6 +144,7 @@ interface JobRow {
   repeat: Repeat;
   text: string;
   urgent: number;
+  outside?: number;
 }
 
 const toJob = (r: JobRow): Job => ({
@@ -150,6 +153,7 @@ const toJob = (r: JobRow): Job => ({
   repeat: r.repeat,
   text: r.text,
   urgent: r.urgent === 1,
+  ...(r.outside === 1 ? { outside: true } : {}),
 });
 
 export interface Fact {
@@ -203,6 +207,9 @@ export class Store {
     // The owner's own message a fact was saved from (14 Dec 2026). Older facts have none.
     const mem = this.db.prepare('PRAGMA table_info(memory)').all() as unknown as { name: string }[];
     if (!mem.some((c) => c.name === 'said')) this.db.exec('ALTER TABLE memory ADD COLUMN said TEXT');
+    // Sprint 4: a reminder whose words came from a card made with outside text in view keeps that mark.
+    const jobs = this.db.prepare('PRAGMA table_info(jobs)').all() as unknown as { name: string }[];
+    if (!jobs.some((c) => c.name === 'outside')) this.db.exec('ALTER TABLE jobs ADD COLUMN outside INTEGER NOT NULL DEFAULT 0');
   }
 
   getOwner(channel: Channel): string | undefined {
@@ -304,10 +311,10 @@ export class Store {
   }
 
   /** Returns the new job's id. Ids are never used twice, so a button can name a job safely. */
-  addJob(dueAt: Date, repeat: Repeat, text: string, urgent: boolean): number {
+  addJob(dueAt: Date, repeat: Repeat, text: string, urgent: boolean, outside = false): number {
     const r = this.db
-      .prepare('INSERT INTO jobs (due_at, repeat, text, urgent) VALUES (?, ?, ?, ?)')
-      .run(dueAt.toISOString(), repeat, text, urgent ? 1 : 0);
+      .prepare('INSERT INTO jobs (due_at, repeat, text, urgent, outside) VALUES (?, ?, ?, ?, ?)')
+      .run(dueAt.toISOString(), repeat, text, urgent ? 1 : 0, outside ? 1 : 0);
     return Number(r.lastInsertRowid);
   }
 

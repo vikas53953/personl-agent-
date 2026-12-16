@@ -46,9 +46,25 @@ const tryCall = async (call: ToolCall, name: string, args: Record<string, unknow
   }
 };
 
+/**
+ * The text-only brain, which now also answers the app's own-words check of cancel_reminder and set_brief
+ * (a YES or NO question, see OWN_CONFIRM in src/app.ts). `confirm` is what it answers to that question.
+ */
+class CheckBrain extends FakeBrain {
+  confirm = 'YES';
+  asked: string[] = [];
+  override async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
+    if (opts.note?.includes('Answer with one word, YES or NO')) {
+      this.asked.push(opts.note);
+      return { text: this.confirm, model: 'fake', inputTokens: 1, outputTokens: 1 };
+    }
+    return super.reply(history, opts);
+  }
+}
+
 async function paired(opts: { reader?: WebReader; google?: boolean } = {}) {
   const store = new Store(':memory:');
-  const brain = new FakeBrain();
+  const brain = new CheckBrain();
   brain.delayMs = 1;
   const hands = new FakeHands();
   const channel = new FakeChannel();
@@ -335,8 +351,11 @@ test('P5: /reminders, /reminders cancel n, /brief 08:00, /brief off and "show my
   const { app, hands, store, texts, gym, mom } = await paired();
   await app.enqueue(say('/reminders'));
   assert.match(texts().at(-1)!, /^1\. [^\n]*every day: gym\n2\. [^\n]*: call mom\nTo cancel one, send: \/reminders cancel 2$/);
+  // Changed after the checker's finding A6: with the brain that has tools, "show my reminders" is no longer taken
+  // by the M3 list of phrases; the brain answers it from the list in <context> (S4-P1).
+  hands.steps.push(async () => 'gym every day at 7, and call mom at 7 tonight');
   await app.enqueue(say('show my reminders'));
-  assert.equal(texts().at(-1), texts().at(-2), 'the plain-words shortcut of M3 is unchanged');
+  assert.equal(texts().at(-1), 'gym every day at 7, and call mom at 7 tonight');
   await app.enqueue(say('/reminders cancel 1'));
   assert.equal(texts().at(-1), 'Cancelled: gym');
   assert.deepEqual(store.pendingJobs().map((j) => j.id), [mom]);
@@ -359,5 +378,26 @@ test('P5: /reminders, /reminders cancel n, /brief 08:00, /brief off and "show my
   await app.enqueue(say('/brief city off'));
   assert.equal(texts().at(-1), 'Weather is off in the morning brief.');
   assert.equal(store.getKv('brief_city'), undefined);
-  assert.equal(hands.runs.length, 0, 'commands never reach the brain');
+  assert.equal(hands.runs.length, 1, 'commands never reach the brain: its one run is "show my reminders"');
+});
+
+test('P4-d (law 4, his choice "always double-check"): the change is carried out only when the own-words check says yes; the check sees his lines only', async () => {
+  const { app, hands, store, brain, gym, mom } = await paired();
+  brain.confirm = 'NO';
+  const out: string[] = [];
+  hands.steps.push(async (call) => {
+    out.push(await tryCall(call, 'cancel_reminder', { n: 1 }));
+    out.push(await tryCall(call, 'set_brief', { time: 'off' }));
+    return 'ok';
+  });
+  await app.enqueue(msg(OWNER, 'ok'));
+  assert.deepEqual(store.pendingJobs().map((j) => j.id), [gym, mom]);
+  assert.equal(store.getKv('brief_time'), undefined);
+  assert.ok(out.every((o) => o.startsWith('REFUSED') && o.includes('/')), JSON.stringify(out));
+  assert.equal(brain.asked.length, 2);
+  brain.confirm = 'YES';
+  hands.steps.push(async (call) => (await tryCall(call, 'cancel_reminder', { n: 1 }), 'ok'));
+  await app.enqueue(msg(OWNER, 'cancel the gym reminder'));
+  assert.deepEqual(store.pendingJobs().map((j) => j.id), [mom]);
+  assert.ok(brain.asked.at(-1)!.includes('"gym"'));
 });
