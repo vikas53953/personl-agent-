@@ -24,6 +24,19 @@ export interface InboundMessage {
   forwarded?: boolean;
   /** Made by the app from his tap on a choice button: it is his answer, and never waits to be merged with what he types next. */
   viaTap?: boolean;
+  /**
+   * Sprint 5 (S5-F5): not a message but his reaction on one, as it changed. The text is then empty.
+   * The app reads it only for the lines it sent on its own; it is never a message, a run, a tool or a card.
+   */
+  reaction?: Reaction;
+}
+
+export interface Reaction {
+  /** The id of the message the reaction is on. */
+  messageId: string;
+  /** The emoji on it before and after the change. Custom and paid reactions are left out. */
+  before: string[];
+  after: string[];
 }
 
 export interface InboundFile {

@@ -122,6 +122,8 @@ export class Choices {
   private typed = 0;
   /** Which count each of his messages got, so a question answered after he wrote again gets no buttons. */
   private seen = new WeakMap<InboundMessage, number>();
+  /** S5-F1: told of each question that went out with buttons. Set by the app; never throws back here. */
+  onAsked: ((q: { token: string; question: string; options: string[]; at: number; liveMs: number }) => void) | undefined;
 
   constructor(
     private store: Store,
@@ -221,6 +223,13 @@ export class Choices {
       return;
     }
     this.store.audit('send', `${m.channel} ${question.length} chars, ${options.length} choices`);
+    try {
+      const sent = this.load().find((s) => s.token === token);
+      // He may have written while it was on its way: then it is already answered and not left open.
+      if (sent && !sent.ended && !sent.used) this.onAsked?.({ token, question, options, at: sent.at, liveMs: CHOICES_LIVE_MS });
+    } catch {
+      // a nicety: the question is out and its buttons work whatever this did
+    }
     if (id === undefined) return;
     const after = this.load();
     const mine = after.find((s) => s.token === token);

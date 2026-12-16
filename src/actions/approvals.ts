@@ -57,6 +57,8 @@ export class Approvals {
    * he sent them. In memory only. A card from before a restart has no place and counts as older than any.
    */
   private places = new Map<string, number>();
+  /** S5-F1: told of each card that reached him and still waits for his tap. Set by the app; never throws back here. */
+  onCard: ((p: Proposal) => void) | undefined;
 
   constructor(
     private store: Store,
@@ -163,6 +165,13 @@ export class Approvals {
     this.store.audit('approval', `card ${kind} ${id}${tainted ? ' tainted' : ''}`);
     this.store.audit('send', `${channel} card ${id}`);
     this.store.addMessage(channel, { role: 'assistant', text: shown, ...(tainted ? { tainted: true } : {}) }, this.now());
+    if (nowP) {
+      try {
+        this.onCard?.(nowP);
+      } catch {
+        // a nicety: the card is out and works whatever this did
+      }
+    }
   }
 
   /**

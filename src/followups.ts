@@ -1,10 +1,13 @@
 import type { Brain, ChatTurn } from './types.js';
-import type { Followup, Store } from './store.js';
+import type { Followup, Proposal, Store } from './store.js';
 import { clean, cut, findDirectives } from './agent/directives.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { memoryNote } from './memory.js';
 import { dayKey, formatWhen, inQuietHours, localIso, parseLocal, wall, wallToUtc } from './time.js';
-import { NUDGE_ASK, NUDGE_KEY, NUDGE_NOTE, WELCOME_TEXT, nudgeState, nudgeText, readNudge, type NudgeRow } from './welcome.js';
+import { NUDGE_ASK, NUDGE_KEY, NUDGE_NOTE, WELCOME_TEXT, inNudgeWindow, nudgeState, nudgeText, readNudge, type NudgeRow } from './welcome.js';
+import { THREADS_KEY, describeThread, readThreads, saveThreads, threadState, type Thread } from './open-threads.js';
+import { DOWN_NOTE, gapLines, noteSent, react, resetGaps, thumbedDown, withinGap, type SelfKind } from './thumbs.js';
+import { eventWhen, type EventPayload } from './actions/google-write.js';
 
 /**
  * M5, "talks like a friend": what the agent says on its own.
@@ -50,6 +53,8 @@ export const FOLLOWUP_TEXT = {
   notOn: 'Follow-ups are not switched on in this setup.',
   /** The store could not be read or written. */
   failed: 'I could not read the follow-ups just now. Please try again.',
+  /** S5-F6: under "on", when a thumbs-down had made a gap longer. */
+  gapsReset: 'Check-ins and nudges can come once a day again.',
 } as const;
 
 /** What the model reads in <context> on an own-words turn. */
@@ -75,6 +80,15 @@ export const CHECKIN_ASK = '(No new message from the owner. Write the check-in l
 export const CHECKIN_NOTE = `Your task now is a check-in, sent on your own: the owner has not written for a while. The chat above is shown so you know what was said and which language and script he uses. Do not answer or continue it.
 Write ONE short line, under 140 characters, the way his sharp friend Jigri, who knows him, would text first (a light tease is fine when nothing in the chat says he is low or it is serious): in the language and script he uses in the chat (English if unsure), about something specific from the memory list, the open loop or the recent chat ("Bijli bill ka kya hua?"). Only when nothing specific is there, ask how his day is going, in a few fresh words. Never "just checking in", "hope you are well" or "how can I help". Silence is better than a pointless ping: if you have nothing real to ask, reply SKIP. One question at most. Plain text, no links, no directive lines. Do not mention reminders unless one is the open loop. Do not repeat or closely rephrase your last check-in line, which is given below. If nothing at all fits, reply with exactly SKIP.`;
 
+/** S5-F2: the last line of the chat the open-thread call sees, in the owner's place. He wrote nothing. */
+export const THREAD_ASK = '(No new message from the owner. Write the one line about what he left open now.)';
+
+/** S5-F2: the task of the open-thread call. `what` is the app's own description of what he left open. */
+export const THREAD_NOTE = (what: string): string =>
+  `Your task now is one short line, sent on your own: yesterday he left something open and did not come back to it. The chat above is shown so you know what was said and which language and script he uses. Do not answer or continue it.
+What he left open, in the app's words: ${what}
+Write ONE short line, under 140 characters, the way his sharp friend Jigri would bring it up once: light, no guilt, nothing about him being slow to answer, in the language and script he uses in the chat (English if unsure). One question at most. Plain text: no links, no addresses, no slash commands, no directive lines. You cannot do anything with this line: nothing gets set, sent or changed by it. If the chat shows it is done or he called it off, or bringing it up would be pointless, reply with exactly SKIP.`;
+
 const KV = {
   off: 'followups_off',
   checkinDay: 'checkin_last',
@@ -83,7 +97,12 @@ const KV = {
   loop: 'open_loop',
   /** When a follow-up or a check-in last went out (ISO). */
   lastSent: 'friend_last_sent',
+  /** S5-F4: when the last line about something he left open went out (ISO). */
+  threadAt: 'thread_nudge_at',
 } as const;
+
+/** What the scheduler hands the Friend to send with: resolves to the chat app's id of the message, when there is one. */
+export type SendLine = (text: string) => Promise<string | undefined | void>;
 
 const HISTORY_TURNS = 20;
 /** The check-in goes out from 9:00 to 20:59 in the owner's zone. */
@@ -199,8 +218,15 @@ export class Friend {
    * Nothing is sent on the agent's own while it is.
    */
   busy: (() => boolean) | undefined;
+  /**
+   * Sprint 5, milestone 1 (S5-F1 to F6): one line the next day about a question or card he left open,
+   * and his thumbs on the lines sent on its own. Off unless set (the app sets it when its own switch is on).
+   */
+  leftOpen = false;
   /** The check-in being written or sent now, so two never run at once. */
   private checking: Promise<void> | undefined;
+  /** S5-F2: the line about what he left open, while it is written and sent. */
+  private threading: Promise<void> | undefined;
   /** Sprint 4 (S4-W2): the one nudge after pairing, while it is written and sent. */
   private nudging: Promise<void> | undefined;
   private inFlight: AbortController | undefined;
@@ -239,6 +265,116 @@ export class Friend {
   heard(at: Date): void {
     this.lastHeard = at;
     this.heardCount++;
+  }
+
+  /** S5-F1 is noted only while this holds: switched on, and follow-ups not switched off. */
+  private noting(): boolean {
+    return this.leftOpen && this.enabled();
+  }
+
+  /** Runs a change to the kept threads. A thread is a nicety: a store that fails changes nothing else. */
+  private threads(change: (all: Thread[]) => Thread[]): void {
+    try {
+      saveThreads(this.store, change(readThreads(this.store)));
+    } catch (e) {
+      this.store.audit('error', `open threads: ${errName(e)}`);
+    }
+  }
+
+  /**
+   * S5-F1 (b): a card went out. It is open once it runs out with no tap. A card of the same kind is the
+   * same kind of thing asked again, so an older thread of that kind is closed. Words are kept only for a
+   * card made with his own words alone in view, and never an address.
+   */
+  cardShown(p: Proposal): void {
+    if (!this.noting()) return;
+    const outside = p.tainted || this.outsideTextInChat();
+    const words = outside ? undefined : cardWords(p, this.tz);
+    const thread: Thread = {
+      id: p.id,
+      kind: p.kind,
+      at: p.created.toISOString(),
+      until: p.expires.toISOString(),
+      state: 'waiting',
+      outside,
+      ...(words ? { words } : {}),
+      ...(p.kind === 'reminder' ? { job: this.store.lastJobId() } : {}),
+    };
+    this.threads((all) => [...all.filter((t) => t.kind !== p.kind), thread]);
+  }
+
+  /**
+   * S5-F1 (a): a question with answer buttons went out (src/choices.ts). It is open once its buttons stop
+   * working with no tap and no message of his. A newer question closes an older one.
+   */
+  questionAsked(q: { token: string; question: string; options: string[]; at: number; liveMs: number }): void {
+    if (!this.noting()) return;
+    // Buttons are never offered beside outside text, but the chat may still hold some: then the kind alone.
+    const outside = this.outsideTextInChat();
+    const words = `"${quoted(q.question).slice(0, 200)}" (the answers offered: ${q.options.map((o) => quoted(o)).join(', ')})`;
+    const thread: Thread = {
+      id: `q:${q.token}`,
+      kind: 'question',
+      at: new Date(q.at).toISOString(),
+      until: new Date(q.at + q.liveMs).toISOString(),
+      state: 'waiting',
+      outside,
+      ...(outside ? {} : { words }),
+    };
+    this.threads((all) => [...all.filter((t) => t.kind !== 'question'), thread]);
+  }
+
+  /** S5-F1 (c): he sent something while a question's buttons still worked: that is his answer, so it is not left open. */
+  ownerWrote(at: Date): void {
+    if (!this.leftOpen) return;
+    const t = at.getTime();
+    this.threads((all) => all.filter((x) => !(x.kind === 'question' && x.state === 'waiting' && Date.parse(x.until) > t)));
+  }
+
+  /** S5-F3: he tapped the card or a button of the question (`q:{token}`): he came back to it, whenever that was. */
+  tapped(id: string): void {
+    if (!this.leftOpen) return;
+    this.threads((all) => all.filter((x) => x.id !== id));
+  }
+
+  /**
+   * S5-F5: his reaction on a message changed. Only a line sent on its own counts; on any other message,
+   * or any other emoji, nothing changes. Never sends, never acts, never throws.
+   */
+  reacted(messageId: string, before: string[], after: string[]): void {
+    if (!this.leftOpen) return;
+    try {
+      const r = react(this.store, messageId, before, after);
+      if (r) this.store.audit('job', `reaction on a ${r.kind} line: at most every ${r.gap} day(s) now`);
+    } catch (e) {
+      this.store.audit('error', `reaction: ${errName(e)}`);
+    }
+  }
+
+  /** A line of this kind went out on its own (S5-F5 keeps which, by the chat app's id). */
+  private sentKind(kind: SelfKind, at: Date, id: string | undefined | void): void {
+    if (!this.leftOpen) return;
+    try {
+      noteSent(this.store, kind, at, typeof id === 'string' ? id : undefined);
+    } catch {
+      // it went out; only his thumbs on it will not count
+    }
+  }
+
+  /** The note for the brain that writes the next line of this kind, when he thumbed the last one down. */
+  private downNote(kind: SelfKind): string[] {
+    return this.leftOpen && thumbedDown(this.store, kind) ? [DOWN_NOTE[kind]] : [];
+  }
+
+  /** S5-F5: a line of this kind may not go yet: the last one went out fewer days ago than his thumbs allow. */
+  private heldByThumbs(kind: SelfKind, now: Date): boolean {
+    return this.leftOpen && withinGap(this.store, kind, now, this.tz);
+  }
+
+  /** S5-F4: lines about what he left open that went out today. They count in the daily limit of follow-ups. */
+  private threadsSentToday(now: Date): number {
+    const at = this.store.getKv(KV.threadAt);
+    return at !== undefined && !Number.isNaN(Date.parse(at)) && dayKey(new Date(at), this.tz) === dayKey(now, this.tz) ? 1 : 0;
   }
 
   /**
@@ -321,6 +457,7 @@ export class Friend {
       this.listed = pending.map((f) => f.id);
       if (pending.length > 0) lines.push(`${FOLLOWUP_NOTE.planned}\n${this.numbered(pending, true)}`);
       if (pending.length >= FOLLOWUP_LIMITS.pending) lines.push(FOLLOWUP_NOTE.full);
+      lines.push(...this.downNote('followup'));
       const loop = this.openLoop();
       if (loop && !loop.offered) {
         // Law 4: while the chat the model reads holds outside text, the loop waits.
@@ -406,8 +543,10 @@ export class Friend {
 
   private listText(pending: Followup[]): string {
     if (!this.enabled()) return FOLLOWUP_TEXT.isOff;
-    if (pending.length === 0) return FOLLOWUP_TEXT.none;
-    return `${this.numbered(pending)}\n${FOLLOWUP_TEXT.listTail}`;
+    // S5-F6: a gap his thumbs-down made longer than a day is shown, so he knows why it is quieter.
+    const gaps = this.leftOpen ? gapLines(this.store) : [];
+    if (pending.length === 0) return [FOLLOWUP_TEXT.none, ...gaps].join('\n');
+    return [this.numbered(pending), ...gaps, FOLLOWUP_TEXT.listTail].join('\n');
   }
 
   /** /followups, /followups off, /followups on, /followups cancel N. Never throws. */
@@ -431,6 +570,7 @@ export class Friend {
       // Everything planned goes, and so does what was sent, dropped or left open: off leaves no text of his behind.
       this.store.clearFollowups();
       this.store.deleteKv(KV.loop);
+      this.store.deleteKv(THREADS_KEY); // what he left open, with its words, goes too
       this.loopShown = undefined;
       this.listed = undefined;
       this.stop(); // a check-in being written now is not sent
@@ -440,7 +580,9 @@ export class Friend {
     if (verb === 'on') {
       this.store.deleteKv(KV.off);
       this.store.audit('job', 'follow-ups and check-ins switched on');
-      return FOLLOWUP_TEXT.on;
+      // S5-F6: on also takes every gap his thumbs-down made back to one day.
+      const reset = this.leftOpen && resetGaps(this.store);
+      return reset ? `${FOLLOWUP_TEXT.on} ${FOLLOWUP_TEXT.gapsReset}` : FOLLOWUP_TEXT.on;
     }
     const pending = this.store.pendingFollowups();
     if (verb !== 'cancel') return this.listText(pending);
@@ -456,24 +598,29 @@ export class Friend {
    * `send` is the scheduler's own, which also puts the line in the chat history, so the owner's
    * answer has its question in front of the model. Never throws.
    */
-  async tick(now: Date, send: (text: string) => Promise<void>): Promise<void> {
+  async tick(now: Date, send: SendLine): Promise<void> {
     try {
       this.store.pruneFollowups(new Date(now.getTime() - KEEP_MS));
       await this.deliver(now, send);
       this.maybeNudge(now, send);
+      // S5-F4: before the check-in, so on a day it goes it takes the check-in's place.
+      this.maybeThread(now, send);
       this.maybeCheckin(now, send);
     } catch (e) {
       this.store.audit('error', `follow-ups: ${errName(e)}`);
     }
   }
 
-  private async deliver(now: Date, send: (text: string) => Promise<void>): Promise<void> {
+  private async deliver(now: Date, send: SendLine): Promise<void> {
     const t = now.getTime();
     const due = this.store.pendingFollowups().filter((f) => f.dueAt.getTime() <= t);
     if (due.length === 0) return;
     const on = this.enabled();
     const night = inQuietHours(now, this.tz);
-    const capped = this.store.followupsSentSince(this.dayStart(now)) >= FOLLOWUP_LIMITS.sentPerDay;
+    // S5-F4: a line about something he left open counts in the three a day.
+    const capped = this.store.followupsSentSince(this.dayStart(now)) + this.threadsSentToday(now) >= FOLLOWUP_LIMITS.sentPerDay;
+    // S5-F5: after his thumbs-down on a follow-up, the next one waits out the gap; one due inside it is dropped.
+    const thumbs = on && !night && this.heldByThumbs('followup', now);
     // One follow-up a tick at most, none over a chat that is going on, and none within half an hour of the last line sent on its own.
     let open = on && !night && !this.live(now) && !this.sentWithin(now, GAP_MS);
     for (const f of due) {
@@ -496,16 +643,23 @@ export class Friend {
         this.store.audit('job', 'follow-up dropped: daily limit');
         continue;
       }
+      if (thumbs) {
+        this.store.setFollowupStatus(f.id, 'dropped', now);
+        this.store.audit('job', 'follow-up dropped: fewer after his thumbs-down');
+        continue;
+      }
       if (!open) continue;
       open = false;
+      let id: string | undefined | void;
       try {
-        await send(f.text); // exactly as planned, no prefix
+        id = await send(f.text); // exactly as planned, no prefix
       } catch (e) {
         this.noteFailure(e, now); // it stays pending and is tried again next tick
         continue;
       }
       this.delivered.add(f.id);
       this.sentNow(now);
+      this.sentKind('followup', now, id);
       this.store.setFollowupStatus(f.id, 'sent', now);
       this.delivered.delete(f.id);
     }
@@ -563,11 +717,14 @@ export class Friend {
   }
 
   /** Starts the daily check-in when every condition holds. Not waited for: the model can take a minute. */
-  private maybeCheckin(now: Date, send: (text: string) => Promise<void>): void {
+  private maybeCheckin(now: Date, send: SendLine): void {
     const brain = this.brain;
-    if (!brain || this.checking || !this.enabled() || !this.checkinHour(now)) return;
+    // S5-F4: never beside a line about what he left open being written now.
+    if (!brain || this.checking || this.threading || !this.enabled() || !this.checkinHour(now)) return;
     const today = dayKey(now, this.tz);
     if (this.store.getKv(KV.checkinDay) === today) return;
+    // S5-F5: after his thumbs-down, the gap between two check-ins is longer than a day.
+    if (this.heldByThumbs('checkin', now)) return;
     const t = now.getTime();
     const last = this.store.lastOwnerMessageAt();
     if (!last) return;
@@ -593,17 +750,17 @@ export class Friend {
    * a line written from outside text is hidden, and so is every answer of the agent's in the six
    * messages after one, which was written with that text in view and may quote it.
    */
-  private checkinHistory(): ChatTurn[] {
+  private checkinHistory(ask = CHECKIN_ASK): ChatTurn[] {
     let lastTainted = -Infinity;
     const shown = this.store.recentMessages(HISTORY_TURNS + TAINT_REACH).map((m, i): ChatTurn => {
       if (m.tainted) lastTainted = i;
       const hide = m.tainted === true || (m.role === 'assistant' && i - lastTainted <= TAINT_REACH);
       return hide ? { role: m.role, text: CHECKIN_HIDDEN_LINE } : m;
     });
-    return [...shown.slice(-HISTORY_TURNS), { role: 'user', text: CHECKIN_ASK }];
+    return [...shown.slice(-HISTORY_TURNS), { role: 'user', text: ask }];
   }
 
-  private async checkin(brain: Brain, started: Date, lastWrote: Date, send: (text: string) => Promise<void>): Promise<void> {
+  private async checkin(brain: Brain, started: Date, lastWrote: Date, send: SendLine): Promise<void> {
     const ctl = new AbortController();
     this.inFlight = ctl;
     const heardBefore = this.heardCount;
@@ -618,6 +775,7 @@ export class Friend {
         `Reminders pending: ${this.store.pendingJobs().length}.`,
         ...(offer ? [FOLLOWUP_NOTE.loopForCheckin(quoted(offer.text))] : []),
         `${CHECKIN_NOTE}\nYour last check-in line was: ${lastLine ? `"${quoted(lastLine)}"` : 'none'}`,
+        ...this.downNote('checkin'),
       ].join('\n\n');
       const reply = await within(this.modelMs, ctl.signal, (signal) => brain.reply(history, { note, signal }));
       this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
@@ -628,9 +786,10 @@ export class Friend {
       const line = lines.join(' ').slice(0, CHECKIN_MAX).trim();
       const why = this.heldBack(line, lastLine, started, lastWrote, heardBefore, ctl.signal);
       if (why) return this.store.audit('job', `check-in: not sent, ${why}`);
-      await send(line);
+      const id = await send(line);
       const at = this.later(started);
       this.sentNow(at);
+      this.sentKind('checkin', at, id);
       this.store.setKv(KV.checkinAt, at.toISOString());
       this.store.setKv(KV.checkinText, line);
       // The open loop went to the model once now; it is not offered again in a reply.
@@ -649,9 +808,11 @@ export class Friend {
     line: string,
     lastLine: string | undefined,
     started: Date,
-    lastWrote: Date,
+    lastWrote: Date | undefined,
     heardBefore: number,
     signal: AbortSignal,
+    /** The hours it may go in: the check-in's own, unless given. */
+    window: (at: Date) => boolean = (at) => this.checkinHour(at),
   ): string | undefined {
     if (signal.aborted) return 'stopped';
     if (!bare(line)) return 'empty reply';
@@ -659,12 +820,12 @@ export class Friend {
     if (line.includes('[') || notPlain(line)) return 'not a plain line';
     if (lastLine !== undefined && bare(lastLine) === bare(line)) return 'same line as last time';
     if (!this.enabled()) return 'switched off meanwhile';
-    if (this.store.lastOwnerMessageAt()?.getTime() !== lastWrote.getTime()) return 'the owner wrote meanwhile';
+    if (this.store.lastOwnerMessageAt()?.getTime() !== lastWrote?.getTime()) return 'the owner wrote meanwhile';
     // A command, a tap or a voice note still being heard is not in the chat yet, but he is here.
     if (this.heardCount !== heardBefore) return 'the owner wrote meanwhile';
     if (this.isBusy()) return 'the owner is being answered';
     const at = this.later(started);
-    if (inQuietHours(at, this.tz) || !this.checkinHour(at)) return 'too late in the day';
+    if (inQuietHours(at, this.tz) || !window(at)) return 'too late in the day';
     return undefined;
   }
 
@@ -677,7 +838,7 @@ export class Friend {
    * S4-W2: the one nudge the day after pairing, when he has sent nothing since. Outside the follow-up
    * limits: it is its own kv row (src/welcome.ts), not a follow-up. Not waited for, as the check-in.
    */
-  private maybeNudge(now: Date, send: (text: string) => Promise<void>): void {
+  private maybeNudge(now: Date, send: SendLine): void {
     if (this.nudging) return;
     const row = readNudge(this.store);
     if (!row) return;
@@ -692,14 +853,14 @@ export class Friend {
     this.nudging = this.nudge(now, send).finally(() => (this.nudging = undefined));
   }
 
-  private async nudge(started: Date, send: (text: string) => Promise<void>): Promise<void> {
+  private async nudge(started: Date, send: SendLine): Promise<void> {
     let line = '';
     const brain = this.brain;
     if (brain) {
       const ctl = new AbortController();
       try {
         const history = [...this.store.recentMessages(HISTORY_TURNS), { role: 'user' as const, text: NUDGE_ASK }];
-        const note = [clockNote(started, this.tz), memoryNote(this.store.facts()), NUDGE_NOTE].join('\n\n');
+        const note = [clockNote(started, this.tz), memoryNote(this.store.facts()), NUDGE_NOTE, ...this.downNote('welcome')].join('\n\n');
         const reply = await within(this.modelMs, ctl.signal, (signal) => brain.reply(history, { note, signal }));
         this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
         // Cleaned and delivered, never acted on.
@@ -714,13 +875,96 @@ export class Friend {
     if (this.store.getKv(NUDGE_KEY) === undefined) return this.store.audit('job', 'welcome nudge: not sent, the owner wrote meanwhile');
     // Gone before it goes out, so it is sent at most once whatever happens next.
     this.store.deleteKv(NUDGE_KEY);
+    let id: string | undefined | void;
     try {
-      await send(line || WELCOME_TEXT.nudge);
+      id = await send(line || WELCOME_TEXT.nudge);
     } catch (e) {
       return this.store.audit('error', `welcome nudge: not sent (${errName(e)})`);
     }
     this.sentNow(this.later(started));
+    this.sentKind('welcome', this.later(started), id);
     this.store.audit('job', 'welcome nudge sent');
+  }
+
+  /**
+   * S5-F1 to F4: a waiting thread whose buttons stopped working untapped is now open; then, inside 09:00 to
+   * 19:30 the day after, one line about the newest open thread. Every open thread is closed before the brain
+   * is asked, so none is ever brought up twice, a restart included. Not waited for, as the check-in.
+   */
+  private maybeThread(now: Date, send: SendLine): void {
+    if (!this.leftOpen || this.threading || this.checking) return;
+    let all = readThreads(this.store);
+    if (all.length === 0) return;
+    const before = JSON.stringify(all);
+    const t = now.getTime();
+    const drop = (x: Thread, why: string) => (this.store.audit('job', `open thread (${x.kind}): dropped, ${why}`), false);
+    all = all.filter((x) => {
+      if (x.state === 'waiting' && Date.parse(x.until) <= t) {
+        if (x.kind !== 'question') {
+          // Tapped, cancelled, replaced or stopped meanwhile: not left open.
+          const p = this.store.getProposal(x.id);
+          if (!p || (p.status !== 'pending' && p.status !== 'expired')) return drop(x, 'the card was answered');
+        }
+        x.state = 'open';
+      }
+      // The same kind of thing carried out again: a reminder got set since, by any path.
+      if (x.kind === 'reminder' && x.job !== undefined && this.store.lastJobId() > x.job) return drop(x, 'a reminder was set since');
+      const st = threadState(x, now, this.tz);
+      return typeof st === 'object' ? drop(x, st.drop) : true;
+    });
+    if (JSON.stringify(all) !== before) saveThreads(this.store, all);
+    const ready = all.filter((x) => threadState(x, now, this.tz) === 'go').sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    const pick = ready.at(-1);
+    if (!pick || !this.enabled()) return;
+    // Held, not dropped: he is here, a line went out a short while ago, the day's three are used, or a check-in went out today.
+    if (this.live(now) || this.sentWithin(now, GAP_MS)) return;
+    if (this.store.followupsSentSince(this.dayStart(now)) + this.threadsSentToday(now) >= FOLLOWUP_LIMITS.sentPerDay) return;
+    const checkedIn = new Date(this.store.getKv(KV.checkinAt) ?? '');
+    if (!Number.isNaN(checkedIn.getTime()) && dayKey(checkedIn, this.tz) === dayKey(now, this.tz)) return;
+    if (this.heldByThumbs('thread', now)) return;
+    // One line, not a list: every open thread goes now, before the brain is asked. A newer one still waiting stays.
+    saveThreads(this.store, all.filter((x) => x.state === 'waiting' && Date.parse(x.at) > Date.parse(pick.at)));
+    const closed = all.filter((x) => x.state === 'open').length - 1;
+    if (closed > 0) this.store.audit('job', `open thread: ${closed} older one(s) closed, one line only`);
+    const brain = this.brain;
+    if (!brain) return this.store.audit('job', 'open thread: not sent, no brain to write it');
+    this.threading = this.thread(brain, pick, now, send).finally(() => (this.threading = undefined));
+  }
+
+  /** The one line about what he left open: written by the brain with its tools off, cleaned, checked, and never acted on. */
+  private async thread(brain: Brain, picked: Thread, started: Date, send: SendLine): Promise<void> {
+    const ctl = new AbortController();
+    this.inFlight = ctl;
+    const heardBefore = this.heardCount;
+    const lastWrote = this.store.lastOwnerMessageAt();
+    try {
+      const note = [clockNote(started, this.tz), memoryNote(this.store.facts()), THREAD_NOTE(describeThread(picked)), ...this.downNote('thread')].join('\n\n');
+      const reply = await within(this.modelMs, ctl.signal, (signal) => brain.reply(this.checkinHistory(THREAD_ASK), { note, signal }));
+      this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
+      // As the check-in: cleaned, its lines joined, cut, and nothing in it is ever applied.
+      const lines = clean(reply.text.slice(0, MAX_REPLY)).split('\n').map((l) => plain(l)).filter(Boolean);
+      const line = lines.join(' ').slice(0, CHECKIN_MAX).trim();
+      const why = this.heldBack(line, undefined, started, lastWrote, heardBefore, ctl.signal, (at) => inNudgeWindow(at, this.tz));
+      if (why) return this.store.audit('job', `open thread (${picked.kind}): not sent, ${why}`);
+      const id = await send(line);
+      const at = this.later(started);
+      this.sentNow(at);
+      this.sentKind('thread', at, id);
+      this.store.setKv(KV.threadAt, at.toISOString());
+      // S5-F4: it takes the place of today's check-in.
+      this.store.setKv(KV.checkinDay, dayKey(at, this.tz));
+      this.store.audit('job', `open thread (${picked.kind}): line sent`);
+    } catch (e) {
+      if (ctl.signal.aborted) this.store.audit('job', 'open thread: not sent, stopped');
+      else this.store.audit('error', `open thread: not sent (${errName(e)})`);
+    } finally {
+      if (this.inFlight === ctl) this.inFlight = undefined;
+    }
+  }
+
+  /** Resolves when no line about what he left open is being written. For tests and shutdown. */
+  async threadDone(): Promise<void> {
+    await this.threading;
   }
 
   /** Resolves when no nudge is being written or sent. For tests and shutdown. */
@@ -736,6 +980,24 @@ export class Friend {
   /** /stop: an in-flight check-in model call is aborted and nothing is sent. */
   stop(): void {
     this.inFlight?.abort();
+  }
+}
+
+/**
+ * S5-F2: what a card held, in the app's own short words, for the line about it: the subject of a mail
+ * (never its addresses or body), the title and time of an event, the words and time of a reminder.
+ * Undefined when the payload cannot be read.
+ */
+function cardWords(p: Proposal, tz: string): string | undefined {
+  try {
+    const o = JSON.parse(p.payload) as Record<string, unknown>;
+    const s = (v: unknown) => (typeof v === 'string' ? quoted(v).slice(0, 120) : '');
+    if (p.kind === 'mail') return s(o.subject) ? `subject "${s(o.subject)}"` : undefined;
+    if (p.kind === 'event') return s(o.title) ? `"${s(o.title)}", ${eventWhen(o as unknown as EventPayload)}` : undefined;
+    const at = new Date(String(o.at));
+    return s(o.text) && !Number.isNaN(at.getTime()) ? `"${s(o.text)}" for ${formatWhen(at, tz)}` : undefined;
+  } catch {
+    return undefined;
   }
 }
 

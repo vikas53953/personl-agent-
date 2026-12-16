@@ -65,6 +65,46 @@ interface TgUpdate {
     message?: { message_id: number; chat: { id: number; type: string } };
     data?: string;
   };
+  /**
+   * Bot API 7.0+: a reaction on a message changed (core.telegram.org/bots/api#messagereactionupdated). Sent only when
+   * asked for in allowed_updates. [unverified] that a private chat delivers it for a reaction on the bot's own message.
+   */
+  message_reaction?: TgReactionUpdate;
+}
+
+interface TgReactionType {
+  type?: string;
+  emoji?: string;
+}
+
+export interface TgReactionUpdate {
+  chat?: { id?: number; type?: string };
+  message_id?: number;
+  /** Missing when the reaction is anonymous (a channel or a group admin): never the owner then. */
+  user?: { id?: number };
+  date?: number;
+  old_reaction?: TgReactionType[];
+  new_reaction?: TgReactionType[];
+}
+
+/**
+ * S5-F5: his reaction as the app gets it, or undefined when it is not one to pass on: not in a private
+ * chat, from no user, or with no message id. Only plain emoji are read; custom and paid ones are left out.
+ * Who it is from is checked by the app against the paired owner, as for every message.
+ */
+export function reactionOf(r: TgReactionUpdate | undefined): InboundMessage | undefined {
+  if (!r || r.chat?.type !== 'private' || typeof r.chat.id !== 'number' || typeof r.user?.id !== 'number') return undefined;
+  if (typeof r.message_id !== 'number' || r.message_id <= 0) return undefined;
+  const emoji = (list: TgReactionType[] | undefined) =>
+    (Array.isArray(list) ? list : []).flatMap((x) => (x?.type === 'emoji' && typeof x.emoji === 'string' && x.emoji.length <= 16 ? [x.emoji] : []));
+  return {
+    channel: 'telegram',
+    senderId: String(r.user.id),
+    chatId: String(r.chat.id),
+    text: '',
+    at: typeof r.date === 'number' ? new Date(r.date * 1000) : new Date(),
+    reaction: { messageId: String(r.message_id), before: emoji(r.old_reaction), after: emoji(r.new_reaction) },
+  };
 }
 
 interface TgReply {
@@ -117,6 +157,15 @@ export const TELEGRAM_REACTIONS: ReadonlySet<string> = new Set([
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** What getUpdates asks for. S5-F5: his reactions too, when they are switched on. */
+const UPDATES = ['message', 'callback_query'];
+const WITH_REACTIONS = [...UPDATES, 'message_reaction'];
+
+export interface TelegramOptions {
+  /** S5-F5: his reactions on messages reach the app. Off unless set; on in src/main.ts. */
+  reactions?: boolean;
+}
+
 /** Cuts text into pieces Telegram accepts, at a line or word break where one is near, never inside an emoji. */
 export function chunks(text: string, max = MAX_MESSAGE): string[] {
   const out: string[] = [];
@@ -151,6 +200,7 @@ export class TelegramAdapter implements ChannelAdapter {
     log: (line: string) => void = () => {},
     /** Writes a `drop` audit row (S3-V12). Never given the text. */
     private drop: (detail: string) => void = () => {},
+    private opts: TelegramOptions = {},
   ) {
     // The token is part of every Telegram URL. Whatever an error carries, it never reaches the log.
     this.log = (line) => log(token ? line.split(token).join('<token>') : line);
@@ -258,8 +308,8 @@ export class TelegramAdapter implements ChannelAdapter {
         const updates = (await this.call('getUpdates', {
           offset: this.offset,
           timeout: POLL_SECONDS,
-          // Telegram keeps the last list when this is left out, so it names both every time.
-          allowed_updates: ['message', 'callback_query'],
+          // Telegram keeps the last list when this is left out, so it names all of them every time.
+          allowed_updates: this.opts.reactions ? WITH_REACTIONS : UPDATES,
         })) as TgUpdate[];
         // An album is one message per photo; photos of one album in this batch are passed on as one message.
         let album: { group: string; m: InboundMessage } | undefined;
@@ -269,6 +319,14 @@ export class TelegramAdapter implements ChannelAdapter {
         };
         for (const u of updates) {
           this.offset = u.update_id + 1;
+          if (u.message_reaction) {
+            const r = this.opts.reactions ? reactionOf(u.message_reaction) : undefined;
+            if (r) {
+              flush();
+              onMessage(r).catch(() => this.log('a reaction could not be handled'));
+            }
+            continue;
+          }
           const q = u.callback_query;
           if (q?.from) {
             flush();

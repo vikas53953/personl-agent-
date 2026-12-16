@@ -203,6 +203,12 @@ export interface AppOptions {
    * nudge the next day if he has sent nothing. Off unless set; on in src/main.ts.
    */
   welcome?: boolean;
+  /**
+   * Sprint 5, milestone 1 (S5-F1 to F6, CR-8): a question with buttons or a card he left without a tap gets
+   * one short line the next day, and his thumbs on the lines sent on its own make them fewer or more.
+   * Needs the Friend (feel.friend). Off unless set; on in src/main.ts.
+   */
+  leftOpen?: boolean;
 }
 
 /** S3 section T: what one turn said, for the voice reply after it. */
@@ -575,6 +581,8 @@ export class App {
   private liveStatus: { holdMs: number; steps: StepOptions };
   private earlyCheck: boolean;
   private welcomeOn: boolean;
+  /** S5-F1 to F6: on, and there is a Friend to keep it. */
+  private leftOpen = false;
   /** The chat app itself. Only the status lines write through it: a line is not a message that another line sits above. */
   private raw: ChannelAdapter;
   /** The chat app with every new message noted (see watched). Everything in the app sends through it. */
@@ -630,6 +638,14 @@ export class App {
     this.approvals = new Approvals(store, this.channel, now, this.tz, executors);
     if (this.feel.choices) this.choices = new Choices(store, this.channel, now, (c) => this.enqueue(c));
     if (this.feel.reminderButtons || this.feel.choices) this.taps = new ReminderTaps(store, this.channel, now, this.tz, this.choices, this.feel.reminderButtons === true);
+    const friend = this.friend;
+    if (opts.leftOpen && friend) {
+      this.leftOpen = true;
+      friend.leftOpen = true;
+      // S5-F1: the app notes each card and each question with buttons as it reaches him; the Friend keeps them.
+      this.approvals.onCard = (p) => friend.cardShown(p);
+      if (this.choices) this.choices.onAsked = (q) => friend.questionAsked(q);
+    }
   }
 
   async start(): Promise<void> {
@@ -651,6 +667,8 @@ export class App {
   }
 
   enqueue(m: InboundMessage): Promise<void> {
+    // S5-F5: a reaction is not a message. It never waits in line, never reaches the model, and is not him writing.
+    if (m.reaction) return this.reactionIn(m);
     const mine = this.heardFrom(m); // M5: he is here, whatever he sent
     // S4-W2: anything from him, a tap too, and the nudge of the day after pairing is not needed.
     if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) dropNudge(this.store);
@@ -658,6 +676,8 @@ export class App {
     if (m.tap) {
       void this.burst?.take(m); // M2-1: his tap sends the lines waiting before it on first
       const owner = this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId);
+      // S5-F3: a tap on a card or on a question's button is him coming back to it, whenever that is.
+      if (owner && this.leftOpen) this.friend?.tapped(m.tap.proposalId || `q:${/^ch:([0-9a-f]{8}):/.exec(m.tap.data ?? '')?.[1] ?? ''}`);
       if (m.tap.data !== undefined && this.taps) return this.taps.tap(m, owner).catch((e) => this.store.audit('error', `tap: ${errText(e)}`));
       return this.approvals.tap(m, owner).catch((e) => this.store.audit('error', `tap: ${errText(e)}`));
     }
@@ -665,6 +685,8 @@ export class App {
     if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) {
       this.ownerSeq++;
       this.choices?.drop(m);
+      // S5-F1 (c): whatever he sends while a question's buttons still work is his answer to it.
+      if (this.leftOpen) this.friend?.ownerWrote(this.now());
     }
     // /stop must not wait in line behind the work it is meant to halt.
     if (/^\/stop(@\w+)?(\s|$)/i.test(m.text.trim()) && this.gate.isOwner(m.channel, m.senderId)) {
@@ -887,6 +909,22 @@ export class App {
     const next = this.cardLine.then(() => (epoch === this.epoch ? (this.between(m), this.approvals.proposeTurn(m.channel, m.senderId, requests, write, tainted, live, place)) : undefined));
     this.cardLine = next.catch(() => undefined);
     return next;
+  }
+
+  /**
+   * S5-F5: his reaction on a message. Only the paired owner's, in his own private chat, is read, and only
+   * for a line sent on its own (the Friend keeps which). It is never answered, never starts a run, a tool or
+   * a card, and does not count as him writing. Never throws.
+   */
+  private async reactionIn(m: InboundMessage): Promise<void> {
+    try {
+      if (!this.gate.isPaired(m.channel) || !this.gate.isOwner(m.channel, m.senderId) || m.chatId !== m.senderId) {
+        return this.store.audit('drop', `${m.channel} reaction from someone else`);
+      }
+      if (this.leftOpen && m.reaction) this.friend?.reacted(m.reaction.messageId, m.reaction.before, m.reaction.after);
+    } catch (e) {
+      this.store.audit('error', `reaction: ${errText(e)}`);
+    }
   }
 
   /** M5: tells the Friend the owner just sent something (text, command, file, voice note or tap). False for anyone else. Never throws. */

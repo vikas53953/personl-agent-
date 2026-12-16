@@ -101,7 +101,11 @@ export class Scheduler {
       }
 
       if (this.opts.buttons) await this.expireButtons(owner, now);
-      await this.friend?.tick(now, async (text) => void (await this.send(owner, text)));
+      // The id of the message on Telegram, so his thumbs on a line sent on its own can find it (S5-F5).
+      await this.friend?.tick(now, async (text) => {
+        const went = await this.send(owner, text);
+        return went.channel === 'telegram' ? went.id : undefined;
+      });
       await this.maybeBrief(owner, now, quiet);
     } catch (e) {
       this.store.audit('error', `scheduler: ${e instanceof Error ? e.name : 'error'}`);

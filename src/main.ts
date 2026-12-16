@@ -47,6 +47,8 @@ async function main(): Promise<void> {
       watch?.onTelegramLog(line);
     },
     (detail) => store.audit('drop', detail),
+    // Sprint 5 (S5-F5): his reactions reach the app, so a thumbs-down on a line sent on its own means fewer of that kind.
+    { reactions: true },
   );
   const brain =
     config.brain === 'api'
@@ -126,6 +128,8 @@ async function main(): Promise<void> {
     earlyCheck: process.env.AGENT_EARLY_CHECK?.trim() !== '0',
     // Sprint 4: a welcome after pairing, and one nudge the next day if he has not written.
     welcome: true,
+    // Sprint 5, milestone 1: one line the next day about a question or card he left open, and his thumbs on such lines.
+    leftOpen: true,
   });
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,
