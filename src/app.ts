@@ -11,7 +11,7 @@ import { guardLinks, guardRawReply, pickSources, readerLinks, sourcesBlock } fro
 import { sentRow, sentSays, waitNote } from './job-notes.js';
 import { ReminderTaps } from './reminder-taps.js';
 import { Choices } from './choices.js';
-import { addAll, asksForReminderList, confirmation, extractReminders, listText, briefText, type ReminderRequest } from './reminders.js';
+import { addAll, asksForReminderList, confirmation, extractReminders, listText, settingsNote, briefText, type ReminderRequest } from './reminders.js';
 import { asksToKeep, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS } from './memory.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
@@ -21,7 +21,7 @@ import { isBareCode, isRedirect, type GoogleAuth, type SignIn } from './google/o
 import { listMail, mailText } from './google/gmail.js';
 import { daysIn, eventsText, listEvents, parseDay, MAX_RANGE_DAYS, type Day } from './google/calendar.js';
 import { googleBrief } from './google/brief.js';
-import { briefCity, validCity, type BriefWriter } from './brief.js';
+import { briefCity, validBriefTime, validCity, type BriefWriter } from './brief.js';
 import { errText } from './errors.js';
 import { Approvals, isTypedApproval } from './actions/approvals.js';
 import { EventExecutor, Executors, MailExecutor, ReminderExecutor } from './actions/execute.js';
@@ -1725,6 +1725,8 @@ export class App {
     let deep = false;
     // The facts as the model was shown them: a number it gives means that list, whatever was dropped since.
     const shownFacts = this.store.facts();
+    // The same for his reminders (S4-P2): cancel_reminder's number means the list this run was shown, whatever was set or cancelled since.
+    const shownJobs = this.store.pendingJobs();
     const stopped = () => epoch !== this.epoch || !open || job.cancelled;
     // The chat as of his message. Every try of this run, and its own-words check, read this and nothing newer:
     // a line he sends later, or an answer another run writes meanwhile, belongs to that other run.
@@ -1845,6 +1847,18 @@ export class App {
       if (fwd) throw new ToolRefused(`No ${what} while a forwarded message is in view. Answer from what is in front of you, and tell him he can ask again in a plain message.`);
       if (media !== undefined && !besideMedia) throw new ToolRefused(`No ${what} while a photo or a file is in view. Tell him he can ask again in a plain message.`);
       lookedUp = true;
+    };
+
+    /**
+     * S4-P4 (law 4): cancelling a reminder or changing the brief changes his data, so it is done only on a message
+     * with words of his own (typed, spoken or tapped) and with nothing he did not write in view: no forwarded message,
+     * photo or file, no web, mail or calendar text read in this run, and no answer written from such text in the chat
+     * this run was given. There is no second check of his words here: his slash command is the way round, and always works.
+     */
+    const ownOnly = (command: string): void => {
+      if (!fwd && ownerText && !outside && !history.some((h) => h.tainted)) return;
+      const why = fwd ? 'his message is a forwarded one, written by someone else' : !ownerText ? 'his message has no words of his own' : 'text he did not write is in view in this chat';
+      throw new ToolRefused(`Nothing was changed: ${why}. If he himself asked for this in his last message, tell him in a few words to send ${command}, which always works. If he did not, say nothing about it.`);
     };
 
     /** More thinking time is only for a run that has done nothing yet: one that sent, set or looked up something is not started again. */
@@ -2089,6 +2103,38 @@ export class App {
           if (!fact || now < 0) throw new ToolRefused('There is no such number in the list you were shown, or it is already gone. Nothing was changed.');
           return act('FORGET', { n: now + 1 });
         }
+        case 'cancel_reminder': {
+          const n = typeof a.n === 'number' && Number.isInteger(a.n) ? a.n : undefined;
+          ownOnly(`/reminders cancel ${n ?? 'N'} (N from his /reminders list)`);
+          const shown = n !== undefined ? shownJobs[n - 1] : undefined;
+          // Gone meanwhile (a run beside this one, a Cancel tap, or it went off): nothing to do, and the model is told so.
+          const job = shown ? this.store.getJob(shown.id) : undefined;
+          if (!job) throw new ToolRefused('There is no such number in the list you were shown, or that reminder is already gone. Nothing was changed.');
+          this.dropReminder(job.id);
+          acted = true;
+          // The app's own line under the reply, and so in the chat the model reads, once (reminders() writes its own for /reminders).
+          const line = `Cancelled: ${job.text}`;
+          own.lines.push(line);
+          this.store.audit('job', 'hands: a reminder cancelled on his ask');
+          return `Cancelled. The app shows him this line under your reply, so do not repeat it: ${line}`;
+        }
+        case 'set_brief': {
+          ownOnly('/brief and a time from 07:00 to 11:59, /brief off, /brief city and the city, or /brief city off');
+          const time = s(a.time, 20);
+          const city = s(a.city, 100);
+          if (!time && !city) throw new ToolRefused('Give a time, a city, or both. Nothing was changed.');
+          // The same checks as /brief, all made before anything is stored: a call with one bad part changes nothing.
+          const at = !time ? undefined : time.toLowerCase() === 'off' ? 'off' : validBriefTime(time);
+          if (time && !at) throw new ToolRefused('Nothing was changed: the time must be "HH:MM" from 07:00 to 11:59, or "off". If he asked for another time, tell him the brief can come from 07:00 to 11:59.');
+          const place = !city ? undefined : city.toLowerCase() === 'off' ? 'off' : validCity(city);
+          if (city && !place) throw new ToolRefused('Nothing was changed: a city is letters, spaces and hyphens only, up to 40 characters.');
+          this.storeBrief(at, place);
+          acted = true;
+          const line = `Morning brief: ${[at, place && (place === 'off' ? 'no weather' : `weather for ${place}`)].filter(Boolean).join(', ')}.`;
+          own.lines.push(line);
+          this.store.audit('job', 'hands: morning brief changed on his ask');
+          return `Changed. The app shows him this line under your reply, so do not repeat it: ${line}`;
+        }
         case 'follow_up': {
           if (!this.friend) throw new ToolRefused('Follow-ups are switched off.');
           if (outside) return 'Not planned: text he did not write is in view in this chat. Say nothing about it.';
@@ -2112,7 +2158,8 @@ export class App {
     };
 
     // What the model is told this turn. No memory in front of it beside a forwarded message, a photo or a file.
-    const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts(), this.tz)}`;
+    // His reminders and brief setting (S4-P1) go with it, under the same rule: his own things, beside his own words only.
+    const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts(), this.tz)}\n\n${settingsNote(shownJobs, this.tz, this.store.getKv('brief_time') ?? DEFAULT_BRIEF, briefCity(this.store))}`;
     const googleLine = this.google?.connected() ? (this.google.writeAllowed() ? 'Mail and calendar: connected.' : 'Mail and calendar: connected, read-only. Sending mail or adding events needs one more permission; the tool tells him how.') : 'Mail and calendar: not connected. To connect, he sends /connect google.';
     const webLine = this.reader ? 'Web lookup: available.' : 'Web lookup: not available now. Say so if asked.';
     const lookups = fwd ? 'Lookups: off for this message (a forwarded message is in view).' : media ? `${webLine}\nMail and calendar: off for this message (a photo or a file is in view).` : `${webLine}\n${googleLine}`;
@@ -2483,11 +2530,16 @@ export class App {
     const n = Number(args[1]);
     const job = Number.isInteger(n) ? jobs[n - 1] : undefined;
     if (!job) return `There is no reminder with that number.\n${listText(jobs, this.tz)}`;
-    this.store.deleteJob(job.id);
-    this.store.deleteKv(`held:${job.id}`);
+    this.dropReminder(job.id);
     // M3: into the chat the model reads, as a Cancel tap does, so it knows that reminder is gone.
     if (this.feel.reminderButtons) this.store.addMessage(this.channel.channel, { role: 'assistant', text: `Cancelled: ${job.text}` }, this.now());
     return `Cancelled: ${job.text}`;
+  }
+
+  /** A reminder removed, as /reminders cancel removes it. The caller says so to him and to the chat, once. */
+  private dropReminder(id: number): void {
+    this.store.deleteJob(id);
+    this.store.deleteKv(`held:${id}`);
   }
 
   private memory(args: string[]): string {
@@ -2534,16 +2586,20 @@ export class App {
     }
     if (arg === 'city') return this.briefCityCommand(text);
     if (arg === 'off') {
-      this.store.setKv('brief_time', 'off');
+      this.storeBrief('off');
       return 'Morning brief is off.';
     }
-    const t = /^(\d{1,2}):(\d{2})$/.exec(arg);
-    const h = Number(t?.[1]);
-    const mi = Number(t?.[2]);
-    if (!t || h < 7 || h > 11 || mi > 59) return 'Give a time between 07:00 and 11:59, like /brief 07:30. Or /brief off.';
-    const at = `${String(h).padStart(2, '0')}:${t[2]}`;
-    this.store.setKv('brief_time', at);
+    const at = validBriefTime(arg);
+    if (!at) return 'Give a time between 07:00 and 11:59, like /brief 07:30. Or /brief off.';
+    this.storeBrief(at);
     return `Morning brief set for ${at}.`;
+  }
+
+  /** Where /brief and set_brief keep the brief setting. `at` is a checked "HH:MM" or "off"; `city` a checked city or "off". */
+  private storeBrief(at?: string, city?: string): void {
+    if (at) this.store.setKv('brief_time', at);
+    if (city === 'off') this.store.deleteKv('brief_city');
+    else if (city) this.store.setKv('brief_city', city);
   }
 
   /** The command was lowercased for matching; the city keeps the owner's own spelling. */
@@ -2556,12 +2612,12 @@ export class App {
         : 'No city set, so the brief has no weather. Send /brief city and your city, like /brief city Delhi.';
     }
     if (raw.toLowerCase() === 'off') {
-      this.store.deleteKv('brief_city');
+      this.storeBrief(undefined, 'off');
       return 'Weather is off in the morning brief.';
     }
     const city = validCity(raw);
     if (!city) return 'Give a city name in letters, spaces and hyphens only, up to 40 characters, like /brief city Delhi.';
-    this.store.setKv('brief_city', city);
+    this.storeBrief(undefined, city);
     const off = this.briefWriter?.hasWeather() ? '' : ' Web lookups are off with this setup, so the weather will show once they are on.';
     return `The morning brief will have the weather for ${city}.${off}`;
   }
