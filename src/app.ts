@@ -1808,8 +1808,16 @@ export class App {
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       if (done) {
         acted = true;
-        if (!outside && this.feel.poke && kind === 'REMIND' && done.length > 0 && done.every((l) => l.startsWith('Reminder set'))) 
-          return `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry the time, the way a friend texts back ("done, 10am"). Nothing more is needed.`;
+        if (!outside && this.feel.poke && done.length > 0) {
+          // M11: the model is told which of the two will happen, so the time is said once: by its own words, or by the app's short line.
+          const r = own.set.length === 1 ? own.set[0]! : undefined;
+          const plainOne = r !== undefined && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(this.now(), this.tz);
+          if (kind === 'REMIND' && done.every((l) => l.startsWith('Reminder set')))
+            return plainOne
+              ? `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry that time and nothing else about the day, the way a friend texts back ("done, 10am"). Nothing more is needed.`
+              : `Done. The app shows him this under your reply: ${this.pokeTail('', own).join(' | ')}. So a word or two from you is enough ("done"): no time and no day from you, and nothing after it.`;
+          return `Done. The app shows him this line under your reply, so do not repeat it: ${done.join(' | ')}. A word or two from you is enough, with no question or comment after it.`;
+        }
         if (!outside) return done.length > 0 ? `Done. The app shows him this line under your reply, so do not repeat it: ${done.join(' | ')}` : 'Done, quietly or already. Say nothing about it.';
         return `Text he did not write is in view, so the app went by his own words alone and did this: ${done.join(' | ') || 'what he asked, already done or kept quietly'}. Nothing else was changed. The app shows him those lines; do not repeat them.`;
       }
@@ -2301,7 +2309,9 @@ export class App {
       const plain = alone && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(now, this.tz);
       if (plain && saysTime(text, r.at, this.tz) && !namesDay(text)) continue;
       const rest = line.slice(line.indexOf(formatWhen(r.at, this.tz)) + formatWhen(r.at, this.tz).length);
-      out.push(plain && text.trim() !== '' ? shortWhen(r.at, now, this.tz) : `${shortWhen(r.at, now, this.tz)}${rest}`);
+      // The reply named a day beside the right time ("9am this morning, thursday"): the app's line says the day too, so it reads as an answer and not a stray time.
+      const when = plain && saysTime(text, r.at, this.tz) ? `today, ${shortWhen(r.at, now, this.tz)}` : shortWhen(r.at, now, this.tz);
+      out.push(plain && text.trim() !== '' ? when : `${shortWhen(r.at, now, this.tz)}${rest}`);
     }
     return out;
   }

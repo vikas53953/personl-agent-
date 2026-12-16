@@ -117,6 +117,9 @@ export function bubbles(text: string, app: string[] = [], max: number = MAX_BUBB
       else merged.push({ ...p });
     }
     pieces = merged;
+    // M11: still more than the cap (words, a block, words, a block): it is one answer, so it goes as one message. A lone link stays its own.
+    const isLink = (p: Piece): boolean => p.whole && LINK_ONLY.test(p.text);
+    if (poke && pieces.filter((p) => !isLink(p)).length > max) pieces = [{ text: pieces.filter((p) => !isLink(p)).map((p) => p.text).join('\n\n'), whole: true }, ...pieces.filter(isLink)];
   }
   const out = pieces.map((p) => p.text);
   if (tail) out.push(tail);

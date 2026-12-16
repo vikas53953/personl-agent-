@@ -244,7 +244,7 @@ const today = async (reply: string, at = '2026-12-15T10:00') => {
 test('P-12: the wrong half of the day, another day named, or a "not" in the reply never hides the stored time', async () => {
   assert.deepEqual((await today('done, 10pm')).texts(), ['done, 10pm', '10:00 am']);
   assert.deepEqual((await today('done, 10am', '2026-12-15T22:00')).texts(), ['done, 10am', '10:00 pm']);
-  assert.deepEqual((await today('done, tomorrow 10am')).texts(), ['done, tomorrow 10am', '10:00 am']);
+  assert.deepEqual((await today('done, tomorrow 10am')).texts(), ['done, tomorrow 10am', 'today, 10:00 am']);
   assert.deepEqual((await today('not 10am, too late')).texts(), ['not 10am, too late', '10:00 am']);
 });
 
@@ -541,4 +541,46 @@ test('P-35: eyes: a line still waiting keeps them; lines read as one turn all lo
   await j.app.idle();
   await new Promise((r) => setTimeout(r, 15));
   for (const l of [l1, l2]) assert.deepEqual(j.channel.reactions.filter((r) => r.messageId === l.messageId).map((r) => r.emoji), ['👀', ''], l.text);
+});
+
+// ---- From the first real-AI run on the owner's PC ----
+
+test('P-36: the model is told who says the time: itself for a plain reminder today, the app for a daily one or another day', async () => {
+  const tell = async (at: string, repeat = 'none') => {
+    const k = await paired();
+    k.brain.script.push(REMIND(at, 'vitamins', repeat));
+    let result = '';
+    k.hands.steps.push(async (call) => ((result = await call('set_reminder', { at, text: 'vitamins', repeat })), 'done'));
+    await k.app.enqueue(say('remind me'));
+    return { result, texts: k.texts() };
+  };
+  const plainOne = await tell('2026-12-15T10:00');
+  assert.match(plainOne.result, /carry that time/);
+  const daily = await tell('2026-12-15T07:30', 'daily');
+  assert.match(daily.result, /The app shows him this under your reply: 7:30 am, every day: vitamins\./);
+  assert.match(daily.result, /no time and no day from you/);
+  assert.deepEqual(daily.texts, ['done', '7:30 am, every day: vitamins']);
+  const later = await tell('2026-12-16T09:00');
+  assert.match(later.result, /tomorrow 9:00 am: vitamins/);
+});
+
+test('P-37: a kept fact: the model is told a word or two is enough', async () => {
+  const k = await paired();
+  k.brain.script.push('[[REMEMBER {"fact":"Car service is due in March."}]]');
+  let result = '';
+  k.hands.steps.push(async (call) => ((result = await call('remember', { fact: 'Car service is due in March.' })), 'noted'));
+  await k.app.enqueue(say('remember my car service is due in march'));
+  assert.match(result, /no question or comment after it/);
+});
+
+test('P-38: the right time with a day named beside it gets "today, ..." from the app, not a stray time', async () => {
+  assert.deepEqual((await today('done, 10am this morning, tuesday')).texts(), ['done, 10am this morning, tuesday', 'today, 10:00 am']);
+});
+
+test('P-39: words, a block, words, a block is one answer: never more than 3 messages', () => {
+  const t = 'short one\n<block>para one is long</block>\nmiddle\n<block>para two is long</block>\nend line\nhttps://example.com/a';
+  const out = bubbles(t, [], 3, true);
+  assert.equal(out.length, 2, JSON.stringify(out));
+  assert.equal(out[1], 'https://example.com/a');
+  assert.ok(out[0]!.includes('para one') && out[0]!.includes('end line'));
 });
