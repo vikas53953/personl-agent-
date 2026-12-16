@@ -78,6 +78,10 @@ export function browserArgs(htmlPath: string, pngPath: string, profileDir: strin
     // Scripts are off by the page's sandbox and its policy (the browser's own script switch also stops the screenshot). WebRTC may not open a socket of its own.
     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
     '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+    // The page's frame is drawn in the same process as the outer page (owner's choice, 16 Dec): in a process of its own the
+    // picture was often taken before the frame was drawn (7 good of 18 on his PC, against 18 of 18 with this). The frame's
+    // sandbox and the page policy stay: no scripts, no network, no navigation (rows P1b, P1c, P1d).
+    '--disable-features=IsolateSandboxedIframes',
     ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
     `--user-data-dir=${profileDir}`,
     `--window-size=${size.width},${size.height}`,
