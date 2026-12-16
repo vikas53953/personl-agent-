@@ -87,6 +87,12 @@ export function errandTools(): HandTool[] {
       inputSchema: { type: 'object', properties: {} },
     },
     {
+      name: 'read_my_mail',
+      description:
+        'Read the mail sent to the errand\'s own mail address (the one the task says to use for sign-ups): the newest first, from the last 60 minutes, at most 5, each with its sender, subject and text (links kept as text). For the code or the confirmation link a site sends. Read only; it reads no other mail. If nothing came yet, wait a little and call it again. At most 10 calls per errand.',
+      inputSchema: { type: 'object', properties: { minutes: num('Optional: how many minutes back, 1 to 60. Default 60.') } },
+    },
+    {
       name: 'finish',
       description: 'End the errand and report. done: true only when the task is done as asked. report: what you found or did, what was submitted, and what is missing or did not work, truthfully, at most 1,500 characters. Call it once, last.',
       inputSchema: { type: 'object', properties: { done: { type: 'boolean' }, report: str('What happened, plainly.') }, required: ['done', 'report'] },

@@ -168,8 +168,12 @@ export function handTools(reactions: readonly string[]): HandTool[] {
     },
     {
       name: 'read_mail',
-      description: 'Read his recent mail (senders, subjects, preview lines) with a Gmail search.',
-      inputSchema: { type: 'object', properties: { q: str('Gmail search, for example from:sharma newer_than:2d') }, required: ['q'] },
+      description: 'Read his recent mail (senders, subjects, preview lines) with a Gmail search. box "jigri" reads the mail at your own address for sign-ups and bookings instead (when <context> gives one).',
+      inputSchema: {
+        type: 'object',
+        properties: { q: str('Gmail search, for example from:sharma newer_than:2d'), box: { type: 'string', enum: ['mine', 'jigri'], description: '"mine" (default): his mail. "jigri": the mail at your own address.' } },
+        required: ['q'],
+      },
     },
     {
       name: 'read_calendar',

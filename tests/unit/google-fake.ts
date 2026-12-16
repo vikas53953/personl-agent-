@@ -14,6 +14,16 @@ export interface FakeMail {
   unread?: boolean;
   /** Sprint 5 (S5-R2): the Gmail thread it sits in. Left out: a thread of its own (`thr-{id}`). A sent mail's thread is `thr-sent-{n}`. */
   threadId?: string;
+  /**
+   * Sprint 6 (S6-A1): its Delivered-To lines, top first, as Gmail keeps them (Gmail's own line on top; a sender can write
+   * more below it). Left out: none. `deliveredto:` in a search matches any of them, as an index of all of them would.
+   */
+  deliveredTo?: string[];
+  /** Its To line. */
+  to?: string;
+  /** Sprint 6 (S6-A3): its words, as a text part; `html` as an HTML part beside it (or alone). Left out: the snippet only. */
+  body?: string;
+  html?: string;
 }
 
 export interface FakeCall {
@@ -34,6 +44,9 @@ const wordsOf = (t: string): string[] => t.toLowerCase().match(/[\p{L}\p{N}]+/gu
  * words and every other operator (newer_than:, is:, in:, label:, has:) are not looked at. A search with OR or braces passes when any part does.
  */
 export function searchFinds(m: FakeMail, q: string): boolean {
+  // Sprint 6 (S6-A1): `deliveredto:` matches any Delivered-To line of the mail.
+  const dt = /(?:^|\s)deliveredto:(\S+)/i.exec(q);
+  if (dt && !(m.deliveredTo ?? []).some((d) => d.toLowerCase() === dt[1]!.toLowerCase())) return false;
   // Sprint 5 (S5-R2): `after:` in seconds, on Google's own time of the mail, as Gmail reads it.
   const after = /(?:^|\s)after:(\d{9,})\b/.exec(q);
   if (after && !(Date.parse(m.at) > Number(after[1]) * 1000)) return false;
@@ -82,6 +95,10 @@ export class FakeGoogle {
   /** Google's time of each sent mail, by its place in `sent`. */
   sentAt: (number | undefined)[] = [];
   private issued = 0;
+  /** Sprint 6 (S6-A1): the account's own address, as Gmail's profile gives it. Undefined: the profile answers 404. */
+  profile: string | undefined;
+  /** Sprint 6 (S6-A1): the refresh token a sign-in gives. A second account's stand-in gives another. */
+  refreshToken = 'FAKE-REFRESH-1';
 
   fetch: FetchLike = async (url, init = {}) => {
     this.calls.push({ method: init.method ?? 'GET', url, body: init.body ?? '', auth: init.headers?.authorization ?? '' });
@@ -101,7 +118,7 @@ export class FakeGoogle {
       return json(200, {
         access_token: `FAKE-ACCESS-${++this.issued}`,
         expires_in: 3600,
-        ...(first ? { refresh_token: 'FAKE-REFRESH-1' } : {}),
+        ...(first ? { refresh_token: this.refreshToken } : {}),
         ...(this.scopes ? { scope: this.scopes.join(' ') } : {}),
       });
     }
@@ -135,6 +152,9 @@ export class FakeGoogle {
       return json(200, { id: `ev-${this.inserted.length}`, status: 'confirmed', ...(this.eventLink ? { htmlLink: this.eventLink } : {}) });
     }
     if (this.apiStatus !== 200) return json(this.apiStatus, { error: { message: 'SECRET-GOOGLE-ERROR-TEXT' } });
+    if (u.hostname === 'gmail.googleapis.com' && u.pathname === '/gmail/v1/users/me/profile') {
+      return this.profile === undefined ? json(404, {}) : json(200, { emailAddress: this.profile, messagesTotal: this.mails.length, historyId: '1' });
+    }
     if (u.hostname === 'gmail.googleapis.com' && u.pathname === '/gmail/v1/users/me/messages') {
       const q = u.searchParams.get('q') ?? '';
       const unreadOnly = q.includes('is:unread');
@@ -151,17 +171,25 @@ export class FakeGoogle {
       }
       const m = this.mails.find((x) => u.pathname.endsWith(`/messages/${x.id}`));
       if (!m) return json(404, {});
+      const b64 = (t: string) => Buffer.from(t, 'utf8').toString('base64url');
+      // Sprint 6 (S6-A3): the words, only when the whole mail is asked for (format=full), as Gmail gives them: base64url parts.
+      const full = u.searchParams.get('format') === 'full';
+      const parts = [...(m.body !== undefined ? [{ mimeType: 'text/plain', body: { data: b64(m.body) } }] : []), ...(m.html !== undefined ? [{ mimeType: 'text/html', body: { data: b64(m.html) } }] : [])];
       return json(200, {
         id: m.id,
         threadId: m.threadId ?? `thr-${m.id}`,
         snippet: m.snippet,
         internalDate: String(Date.parse(m.at)),
         payload: {
+          mimeType: parts.length > 1 ? 'multipart/alternative' : (parts[0]?.mimeType ?? 'text/plain'),
           headers: [
+            ...(m.deliveredTo ?? []).map((d) => ({ name: 'Delivered-To', value: d })),
             { name: 'From', value: m.from },
+            ...(m.to !== undefined ? [{ name: 'To', value: m.to }] : []),
             { name: 'Subject', value: m.subject },
             { name: 'Date', value: new Date(m.at).toUTCString() },
           ],
+          ...(full && parts.length ? { parts } : {}),
         },
       });
     }
@@ -182,7 +210,7 @@ export class FakeGoogle {
   onlyReads(): boolean {
     return this.calls.every((c) =>
       c.method === 'GET'
-        ? /^https:\/\/(gmail\.googleapis\.com\/gmail\/v1\/users\/me\/messages|www\.googleapis\.com\/calendar\/v3\/calendars\/primary\/events)([/?]|$)/.test(c.url)
+        ? /^https:\/\/(gmail\.googleapis\.com\/gmail\/v1\/users\/me\/(messages|profile)|www\.googleapis\.com\/calendar\/v3\/calendars\/primary\/events)([/?]|$)/.test(c.url)
         : c.method === 'POST' && ['https://oauth2.googleapis.com/token', 'https://oauth2.googleapis.com/revoke'].includes(c.url),
     );
   }

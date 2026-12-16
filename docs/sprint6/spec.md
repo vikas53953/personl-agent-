@@ -285,3 +285,15 @@ Milestone 3 (logins):
 - The values are written into the fields by the page's own value setter with input and change events, not by keys. A site that reads only key events does not see them; no real site has been tried.
 - The restart record keeps the presses, not the sign-ins: after a restart the line does not say a login was used.
 - The real-AI rows S6R-11 to S6R-16 are written and compile; their kit is run by unit row K3-1. They have not been run with his subscription.
+
+Milestone 4 (its own address):
+- Way (a), "+jigri" on his own Gmail, does not keep his inbox clean: that mail lands in his inbox too. A site sees his real address (the part before "+jigri"), and can take the "+jigri" off. Some sites refuse an address with a "+".
+- Way (b), a mailbox of its own, needs him to make a free Gmail account himself, add it as a test user of his Google app, and connect it with `/connect errands`. His own account connected there is refused (its whole inbox would count as errand mail).
+- Nothing is sent from the address, in either way. A site that wants a reply by mail does not get one.
+- How Gmail's `deliveredto:` search treats a "+" address, and that Gmail's own Delivered-To line is the first one in the headers the API gives back, are from Google's documentation and common use, not seen on his account. The app takes a mail as delivered to the errand address only when that first line is exactly the address; if Gmail puts its line elsewhere on his account, mail at the address is not found (nothing else of his is ever read). The profile address (`users/me/profile`) is also taken from the documentation.
+- "The last 60 minutes" for the runner is Google's own time of each mail against the PC's clock; a PC clock far ahead of Google's hides fresh mail from the runner. The look for new mail uses Google's ids and times only, after its first look, which starts from the PC's clock (as a mail watcher does).
+- The third line of a day counts the mail waiting at that moment ("And 4 more today."); mail that comes after the day's three lines waits for the next day and is counted then (without "today" when it came the day before).
+- Mail the runner read during an errand is held while that errand runs and told after it ends, also mail that came before the errand started and was not told yet.
+- The line about a new mail takes a link out of the sender and the subject, breaks a bare domain ("x[.]com"), writes an @ as "at" and turns a command's slash, so nothing in it can be tapped.
+- The runner's mail text is the mail's text part, else its HTML part as text with each link written after its words; attachments are not read. At most 1,500 characters per mail.
+- The real-AI rows S6R-17 to S6R-20 are written and compile; their kit is run by unit row K4-1. They have not been run with his subscription, and nothing of this milestone has run against the real Gmail.

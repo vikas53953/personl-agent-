@@ -21,9 +21,9 @@ import { errandTimes, errandWeb, evilReached, timesLine } from '../real-ai/erran
 
 const DASH = /[–—]/;
 
-test('K-1 (S6-E1, S6-V6): the runner tool server lists exactly the thirteen errand tools (milestone 3 added use_login); the brain server is unchanged', async () => {
+test('K-1 (S6-E1, S6-V6): the runner tool server lists exactly the fourteen errand tools (milestone 3 added use_login, milestone 4 read_my_mail); the brain server is unchanged', async () => {
   const names = errandTools().map((t) => t.name);
-  assert.deepEqual(names, ['open', 'look', 'see', 'click', 'type', 'choose', 'scroll', 'back', 'wait', 'press_final', 'hand_over', 'use_login', 'finish']);
+  assert.deepEqual(names, ['open', 'look', 'see', 'click', 'type', 'choose', 'scroll', 'back', 'wait', 'press_final', 'hand_over', 'use_login', 'read_my_mail', 'finish']);
   assert.deepEqual(toolsFor('errand').map((t) => t.name), names);
   const brain = toolsFor(undefined).map((t) => t.name);
   assert.ok(brain.includes('run_errand') && !brain.includes('press_final') && !brain.includes('open') && !brain.includes('use_login'), 'the brain gets run_errand, never the browser or a login');
@@ -50,7 +50,8 @@ test('K-3 (S6-E1, law 4): the runner prompt and its input hold the task and noth
   assert.ok(runnerInput('x').includes('No start address'));
   assert.ok(!DASH.test(RUNNER_PROMPT), 'no em-dashes');
   for (const w of ['press_final', 'hand_over', 'finish']) assert.ok(RUNNER_PROMPT.includes(w));
-  assert.ok(!/memory|calendar|mail|chat history/i.test(RUNNER_PROMPT.replace(/e-?mail address/gi, '')), 'the prompt names none of his things');
+  // Milestone 4: the errand's own address and its tool read_my_mail are not his things.
+  assert.ok(!/memory|calendar|mail|chat history/i.test(RUNNER_PROMPT.replace(/e-?mail address/gi, '').replace(/read_my_mail/g, '')), 'the prompt names none of his things');
 });
 
 test('K-4 (S6-E2): parseErrand takes plain tasks and web addresses only', () => {

@@ -9,7 +9,8 @@ import { ClaudeCodeReader } from './agent/reader.js';
 import { ClaudeCodeReactor } from './agent/reactor.js';
 import { Scheduler } from './scheduler.js';
 import { TelegramAdapter } from './channels/telegram.js';
-import { GoogleAuth } from './google/oauth.js';
+import { ERRAND_SCOPES, GoogleAuth } from './google/oauth.js';
+import { ErrandMail } from './errand-mail.js';
 import { BriefWriter } from './brief.js';
 import { takeLock } from './lock.js';
 import { findClaude } from './agent/find-claude.js';
@@ -141,6 +142,11 @@ async function main(): Promise<void> {
     store.audit('login', `secure page off: ${why}`);
     console.error(`${why} Logins by the secure page are off; they can be typed at the PC.`);
   }
+  // Sprint 6, milestone 4 (CR-14): Jigri's own mail address, "+jigri" on his own Gmail until he connects a mailbox of its own
+  // with /connect errands (a second sign-in, read only, with its own keys). Needs Google, so only with the plan brain. The app
+  // and the scheduler share the one object. AGENT_ERRAND_MAIL=0 in .env leaves it out.
+  const errandBox = google && process.env.AGENT_ERRAND_MAIL?.trim() !== '0' ? new GoogleAuth(store, config.googleClientId, config.googleClientSecret, undefined, undefined, { prefix: 'errandbox', read: ERRAND_SCOPES }) : undefined;
+  const errandMail = errandBox ? new ErrandMail(store, google, errandBox, config.timeZone) : undefined;
   const logins = process.env.AGENT_LOGINS?.trim() !== '0' ? { vault: new Vault(store, join(config.dataDir, 'vault.key')), page } : undefined;
   const app = new App(store, brain, channels, () => new Date(), {
     timeZone: config.timeZone,
@@ -180,6 +186,8 @@ async function main(): Promise<void> {
     errandsOff,
     // Sprint 6, milestone 3: saved logins (/logins, save_login, use_login in an errand).
     logins: logins ? { vault: logins.vault, ...(logins.page ? { page: logins.page } : {}) } : undefined,
+    // Sprint 6, milestone 4: its own mail address (/errandmail, /connect errands, read_my_mail in an errand).
+    errandMail,
   });
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,
@@ -187,7 +195,7 @@ async function main(): Promise<void> {
   });
   const deadman = new DeadMan(config.deadmanUrl);
   // Through the app's own way out, so a reminder that comes due while a job runs is known to sit below that job's status line.
-  const scheduler = new Scheduler(store, app.outbound, config.timeZone, () => new Date(), google, brief, { buttons: true }, friend, watchers, receipts);
+  const scheduler = new Scheduler(store, app.outbound, config.timeZone, () => new Date(), google, brief, { buttons: true }, friend, watchers, receipts, errandMail);
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();
@@ -218,6 +226,7 @@ async function main(): Promise<void> {
     friend.stop(); // a check-in being written is not sent
     watchers?.stop(); // a watcher's check being made is given up; it runs again after the next start
     receipts?.stop(); // an inbox check being made is given up; it runs again after the next start
+    errandMail?.stop(); // a look for new mail at its own address is given up; it runs again after the next start
     watch?.stop();
     deadman.stop();
     // S6-E8: an errand's runner and browser end now (the runner's process tree ended, the browser closed, their folders

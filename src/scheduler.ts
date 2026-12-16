@@ -10,6 +10,7 @@ import { ONE_MESSAGE, dropFired, expireFired, expireUndo, firedButtons, newToken
 import type { Friend } from './followups.js';
 import type { Watchers } from './watchers.js';
 import type { Receipts } from './receipts.js';
+import type { ErrandMail } from './errand-mail.js';
 
 const TICK_MS = 20_000;
 const LATE_MS = 120_000;
@@ -56,6 +57,8 @@ export class Scheduler {
     private watchers?: Watchers,
     /** Sprint 5 (CR-10, S5-R2): the bounce checks after a mail went out. Without one, nothing here changes. */
     private receipts?: Receipts,
+    /** Sprint 6 (CR-14, S6-A4): new mail at Jigri's own address, looked for every 30 minutes. Without one, nothing here changes. */
+    private errandMail?: ErrandMail,
   ) {}
 
   start(): void {
@@ -121,6 +124,11 @@ export class Scheduler {
       // marked as written from outside text when the mail's card was (it carries that card's address).
       await this.receipts?.tick(now, async (text, how) => {
         await this.send(owner, text, text, undefined, how?.outside ? { outside: true } : {});
+      });
+      // S6-A4: the look for new mail at its own address runs off to the side; a line that is ready goes out in the app's own words,
+      // kept in the chat marked as written from outside text (a sender and a subject are other people's words), so it never acts.
+      await this.errandMail?.tick(now, async (text) => {
+        await this.send(owner, text, text, undefined, { outside: true });
       });
       await this.maybeBrief(owner, now, quiet);
     } catch (e) {

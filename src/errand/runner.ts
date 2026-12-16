@@ -62,7 +62,12 @@ export function runnerEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.Process
 /** What runs one errand's runner. Tests give a scripted one. */
 export interface RunnerLike {
   /** Resolves with the runner's closing text when its process ends; rejects when it fails or is stopped. */
-  run(task: string, site: string | undefined, call: HostCall, signal: AbortSignal, timeoutMs: number): Promise<string>;
+  run(task: string, site: string | undefined, call: HostCall, signal: AbortSignal, timeoutMs: number, more?: RunnerMore): Promise<string>;
+}
+
+/** Milestone 4 (S6-A2): what else the runner's one message carries. `mail`: the errand's mail address, read by the app. */
+export interface RunnerMore {
+  mail?: string;
 }
 
 export class ErrandRunner implements RunnerLike {
@@ -80,8 +85,8 @@ export class ErrandRunner implements RunnerLike {
   ) {}
 
   /** The one message the runner is sent for this task. */
-  input(task: string, site: string | undefined): string {
-    return runnerInput(task, site, { now: this.now(), tz: this.tz });
+  input(task: string, site: string | undefined, mail?: string): string {
+    return runnerInput(task, site, { now: this.now(), tz: this.tz }, mail);
   }
 
   /** The arguments the runner is started with, given its settings file. The same for every errand. */
@@ -106,7 +111,7 @@ export class ErrandRunner implements RunnerLike {
     return a;
   }
 
-  async run(task: string, site: string | undefined, call: HostCall, signal: AbortSignal, timeoutMs: number): Promise<string> {
+  async run(task: string, site: string | undefined, call: HostCall, signal: AbortSignal, timeoutMs: number, more: RunnerMore = {}): Promise<string> {
     const cwd = mkdtempSync(join(tmpdir(), 'agent-errand-'));
     const host = new HandsHost();
     const token = randomBytes(24).toString('hex');
@@ -115,7 +120,7 @@ export class ErrandRunner implements RunnerLike {
     writeFileSync(config, JSON.stringify({ mcpServers: { [ERRAND_SERVER]: server } }), { mode: 0o600 });
     const proc = new ClaudeProc(this.bin, () => ({ args: [...this.pre, ...this.args(config)], tag: token, ended: () => rmSync(config, { force: true }) }), cwd, 'the errand runner', false, { MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS) }, () => runnerEnv());
     try {
-      const out = await proc.run(this.input(task, site), signal, timeoutMs, [], undefined, (tag) => host.begin(call, tag));
+      const out = await proc.run(this.input(task, site, more.mail), signal, timeoutMs, [], undefined, (tag) => host.begin(call, tag));
       const parsed = resultOf(out);
       if (!parsed || parsed.is_error) throw new Error('the errand runner failed'); // never its text in a log
       return (parsed.result ?? '').trim();
