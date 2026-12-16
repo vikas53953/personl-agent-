@@ -60,7 +60,7 @@ test('M10-pic-1b: a picture taken before the frame was drawn (all the outer page
   assert.deepEqual(s.asked, ['end', 'end', 'end']);
   const n = script();
   await assert.rejects(drawBest(n.draw), BlankPicture, 'a frame that never got drawn is refused');
-  assert.deepEqual(n.asked, ['end', 'end', 'end'], 'after a couple of tries');
+  assert.deepEqual(n.asked, ['end', 'end', 'end', 'end', 'end'], 'after a few tries');
   const seen = look(UNPAINTED)!;
   assert.equal(seen.unpainted, true);
   assert.equal(look(FLAT)!.unpainted, false, 'a white page the model drew is not taken for an undrawn frame');
@@ -68,12 +68,12 @@ test('M10-pic-1b: a picture taken before the frame was drawn (all the outer page
 });
 
 test('M10-pic-1c: a moving page still undrawn after the tries at the finished frame is drawn with motion off; still undrawn: refused, nothing is sent', async () => {
-  const s = script(UNPAINTED, UNPAINTED, UNPAINTED, FULL);
+  const s = script(UNPAINTED, UNPAINTED, UNPAINTED, UNPAINTED, UNPAINTED, FULL);
   assert.equal(await drawBest(s.draw, { moving: true }), FULL);
-  assert.deepEqual(s.asked, ['end', 'end', 'end', 'off']);
+  assert.deepEqual(s.asked, ['end', 'end', 'end', 'end', 'end', 'off']);
   const none = script();
   await assert.rejects(drawBest(none.draw, { moving: true }), BlankPicture);
-  assert.deepEqual(none.asked, ['end', 'end', 'end', 'off', 'off'], 'a bounded number of tries');
+  assert.deepEqual(none.asked, ['end', 'end', 'end', 'end', 'end', 'off', 'off'], 'a bounded number of tries');
 });
 
 test('M10-pic-1d: a thin picture of a moving page is compared with motion off and the fuller one is kept; a full one is sent at once', async () => {

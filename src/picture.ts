@@ -82,7 +82,8 @@ export function browserArgs(htmlPath: string, pngPath: string, profileDir: strin
     `--user-data-dir=${profileDir}`,
     `--window-size=${size.width},${size.height}`,
     '--force-device-scale-factor=2',
-    '--virtual-time-budget=3000',
+    // Measured on the owner's PC: with 3000 the picture was often taken before the page's frame was drawn.
+    '--virtual-time-budget=10000',
     `--screenshot=${pngPath}`,
     pathToFileURL(htmlPath).href,
   ];
@@ -136,8 +137,9 @@ export type Renderer = (html: string, width?: number, height?: number, signal?: 
 
 /** The picture came out empty: nothing of the page shows. It is never sent. */
 export class BlankPicture extends Error {
-  constructor() {
-    super('the picture came out empty: one flat colour, nothing of the page shows');
+  /** True when the browser took the picture before it had drawn the page at all (a busy PC), so the page itself is not at fault. */
+  constructor(readonly unpainted = false) {
+    super(unpainted ? 'the picture came out empty: the browser had not drawn the page yet' : 'the picture came out empty: one flat colour, nothing of the page shows');
   }
 }
 
@@ -146,7 +148,7 @@ export const BLANK_INK = 0.0001;
 /** Below this a moving page is drawn a second time with its motion off, and the fuller picture is kept. */
 const THIN_INK = 0.003;
 /** How often a picture taken before the frame was drawn is taken again. */
-const PAINT_TRIES = 3;
+const PAINT_TRIES = 5;
 /** A flat colour this light is an empty page, not a colour card. */
 const NEAR_WHITE = 240;
 
@@ -325,7 +327,7 @@ export function browserRenderer(bin: string | undefined = findBrowser()): Render
 /** Room left under the last thing on a page that was made taller to fit. */
 const FIT_PAD = 40;
 /** A page whose end is this close under the asked height is taken as fitting. */
-const FIT_SLACK = 8;
+const FIT_SLACK = 0;
 
 /** Width, height and one mark per row of pixels. Undefined when the PNG is of a kind this does not read. */
 export function rowMarks(png: Uint8Array): { width: number; height: number; marks: Uint32Array } | undefined {
@@ -395,7 +397,7 @@ export async function drawBest(draw: (motion: Motion) => Promise<Uint8Array>, pa
     if (fuller) [best, seen] = [second, seen2];
   }
   if (!seen) return best;
-  if (seen.unpainted) throw new BlankPicture();
+  if (seen.unpainted) throw new BlankPicture(true);
   if (seen.flat && (page.content || seen.flat.every((c) => c >= NEAR_WHITE))) throw new BlankPicture();
   return best;
 }
