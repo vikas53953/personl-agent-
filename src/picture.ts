@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -69,14 +69,7 @@ export function clampSize(width?: unknown, height?: unknown): { width: number; h
  */
 export function lockedArgs(profileDir: string): string[] {
   return [
-    '--headless=new',
-    '--disable-gpu',
-    '--hide-scrollbars',
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--disable-extensions',
-    '--disable-background-networking',
-    '--disable-sync',
+    ...QUIET_ARGS,
     // No name resolves and no proxy is used: the page cannot reach the network at all.
     '--host-resolver-rules=MAP * ~NOTFOUND',
     '--no-proxy-server',
@@ -87,6 +80,21 @@ export function lockedArgs(profileDir: string): string[] {
     `--user-data-dir=${profileDir}`,
   ];
 }
+
+/**
+ * The flags that keep the browser quiet and on its own, for every start (a picture, a PDF, an errand in errand/driver.ts):
+ * no window, no first-run pages, no extensions, no background calls home, no sync.
+ */
+export const QUIET_ARGS: readonly string[] = [
+  '--headless=new',
+  '--disable-gpu',
+  '--hide-scrollbars',
+  '--no-first-run',
+  '--no-default-browser-check',
+  '--disable-extensions',
+  '--disable-background-networking',
+  '--disable-sync',
+];
 
 /**
  * How long the browser lets the page's own clock run before it takes the picture or prints.
@@ -653,21 +661,7 @@ async function browserNow(
         if (ending) return;
         ending = true;
         end();
-        const waits: Promise<void>[] = [exited];
-        if (process.platform === 'win32' && child.pid) {
-          // On Windows the launcher's children hold the profile folder; the whole tree is ended, and that is waited for too.
-          const kill = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
-          waits.push(new Promise<void>((gone) => (kill.once('error', () => gone()), kill.once('exit', () => gone()))));
-        } else {
-          child.kill();
-          // A browser that does not end when asked is ended without asking.
-          const hard = setTimeout(() => child.kill('SIGKILL'), KILL_MS / 2);
-          void exited.then(() => clearTimeout(hard));
-        }
-        // Never for ever: a browser that cannot be ended must not hold its place in the line.
-        let cap: NodeJS.Timeout | undefined;
-        const capped = new Promise<void>((gone) => (cap = setTimeout(gone, KILL_MS)));
-        void Promise.race([Promise.all(waits), capped]).then(() => (clearTimeout(cap), fail(why)));
+        void endTree(child, exited).then(() => fail(why));
       };
       const onAbort = () => stop(new Error('stopped'));
       const timer = setTimeout(() => stop(new BrowserSlow()), RENDER_MS);
@@ -692,6 +686,27 @@ async function browserNow(
 
 /** How long an ended browser is waited for before its place is given up anyway. */
 const KILL_MS = 5000;
+
+/**
+ * Ends a browser and its whole process tree, and resolves once it is gone, or after `capMs` at most
+ * (a browser that cannot be ended must not hold anything for ever). `exited` resolves when the child exits.
+ */
+export function endTree(child: ChildProcess, exited: Promise<void>, capMs = KILL_MS): Promise<void> {
+  const waits: Promise<void>[] = [exited];
+  if (process.platform === 'win32' && child.pid) {
+    // On Windows the launcher's children hold the profile folder; the whole tree is ended, and that is waited for too.
+    const kill = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
+    waits.push(new Promise<void>((gone) => (kill.once('error', () => gone()), kill.once('exit', () => gone()))));
+  } else {
+    child.kill();
+    // A browser that does not end when asked is ended without asking.
+    const hard = setTimeout(() => child.kill('SIGKILL'), capMs / 2);
+    void exited.then(() => clearTimeout(hard));
+  }
+  let cap: NodeJS.Timeout | undefined;
+  const capped = new Promise<void>((gone) => (cap = setTimeout(gone, capMs)));
+  return Promise.race([Promise.all(waits).then(() => undefined), capped]).then(() => clearTimeout(cap));
+}
 
 /**
  * Removes a working folder. The browser's helper processes end a moment after the browser itself and may still

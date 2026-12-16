@@ -126,3 +126,19 @@ Two checkers per milestone, one Fable 5.2 and one Opus 5.5, neither the builder,
 ## Known limits
 
 (Filled per milestone.)
+
+Milestone 1 (the locked browser):
+- The switches for Edge's sign-in, sync and device discovery are proven only on Chromium in the build container, where there is no account and no UDP socket either way. Microsoft documents no switch for Edge's implicit sign-in (only a policy); the feature name used is a guess. The PC row S6R-B2 decides; until then the account check after a run is the safety net.
+- The browser's request interception does not see a WebSocket (measured). So WebSocket, WebTransport and WebRTC are switched off in every page, frame and worker before their scripts run, and a WebSocket that opens anyway ends the errand, but only after its handshake has gone out. The browser's own resolver rules stop local names and private IP literals for everything, WebSockets and preconnects included; a public name that resolves into his network is stopped by the app's look-up only for requests the interception sees.
+- The browser looks names up itself. The app's look-up and the browser's can differ; a page answered from his network ends the errand, after its request went out (as the row says). A DNS prefetch or a preconnect can send a look-up or open a connection to a public name without a request the guard sees.
+- The resolver rules match the host as text: a real site whose name starts with "10." or "127." (and the like) is refused too.
+- The backstop stops every request that is not GET or HEAD from any frame or worker, outside 15 seconds after a press that was allowed to send (closed sooner by the next action). Analytics beacons are stopped with it, and a site that searches or saves a step by POST does not work until he approves a press. Inside the window every request of the page passes, not only the one the press caused.
+- Rule (b) applies to presses that submit a form as the page's markup says (a submit button, Enter in a field). A script button in a form is judged by its words; what it sends is stopped by the backstop.
+- Ticking a box or a round button is not judged by the press rules ("I agree" may be ticked); the press that sends the form is.
+- A choice in a native drop-down list is set in the page with the events a pick fires, not with real keys or clicks: a headless browser draws no list to click.
+- Between the check that nothing covers an element and the click, a page's script can still move something over it.
+- Tied to a site, only page-level addresses are held to it; frames and resources from other sites still load.
+- A secret is hidden in its plain, address-encoded and HTML-encoded spellings. A page that shows it changed (in pieces, reversed, encoded otherwise) is not caught, and `see` is refused only when it shows as typed.
+- `see` is the visible part of the page (1280 x 900), not the whole page.
+- The bytes read are what the browser reports per page, frame and worker; the working time is checked at the start of each action.
+- Service workers are held and switched off by the same auto-attach as workers; no row proves it.

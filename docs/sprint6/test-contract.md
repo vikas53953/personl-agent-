@@ -1,0 +1,50 @@
+# Sprint 6: test contract
+
+A row is done when its unit rows pass in the build container and, where it says so, its row on the owner's PC passes. Checks are not bent to pass: a wrong check is corrected in the open and noted in PIPELINE.md.
+
+## Milestone 1: the locked browser (no model in it)
+
+Unit rows, `tests/unit/sprint6-m1-*.test.ts`. The rows marked "real browser" start the PC's own browser (Chromium 158 in the build container) and are skipped where there is none. Their pages are served by the driver itself through the browser's request interception: no server, no port.
+
+`sprint6-m1-guard.test.ts` (pure)
+- B2-a Only http and https. `file:`, `chrome:`, `edge:`, `about:` (but `about:blank`), `data:`, `javascript:`, `view-source:`, `ftp:`, `blob:`, `ws:`, `wss:`, `filesystem:`, `mailto:` are refused.
+- B2-b This PC and his network are refused in every spelling: localhost (any case, trailing dot, port), a name with no dot, `.local .internal .lan .home .corp .intranet .localdomain .home.arpa .arpa`; IPv4 written short (`127.1`), as one decimal number, in hex, in octal, mixed; loopback, private, carrier-NAT, link-local and cloud metadata (169.254.169.254, 168.63.129.16), IETF and test blocks, multicast, reserved, broadcast; IPv6 loopback, unspecified, IPv4-mapped and -compatible (judged by the IPv4 inside), unique-local (fd00:ec2::254), link-local, site-local, multicast, NAT64, 6to4 into a private range, Teredo, documentation, discard; userinfo tricks (`shop@127.0.0.1`, `127.0.0.1#@shop`, `127.0.0.1\@shop`), percent-encoded names, broken punycode. A name and password in an address are refused whatever the host. The public internet passes, also right next to a refused range (172.15.x, 172.32.x, 100.63.x, 100.128.x), in punycode and as an IDN.
+- B2-b2 The address functions alone: resolver answers and response addresses in both families, with and without brackets and zone.
+- B2-c A name is looked up once per errand; it is refused when any of its addresses is in his network (also IPv6 and IPv4-mapped answers), and when it does not resolve. An IP literal is not looked up.
+- B2-d The address a response came from: his network refused; a public address and "no address" (cache, a page the app serves) pass.
+- B6-c (pure) A request that is not GET or HEAD is refused unless a press opened the window; the window closes after its time and at the next action; it never opens his network.
+- B2-e (for milestone 3) Tied to one site: a page-level address on another site (also `site.evil.example`, `notsite`) is refused; sub-sites and a page's parts from elsewhere pass.
+- B2-f The browser's own resolver rules hold local names and every private IPv4 and IPv6 prefix, never all names, nothing next to a private range.
+
+`sprint6-m1-press.test.ts` (pure)
+- B6-a The committing words in English, Hindi and Hinglish, in any of text, value, name, title, label; the bare "Cancel" and filter buttons pass.
+- B6-b A press that submits a form with two fields filled by the errand, or with any filled password, card, mail or phone field (also filled by the page), needs his approval; one filled field passes; a press that submits nothing is judged by its words.
+- B6-d (for milestone 3) The one sign-in press after a saved password: passes for a sign-in form; not for a sign-up (two password fields, "create account"), a payment, more than a user name, an empty password, or when no saved password was typed there.
+- B6-e A field's kind (password, card, mail, phone, text, choice, box), and its value as the approval card shows it (a password as dots, long values cut at 60).
+- B1-a The start: headless, over the pipe, never a debugging port, its own profile folder, no extensions, sync and background calls off, no proxy, prompts denied, cast and DIAL off, the resolver wall, `--no-sandbox` only on Linux.
+- B1-b The pipe's messages are split at the zero byte, also across chunks and inside a character.
+- B1-c The account check reads the profile's settings file.
+- B4-c Page text is cleaned as web results are (the app's tags and directives out); a registered secret is hidden, also address- and HTML-encoded.
+
+`sprint6-m1-browser.test.ts` (real browser)
+- B1-d Started over the pipe; no listening TCP socket in the browser's whole process tree (read from `/proc`, Linux only); the user agent has no "Headless" and the client hints are kept; a second start while one is open is refused; after close the process is gone and the profile holds no browser account.
+- B1-e A browser that dies under the errand ends it (every action says so) and the next errand can start.
+- B2-g A link, image, script, frame and fetch into his network, a name that resolves into it, and an address written in hex never reach the network (only the shop's own addresses reached the served pages); each is in the audit; a refused page-level address leaves the page where it was. WebSocket, WebTransport and WebRTC are switched off in the page, a frame it makes and a worker.
+- B2-h A page cannot make itself a `data:`, `blob:` or `file:` page. A response from his network ends the errand at once.
+- B3 Permissions (place, notifications, camera, microphone) read "denied"; a confirm box is closed with no and its text handed on, an alert too; a file chooser never opens; a download never becomes the page; a new tab becomes the page in view; at most 3 tabs.
+- B4 `look`: address, title, cleaned text (only what shows, at most 6,000 characters), numbered fields (a password only "filled" or "empty"), lists with their options, boxes, items inside open shadow roots and frames from the same site; a frame from another site named and nothing in it numbered. `see` gives a PNG within 1280 x 2000.
+- B5 Clicks are trusted input events at the element's place, also far down the page after scrolling it into view; an element covered by something else is not pressed; `type` with Enter in a one-field form submits it; `choose`, `scroll`, `back`, `wait` (capped at 10 s); an unknown number is refused.
+- B6 A click on "Continue" of a form with name and phone filled, Enter in its field, and "Pay ₹1,250" are refused as needing his approval; a harmless button that sends a POST by script is pressed but the POST is stopped and the runner told. `askFinal` gives the words, the host and the filled fields; `pressApproved` presses once, only if the form is unchanged and the page is the same; then the POST goes. The audit has the refusal and the approved press, never the typed text.
+- B6-f (for milestone 3) `typeSecret` refuses a field that is not a password field; after it the field reads "filled"; a page that echoes the password shows "[hidden]"; `see` is refused while it shows in clear (also through a "show password" eye); one sign-in press passes without approval; tied to the site, another site is refused as an address and as a link, a picture from a CDN still loads; a sign-up form after it still needs approval. The secret is in no answer and no audit line, plain or address-encoded.
+- B7 Past 3 actions (lowered for the test), 2 pages, the working time (time waiting for him not counted), or the bytes read, every action answers that the errand is over and the browser is closed.
+- B8 One audit line per address opened (host and path, never the query or fragment), per press (kind and words), per refusal with its reason, and the end; never typed text.
+
+Measured with Chromium 158 in the build container while building (not rows): the browser's request interception at the browser level (`Fetch.enable` on the browser) sees page, frame, fetch and worker requests; it does not see a WebSocket handshake; the resolver rules (`--host-resolver-rules`) do apply to IP literals and to WebSockets; a WebSocket from a public page to 192.168.1.1 is already blocked by Chromium's own local network check (`ERR_BLOCKED_BY_LOCAL_NETWORK_ACCESS_CHECKS`); a fulfilled response reports no remote address; overriding the user agent alone empties `navigator.userAgentData.brands`.
+
+On his PC (Edge), not yet run:
+- S6R-B1 `npm test` with the real Edge: the browser rows above pass (B1-d is skipped there; it reads `/proc`).
+- S6R-B2 One errand start and close while `netstat -ano` and a UDP count run: no listening TCP port and no UDP 5353 for the errand's Edge processes, and `accountEntries(errand-profile)` is 0 after the run. This is the row that proves the sign-in, sync and discovery switches on Edge; until it passes they are unproven.
+
+## Review
+
+Two checkers per milestone (Fable 5.2 and Opus 5.5, neither the builder) try to break it and hand back failing probes in `tests/unit/sprint6-probe-*.test.ts`, law 2 and law 7 first. Findings are fixed or listed as known limits in `docs/sprint6/spec.md`.
