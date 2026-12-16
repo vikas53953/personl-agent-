@@ -84,6 +84,8 @@ export interface RawControl {
   realBox: boolean;
   /** The app typed a saved password into this form (milestone 3). */
   secretForm: boolean;
+  /** The app typed a saved user name into this form, on a page that asks for the user name first (milestone 3). */
+  userForm: boolean;
   /** For Enter: the element is a field one can type in. */
   typable: boolean;
   /** A stable description to compare later (pressApproved): the control, where its form goes, how, every value. */
@@ -108,7 +110,8 @@ export const ITEMS_MAX = 200;
  */
 export function pageAgent(op: string, arg: any): any {
   const G = globalThis as any;
-  const S = (G.__jigri ||= { items: [] as any[], filled: new WeakSet(), secretForms: new WeakSet(), gen: 0 });
+  const S = (G.__jigri ||= { items: [] as any[], filled: new WeakSet(), secretForms: new WeakSet(), userForms: new WeakSet(), gen: 0 });
+  S.userForms ||= new WeakSet();
   const ROLES = new Set(['button', 'link', 'checkbox', 'radio', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'switch', 'combobox', 'textbox', 'searchbox']);
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'META', 'LINK', 'TITLE']);
   const DATES = new Set(['date', 'time', 'month', 'week', 'datetime-local']);
@@ -521,10 +524,11 @@ export function pageAgent(op: string, arg: any): any {
       }
     }
     const secretForm = !!form && S.secretForms.has(form);
+    const userForm = !!form && S.userForms.has(form);
     const shown = clip(enter ? labelOf(target, kind) : shownOf(target, kind) || shownOf(itemEl, kindOf(itemEl)), 1000);
     const name = clip(nameOf(target) || labelOf(target, kind), 1000);
     const key = JSON.stringify([location.href, tag, t, words, submits, method, action, form ? String(formProp(form, 'enctype')) : '', form ? String(formProp(form, 'target')) : '', hidden, valuesOf(form), others.map((o: any) => [o.label, o.value, o.filled])]);
-    return { tag, kind, shown, name, words, submits, method, action, hidden, fields, others, link, realBox: !enter && isRealBox(target), secretForm, typable, key };
+    return { tag, kind, shown, name, words, submits, method, action, hidden, fields, others, link, realBox: !enter && isRealBox(target), secretForm, userForm, typable, key };
   };
 
   if (op === 'snapshot') {
@@ -734,7 +738,37 @@ export function pageAgent(op: string, arg: any): any {
       const f = formOf(got.it.el);
       if (f) S.secretForms.add(f);
     }
+    if (arg.user) {
+      const f = formOf(got.it.el);
+      if (f) S.userForms.add(f);
+    }
     return { ok: true };
+  }
+
+  if (op === 'loginFields') {
+    // Milestone 3 (S6-V6): where a saved login goes on the page in view, by the numbers of the last look. The password
+    // only into a field of kind password; the user name into the form's user field: one marked for a user name or a
+    // mail by its autocomplete, else the text or mail field just before the password field, else (a page that asks
+    // for the user name first) the single visible text or mail field. Several password fields in one form (a sign-up,
+    // a change of password): none.
+    if (arg.gen !== undefined && arg.gen !== S.gen) return { error: 'stale' };
+    const list = S.items.map((it: any, i: number) => ({ el: it.el as Element, n: i + 1 }));
+    const usable = (el: Element) => el.isConnected && !(el as any).disabled && !(el as any).readOnly && drawn(el);
+    const ac = (el: Element) => norm(el.getAttribute('autocomplete')).toLowerCase();
+    const textLike = (el: Element) => tagOf(el) === 'input' && ['text', 'email', 'tel', ''].includes(typeOf(el));
+    const pws = list.filter((x: any) => isPassword(x.el) && usable(x.el) && !/new-password/.test(ac(x.el)));
+    const pw = pws[0];
+    // Only fields for a new password: a sign-up or a change of password, never a sign-in.
+    if (!pw && list.some((x: any) => isPassword(x.el) && usable(x.el))) return { notSignIn: true };
+    if (pw) {
+      const f = formOf(pw.el);
+      if (f && elementsOf(f).filter((e) => isPassword(e)).length > 1) return { notSignIn: true };
+    }
+    const users = list.filter((x: any) => textLike(x.el) && usable(x.el) && (!pw || formOf(x.el) === formOf(pw.el)));
+    let user = users.find((x: any) => /\b(username|email)\b/.test(ac(x.el)));
+    if (!user && pw) user = users.filter((x: any) => x.n < pw.n).at(-1);
+    if (!user && !pw && users.length === 1) user = users[0];
+    return { pw: pw ? pw.n : 0, user: user ? user.n : 0, userValue: user ? String((user.el as HTMLInputElement).value ?? '') : '' };
   }
 
   if (op === 'unsecret') {
@@ -742,7 +776,10 @@ export function pageAgent(op: string, arg: any): any {
     const got = item(arg.n);
     if (got.error) return got;
     const f = formOf(got.it.el);
-    if (f) S.secretForms.delete(f);
+    if (f) {
+      S.secretForms.delete(f);
+      S.userForms.delete(f);
+    }
     return { ok: true };
   }
 

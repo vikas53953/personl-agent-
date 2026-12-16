@@ -151,6 +151,12 @@ export function handTools(reactions: readonly string[]): HandTool[] {
       },
     },
     {
+      name: 'save_login',
+      description:
+        'He wants a login for a site saved ("save my IRCTC login"). The app sends him a button that opens a secure page where he types the user name and password himself; it goes encrypted to his PC and you never see it. Give the site only, never a user name or password. The app says it in its own message, so add a line at most.',
+      inputSchema: { type: 'object', properties: { site: str('The site, as in its address, for example irctc.co.in.') }, required: ['site'] },
+    },
+    {
       name: 'stop_watch',
       description: 'Stop one of his watchers when he asks, by its number in the list in <context>. The app shows its own "Stopped watching" line under your reply.',
       inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'Number of the watcher in the list in <context>.' } }, required: ['n'] },

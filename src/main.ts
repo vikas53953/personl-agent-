@@ -1,4 +1,5 @@
-import { dataPaths, loadConfig, loadEnv } from './config.js';
+import { dataPaths, loadConfig, loadEnv, vaultPage } from './config.js';
+import { Vault } from './vault.js';
 import { Store } from './store.js';
 import { App } from './app.js';
 import { FEEL_ON } from './feel.js';
@@ -128,6 +129,10 @@ async function main(): Promise<void> {
       ? { browser: errandBrowser({ profileDir: join(config.dataDir, 'errand-profile'), bin: browser }), runner: new ErrandRunner(config.model, config.effort, undefined, undefined, [], config.timeZone), writer }
       : undefined;
   const errandsOff = errands ? undefined : !errandsSwitch ? 'errands are switched off in this setup' : !browser ? 'no browser was found on the PC' : 'errands need the brain with tools';
+  // Sprint 6, milestone 3 (CR-13): saved logins. The vault's key file is made only when the first login is saved.
+  // AGENT_VAULT_PAGE is the published secure page (docs/SETUP-VAULT.md); without it logins are typed at the PC
+  // with npm run agent:login. AGENT_LOGINS=0 in .env leaves them out.
+  const logins = process.env.AGENT_LOGINS?.trim() !== '0' ? { vault: new Vault(store, join(config.dataDir, 'vault.key')), page: vaultPage(process.env.AGENT_VAULT_PAGE) } : undefined;
   const app = new App(store, brain, channels, () => new Date(), {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.
@@ -164,6 +169,8 @@ async function main(): Promise<void> {
     // Sprint 6, milestone 2: errands, or why there are none.
     errands,
     errandsOff,
+    // Sprint 6, milestone 3: saved logins (/logins, save_login, use_login in an errand).
+    logins: logins ? { vault: logins.vault, ...(logins.page ? { page: logins.page } : {}) } : undefined,
   });
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,

@@ -32,7 +32,22 @@ import { ERRAND_TEXT, PRESS_CARD, factLines, jigriLine, lineNote, pressCard, pre
 export type ErrandSession = Pick<
   ErrandBrowser,
   'open' | 'look' | 'see' | 'click' | 'type' | 'choose' | 'scroll' | 'back' | 'wait' | 'askFinal' | 'pressApproved' | 'registerSecret' | 'pauseClock' | 'resumeClock' | 'workedMs' | 'over' | 'end' | 'currentHost' | 'currentAddress'
->;
+> &
+  // Milestone 3 (logins): a session made before it has none of these; the errand then has no saved logins.
+  Partial<Pick<ErrandBrowser, 'useLogin' | 'hideSecrets' | 'signIns' | 'loginSite' | 'typeHandOver'>>;
+
+/**
+ * Milestone 3 (S6-V6): the saved logins as an errand may use them. Built by the app around the vault and the login
+ * desk. `use` hands the password only to the callback that types it into the page (law 7).
+ */
+export interface LoginAccess {
+  /** True when a login is saved under exactly this site name. */
+  has(site: string): boolean;
+  /** Types the saved login with `type`. False when none is saved under that site. Throws fixed words when it cannot be opened. */
+  use(site: string, type: (user: string, secret: string) => Promise<void>): Promise<boolean>;
+  /** Asks him for the login of `site` (the button, or the PC line) and waits until it is saved, at most `ms`. */
+  ask(site: string, ms: number, signal: AbortSignal): Promise<boolean>;
+}
 
 /** Limits of one errand, past those of the browser (S6-B7). Choice 5 and 7. */
 export const ERRAND_LIMITS = {
@@ -46,6 +61,9 @@ export const ERRAND_LIMITS = {
   calls: 150,
   /** After finish, how long the runner may take to end by itself before it is ended. */
   graceMs: 2000,
+  /** Milestone 3 (S6-V6): how long an errand waits for a login he types, and how many sites it may ask for. */
+  loginMs: 10 * 60_000,
+  loginAsks: 2,
 };
 export type ErrandLimits = typeof ERRAND_LIMITS;
 
@@ -104,6 +122,8 @@ export interface ErrandParams extends ErrandRequest {
   tz: string;
   now?: () => Date;
   limits?: Partial<ErrandLimits>;
+  /** Milestone 3: the saved logins. Undefined: none in this setup, and use_login says so. */
+  logins?: LoginAccess;
 }
 
 /** What a wait for him ended with. `gone`: the runner ended while a card was open. */
@@ -134,6 +154,8 @@ const PHASE: Record<string, string> = {
   'filling the form': 'filling a form',
   'waiting for your tap': 'waiting for his tap',
   'waiting for you': 'waiting for his code',
+  'waiting for your login': 'waiting for his login',
+  'signing in': 'filling a form',
 };
 
 /** The production browser of an errand: a new profile under the data folder. `testPages` is for tests only; src/main.ts never sets it. */
@@ -171,6 +193,8 @@ export class Errand {
   private words = 'Starting the browser';
   private phaseWords = 'starting';
   private lastAddress = '';
+  /** Milestone 3: the sites whose login he was asked for in this errand. */
+  private readonly loginAsked = new Set<string>();
   private closed = false;
   private running: Promise<void> | undefined;
 
@@ -272,7 +296,7 @@ export class Errand {
     const watch = setInterval(() => this.watch(), 2000);
     watch.unref();
     // The longest the runner may take: its working time and every wait for him, and a little more.
-    const wallMs = this.limits.workMs + this.limits.cards * this.limits.cardMs + this.limits.handOvers * this.limits.handMs + 5 * 60_000;
+    const wallMs = this.limits.workMs + this.limits.cards * this.limits.cardMs + this.limits.handOvers * this.limits.handMs + this.limits.loginAsks * this.limits.loginMs + 5 * 60_000;
     try {
       await this.o.runner.run(this.o.task, this.o.site, (n, a) => this.call(n, a), this.ctl.signal, wallMs);
     } catch (e) {
@@ -358,6 +382,8 @@ export class Errand {
         return this.handOver(s, a);
       case 'finish':
         return this.finish(a);
+      case 'use_login':
+        return this.useLogin(s);
       default:
         return 'There is no such tool.';
     }
@@ -371,7 +397,7 @@ export class Errand {
     const s = this.session!;
     // S6-E7: a form a press under rule (b) sent without a card is told at the end.
     for (const f of r.sentWithoutCard ?? []) {
-      this.presses.push({ words: f.words, host: f.host, at: this.now(), state: 'auto' });
+      this.presses.push({ words: f.words, host: f.host, at: this.now(), state: 'auto', ...(f.why ? { why: f.why } : {}) });
       this.o.io.save(this.record());
     }
     if (r.over || s.over) {
@@ -424,7 +450,7 @@ export class Errand {
     const id = randomBytes(6).toString('hex');
     const words = ask.words ?? 'unnamed';
     const pageHost = ask.host ?? '';
-    const card = pressCard({ words, host: pageHost, ...(ask.to ? { to: ask.to } : {}), hidden: ask.hidden ?? 0, filled: ask.filled ?? [] }, runnerNote(outsideText(String(a.what ?? ''))), new Date(this.now().getTime() + this.limits.cardMs), this.o.tz);
+    const card = pressCard({ words, host: pageHost, ...(ask.to ? { to: ask.to } : {}), hidden: ask.hidden ?? 0, filled: ask.filled ?? [] }, runnerNote(this.hidden(outsideText(String(a.what ?? '')))), new Date(this.now().getTime() + this.limits.cardMs), this.o.tz);
     this.status('waiting for your tap', pageHost || undefined);
     // Law 8: the audit line has the session's masked words (never what was typed, also when the page wrote it on the button).
     this.o.io.audit(`errand: card for "${ask.auditWords ?? words}" on ${pageHost}`);
@@ -534,7 +560,7 @@ export class Errand {
     await this.o.io.send(ERRAND_TEXT.codeGot).catch(() => undefined);
     if (/^skip$/i.test(got.text)) return 'He skipped it. Finish and say the site needed it.';
     s.registerSecret(got.text);
-    const r = await s.type(n, got.text);
+    const r = s.typeHandOver ? await s.typeHandOver(n, got.text) : await s.type(n, got.text);
     await this.after(r, 'filling the form');
     if (r.over) return OVER;
     return `He gave it, and the app typed it into field ${n}. ${r.says}`;
@@ -549,8 +575,59 @@ export class Errand {
     setTimeout(() => this.ctl.abort(), this.limits.graceMs).unref();
   }
 
+  /** Every secret of the session hidden (milestone 3): a password typed by the app, a code he gave. */
+  private hidden(text: string): string {
+    const s = this.session;
+    return s?.hideSecrets ? s.hideSecrets(text) : text;
+  }
+
+  /**
+   * Milestone 3 (S6-V6 to V8): the runner asks for the saved login of the page in view. The app looks for a login
+   * saved under exactly the page's site (https only, with or without "www."). Found: the session types it (the user
+   * name into the user field, the password only into a password field), after tying the errand to the site; the
+   * runner is told "typed", never the login. Not found: he is asked with the button (or the PC line), the errand
+   * waits with its clock stopped up to 10 minutes, then goes on or tells the runner there is none.
+   */
+  private async useLogin(s: ErrandSession): Promise<string> {
+    const logins = this.o.logins;
+    if (!logins || !s.useLogin || !s.loginSite) return 'No saved logins can be used in this setup. Finish and say the site needs him to sign in.';
+    const site = await s.loginSite().catch(() => undefined);
+    if (!site) return 'No saved login is typed here: the page in view is not an https page of a site a login can be saved for.';
+    if (!logins.has(site)) {
+      if (this.loginAsked.has(site) || this.loginAsked.size >= this.limits.loginAsks) return `There is no saved login for ${site}. Finish and say the site needs him to sign in.`;
+      this.loginAsked.add(site);
+      this.status('waiting for your login', site);
+      this.o.io.audit(`errand: asked him for a login (${site})`);
+      let got = false;
+      s.pauseClock();
+      try {
+        got = await logins.ask(site, this.limits.loginMs, this.ctl.signal).catch(() => false);
+      } finally {
+        s.resumeClock();
+      }
+      if (this.why || this.closed) return OVER;
+      if (!got) return `He did not save a login for ${site}. Finish and say the site needs him to sign in.`;
+    }
+    let r: (ActResult & { typed?: boolean }) | undefined;
+    try {
+      const found = await logins.use(site, async (user, secret) => {
+        r = await s.useLogin!(user, secret);
+      });
+      if (!found) return `There is no saved login for ${site}. Finish and say the site needs him to sign in.`;
+    } catch {
+      // Fixed words: neither the vault's nor the page's error is handed on.
+      this.o.io.audit('errand: a saved login could not be opened');
+      return 'The saved login could not be used on this PC. Finish and say so.';
+    }
+    if (!r) return 'The saved login could not be used on this PC. Finish and say so.';
+    await this.after(r, 'signing in');
+    if (r.over) return OVER;
+    if (r.typed) this.o.io.audit(`errand: typed the saved login for ${site}`);
+    return r.changed && r.changed !== 'none' ? `${r.says}\n(The page changed: ${r.changed}.)` : r.says;
+  }
+
   private finish(a: Record<string, unknown>): string {
-    this.report = { done: a.done === true, text: outsideText(typeof a.report === 'string' ? a.report.slice(0, 1500) : '') };
+    this.report = { done: a.done === true, text: this.hidden(outsideText(typeof a.report === 'string' ? a.report.slice(0, 1500) : '')) };
     // The runner ends by itself now; if it does not, it is ended.
     setTimeout(() => this.ctl.abort(), this.limits.graceMs).unref();
     return 'Noted. The errand is over: stop now and write nothing more.';
@@ -588,7 +665,7 @@ export class Errand {
     // A press whose result was never seen is told so.
     for (const p of this.presses) if (p.state === 'pressing') p.state = 'unseen';
     if (this.quiet) return this.o.io.save(this.record()); // kept for the restart line
-    const fact = factLines(this.presses, address, this.o.tz, this.now());
+    const fact = factLines(this.presses, address, this.o.tz, this.now(), s?.signIns ? [...s.signIns] : []);
     const told = await this.closing(fact, shot);
     if (this.quiet) return this.o.io.save(this.record());
     this.o.io.save(told ? undefined : { ...this.record(), untold: true });
@@ -609,7 +686,8 @@ export class Errand {
     const stopped = new Promise<undefined>((go) => (this.halt.signal.aborted ? go(undefined) : this.halt.signal.addEventListener('abort', () => go(undefined), { once: true })));
     const written = await Promise.race([io.write(lineNote(this.o.task, this.o.outside, r.done, r.text, escapeTags), this.halt.signal).catch(() => undefined), stopped]);
     if (this.halt.signal.aborted) return this.quiet ? false : this.sendPart(() => io.send(ended()));
-    await this.sendPart(() => io.send(jigriLine(written) ?? (r.done ? ERRAND_TEXT.doneFallback : ERRAND_TEXT.notDoneFallback)));
+    // Hidden first: a line that held a secret holds "[hidden]" then, and falls back to the fixed words.
+    await this.sendPart(() => io.send(jigriLine(written === undefined ? undefined : this.hidden(written)) ?? (r.done ? ERRAND_TEXT.doneFallback : ERRAND_TEXT.notDoneFallback)));
     if (this.halt.signal.aborted) return this.quiet ? false : this.sendPart(() => io.send(ended()));
     const ok = await this.sendPart(() => io.send(fact.join('\n')));
     if (ok && shot && !this.halt.signal.aborted) await this.sendPart(() => io.photo(shot));

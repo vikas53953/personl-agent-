@@ -54,6 +54,8 @@ interface TgUpdate {
     forward_from_chat?: unknown;
     forward_sender_name?: string;
     is_automatic_forward?: boolean;
+    /** Sprint 6, milestone 3: data a Web App opened from a keyboard button sent back (core.telegram.org/bots/api#webappdata). */
+    web_app_data?: { data?: unknown; button_text?: unknown };
     video?: unknown;
     video_note?: unknown;
     sticker?: unknown;
@@ -245,6 +247,10 @@ export class TelegramAdapter implements ChannelAdapter {
       // M2-9: the first piece quotes the message it answers; if that message is gone it is sent plain.
       if (m.replyTo && i === 0 && /^\d{1,15}$/.test(m.replyTo)) body.reply_parameters = { message_id: Number(m.replyTo), allow_sending_without_reply: true };
       if (rows.length > 0 && i === pieces.length - 1) body.reply_markup = { inline_keyboard: keyboard(rows) };
+      // S6-V2: one keyboard button that opens the secure login page (KeyboardButton.web_app, private chats only),
+      // or that keyboard taken away again (ReplyKeyboardRemove). Never together with buttons under the message.
+      else if (m.webApp && /^https:\/\//.test(m.webApp.url) && i === pieces.length - 1) body.reply_markup = { keyboard: [[{ text: m.webApp.label.slice(0, 64), web_app: { url: m.webApp.url } }]], resize_keyboard: true, one_time_keyboard: true, input_field_placeholder: 'Tap the button below' };
+      else if (m.removeKeyboard && i === pieces.length - 1) body.reply_markup = { remove_keyboard: true };
       if (m.silent) body.disable_notification = true;
       const sent = (await this.retrying('sendMessage', body)) as { message_id?: number } | undefined;
       if (typeof sent?.message_id === 'number') id = String(sent.message_id);
@@ -355,6 +361,21 @@ export class TelegramAdapter implements ChannelAdapter {
               this.groupDrops.set(key, Date.now());
               this.drop(`telegram message from a ${msg.chat.type === 'channel' ? 'channel' : 'group'}`);
             }
+            continue;
+          }
+          // S6-V2: the secure login page's encrypted block. Passed on as data only, never as text (the app checks the sender).
+          if (msg.web_app_data) {
+            flush();
+            const d = msg.web_app_data;
+            const wa: InboundMessage = {
+              channel: 'telegram',
+              senderId: String(msg.from.id),
+              chatId: String(msg.chat.id),
+              text: '',
+              at: new Date(msg.date * 1000),
+              webAppData: { data: typeof d.data === 'string' ? d.data.slice(0, 4096) : '', buttonText: typeof d.button_text === 'string' ? d.button_text.slice(0, 200) : '' },
+            };
+            onMessage(wa).catch(() => this.log('a web app answer could not be handled'));
             continue;
           }
           // A caption is read as the text. Photos and documents are passed on undownloaded: the app

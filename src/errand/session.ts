@@ -7,7 +7,8 @@ import { NoBrowser, findBrowser } from '../picture.js';
 import { removeDir } from '../temp-sweep.js';
 import { BrowserGone, CdpTimeout, Driver, VIEW, accountEntries, errandArgs, type CdpEvent } from './driver.js';
 import { Guard, REFUSED, onSite, parseAddress, plainHost, type Refusal, type Resolver } from './guard.js';
-import { INVISIBLE, fieldKind, finalPress, shownValue, signInPress, type ControlDesc, type FieldKind, type FinalReason } from './press.js';
+import { baseSite, loginSiteOf } from './site.js';
+import { INVISIBLE, fieldKind, finalPress, shownValue, signInPress, userStepPress, type ControlDesc, type FieldKind, type FinalReason } from './press.js';
 import { ITEMS_MAX, agentCall, type Aim, type Item, type RawControl, type RawField, type Snapshot } from './view.js';
 
 /**
@@ -90,7 +91,7 @@ export interface ActResult {
   /** The errand is over (a limit, a refusal that ends it, closed). */
   over?: boolean;
   /** Forms a press that passed rule (b) sent without a card during this action (S6-E7: "Sent without asking"). */
-  sentWithoutCard?: { words: string; host: string }[];
+  sentWithoutCard?: { words: string; host: string; why?: string }[];
 }
 
 /** What an approved press did (S6-E7): the click went out, where sending went, and whether the result loaded. */
@@ -194,6 +195,20 @@ function spellings(s: string): string[] {
   return [...forms].filter((f) => f.length > 0).sort((a, b) => b.length - a.length);
 }
 
+/** A secret reversed, in base64 (padded or not, also the address form) and in hex. */
+function changedSpellings(p: string): string[] {
+  const bytes = Buffer.from(p, 'utf8');
+  const b64 = bytes.toString('base64');
+  const forms = new Set([[...p].reverse().join(''), b64, b64.replace(/=+$/, ''), bytes.toString('base64url'), bytes.toString('hex'), bytes.toString('hex').toUpperCase()]);
+  return [...forms].filter((f) => f.length >= 6 && f !== p).sort((a, b) => b.length - a.length);
+}
+
+/** The secret with white space, a line break or a sign between any of its characters ("T r 0 u b", "T-r-0-u-b"). */
+function spacedPattern(p: string): RegExp {
+  const gap = '[\\s\\u00a0\\u2000-\\u200a\\u202f\\u205f\\u3000|,.·•*_\\-]*';
+  return new RegExp([...p].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(gap), 'gu');
+}
+
 /**
  * Every registered secret replaced by `mark` ("[hidden]"): invisible characters are taken out of the text first,
  * and the secret is found as typed, HTML-encoded, and in every address spelling (escaped any way, "+" for a space).
@@ -203,6 +218,14 @@ export function hideIn(text: string, secrets: readonly string[], mark = '[hidden
   const list = [...new Set(secrets.filter(Boolean))].sort((a, b) => b.length - a.length);
   if (!list.length) return out;
   for (const s of list) for (const form of spellings(s)) out = out.split(form).join(mark);
+  // Milestone 3: a page that mirrors a secret changed (reversed, base64, hex) or split by spaces, lines or signs
+  // between its characters. Only for secrets of 6 characters or more, so short codes do not hide ordinary words.
+  for (const s of list) {
+    const p = s.replace(INVISIBLE, '');
+    if ([...p].length < 6) continue;
+    for (const form of changedSpellings(p)) out = out.split(form).join(mark);
+    out = out.replace(spacedPattern(p), mark);
+  }
   // An address spelling of its own (another escape of the same characters): each piece of text with an escape in it is read decoded.
   out = out.replace(/[^\s"'<>`]*(?:%[0-9a-fA-F]{2}|\+)[^\s"'<>`]*/g, (tok) => {
     const dec = decodeLoose(tok);
@@ -308,8 +331,10 @@ export class ErrandBrowser {
   /** While an approved press settles: the hosts the guard let sending (or a new page) go to (S6-E7). */
   private recording: { sent: string[] } | undefined;
   /** The control whose form a press that passed rule (b) may send once, and the forms that did go without a card. */
-  private oneFor: { words: string; host: string } | undefined;
-  private readonly autoSent: { words: string; host: string }[] = [];
+  private oneFor: { words: string; host: string; login?: 'signIn' | 'userStep' } | undefined;
+  private readonly autoSent: { words: string; host: string; why?: string }[] = [];
+  /** Hosts where the sign-in press after a saved login was made (S6-V7): the errand's line of fact says so. */
+  private readonly signedIn: string[] = [];
 
   private constructor(
     private readonly driver: Driver,
@@ -606,13 +631,29 @@ export class ErrandBrowser {
       this.refusal(v.why, url, topLevel);
       return void (await fail('BlockedByClient'));
     }
+    // Milestone 3 (law 7): an address that carries a saved password (or a code he gave) never goes to another site
+    // than the one the errand is tied to, as a page, a picture, a script or anything else.
+    if (this.secrets.length && this.carries(url)) {
+      const u = parseAddress(url);
+      // Not tied yet (a code he handed over): the site of the page in view stands in for the tie.
+      const here = this.current ? parseAddress(this.current.url ?? '') : undefined;
+      const tied = this.guard.tiedTo ?? (here ? baseSite(plainHost(here)) : undefined);
+      if (!u || !tied || !onSite(plainHost(u), tied)) {
+        this.refusal('secret', url, topLevel);
+        return void (await fail('BlockedByClient'));
+      }
+    }
     // S6-E7: what left the PC, as the guard let it through. After an approved press: every sending and every new page.
     // Otherwise a sending that passed is the one form a press under rule (b) may send: it went without a card.
     const host = parseAddress(url);
     if (this.recording && (sends || topLevel) && host) this.recording.sent.push(plainHost(host));
     else if (sends && !this.guard.sendingOpen && this.oneFor) {
-      this.autoSent.push(this.oneFor);
+      // Milestone 3: the sign-in press after a saved login is told as "Signed in on ..." once it really left.
+      const one = this.oneFor;
       this.oneFor = undefined;
+      if (one.login === 'signIn') {
+        if (one.host && !this.signedIn.includes(one.host)) this.signedIn.push(one.host);
+      } else this.autoSent.push({ words: one.words, host: one.host, ...(one.login ? { why: 'the user name of a saved login' } : {}) });
     }
     const serve = this.opts.testPages;
     if (serve) {
@@ -992,10 +1033,15 @@ export class ErrandBrowser {
     const verdict = finalPress(desc);
     const words = this.wordsLine(raw);
     let how = '';
+    let login: 'signIn' | 'userStep' | undefined;
     if (verdict.final) {
-      if (raw.secretForm && desc.submits && signInPress(desc, true)) {
+      const signIn = raw.secretForm && desc.submits && signInPress(desc, true);
+      const userStep = !signIn && raw.userForm && desc.submits && userStepPress(desc, true);
+      if (signIn || userStep) {
+        // The one pass of that form is used up now (S6-V7).
         await this.inPage('unsecret', { n, gen: this.gen });
-        how = ' (sign-in after a saved login)';
+        how = signIn ? ' (sign-in after a saved login)' : ' (the user name of a saved login)';
+        login = signIn ? 'signIn' : 'userStep';
       } else {
         const why = this.reasonWords(verdict.reasons);
         this.audit(`errand: refused press ${what === 'enter' ? 'enter' : raw.kind} "${words}" (needs his approval: ${verdict.reasons.join(', ')})`);
@@ -1010,7 +1056,7 @@ export class ErrandBrowser {
     }
     if (desc.submits && raw.method !== 'get') {
       this.guard.allowOne(raw.action, raw.method === 'post' ? 'POST' : raw.method);
-      this.oneFor = { words, host: await this.pageHost() };
+      this.oneFor = { words, host: await this.pageHost(), ...(login ? { login } : {}) };
     }
     return { how };
   }
@@ -1228,31 +1274,56 @@ export class ErrandBrowser {
       if (typeof text !== 'string' || text.length > 2000) return { ok: false, says: 'That text cannot be typed (2,000 characters at most).' };
       const can = await this.inPage<{ password: boolean; type: string }>('canType', { n, gen: this.gen });
       if ('error' in can) return this.itemError(can);
-      const b = await this.before();
-      let said: string;
-      if (PICKED.has(can.type)) {
-        const r = await this.inPage<{ ok: boolean; value?: string; format?: string }>('setValue', { n, gen: this.gen, text });
-        if ('error' in r) return this.itemError(r);
-        if (r.format) return { ok: false, says: `Not typed: that field takes ${PICKED_FORMAT[r.format] ?? 'another format'}.` };
-        this.typed.add(text);
-        said = r.ok ? 'Typed.' : `Typed, but the field did not take it: it holds "${this.line(r.value ?? '', 60)}".`;
-      } else {
-        const focus = await this.focusField(n);
-        if (focus) return focus;
-        await this.replaceText(text);
-        await this.inPage('mark', { n, gen: this.gen });
-        this.typed.add(text);
-        said = await this.readBack(n, text);
+      // Milestone 3 (law 7): a password field is filled only by the app, with a saved login (use_login).
+      if (can.password) {
+        this.audit('errand: refused typing into a password field (only the app types a saved login)');
+        return { ok: false, says: 'Not typed: a password field is filled only by the app. Call use_login on a sign-in page; never type a password yourself.' };
       }
-      if (opts.enter) {
-        const pressed = await this.enterIn(n);
-        if (!pressed.ok) return { ...pressed, says: `${said} ${pressed.says}` };
-        said = said === 'Typed.' ? 'Typed and pressed Enter.' : `${said} Pressed Enter.`;
-      }
-      await this.settle();
-      const changed = await this.changed(b);
-      return { ok: true, says: said, changed };
+      return this.typeIn(n, text, can.type, opts);
     });
+  }
+
+  /**
+   * The code he handed over (S6-E6), typed by the app into field n: like `type`, but also into a field of kind
+   * password (some sites ask for a one-time code in one). The code is registered as a secret by the errand first.
+   */
+  typeHandOver(n: number, text: string): Promise<ActResult> {
+    return this.act(async () => {
+      const need = this.needsLook() ?? this.offSite();
+      if (need) return need;
+      if (typeof text !== 'string' || text.length > 2000) return { ok: false, says: 'That text cannot be typed.' };
+      const can = await this.inPage<{ password: boolean; type: string }>('canType', { n, gen: this.gen });
+      if ('error' in can) return this.itemError(can);
+      return this.typeIn(n, text, can.type);
+    });
+  }
+
+  /** Types `text` into field n (not a password field): the body of `type`, also used by the app for a saved user name. */
+  private async typeIn(n: number, text: string, type: string, opts: { enter?: boolean } = {}): Promise<ActResult> {
+    const b = await this.before();
+    let said: string;
+    if (PICKED.has(type)) {
+      const r = await this.inPage<{ ok: boolean; value?: string; format?: string }>('setValue', { n, gen: this.gen, text });
+      if ('error' in r) return this.itemError(r);
+      if (r.format) return { ok: false, says: `Not typed: that field takes ${PICKED_FORMAT[r.format] ?? 'another format'}.` };
+      this.typed.add(text);
+      said = r.ok ? 'Typed.' : `Typed, but the field did not take it: it holds "${this.line(r.value ?? '', 60)}".`;
+    } else {
+      const focus = await this.focusField(n);
+      if (focus) return focus;
+      await this.replaceText(text);
+      await this.inPage('mark', { n, gen: this.gen });
+      this.typed.add(text);
+      said = await this.readBack(n, text);
+    }
+    if (opts.enter) {
+      const pressed = await this.enterIn(n);
+      if (!pressed.ok) return { ...pressed, says: `${said} ${pressed.says}` };
+      said = said === 'Typed.' ? 'Typed and pressed Enter.' : `${said} Pressed Enter.`;
+    }
+    await this.settle();
+    const changed = await this.changed(b);
+    return { ok: true, says: said, changed };
   }
 
   /** Enter in field n, unless it is a final press. */
@@ -1460,21 +1531,93 @@ export class ErrandBrowser {
     return this.act(async () => {
       const need = this.needsLook() ?? this.offSite();
       if (need) return need;
-      const can = await this.inPage<{ password: boolean }>('canType', { n, gen: this.gen });
-      if ('error' in can) return this.itemError(can);
-      if (!can.password) {
-        this.audit('errand: refused a saved password for a field that is not a password field');
-        return { ok: false, says: 'Not typed: a saved password goes only into a password field.' };
-      }
-      const focus = await this.focusField(n);
-      if (focus) return focus;
-      this.secretTyped = true;
-      await this.replaceText(secret);
-      await this.inPage('mark', { n, gen: this.gen, secret: true });
-      this.audit('errand: typed a saved password into a password field');
-      const back = await this.inPage<{ same: boolean }>('readback', { n, gen: this.gen, text: secret });
-      return { ok: true, says: 'error' in back || back.same ? 'Typed.' : 'Typed, but the field does not hold it as typed.' };
+      return this.secretInto(n, secret);
     });
+  }
+
+  /** The body of typeSecret: only into a field of kind password. Fixed words only. */
+  private async secretInto(n: number, secret: string): Promise<ActResult> {
+    const can = await this.inPage<{ password: boolean }>('canType', { n, gen: this.gen });
+    if ('error' in can) return this.itemError(can);
+    if (!can.password) {
+      this.audit('errand: refused a saved password for a field that is not a password field');
+      return { ok: false, says: 'Not typed: a saved password goes only into a password field.' };
+    }
+    const focus = await this.focusField(n);
+    if (focus) return focus;
+    this.secretTyped = true;
+    await this.replaceText(secret);
+    await this.inPage('mark', { n, gen: this.gen, secret: true });
+    this.audit('errand: typed a saved password into a password field');
+    const back = await this.inPage<{ same: boolean }>('readback', { n, gen: this.gen, text: secret });
+    return { ok: true, says: 'error' in back || back.same ? 'Typed.' : 'Typed, but the field does not hold it as typed.' };
+  }
+
+  /**
+   * Milestone 3 (S6-V6): types a saved login into the page in view, for the app (use_login). The page is numbered
+   * afresh; the user name goes into the form's user field when there is one, the password only into a field of kind
+   * password. Before anything is typed the errand is tied to the page's site (S6-V7) and the password registered as
+   * a secret. The answer is fixed words; `typed` is true when anything was typed (or the user name stood there).
+   */
+  useLogin(user: string, secret: string): Promise<ActResult & { typed?: boolean }> {
+    return this.act<ActResult & { typed?: boolean }>(async () => {
+      const off = this.offSite();
+      if (off) return off;
+      const snap = await this.inPage<Snapshot>('snapshot', { max: ITEMS_MAX, skip: 0 });
+      if ('error' in snap) return this.itemError(snap);
+      this.looked = true;
+      this.gen = snap.gen;
+      this.skip = 0;
+      this.lastTotal = snap.skipped + snap.items.length + snap.more;
+      const f = await this.inPage<{ pw: number; user: number; userValue: string; notSignIn?: boolean }>('loginFields', { gen: this.gen });
+      if ('error' in f) return this.itemError(f);
+      if (f.notSignIn) return { ok: false, says: 'Not typed: this page asks for a new password (a sign-up or a change of password), not a sign-in.' };
+      if (!f.pw && !f.user) return { ok: false, says: "Not typed: there is no sign-in field on this page. Open the site's sign-in page, look, then call use_login again." };
+      // Tied first: from here what the page shows cannot be carried to another site.
+      const host = await this.pageHost();
+      if (!host) return { ok: false, says: 'Not typed: the page in view has no site.' };
+      if (!this.guard.tiedTo) this.tieTo(host);
+      this.registerSecret(secret);
+      let typedUser = false;
+      if (f.user && user) {
+        if (f.userValue.trim() !== user.trim()) {
+          const r = await this.typeIn(f.user, user, 'text');
+          if (!r.ok) return { ok: false, says: 'Not typed: the user name field did not take the saved user name.' };
+        }
+        typedUser = true;
+        if (!f.pw) await this.inPage('mark', { n: f.user, gen: this.gen, user: true });
+      }
+      if (f.pw) {
+        const r = await this.secretInto(f.pw, secret);
+        if (!r.ok) return { ...r, ...(typedUser ? { typed: true } : {}) };
+        return { ok: true, typed: true, says: `Typed the saved ${typedUser ? 'user name and password' : 'password'}${r.says === 'Typed.' ? '' : ', but the field does not hold it as typed'}. Look again, then press the sign-in button: that one press needs no approval.` };
+      }
+      return { ok: true, typed: true, says: 'Typed the saved user name. Look again and press the button that goes on (that one press needs no approval); when the page asks for the password, call use_login again.' };
+    });
+  }
+
+  /** Text with every registered secret hidden (the app's lines after a login: the card, the report, Jigri's line). */
+  hideSecrets(text: string): string {
+    return this.hide(text);
+  }
+
+  /** Hosts where the sign-in press after a saved login was made. */
+  get signIns(): readonly string[] {
+    return this.signedIn;
+  }
+
+  /** The exact site of the page in view for a saved login (S6-V6): https only, its host with "www." dropped. */
+  async loginSite(): Promise<string | undefined> {
+    const tab = this.current;
+    if (!tab || this.overWhy || tab.errorPage) return undefined;
+    const r = await this.driver.send<{ frameTree: { frame: { url: string } } }>('Page.getFrameTree', {}, tab.sessionId, PAGE_MS).catch(() => undefined);
+    return r ? loginSiteOf(r.frameTree.frame.url) : undefined;
+  }
+
+  /** True when the address carries a registered secret in any spelling hideIn knows. */
+  private carries(url: string): boolean {
+    const plain = url.replace(INVISIBLE, '');
+    return hideIn(plain, this.secrets) !== plain;
   }
 
   /**

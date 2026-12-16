@@ -1,3 +1,4 @@
+import { baseSite } from './site.js';
 import { lookup } from 'node:dns/promises';
 
 /**
@@ -9,7 +10,7 @@ import { lookup } from 'node:dns/promises';
  */
 
 /** Why a request was refused. The words are for the runner and the audit log; none of them holds typed text. */
-export type Refusal = 'scheme' | 'network' | 'userinfo' | 'sending' | 'tied' | 'lookup' | 'bad';
+export type Refusal = 'scheme' | 'network' | 'userinfo' | 'sending' | 'tied' | 'lookup' | 'bad' | 'secret';
 
 export const REFUSED: Record<Refusal, string> = {
   scheme: 'refused: only http and https addresses are opened',
@@ -19,6 +20,7 @@ export const REFUSED: Record<Refusal, string> = {
   tied: 'refused: this errand is tied to one site',
   lookup: 'refused: that name could not be looked up',
   bad: 'refused: that is not an address',
+  secret: 'refused: that address carries a saved password or code to another site',
 };
 
 export type Verdict = { ok: true } | { ok: false; why: Refusal };
@@ -260,9 +262,13 @@ export class Guard {
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** Ties the errand to one site: from now on every page-level address elsewhere is refused. */
+  /**
+   * Ties the errand to one site: from now on every page-level address elsewhere is refused. The site is the base name
+   * of what is given (milestone 3, S6-V7: "login.irctc.co.in" ties to "irctc.co.in"; under a shared-hosting ending each
+   * sub-site is its own site), and its sub-sites pass.
+   */
   tieTo(site: string): void {
-    this.site = site.toLowerCase().replace(/\.+$/, '').replace(/^www\./, '');
+    this.site = baseSite(site.toLowerCase().replace(/\.+$/, '').replace(/^www\./, ''));
   }
 
   get tiedTo(): string | undefined {

@@ -162,6 +162,20 @@ export function signInPress(c: ControlDesc, secretTypedHere: boolean): boolean {
 }
 
 /**
+ * The first step of a site that asks for the user name first (milestone 3, S6-V6 and S6-V7): the app typed the saved
+ * user name into this form, the form has no password field, the user name is the only filled field, and the words on
+ * the control commit nothing but a plain "submit", "continue" or "next". Passes once, like signInPress.
+ */
+export function userStepPress(c: ControlDesc, userTypedHere: boolean): boolean {
+  if (!userTypedHere) return false;
+  if (c.fields.some((f) => f.kind === 'password' || f.kind === 'card')) return false;
+  const filled = c.fields.filter((f) => f.filled && f.kind !== 'check');
+  if (filled.length !== 1 || !filled[0]!.byErrand) return false;
+  const matched = [...new Set(c.words.flatMap((w) => commitWords(w, true)))];
+  return matched.every((w) => w === 'submit');
+}
+
+/**
  * The kind of a field from what the page says about it (S6-B6 b). `type` is the input's type, `hints` its
  * autocomplete, name, id, label and placeholder.
  */

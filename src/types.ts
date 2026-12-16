@@ -29,6 +29,12 @@ export interface InboundMessage {
    * The app reads it only for the lines it sent on its own; it is never a message, a run, a tool or a card.
    */
   reaction?: Reaction;
+  /**
+   * Sprint 6, milestone 3 (S6-V2): the data a page opened from a `web_app` keyboard button sent back (Telegram's
+   * `web_app_data` service message). Only the secure login page sends it: an encrypted block. Never a message: it
+   * goes to the login desk only, and is never kept in the chat, shown to a brain or written to the audit.
+   */
+  webAppData?: { data: string; buttonText: string };
 }
 
 export interface Reaction {
@@ -98,6 +104,13 @@ export interface OutboundMessage {
   sources?: boolean;
   /** Sent without a sound on his phone (the live status line). An adapter without that ignores it. */
   silent?: boolean;
+  /**
+   * Sprint 6, milestone 3 (S6-V2): one keyboard button under the chat's text field that opens this https page as a
+   * Telegram Web App (a reply keyboard with one `web_app` button; private chats only). Only Telegram has it.
+   */
+  webApp?: { label: string; url: string };
+  /** Takes the keyboard of `webApp` away again (Telegram's ReplyKeyboardRemove). */
+  removeKeyboard?: boolean;
 }
 
 /** One per chat app. All app-specific rules stay inside the adapter. */
@@ -168,4 +181,4 @@ export interface WebReader {
   search(query: string, signal?: AbortSignal): Promise<WebResult>;
 }
 
-export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'job' | 'command' | 'memory' | 'web' | 'mail' | 'approval' | 'voice' | 'errand';
+export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'job' | 'command' | 'memory' | 'web' | 'mail' | 'approval' | 'voice' | 'errand' | 'login';

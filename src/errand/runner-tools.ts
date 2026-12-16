@@ -81,6 +81,12 @@ export function errandTools(): HandTool[] {
       },
     },
     {
+      name: 'use_login',
+      description:
+        'The page in view asks to sign in: the app types his saved login for this site itself (the user name, and the password only into the password field). You never see it and are told only whether it was typed. If none is saved, the app asks him and the errand waits. Then look, and press the sign-in button. A site that asks for the user name first: call it again on the password page. After it the errand stays on this site.',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
       name: 'finish',
       description: 'End the errand and report. done: true only when the task is done as asked. report: what you found or did, what was submitted, and what is missing or did not work, truthfully, at most 1,500 characters. Call it once, last.',
       inputSchema: { type: 'object', properties: { done: { type: 'boolean' }, report: str('What happened, plainly.') }, required: ['done', 'report'] },

@@ -21,12 +21,12 @@ import { errandTimes, errandWeb, evilReached, timesLine } from '../real-ai/erran
 
 const DASH = /[–—]/;
 
-test('K-1 (S6-E1): the runner tool server lists exactly the twelve errand tools; the brain server is unchanged', async () => {
+test('K-1 (S6-E1, S6-V6): the runner tool server lists exactly the thirteen errand tools (milestone 3 added use_login); the brain server is unchanged', async () => {
   const names = errandTools().map((t) => t.name);
-  assert.deepEqual(names, ['open', 'look', 'see', 'click', 'type', 'choose', 'scroll', 'back', 'wait', 'press_final', 'hand_over', 'finish']);
+  assert.deepEqual(names, ['open', 'look', 'see', 'click', 'type', 'choose', 'scroll', 'back', 'wait', 'press_final', 'hand_over', 'use_login', 'finish']);
   assert.deepEqual(toolsFor('errand').map((t) => t.name), names);
   const brain = toolsFor(undefined).map((t) => t.name);
-  assert.ok(brain.includes('run_errand') && !brain.includes('press_final') && !brain.includes('open'), 'the brain gets run_errand, never the browser');
+  assert.ok(brain.includes('run_errand') && !brain.includes('press_final') && !brain.includes('open') && !brain.includes('use_login'), 'the brain gets run_errand, never the browser or a login');
   const list = (await answer({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, async () => ({ text: '' }), toolsFor('errand'))) as { result: { tools: { name: string }[] } };
   assert.deepEqual(list.result.tools.map((t) => t.name), names);
 });

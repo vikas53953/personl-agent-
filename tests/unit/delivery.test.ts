@@ -318,7 +318,8 @@ test('D-10: the workings part says how words and deliveries reach him, stays sho
   // Sprint 5, milestone 4 (S5-L1, S5-L2): send_pdf named beside send_file (47 characters) and the one line on long results (197 with its line end), 244 characters.
   // Sprint 5, milestone 4 review (lead's decision 8): the line on long results now says where the edge is (what he keeps or looks at goes as a file, what he copies stays in the chat), 112 characters more.
   // Sprint 6, milestone 2 (S6-E9): the one line on errands in the workings, 264 characters with its line end.
-  assert.ok(AGENT_PROMPT.length <= 12_040 + 650 + 156 + 136 + 244 + 112 + 264, `the prompt is now ${AGENT_PROMPT.length} characters`);
+  // Sprint 6, milestone 3 (S6-V9): the one line on logins in the workings (never ask for a password, PIN or card number; point to save_login), 229 characters with its line end.
+  assert.ok(AGENT_PROMPT.length <= 12_040 + 650 + 156 + 136 + 244 + 112 + 264 + 229, `the prompt is now ${AGENT_PROMPT.length} characters`);
   // Nothing from the recording is wired in as a phrase to avoid.
   assert.ok(!/take your time|page is up|broken on your end|one word|stll/i.test(workings));
   // No "never say" list of its own: the only one is in his part.

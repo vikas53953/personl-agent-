@@ -86,6 +86,12 @@ CREATE TABLE IF NOT EXISTS watchers (
   alert        TEXT,
   mail         TEXT
 );
+CREATE TABLE IF NOT EXISTS logins (
+  site     TEXT PRIMARY KEY,
+  user     TEXT NOT NULL,
+  secret   TEXT NOT NULL,
+  created  TEXT NOT NULL
+);
 `;
 
 export type ProposalKind = 'mail' | 'event' | 'reminder' | 'watch' | 'errand';
@@ -606,6 +612,31 @@ export class Store {
 
   deleteWatcher(id: number): void {
     this.db.prepare('DELETE FROM watchers WHERE id = ?').run(id);
+  }
+
+  /**
+   * Sprint 6, milestone 3 (S6-V1): the saved logins. The password is kept only as the vault encrypted it
+   * (src/vault.ts); nothing here reads it in clear. Saving under a site that has one replaces it.
+   */
+  putLogin(site: string, user: string, secret: string, created: Date): void {
+    this.db
+      .prepare('INSERT INTO logins (site, user, secret, created) VALUES (?, ?, ?, ?) ON CONFLICT(site) DO UPDATE SET user = excluded.user, secret = excluded.secret, created = excluded.created')
+      .run(site, noNul(user), secret, created.toISOString());
+  }
+
+  /** Every saved login, by site name, without its password. */
+  logins(): { site: string; user: string; created: Date }[] {
+    const rows = this.db.prepare('SELECT site, user, created FROM logins ORDER BY site').all() as unknown as { site: string; user: string; created: string }[];
+    return rows.map((r) => ({ site: r.site, user: r.user, created: new Date(r.created) }));
+  }
+
+  /** One login with its encrypted password, for the vault only. */
+  loginRow(site: string): { site: string; user: string; secret: string } | undefined {
+    return this.db.prepare('SELECT site, user, secret FROM logins WHERE site = ?').get(site) as { site: string; user: string; secret: string } | undefined;
+  }
+
+  deleteLogin(site: string): boolean {
+    return Number(this.db.prepare('DELETE FROM logins WHERE site = ?').run(site).changes) > 0;
   }
 
   getKv(key: string): string | undefined {

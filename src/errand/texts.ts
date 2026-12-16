@@ -71,8 +71,11 @@ export const ERRAND_TEXT = {
   sent: (words: string, host: string, time: string, to: string) => `Pressed "${quoteSafe(words)}" on ${host} at ${time}; it was sent to ${to}.`,
   notReached: (words: string, host: string) => `Pressed "${quoteSafe(words)}" on ${host}, but nothing reached the site.`,
   unseen: (words: string, host: string) => `Pressed "${quoteSafe(words)}" on ${host}; I did not see the result. Check the site.`,
-  auto: (words: string, host: string) => `Sent without asking: "${quoteSafe(words)}" on ${host} (a one-field form).`,
+  auto: (words: string, host: string, why = 'a one-field form') => `Sent without asking: "${quoteSafe(words)}" on ${host} (${why}).`,
   nothing: 'Nothing was sent.',
+  /** Milestone 3 (S6-V7): the sign-in press after a saved login, from what the session saw. */
+  signedIn: (host: string) => `Signed in on ${host} with the saved login.`,
+  nothingElse: 'Nothing else was sent.',
   page: (address: string) => `Page: ${address}`,
   /** Jigri's line could not go out as written. No promise of a picture: the last one may not be there. */
   doneFallback: 'The errand says it got this done. What the browser saw is below.',
@@ -281,6 +284,8 @@ export interface PressFact {
   state: PressState;
   /** Where the sending went, as the guard saw it. */
   to?: string;
+  /** Milestone 3: why a press went without a card, when not rule (b). */
+  why?: string;
 }
 
 /** The app's line for one press. `restart`: told after a restart (a press under way is said so). */
@@ -293,7 +298,7 @@ export function pressLine(p: PressFact, tz: string, now?: Date, restart = false)
     case 'none':
       return ERRAND_TEXT.notReached(words, host);
     case 'auto':
-      return ERRAND_TEXT.auto(words, host);
+      return ERRAND_TEXT.auto(words, host, p.why);
     case 'pressing':
       return restart ? ERRAND_TEXT.underWay(words, host, whenSaid(p.at, tz, now)) : ERRAND_TEXT.unseen(words, host);
     default:
@@ -302,8 +307,8 @@ export function pressLine(p: PressFact, tz: string, now?: Date, restart = false)
 }
 
 /** The app's lines of fact (S6-E7): one per press, or "Nothing was sent.", then the last page's address. */
-export function factLines(presses: PressFact[], address: string, tz: string, now?: Date): string[] {
-  const out = presses.length ? presses.map((p) => pressLine(p, tz, now)) : [ERRAND_TEXT.nothing];
+export function factLines(presses: PressFact[], address: string, tz: string, now?: Date, signIns: readonly string[] = []): string[] {
+  const out = [...signIns.map((h) => ERRAND_TEXT.signedIn(h)), ...(presses.length ? presses.map((p) => pressLine(p, tz, now)) : [signIns.length ? ERRAND_TEXT.nothingElse : ERRAND_TEXT.nothing])];
   if (address) out.push(ERRAND_TEXT.page(cut(address, 200)));
   return out;
 }

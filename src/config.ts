@@ -101,6 +101,23 @@ export function deadmanUrl(raw: string | undefined): string | undefined {
   return url;
 }
 
+/**
+ * Sprint 6, milestone 3 (S6-V2): AGENT_VAULT_PAGE, the https address where docs/vault/index.html is published (GitHub
+ * Pages). Empty: the secure page is off and logins are typed at the PC. Anything but a plain https address is refused.
+ */
+export function vaultPage(raw: string | undefined): string | undefined {
+  const url = raw?.trim();
+  if (!url) return undefined;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new Error('AGENT_VAULT_PAGE is not a web address. Leave it empty, or paste the https address of the published login page (see docs/SETUP-VAULT.md).');
+  }
+  if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) throw new Error('AGENT_VAULT_PAGE must be a plain https address, with no ? or # part (see docs/SETUP-VAULT.md).');
+  return u.href;
+}
+
 function checkZone(tz: string): string {
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: tz });

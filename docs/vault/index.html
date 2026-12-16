@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-NI6tvxm1XfhQSH5avzxCt0lfPa/luJ3zrJ4c2GjE/YY='; style-src 'sha256-smJA2/rViXTbySRsQA0+yWKeZkBjxRQAzYkhx9Iykpo='; img-src 'none'; connect-src 'none'; font-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Type a login for Jigri</title>
+<style>
+:root { --bg: #ffffff; --fg: #111111; --muted: #555555; --line: #c8c8c8; --field: #f6f6f6; --accent: #0b5cd5; --accent-fg: #ffffff; --bad: #b00020; }
+@media (prefers-color-scheme: dark) { :root { --bg: #111214; --fg: #f2f2f2; --muted: #a8a8a8; --line: #3a3a3f; --field: #1d1e22; --accent: #4c8dff; --accent-fg: #0b0b0c; --bad: #ff6b7d; } }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); font: 18px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 34rem; margin: 0 auto; padding: 1.25rem 1.25rem 2.5rem; }
+.for { margin: 0; color: var(--muted); font-size: 1rem; }
+.site { margin: 0.15rem 0 1rem; font-size: 2.1rem; line-height: 1.15; font-weight: 700; overflow-wrap: anywhere; }
+.what { margin: 0 0 1.25rem; padding: 0.8rem 0.95rem; border: 1px solid var(--line); border-radius: 0.6rem; font-size: 1rem; }
+label { display: block; margin: 1rem 0 0.35rem; font-weight: 600; }
+input { width: 100%; padding: 0.85rem 0.9rem; font: inherit; font-size: 1.15rem; color: var(--fg); background: var(--field); border: 1px solid var(--line); border-radius: 0.6rem; }
+input:focus { outline: 3px solid var(--accent); outline-offset: 1px; }
+button { width: 100%; margin-top: 1.5rem; padding: 1rem; font: inherit; font-size: 1.2rem; font-weight: 700; color: var(--accent-fg); background: var(--accent); border: 0; border-radius: 0.6rem; }
+button:disabled { opacity: 0.55; }
+.note { margin: 1rem 0 0; color: var(--muted); font-size: 0.95rem; }
+.bad { color: var(--bad); font-weight: 600; }
+.hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+<section id="form" class="hidden">
+<p class="for">Login for</p>
+<p class="site" id="site"></p>
+<p class="what">This goes encrypted to your own PC. Telegram and this page's host cannot read it. Jigri can use it on this site only, and cannot show it to you or to anyone.</p>
+<label for="user">User name or email</label>
+<input id="user" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="256">
+<label for="pass">Password</label>
+<input id="pass" type="password" autocomplete="off" maxlength="256">
+<button id="save" type="button">Save</button>
+<p class="note bad hidden" id="msg"></p>
+</section>
+<section id="error" class="hidden">
+<p class="site">This page needs a request from Jigri</p>
+<p class="what">It was opened without a valid request, or the request is damaged. Nothing was typed and nothing was sent. Ask Jigri again, for example with /logins add and the site, and use the new button.</p>
+</section>
+</main>
+<script>
+"use strict";
+const PROTOCOL = 'jigri-vault-1';
+const PADDED = 2048;
+
+function b64uEncode(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function b64uDecode(text) {
+  if (typeof text !== 'string' || !/^[A-Za-z0-9_-]+$/.test(text)) return null;
+  let s = text.replace(/-/g, '+').replace(/_/g, '/');
+  while (s.length % 4) s += '=';
+  let bin;
+  try { bin = atob(s); } catch (e) { return null; }
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function readRequest(search) {
+  const q = new URLSearchParams(search || '');
+  const k = q.get('k') || '';
+  const s = q.get('s') || '';
+  const r = q.get('r') || '';
+  const key = b64uDecode(k);
+  if (!key || key.length !== 65 || key[0] !== 4) return null;
+  if (!/^[0-9a-f]{32}$/.test(r)) return null;
+  if (s.length > 253 || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(s)) return null;
+  return { key: key, site: s, id: r };
+}
+
+async function sealLogin(subtle, req, user, password) {
+  const enc = new TextEncoder();
+  const json = enc.encode(JSON.stringify({ s: req.site, u: user, p: password, r: req.id }));
+  if (json.length > PADDED - 2) throw new Error('too long');
+  const plain = new Uint8Array(PADDED);
+  plain[0] = json.length >> 8;
+  plain[1] = json.length & 255;
+  plain.set(json, 2);
+  json.fill(0);
+  const theirs = await subtle.importKey('raw', req.key, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const mine = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  const bits = await subtle.deriveBits({ name: 'ECDH', public: theirs }, mine.privateKey, 256);
+  const hk = await subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+  const key = await subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode(req.id), info: enc.encode(PROTOCOL + '|' + req.site) }, hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+  const iv = new Uint8Array(12);
+  globalThis.crypto.getRandomValues(iv);
+  const ct = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: iv, additionalData: enc.encode(PROTOCOL + '|' + req.id + '|' + req.site) }, key, plain));
+  plain.fill(0);
+  const pub = new Uint8Array(await subtle.exportKey('raw', mine.publicKey));
+  return JSON.stringify({ v: 1, r: req.id, e: b64uEncode(pub), i: b64uEncode(iv), c: b64uEncode(ct) });
+}
+
+function postEvent(w, type, data) {
+  const json = JSON.stringify(data);
+  if (w.TelegramWebviewProxy && typeof w.TelegramWebviewProxy.postEvent === 'function') { w.TelegramWebviewProxy.postEvent(type, json); return true; }
+  if (w.external && typeof w.external.notify === 'function') { w.external.notify(JSON.stringify({ eventType: type, eventData: data })); return true; }
+  if (w.parent && w.parent !== w) { w.parent.postMessage(JSON.stringify({ eventType: type, eventData: data }), '*'); return true; }
+  return false;
+}
+
+function start(w, d) {
+  const req = readRequest(w.location.search);
+  if (!req) { d.getElementById('error').classList.remove('hidden'); return; }
+  d.getElementById('site').textContent = req.site;
+  d.getElementById('form').classList.remove('hidden');
+  const user = d.getElementById('user');
+  const pass = d.getElementById('pass');
+  const save = d.getElementById('save');
+  const msg = d.getElementById('msg');
+  const say = function (t) { msg.textContent = t; msg.classList.remove('hidden'); };
+  save.addEventListener('click', async function () {
+    if (!user.value.trim() || !pass.value) { say('Type both the user name and the password.'); return; }
+    save.disabled = true;
+    let block;
+    try {
+      block = await sealLogin(w.crypto.subtle, req, user.value.trim(), pass.value);
+    } catch (e) {
+      save.disabled = false;
+      say('That is too long to send. Nothing was sent.');
+      return;
+    }
+    user.value = '';
+    pass.value = '';
+    if (!postEvent(w, 'web_app_data_send', { data: block })) {
+      save.disabled = false;
+      say('Open this page from the button in your chat with Jigri. Nothing was sent.');
+      return;
+    }
+    postEvent(w, 'web_app_close', {});
+  });
+}
+
+if (typeof document !== 'undefined' && typeof window !== 'undefined') start(window, document);
+</script>
+</body>
+</html>

@@ -252,7 +252,7 @@ test('E3 start: the app\'s own line under the reply, the brain\'s run ends there
   }
 });
 
-test('E4 law 4: the runner is started with the task and the fixed prompt only: no chat, memory or any other tool; its tool server serves the 12 errand tools over its private folder', T, async () => {
+test('E4 law 4: the runner is started with the task and the fixed prompt only: no chat, memory or any other tool; its tool server serves the 13 errand tools (use_login since milestone 3) over its private folder', T, async () => {
   const k = await kit();
   try {
     k.store.addFact('His bank PIN hint is TIGER-SECRET-77.', new Date());
@@ -274,7 +274,7 @@ test('E4 law 4: the runner is started with the task and the fixed prompt only: n
     assert.equal(after('--system-prompt'), RUNNER_PROMPT);
     assert.equal(after('--setting-sources'), 'project');
     for (const f of ['-p', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands']) assert.ok(a.includes(f), f);
-    const allowed = a.slice(a.indexOf('--allowedTools') + 1, a.indexOf('--allowedTools') + 1 + 12);
+    const allowed = a.slice(a.indexOf('--allowedTools') + 1, a.indexOf('--allowedTools') + 1 + 13);
     assert.deepEqual(allowed, errandTools().map((t) => `mcp__errand__${t.name}`));
     assert.equal(after('--max-turns'), '160');
     assert.equal(start.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, '1', 'his personal instructions file is off');
@@ -282,7 +282,7 @@ test('E4 law 4: the runner is started with the task and the fixed prompt only: n
     assert.deepEqual(start.servers, ['errand']);
     assert.deepEqual(Object.keys(start.serverEnv).sort(), ['HANDS_CALL_MS', 'HANDS_DIR', 'HANDS_TOKEN', 'HANDS_TOOLS']);
     assert.equal(start.serverEnv.HANDS_TOOLS, 'errand');
-    assert.deepEqual(log[1]!.tools, ['open', 'look', 'see', 'click', 'type', 'choose', 'scroll', 'back', 'wait', 'press_final', 'hand_over', 'finish']);
+    assert.deepEqual(log[1]!.tools, ['open', 'look', 'see', 'click', 'type', 'choose', 'scroll', 'back', 'wait', 'press_final', 'hand_over', 'use_login', 'finish']);
     // Nothing of his anywhere in what it was started with or sent.
     const all = JSON.stringify(start);
     for (const secret of ['TIGER-SECRET-77', 'SIMRAN-PRIVATE-99', 'window seats', 'Jigri']) assert.ok(!all.includes(secret), secret);
