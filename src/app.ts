@@ -413,7 +413,7 @@ const TAINT_DROPPED = /\[\[(REMEMBER|FORGET)\b/;
 const WEB_ON = 'Web lookup: available.';
 const WEB_OFF = 'Web lookup: not available now. Say so if asked.';
 /** LB6 (choice 23): how much of a PDF's own text is kept in the chat line later runs read. */
-const PDF_TEXT_MAX = 2000;
+const PDF_TEXT_MAX = 12_000;
 
 function searchQuery(reply: string): string | undefined {
   const m = SEARCH.exec(reply);
@@ -2329,7 +2329,7 @@ export class App {
               outside = true;
               fromUntrusted = true;
             }
-            return `Watching. The app shows him this line under your reply, so do not repeat it, and do not say it is checked live or all the time: ${line}`;
+            return `Watching. The app shows him this line under your reply, so do not repeat it. It is looked at every ${w.everyHours === 1 ? 'hour' : `${w.everyHours} hours`}, not live: he hears within that time, not the moment it happens, so promise no more than that: ${line}`;
           }
           if (outside || history.some((h) => h.tainted)) {
             watchCards.push(req);
