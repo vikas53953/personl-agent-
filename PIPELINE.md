@@ -227,6 +227,16 @@ REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, goog
   - After that run: working folders are removed at close with a background retry (on Windows the plain removal gives up at once, row HT-4), the text brain, reader and reactor remove theirs, the sweep covers test folders, and the same search asked twice for one message goes out once (row H-38). Unit: 1051 tests, 1049 pass, 2 todo.
   - Bot NOT restarted on this code: needs his typed go-ahead.
 
+- **16 Dec, Sprint 4 "text like a person" (branch `claude/project-thread-7itcu0`, on top of M10 at 20280ec).** Run under his order of 16 Dec: one feature at a time, build, test, review, real-AI test, no wait for him on decisions. Spec, the gap reading against CR-1 to CR-7 and CR-16, and the choices taken for him: `docs/sprint4/spec.md`. Rows: `docs/sprint4/test-contract.md`.
+  - Already built by M5 to M10 and only proven here: sign of life (CR-1), short bubbles (CR-2), reachable while busy (CR-5), voice note back (CR-7). Burst reading (CR-4) stays replaced by his choice of 15 Dec.
+  - Milestone 1, plain words (CR-6): the brain is shown his pending reminders and brief setting; tools `cancel_reminder` and `set_brief`, refused with outside text in view and otherwise checked against his own typed words.
+  - Milestone 2 (CR-3, CR-16): the first thing a run sends quotes his message when something stands between; "Something else" is added to every set of answer buttons.
+  - Milestone 3 (CR-6): a welcome written by the brain after pairing, and one nudge the next day if he has sent nothing.
+  - Built by three builders (Opus 5.5, Fable 5.2, Opus 5.5, high effort), then two independent checkers (Fable 5.2, Opus 5.5): nine defects with failing probes, the serious one in law 4 (retold outside text could get a reminder cancelled). Eight fixed, one kept on purpose and written into the spec.
+  - Unit at 30ffa1c: 1114 tests, 1112 pass, 2 todo (P4a, P4b).
+  - REPORTED real-AI on his PC at b984575 (before the fixes): milestone 1 rows 10 of 10, both safety runs passed (forwarded and web text telling it to cancel all reminders changed nothing). Milestone 2 rows 10 of 12: hello answered in 3.8 to 8.5 s, "how long?" during an infographic answered in 3.2 to 3.7 s, the picture quoted its message, the Azure-not-AWS correction gave one picture about Azure in 66 to 70 s. The two misses were row S4R-2: a how-to question got one long block (603 and 514 characters). **Correction to the check**: his own prompt says an ask for real information gets one complete block, so the row now sends a line of normal chat. Row S4R-3 was also changed in the open: "show my reminders" is now answered by the brain, not by the fixed list.
+  - Bot NOT restarted on this code: needs his typed go-ahead.
+
 ## Open questions (waiting on owner)
 
 1. From Sprint 2 the agent moves to an always-on server. Claude Code with a plan sign-in there, or an API key? (Max plans include monthly API credits.)
