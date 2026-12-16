@@ -13,8 +13,12 @@ import {
   sendBody,
 } from './google-write.js';
 
-/** S5-R2: told of each mail that went out, so its bounce checks can start. Never throws back. */
-export type OnMailSent = (sent: { to: string[]; at: Date; id: string }) => void;
+/**
+ * S5-R2: told of each mail that went out, so its bounce checks can start. Never throws back.
+ * `id` and `threadId`: Gmail's, from its answer, when it gave them. `card`: the card's own id. `tainted`: the card was
+ * made with text he did not write in view, so a correction naming its address is kept marked (RA7).
+ */
+export type OnMailSent = (sent: { to: string[]; at: Date; id?: string; threadId?: string; card: string; tainted: boolean }) => void;
 
 /**
  * What runs a proposal once the owner tapped Approve. The approval module calls it
@@ -116,9 +120,11 @@ export class MailExecutor extends GoogleWrite {
     if (!mail) return undefined;
     const after = (reply: Record<string, unknown> | undefined): undefined => {
       rememberAddresses(this.store, mail.to);
-      // Gmail's id for the mail when it gave one, else the card's own: the bounce checks only need one name per mail.
-      const id = typeof reply?.id === 'string' && /^[\w-]{1,100}$/.test(reply.id) ? reply.id : p.id;
-      this.onSent?.({ to: mail.to, at: now, id });
+      // Gmail's ids for the mail and its thread when it gave them: a notice counts only in that thread (S5-R2).
+      const gmail = (v: unknown) => (typeof v === 'string' && /^[\w-]{1,100}$/.test(v) ? v : undefined);
+      const id = gmail(reply?.id);
+      const threadId = gmail(reply?.threadId);
+      this.onSent?.({ to: mail.to, at: now, card: p.id, tainted: p.tainted, ...(id ? { id } : {}), ...(threadId ? { threadId } : {}) });
       return undefined;
     };
     return { url: MAIL_SEND_URL, body: sendBody(mail), after };

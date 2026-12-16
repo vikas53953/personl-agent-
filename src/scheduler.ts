@@ -117,9 +117,10 @@ export class Scheduler {
       await this.watchers?.tick(now, async (text, how) => {
         await this.send(owner, text, how?.kept ?? text, undefined, how);
       });
-      // S5-R2: the same way: the inbox checks run off to the side; a correction that is ready goes out, kept in the chat as an app line.
-      await this.receipts?.tick(now, async (text) => {
-        await this.send(owner, text);
+      // S5-R2: the same way: the inbox checks run off to the side; a correction that is ready goes out, kept in the chat as an app line,
+      // marked as written from outside text when the mail's card was (it carries that card's address).
+      await this.receipts?.tick(now, async (text, how) => {
+        await this.send(owner, text, text, undefined, how?.outside ? { outside: true } : {});
       });
       await this.maybeBrief(owner, now, quiet);
     } catch (e) {

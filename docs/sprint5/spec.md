@@ -53,8 +53,14 @@ Not in this sprint: errands (CR-12 to CR-14), calls (CR-15).
 ## Milestone 3: honest receipts (CR-10)
 
 - S5-R1. Mail sent by a card: "Sent at 14:02 to a@b.com. Gmail took it; I cannot see whether it arrived or was read." Event added: "Added at 14:02: {title}, {day} {time}." with the event's own Google Calendar link when Google returns one on calendar.google.com or www.google.com/calendar. The "could not confirm" lines of today stay.
-- S5-R2. A mail that comes back. After a mail is sent the app looks in his inbox 2 minutes, 15 minutes, 1 hour, 6 hours and 24 hours later for a delivery failure notice (from mailer-daemon or postmaster) that names one of the addresses and arrived after the send. If found, it texts by itself, once: "Correction: my mail to {address} at {time} came back undelivered. It did not arrive." Fixed words: nothing from the notice is shown. Held from 22:00 to 07:00. The line is kept in the chat. The checks stop after the first find or after 24 hours.
-- S5-R3. If those checks cannot run (Google off or failing) the app does not guess: nothing is sent, and the audit log notes it. The receipt of S5-R1 already says delivery is not known.
+- S5-R2. A mail that comes back. After a mail is sent the app looks in his inbox 2 minutes, 15 minutes, 1 hour, 6 hours and 24 hours later for Gmail's own failure notice (choices 20 and 21). A notice counts only when all of these hold; anything else is silence:
+  - its sender address itself (not the name shown in front of it) is exactly mailer-daemon@googlemail.com ("postmaster" or "mailer-daemon" on any other domain is not believed);
+  - it sits in the same Gmail thread as the sent mail: the thread id from the send's answer, or, if the send gave none, from one read-only get of the sent mail by its id. With no thread id at all the mail is not watched, and the audit log says so;
+  - its subject is Gmail's own tag for a final failure, "Delivery Status Notification (Failure)". A "(Delay)" notice ("still trying") is never a bounce;
+  - it names the address.
+  This is Google's own fixed notice format, not a list of phrases. Times: the sent mail is read back once (read only) for Google's own time of it (internalDate); the search's `after:` and the "not older than the send" test use that, so the PC's clock plays no part in matching. Each check makes one Gmail search per address still looked for, naming Gmail's sender and the address in quotes, so other notices cannot crowd this one out.
+  If found, it texts by itself, once per address: "Correction: my mail to {address} at {time} came back undelivered. It did not arrive." (addresses found at the same check share one line). Fixed words: nothing from the notice is shown. Held from 22:00 to 07:00. The line is kept in the chat; for a mail whose card was made with text he did not write in view, it is kept marked as written from outside text, as the card was. After a first find the checks go on for the other addresses up to the 24-hour mark; an address of a mail is never told twice, and two mails to one address are kept apart by their threads. A correction found but not yet delivered when the app stopped is sent after the start unless the chat already holds that exact line (honesty over the small risk of a repeat). The last (24 h) check, when it fails, is tried again each hour, at most 6 more times; checks missed while the bot was off are not made up.
+- S5-R3. If those checks cannot run (Google off or failing) the app does not guess: nothing is sent, and the audit log notes it once per mail. The receipt of S5-R1 already says delivery is not known. With the checks switched off (`AGENT_RECEIPTS=0`, or no Google) the mails still waiting are forgotten at the next start, and a mail whose check fails with Google not connected 24 hours or more after the send is no longer looked for, so no address stays stored.
 - S5-R4. The brain's own words: one line in its working notes says that "done" needs the tool's answer or an app line as proof, and that a figure or fact it did not look up now is said as such ("not checked live") and not stated as fresh. No rule per phrase.
 - S5-R5. Kept as built, proof rows only: a reminder sent late says it is late and when it was due; a picture or file the chat app refused is told to the brain as not delivered; a follow-up more than 12 hours late is dropped, not sent as if on time.
 
@@ -85,6 +91,8 @@ Not in this sprint: errands (CR-12 to CR-14), calls (CR-15).
 17. CR-9: stopping a watcher is refused while text he did not write is in view, as cancelling a reminder is; /watchers cancel always works.
 18. CR-9: a web watcher's search words may not hold a link or address.
 19. CR-9: an alert goes out even within two minutes of his own message, as a reminder does.
+20. CR-10: only Gmail's own failure notice in the same mail thread counts as "came back". A notice from any other sender is ignored, so a forged "delivery failed" mail cannot make Jigri tell him a false thing. Bounces reported only by another mail system are not caught.
+21. CR-10: a "delayed, still trying" notice is not reported; only a final failure is.
 
 ## Known open items carried from Sprint 4 (not changed here unless listed above)
 
@@ -129,7 +137,35 @@ Fixed:
 - WB9: two repeating events got a line for every day they overlap; one line for the pair.
 - Tests: unit W9-c makes its restart with a new object on the same store; the real-AI rows no longer fail a reply for naming `/watchers`, hold no check that cannot fail, S5R-6 looks at the stored search (and its stand-in Google lists only what that search finds), S5R-7 needs its alert to arrive, S5R-8 needs the brain to have answered.
 
+### Independent review, milestone 3
+
+Two checkers handed back failing probes: `tests/unit/sprint5-probe-m3a.test.ts` (safety, truthfulness and data), `sprint5-probe-m3b.test.ts` (behaviour, timing, reliability). The lead decided the open questions; they are now in S5-R2, S5-R3 and choices 20 and 21.
+
+Fixed:
+- RA1 (serious, law 4): the sender test read the whole From line, so a stranger who put "mailer-daemon@googlemail.com" in his display name was believed. Only the address itself counts now.
+- RA2 (serious, law 4): "mailer-daemon@" on any domain was believed: one mail from a stranger who knew one address he wrote to made the app vouch, in its own trusted line, that his mail did not arrive. Now only mailer-daemon@googlemail.com, in the sent mail's own Gmail thread (choice 20).
+- RA3 = RB3: one notice made a correction for two mails to the same address; the thread match keeps them apart.
+- RA4 = RB1 (serious): Gmail's "Delivery Status Notification (Delay)" ("still trying") made "It did not arrive."; only the "(Failure)" tag counts (choice 21).
+- RA5: a line Jigri sends on its own could start with "Correction:"; that start is refused now, with the older app starts that were missing ("Done:", "Reacted:", "Removed:", "Snoozed to").
+- RA6 = RB2: "after the send" was judged by the PC's clock against Google's; a PC clock a few minutes fast hid a real bounce. The thread decides now, and the only time used is Google's own time of the sent mail.
+- RA7 (law 4): the correction for a mail whose card was born beside outside text put that address in the chat unmarked; it is kept marked now.
+- RA8: a correction not yet delivered at a restart was dropped, so a known bounce was never told. It is sent after the start unless the chat already holds that exact line. Builder row R2-f had pinned the drop and was changed.
+- RA9 = RB5: a check read only the ten newest daemon mails, so others could crowd out the one that mattered; the search now names the address (quoted) and Gmail's sender.
+- RB4: a failed last check counted as made, losing any bounce from hours 6 to 24; it is tried again each hour, at most six more times.
+- Spec notes of both checkers: after a first find the other addresses are still checked up to 24 hours, each told once; with the checks switched off or Google gone a day past the send, no addresses stay stored.
+- Tests: S5R-12 put no figure in view, so Claude said it could not check anyway and the row passed without S5-R4; it now has Jigri's own dated price from two days before in the chat and asks "what is it at right now". Unit R5-c ran at 22:01, inside the night hold; it runs at 10:01 with a control that goes out. The stand-in Google now has threads, Google's own time of a sent mail and `after:`, and R2-g pins the search a check sends.
+
 ## Known limits
+
+Milestone 3 (honest receipts):
+- The brain can still say "delivered" in its own words after "Card result: sent (...)": only the line in its working notes (S5-R4) holds it.
+- That Gmail puts its failure notice in the thread of the sent mail, sends it from mailer-daemon@googlemail.com and tags it "Delivery Status Notification (Failure)" or "(Delay)" is from Gmail's known behaviour, not seen on his account. To confirm with a real bounce: a mail to a made-up address at a real domain should give one "Correction:" line. If Gmail ever words its tag otherwise (another language, say), nothing is told: silence, never a false line.
+- Bounces reported only by another mail system (a "postmaster" mail, a server that gives up days later in a mail of its own) are not caught (choice 20).
+- The person he wrote to can reply in the same thread. A reply that forges Gmail's own sender address is stopped only by Gmail's own checks on forged senders, not by the app.
+- A correction found on its way at a restart is sent again unless the chat holds that line: if the app stopped after it reached him but before the chat kept it, he gets it twice.
+- Two addresses found at the same check share one line. A notice for an address is looked for among the ten newest notices naming it since the send; ten more mails bouncing to the same address within the day could hide it.
+- If reading Google's time of the sent mail fails while the thread is known from the send, that check searches from a day before the PC's time (the thread still decides) and the time is read again at the next check.
+- `/stop` does not halt an inbox check; the check only reads.
 
 Milestone 2 (watchers):
 - His own sent mail that matches the search is shown to the judge as mail that came in.

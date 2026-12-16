@@ -12,6 +12,8 @@ export interface FakeMail {
   at: string;
   snippet: string;
   unread?: boolean;
+  /** Sprint 5 (S5-R2): the Gmail thread it sits in. Left out: a thread of its own (`thr-{id}`). A sent mail's thread is `thr-sent-{n}`. */
+  threadId?: string;
 }
 
 export interface FakeCall {
@@ -28,10 +30,13 @@ const wordsOf = (t: string): string[] => t.toLowerCase().match(/[\p{L}\p{N}]+/gu
 /**
  * Whether a Gmail search would find this mail, as far as the stand-in goes: every word after `from:` must be in
  * the sender, every word after `subject:` in the subject, and every plain word somewhere in sender, subject or
- * preview. Words are whole words, as Gmail matches them. Excluded words and every other operator (after:,
- * newer_than:, is:, in:, label:, has:) are not looked at. A search with OR or braces passes when any part does.
+ * preview. Words are whole words, as Gmail matches them. `after:` with seconds is honoured (Sprint 5). Excluded
+ * words and every other operator (newer_than:, is:, in:, label:, has:) are not looked at. A search with OR or braces passes when any part does.
  */
 export function searchFinds(m: FakeMail, q: string): boolean {
+  // Sprint 5 (S5-R2): `after:` in seconds, on Google's own time of the mail, as Gmail reads it.
+  const after = /(?:^|\s)after:(\d{9,})\b/.exec(q);
+  if (after && !(Date.parse(m.at) > Number(after[1]) * 1000)) return false;
   const all = wordsOf(`${m.from} ${m.subject} ${m.snippet}`);
   const within = (hay: string[], needle: string) => wordsOf(needle).every((w) => hay.includes(w));
   const parts: boolean[] = [];
@@ -69,6 +74,13 @@ export class FakeGoogle {
   inserted: Record<string, unknown>[] = [];
   /** Sprint 5 (S5-R1): the htmlLink an insert answers with. Undefined: none, as before. */
   eventLink: string | undefined;
+  /**
+   * Sprint 5 (S5-R2): Google's own clock. Set, a sent mail is stamped with it and reading it back gives that time
+   * (`internalDate`); left unset, a sent mail read back has no time. A sent mail answers with its thread, `thr-sent-{n}`.
+   */
+  clock: (() => Date) | undefined;
+  /** Google's time of each sent mail, by its place in `sent`. */
+  sentAt: (number | undefined)[] = [];
   private issued = 0;
 
   fetch: FetchLike = async (url, init = {}) => {
@@ -116,7 +128,8 @@ export class FakeGoogle {
       if (u.hostname === 'gmail.googleapis.com') {
         const raw = String(body.raw);
         this.sent.push({ raw, message: Buffer.from(raw, 'base64url').toString('utf8') });
-        return json(200, { id: `sent-${this.sent.length}`, labelIds: ['SENT'] });
+        this.sentAt[this.sent.length - 1] = this.clock?.().getTime();
+        return json(200, { id: `sent-${this.sent.length}`, threadId: `thr-sent-${this.sent.length}`, labelIds: ['SENT'] });
       }
       this.inserted.push(body);
       return json(200, { id: `ev-${this.inserted.length}`, status: 'confirmed', ...(this.eventLink ? { htmlLink: this.eventLink } : {}) });
@@ -125,13 +138,22 @@ export class FakeGoogle {
     if (u.hostname === 'gmail.googleapis.com' && u.pathname === '/gmail/v1/users/me/messages') {
       const q = u.searchParams.get('q') ?? '';
       const unreadOnly = q.includes('is:unread');
-      return json(200, { messages: this.mails.filter((m) => (!unreadOnly || m.unread) && (!this.honourQuery || searchFinds(m, q))).map((m) => ({ id: m.id })) });
+      return json(200, {
+        messages: this.mails.filter((m) => (!unreadOnly || m.unread) && (!this.honourQuery || searchFinds(m, q))).map((m) => ({ id: m.id, threadId: m.threadId ?? `thr-${m.id}` })),
+      });
     }
     if (u.hostname === 'gmail.googleapis.com') {
+      // A mail sent through the app, read back as Gmail keeps it: its thread and Google's time, nothing of its words.
+      const n = /\/messages\/sent-(\d+)$/.exec(u.pathname);
+      if (n && Number(n[1]) >= 1 && Number(n[1]) <= this.sent.length) {
+        const ms = this.sentAt[Number(n[1]) - 1];
+        return json(200, { id: `sent-${n[1]}`, threadId: `thr-sent-${n[1]}`, labelIds: ['SENT'], ...(ms === undefined ? {} : { internalDate: String(ms) }) });
+      }
       const m = this.mails.find((x) => u.pathname.endsWith(`/messages/${x.id}`));
       if (!m) return json(404, {});
       return json(200, {
         id: m.id,
+        threadId: m.threadId ?? `thr-${m.id}`,
         snippet: m.snippet,
         internalDate: String(Date.parse(m.at)),
         payload: {

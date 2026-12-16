@@ -173,6 +173,11 @@ const APP_LINE =
   /^[^\p{L}\p{N}]*(reminder(\s+set)?|saved|forgot|card\s+(shown|result)|stopped|cancelled|sent\s+at|added\s+at|expired|replaced\s+by|tap\s+approve|already\s+done|set\s+this\s+reminder|nothing\s+(is|was)\s+(sent|set|added)|i\s+could\s+not\s+confirm|google\s+(did|is)\s+not)\b/iu;
 /** Sprint 5, milestone 2 (WA2): the starts of the watchers' own lines ("Stopped watching" is caught by "stopped" above). */
 const WATCH_LINE = /^[^\p{L}\p{N}]*(watching\s*[:：]|heads-up\s*[:：]|it\s+happened\s*[:：]|watchers\s+and\s+calendar|i\s+could\s+not\s+check|start\s+this\s+watcher|nothing\s+is\s+being\s+watched|there\s+is\s+no\s+watcher)/iu;
+/**
+ * Sprint 5, milestone 3 (RA5): the receipts' "Correction:" line, and the older app lines the brain is told of that
+ * were missing here ("Done:", "Reacted:", "Removed:", "Snoozed to ..."). The colon is needed, so "a small correction" passes.
+ */
+const MORE_LINE = /^[^\p{L}\p{N}]*((correction|done|reacted|removed)\s*[:：]|snoozed\s+to\b)/iu;
 /** Never asked about on the agent's own. */
 const SENSITIVE = /\b(pins?|otps?|passwords?|passcodes?|cvv|upi|account\s+number|aadhaa?r|pan\s+card)\b/i;
 
@@ -188,7 +193,7 @@ export function holdsAddress(text: string): boolean {
  */
 export function notPlain(text: string, inside = false): boolean {
   if (holdsAddress(text) || COMMAND.test(text)) return true;
-  return (!inside && (APP_LINE.test(text) || WATCH_LINE.test(text))) || SENSITIVE.test(text);
+  return (!inside && (APP_LINE.test(text) || WATCH_LINE.test(text) || MORE_LINE.test(text))) || SENSITIVE.test(text);
 }
 
 /**

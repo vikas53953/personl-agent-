@@ -21,7 +21,7 @@ import { sweepVoiceTemp, voiceFromSettings, voiceSettings, voiceTmpDir } from '.
 import { imessageRoute } from './channels/imessage/backend.js';
 import { Friend } from './followups.js';
 import { Watchers } from './watchers.js';
-import { Receipts } from './receipts.js';
+import { Receipts, forgetReceipts } from './receipts.js';
 import { sweepTemp } from './temp-sweep.js';
 import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
@@ -104,9 +104,11 @@ async function main(): Promise<void> {
   // The app and the scheduler share the one object. AGENT_WATCHERS=0 in .env leaves them out.
   const watchers = config.brain === 'plan' && process.env.AGENT_WATCHERS?.trim() !== '0' ? new Watchers(store, config.timeZone, () => new Date(), writer, { reader, google }) : undefined;
   // Sprint 5, milestone 3 (CR-10, S5-R2): after a mail he approved went out, his inbox is looked at five times in the next day
-  // for a delivery failure notice, read only, and a correction in fixed words goes out once. Needs Google, so only with the plan
+  // for Gmail's own failure notice in the mail's thread, read only, and a correction in fixed words goes out once per address. Needs Google, so only with the plan
   // brain. The app and the scheduler share the one object. AGENT_RECEIPTS=0 in .env leaves the checks out.
   const receipts = google && process.env.AGENT_RECEIPTS?.trim() !== '0' ? new Receipts(store, config.timeZone, () => new Date(), google) : undefined;
+  // Switched off (or no Google): mails left waiting by an earlier start are forgotten, so their addresses do not stay.
+  if (!receipts) forgetReceipts(store);
   // Working folders left in the temp folder by earlier starts are cleared, a little after start so it never slows the first message.
   setTimeout(() => {
     const n = sweepTemp();
