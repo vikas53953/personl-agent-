@@ -10,7 +10,7 @@ import type { Item } from '../../src/errand/view.js';
 import { Store } from '../../src/store.js';
 import { Vault, type Protector } from '../../src/vault.js';
 import { LOGIN_TEXT, LoginDesk } from '../../src/logins.js';
-import { newRequest } from '../../src/vault-page.js';
+import { buildPage, newRequest } from '../../src/vault-page.js';
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import type { BrainOptions, BrainReply, ChatTurn, OutboundMessage } from '../../src/types.js';
@@ -288,8 +288,13 @@ test('B9: "/logins remove irctc.co.in" (by site, as the console takes it and as 
 // ---------------------------------------------------------------------------------------------------------------
 
 test('B10: the secure page opened outside the Telegram app (a link he forwards to himself, Telegram Desktop or Web where the bridge differs): Save wipes what he typed before it finds it cannot send, so he types it all again', T, async () => {
-  const html = readFileSync(new URL('../../../docs/vault/index.html', import.meta.url), 'utf8');
-  const req = await newRequest('https://owner.github.io/jigri-vault/', 'shop.example');
+  // Changed by the milestone 3 fixer: under the rewritten S6-V2 the repository's page is a template that refuses
+  // every request; his own copy carries the public half of his signing key and takes only requests signed with it.
+  // So the probe opens such a copy with a signed request; what it checks is unchanged.
+  const keys = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
+  const pub = Buffer.from(await crypto.subtle.exportKey('raw', keys.publicKey)).toString('base64url');
+  const html = buildPage(readFileSync(new URL('../../../docs/vault/index.html', import.meta.url), 'utf8'), pub);
+  const req = await newRequest('https://owner.github.io/jigri-vault/', 'shop.example', Date.now(), keys.privateKey);
   const { b, done } = await session({ 'https://owner.github.io/jigri-vault/': html });
   try {
     await b.open(req.url);

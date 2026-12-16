@@ -132,7 +132,16 @@ async function main(): Promise<void> {
   // Sprint 6, milestone 3 (CR-13): saved logins. The vault's key file is made only when the first login is saved.
   // AGENT_VAULT_PAGE is the published secure page (docs/SETUP-VAULT.md); without it logins are typed at the PC
   // with npm run agent:login. AGENT_LOGINS=0 in .env leaves them out.
-  const logins = process.env.AGENT_LOGINS?.trim() !== '0' ? { vault: new Vault(store, join(config.dataDir, 'vault.key')), page: vaultPage(process.env.AGENT_VAULT_PAGE) } : undefined;
+  // A wrong AGENT_VAULT_PAGE never stops the bot: logins by page are off, and the audit and the console say why.
+  let page: string | undefined;
+  try {
+    page = vaultPage(process.env.AGENT_VAULT_PAGE);
+  } catch (e) {
+    const why = e instanceof Error ? e.message : 'AGENT_VAULT_PAGE is not usable';
+    store.audit('login', `secure page off: ${why}`);
+    console.error(`${why} Logins by the secure page are off; they can be typed at the PC.`);
+  }
+  const logins = process.env.AGENT_LOGINS?.trim() !== '0' ? { vault: new Vault(store, join(config.dataDir, 'vault.key')), page } : undefined;
   const app = new App(store, brain, channels, () => new Date(), {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.

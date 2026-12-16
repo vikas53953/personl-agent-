@@ -329,3 +329,31 @@ test('V8-b (S6-V8, law 7, S6R-12 pre-check): a page that keeps the password and 
     await k.done();
   }
 });
+
+test('V6-f (milestone 3 fixes, S6-V6, B4): a login wanted on another site than the one the errand started on is not asked for, and the result names it; a closing picture held back for another site\'s frame is told in one fixed line', T, async () => {
+  const k = await kit();
+  try {
+    // Started on shop.test; the sign-in is on orders.test, where no login is saved: he is not asked.
+    k.fake.script([{ tool: 'open', args: { address: 'https://orders.test/login' } }, { tool: 'look' }, { tool: 'use_login' }, { tool: 'finish', args: { done: false, report: 'It needs a sign-in.' } }]);
+    let since = k.channel.sent.length;
+    await k.ask('find my order', 'shop.test');
+    await k.app.errandIdle();
+    assert.equal(k.loginButton(since), undefined, 'he was asked for a login of another site than the one the errand started on');
+    assert.match(k.answers('use_login')[0]!, /no saved login for orders\.test, and he is not asked/);
+    assert.ok(k.texts(since).some((t) => t.includes(ERRAND_TEXT.loginWanted('orders.test'))), JSON.stringify(k.texts(since)));
+    // Signed in on widget.test, whose account page holds another site's chat box: no picture, one fixed line.
+    await k.vault!.save('widget.test', USER, PW);
+    k.fake.script(signIn('https://widget.test/login', [{ tool: 'see' }]));
+    since = k.channel.sent.length;
+    const photos = k.channel.photos.length;
+    await k.ask('check order 5521 on widget.test', 'widget.test');
+    await k.app.errandIdle();
+    assert.match(k.answers('see')[0]!, /cannot check/);
+    assert.ok(!/password shows in clear/.test(k.answers('see')[0]!));
+    assert.equal(k.channel.photos.length, photos, 'no picture');
+    assert.ok(k.texts(since).includes(ERRAND_TEXT.noPicture), JSON.stringify(k.texts(since)));
+    k.noLeak();
+  } finally {
+    await k.done();
+  }
+});

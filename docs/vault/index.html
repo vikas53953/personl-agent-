@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-NI6tvxm1XfhQSH5avzxCt0lfPa/luJ3zrJ4c2GjE/YY='; style-src 'sha256-smJA2/rViXTbySRsQA0+yWKeZkBjxRQAzYkhx9Iykpo='; img-src 'none'; connect-src 'none'; font-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zH11QBn29aOTJbxMLQll8PdjWWz/ify0lBEVJjZauRQ='; style-src 'sha256-smJA2/rViXTbySRsQA0+yWKeZkBjxRQAzYkhx9Iykpo='; img-src 'none'; connect-src 'none'; font-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
@@ -28,26 +28,31 @@ button:disabled { opacity: 0.55; }
 </head>
 <body>
 <main>
+<noscript><p class="site">This page needs JavaScript</p><p class="what">Open it from the button in your chat with Jigri, in the Telegram app. Nothing was typed and nothing was sent.</p></noscript>
 <section id="form" class="hidden">
 <p class="for">Login for</p>
 <p class="site" id="site"></p>
 <p class="what">This goes encrypted to your own PC. Telegram and this page's host cannot read it. Jigri can use it on this site only, and cannot show it to you or to anyone.</p>
 <label for="user">User name or email</label>
-<input id="user" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="256">
+<input id="user" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="256">
 <label for="pass">Password</label>
-<input id="pass" type="password" autocomplete="off" maxlength="256">
+<input id="pass" type="password" autocomplete="current-password" maxlength="256">
 <button id="save" type="button">Save</button>
 <p class="note bad hidden" id="msg"></p>
 </section>
 <section id="error" class="hidden">
 <p class="site">This page needs a request from Jigri</p>
-<p class="what">It was opened without a valid request, or the request is damaged. Nothing was typed and nothing was sent. Ask Jigri again, for example with /logins add and the site, and use the new button.</p>
+<p class="what" id="why">It was opened without a valid request, or the request is damaged. Nothing was typed and nothing was sent. Ask Jigri again, for example with /logins add and the site, and use the new button.</p>
 </section>
 </main>
 <script>
 "use strict";
 const PROTOCOL = 'jigri-vault-1';
 const PADDED = 2048;
+/* The public half of the owner's own signing key. Written by "npm run agent:login -- page"; until then this page refuses every request. */
+const SIGNING_KEY = 'NOT-SET';
+/* Telegram Web's own address: the only page this one hands anything to when it runs in a frame. */
+const TELEGRAM_WEB = 'https://web.telegram.org';
 
 function b64uEncode(bytes) {
   let s = '';
@@ -71,11 +76,30 @@ function readRequest(search) {
   const k = q.get('k') || '';
   const s = q.get('s') || '';
   const r = q.get('r') || '';
+  const g = q.get('g') || '';
   const key = b64uDecode(k);
   if (!key || key.length !== 65 || key[0] !== 4) return null;
   if (!/^[0-9a-f]{32}$/.test(r)) return null;
   if (s.length > 253 || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(s)) return null;
-  return { key: key, site: s, id: r };
+  const sig = g ? b64uDecode(g) : null;
+  return { key: key, site: s, id: r, sig: sig, signed: k + '|' + s + '|' + r };
+}
+
+function personalised(signingKey) {
+  return typeof signingKey === 'string' && /^[A-Za-z0-9_-]{87}$/.test(signingKey);
+}
+
+/* True only when the request carries a signature of the owner's own key over k|s|r. */
+async function checkRequest(subtle, req, signingKey) {
+  if (!req || !personalised(signingKey) || !req.sig || req.sig.length !== 64) return false;
+  const raw = b64uDecode(signingKey);
+  if (!raw || raw.length !== 65 || raw[0] !== 4) return false;
+  try {
+    const pub = await subtle.importKey('raw', raw, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    return await subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pub, req.sig, new TextEncoder().encode(req.signed));
+  } catch (e) {
+    return false;
+  }
 }
 
 async function sealLogin(subtle, req, user, password) {
@@ -100,17 +124,48 @@ async function sealLogin(subtle, req, user, password) {
   return JSON.stringify({ v: 1, r: req.id, e: b64uEncode(pub), i: b64uEncode(iv), c: b64uEncode(ct) });
 }
 
-function postEvent(w, type, data) {
-  const json = JSON.stringify(data);
-  if (w.TelegramWebviewProxy && typeof w.TelegramWebviewProxy.postEvent === 'function') { w.TelegramWebviewProxy.postEvent(type, json); return true; }
-  if (w.external && typeof w.external.notify === 'function') { w.external.notify(JSON.stringify({ eventType: type, eventData: data })); return true; }
-  if (w.parent && w.parent !== w) { w.parent.postMessage(JSON.stringify({ eventType: type, eventData: data }), '*'); return true; }
+/* In a frame: true when the page that frames this one is not Telegram Web (as far as the browser tells). */
+function framedByOther(w) {
+  if (!w.parent || w.parent === w) return false;
+  const a = w.location && w.location.ancestorOrigins;
+  if (a && typeof a.length === 'number' && a.length) return a[0] !== TELEGRAM_WEB;
   return false;
 }
 
-function start(w, d) {
+/* Which of Telegram's own bridges there is: the app's (TelegramWebviewProxy), window.external.notify, or a frame in Telegram Web. */
+function bridgeOf(w) {
+  if (w.TelegramWebviewProxy && typeof w.TelegramWebviewProxy.postEvent === 'function') return 'proxy';
+  if (w.external && typeof w.external.notify === 'function') return 'notify';
+  if (w.parent && w.parent !== w && !framedByOther(w)) return 'frame';
+  return null;
+}
+
+function postEvent(w, type, data) {
+  const json = JSON.stringify(data);
+  const b = bridgeOf(w);
+  if (b === 'proxy') { w.TelegramWebviewProxy.postEvent(type, json); return true; }
+  if (b === 'notify') { w.external.notify(JSON.stringify({ eventType: type, eventData: data })); return true; }
+  if (b === 'frame') { w.parent.postMessage(JSON.stringify({ eventType: type, eventData: data }), TELEGRAM_WEB); return true; }
+  return false;
+}
+
+/* The user name holds the password (typed into both boxes): refused before anything is sealed. */
+function sameAsPassword(user, password) {
+  return user === password.trim() || user.indexOf(password) >= 0 || (password.trim().length >= 4 && user.indexOf(password.trim()) >= 0);
+}
+
+async function start(w, d) {
+  const fail = function (why) {
+    if (why) d.getElementById('why').textContent = why;
+    d.getElementById('form').classList.add('hidden');
+    d.getElementById('error').classList.remove('hidden');
+  };
+  if (framedByOther(w)) return fail('This page was opened inside another page, not by Telegram. Nothing was typed and nothing was sent. Use the button in your chat with Jigri.');
+  postEvent(w, 'web_app_ready', {});
+  postEvent(w, 'web_app_expand', {});
+  if (!personalised(SIGNING_KEY)) return fail('This copy of the page was never made for your PC, so it takes no request. Nothing was typed and nothing was sent. At the PC run npm run agent:login -- page and publish the file it writes.');
   const req = readRequest(w.location.search);
-  if (!req) { d.getElementById('error').classList.remove('hidden'); return; }
+  if (!req || !(await checkRequest(w.crypto.subtle, req, SIGNING_KEY))) return fail('');
   d.getElementById('site').textContent = req.site;
   d.getElementById('form').classList.remove('hidden');
   const user = d.getElementById('user');
@@ -118,24 +173,29 @@ function start(w, d) {
   const save = d.getElementById('save');
   const msg = d.getElementById('msg');
   const say = function (t) { msg.textContent = t; msg.classList.remove('hidden'); };
+  const noBridge = 'Open this page from the button in your chat with Jigri, in the Telegram app. From here nothing can be sent.';
+  if (!bridgeOf(w)) say(noBridge);
   save.addEventListener('click', async function () {
-    if (!user.value.trim() || !pass.value) { say('Type both the user name and the password.'); return; }
+    const u = user.value.trim();
+    if (!u || !pass.value) { say('Type both the user name and the password.'); return; }
+    if (sameAsPassword(u, pass.value)) { say('The user name holds the password. Type the user name in its own box. Nothing was sent.'); return; }
+    if (!bridgeOf(w)) { say(noBridge + ' Nothing was sent.'); return; }
     save.disabled = true;
     let block;
     try {
-      block = await sealLogin(w.crypto.subtle, req, user.value.trim(), pass.value);
+      block = await sealLogin(w.crypto.subtle, req, u, pass.value);
     } catch (e) {
       save.disabled = false;
       say('That is too long to send. Nothing was sent.');
       return;
     }
-    user.value = '';
-    pass.value = '';
     if (!postEvent(w, 'web_app_data_send', { data: block })) {
       save.disabled = false;
-      say('Open this page from the button in your chat with Jigri. Nothing was sent.');
+      say(noBridge + ' Nothing was sent.');
       return;
     }
+    user.value = '';
+    pass.value = '';
     postEvent(w, 'web_app_close', {});
   });
 }

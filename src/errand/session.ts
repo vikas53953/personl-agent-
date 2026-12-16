@@ -7,7 +7,7 @@ import { NoBrowser, findBrowser } from '../picture.js';
 import { removeDir } from '../temp-sweep.js';
 import { BrowserGone, CdpTimeout, Driver, VIEW, accountEntries, errandArgs, type CdpEvent } from './driver.js';
 import { Guard, REFUSED, onSite, parseAddress, plainHost, type Refusal, type Resolver } from './guard.js';
-import { baseSite, loginSiteOf } from './site.js';
+import { baseSite, loginSiteOf, siteName } from './site.js';
 import { INVISIBLE, fieldKind, finalPress, shownValue, signInPress, userStepPress, type ControlDesc, type FieldKind, type FinalReason } from './press.js';
 import { ITEMS_MAX, agentCall, type Aim, type Item, type RawControl, type RawField, type Snapshot } from './view.js';
 
@@ -121,6 +121,11 @@ export interface LookResult extends ActResult {
 
 export interface SeeResult extends ActResult {
   png?: Uint8Array;
+  /**
+   * Why no screenshot was taken (milestone 3, B4): a secret shows in clear, or (after a saved password was typed) the
+   * page holds a part the app cannot read: a frame of another site or a closed shadow root.
+   */
+  refused?: 'secret' | 'unreadable';
 }
 
 /** One filled field as the approval card shows it (S6-E5). */
@@ -205,7 +210,8 @@ function changedSpellings(p: string): string[] {
 
 /** The secret with white space, a line break or a sign between any of its characters ("T r 0 u b", "T-r-0-u-b"). */
 function spacedPattern(p: string): RegExp {
-  const gap = '[\\s\\u00a0\\u2000-\\u200a\\u202f\\u205f\\u3000|,.·•*_\\-]*';
+  // Any run of signs that are no letter and no digit (A10): spaces, slashes, colons, quotes, anything.
+  const gap = '[^\\p{L}\\p{N}]{0,8}?';
   return new RegExp([...p].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(gap), 'gu');
 }
 
@@ -335,6 +341,11 @@ export class ErrandBrowser {
   private readonly autoSent: { words: string; host: string; why?: string }[] = [];
   /** Hosts where the sign-in press after a saved login was made (S6-V7): the errand's line of fact says so. */
   private readonly signedIn: string[] = [];
+  /** The sign-in pass and the user-name-step pass are once per errand (S6-V7, A4, A11). */
+  private signInUsed = false;
+  private userStepUsed = false;
+  /** use_login typed into this document: its next press may be the sign-in a page's script sends (B1). */
+  private loginPending: { targetId: string; doc: number; kind: 'signIn' | 'userStep' } | undefined;
 
   private constructor(
     private readonly driver: Driver,
@@ -626,7 +637,8 @@ export class ErrandBrowser {
       return;
     }
     const sends = method !== 'GET' && method !== 'HEAD';
-    const v = await this.guard.request({ url, method, topLevel });
+    const fromPage = !!this.current && String(p.frameId ?? '') === this.current.targetId;
+    const v = await this.guard.request({ url, method, topLevel, fromPage });
     if (!v.ok) {
       this.refusal(v.why, url, topLevel);
       return void (await fail('BlockedByClient'));
@@ -652,8 +664,16 @@ export class ErrandBrowser {
       const one = this.oneFor;
       this.oneFor = undefined;
       if (one.login === 'signIn') {
+        this.signInUsed = true;
+        this.loginPending = undefined;
         if (one.host && !this.signedIn.includes(one.host)) this.signedIn.push(one.host);
-      } else this.autoSent.push({ words: one.words, host: one.host, ...(one.login ? { why: 'the user name of a saved login' } : {}) });
+      } else {
+        if (one.login === 'userStep') {
+          this.userStepUsed = true;
+          this.loginPending = undefined;
+        }
+        this.autoSent.push({ words: one.words, host: one.host, ...(one.login ? { why: 'the user name of a saved login' } : {}) });
+      }
     }
     const serve = this.opts.testPages;
     if (serve) {
@@ -1003,7 +1023,7 @@ export class ErrandBrowser {
       method: raw.method,
       hidden: raw.hidden,
       ...(raw.link !== undefined ? { link: raw.link } : {}),
-      fields: raw.fields.map((f) => ({ kind: fieldKind(f.tag, f.type, f.hints), label: f.label, value: f.value, filled: f.filled, byErrand: this.byErrand(f), visible: f.visible })),
+      fields: raw.fields.map((f) => ({ kind: fieldKind(f.tag, f.type, f.hints), label: f.label, value: f.value, filled: f.filled, byErrand: this.byErrand(f), visible: f.visible, ...(f.handOver ? { handOver: true } : {}) })),
     };
   }
 
@@ -1026,7 +1046,7 @@ export class ErrandBrowser {
    * Judges a press (S6-B6) on what it really activates. Refused: the answer for the runner. Allowed: what the press
    * may send is opened (exactly one request: that form to its own address by its own method; a GET form needs none).
    */
-  private async judge(raw: RawControl, n: number, what: 'click' | 'enter' | 'focus'): Promise<{ refused?: ActResult; how: string }> {
+  private async judge(raw: RawControl, n: number, what: 'click' | 'enter' | 'focus'): Promise<{ refused?: ActResult; how: string; login?: 'signIn' | 'userStep' }> {
     // Ticking a real box commits nothing by itself; the press that sends the form is judged.
     if (what !== 'enter' && raw.realBox) return { how: '' };
     const desc = this.desc(raw);
@@ -1034,12 +1054,16 @@ export class ErrandBrowser {
     const words = this.wordsLine(raw);
     let how = '';
     let login: 'signIn' | 'userStep' | undefined;
+    const site = this.guard.tiedTo;
     if (verdict.final) {
-      const signIn = raw.secretForm && desc.submits && signInPress(desc, true);
-      const userStep = !signIn && raw.userForm && desc.submits && userStepPress(desc, true);
+      // Once per errand (S6-V7): once signed in, no form passes as a sign-in or a user-name step again (A4, A11).
+      const signIn = !this.signInUsed && !!site && raw.secretForm && desc.submits && signInPress(desc, true);
+      const userStep = !signIn && !this.signInUsed && !this.userStepUsed && !!site && raw.userForm && desc.submits && userStepPress(desc, true);
       if (signIn || userStep) {
-        // The one pass of that form is used up now (S6-V7).
+        // The pass is used up now.
         await this.inPage('unsecret', { n, gen: this.gen });
+        if (signIn) this.signInUsed = true;
+        else this.userStepUsed = true;
         how = signIn ? ' (sign-in after a saved login)' : ' (the user name of a saved login)';
         login = signIn ? 'signIn' : 'userStep';
       } else {
@@ -1054,11 +1078,23 @@ export class ErrandBrowser {
         return { refused: { ok: false, final: true, says }, how: '' };
       }
     }
-    if (desc.submits && raw.method !== 'get') {
-      this.guard.allowOne(raw.action, raw.method === 'post' ? 'POST' : raw.method);
-      this.oneFor = { words, host: await this.pageHost(), ...(login ? { login } : {}) };
+    // B1: a press after use_login on the same page whose words commit nothing (a script button, a form the page's
+    // script sends by fetch) may be the sign-in: its one sending to the site goes, and counts as the sign-in once it
+    // really left. The pass is used only by a sending that went.
+    const pending = this.loginPending;
+    if (!login && !verdict.final && what !== 'focus' && pending && site && this.current && pending.targetId === this.current.targetId && pending.doc === this.current.doc && raw.link === undefined && (raw.secretForm || raw.userForm || raw.fields.length === 0)) {
+      const unused = pending.kind === 'signIn' ? !this.signInUsed : !this.signInUsed && !this.userStepUsed;
+      if (unused) login = pending.kind;
     }
-    return { how };
+    if (login && site) {
+      // One sending of the page itself to the site it is tied to, by any address (the form's or a script's).
+      this.guard.allowOneOnSite(site);
+      this.oneFor = { words, host: await this.pageHost(), login };
+    } else if (desc.submits && raw.method !== 'get') {
+      this.guard.allowOne(raw.action, raw.method === 'post' ? 'POST' : raw.method);
+      this.oneFor = { words, host: await this.pageHost() };
+    }
+    return { how, ...(login ? { login } : {}) };
   }
 
   private async pageHost(): Promise<string> {
@@ -1155,7 +1191,9 @@ export class ErrandBrowser {
       async () => {
         const off = this.offSite();
         if (off) return off;
-        if (await this.secretShows()) return { ok: false, says: 'No screenshot: a saved password shows in clear on the page, or may show where the app cannot read the page.' };
+        const why = await this.secretState();
+        if (why === 'unreadable') return { ok: false, refused: 'unreadable', says: 'No screenshot: after the sign-in the page holds a part the app cannot check (a frame of another site or a closed part). Use look to read the page.' };
+        if (why) return { ok: false, refused: 'secret', says: 'No screenshot: a saved password shows in clear on the page (or a code he gave), or the page could not be checked.' };
         const r = await this.driver.send<{ data: string }>('Page.captureScreenshot', { format: 'png' }, this.current!.sessionId, PAGE_MS);
         return { ok: true, says: 'Screenshot taken.', png: new Uint8Array(Buffer.from(r.data, 'base64')) };
       },
@@ -1170,12 +1208,18 @@ export class ErrandBrowser {
    * from another site (the app cannot read those). When it cannot tell: true.
    */
   async secretShows(): Promise<boolean> {
-    if (!this.secrets.length) return false;
+    return (await this.secretState()) !== undefined;
+  }
+
+  /** Why no screenshot may be taken now: a secret shows ('secret', also when the page cannot be read), a part cannot be checked ('unreadable'). */
+  private async secretState(): Promise<'secret' | 'unreadable' | undefined> {
+    if (!this.secrets.length) return undefined;
     const r = await this.inPage<{ parts: string[]; foreign: number }>('clear');
-    if ('error' in r) return true;
-    if (this.secretTyped && (r.foreign > 0 || (await this.closedShadow()))) return true;
+    if ('error' in r) return 'secret';
     const all = r.parts.join('\n');
-    return hideIn(all, this.secrets) !== all.replace(INVISIBLE, '');
+    if (hideIn(all, this.secrets) !== all.replace(INVISIBLE, '')) return 'secret';
+    if (this.secretTyped && (r.foreign > 0 || (await this.closedShadow()))) return 'unreadable';
+    return undefined;
   }
 
   /** True when the page in view holds a closed shadow root (read by the browser's own view of the page). */
@@ -1223,13 +1267,19 @@ export class ErrandBrowser {
     const words = this.wordsLine(raw);
     const b = await this.before();
     const opened = this.tabOrder;
+    const signedBefore = this.signedIn.length;
+    const autoBefore = this.autoSent.length;
     await this.mouseClick(a.x, a.y);
     if (raw.realBox) await this.inPage('mark', { n, gen: this.gen });
     this.audit(`errand: press ${raw.kind} "${words}"${j.how}`);
     await this.settle();
     await this.newTab(b, opened);
     const changed = await this.changed(b);
-    return { ok: true, says: `Pressed "${words}".${changed === 'none' ? ' Nothing changed on the page.' : changed === 'new page' ? ' A new page opened.' : ' The page changed.'}`, changed };
+    // B1: the runner is told truthfully whether the sign-in really went.
+    let login = '';
+    if (j.login === 'signIn') login = this.signedIn.length > signedBefore ? ' The sign-in was sent to the site.' : ' No sign-in left the page with this press.';
+    else if (j.login === 'userStep') login = this.autoSent.length > autoBefore ? ' The user name was sent to the site.' : ' No user name was sent by this press.';
+    return { ok: true, says: `Pressed "${words}".${changed === 'none' ? ' Nothing changed on the page.' : changed === 'new page' ? ' A new page opened.' : ' The page changed.'}${login}`, changed };
   }
 
   /** Clicks into field n so the keys go there. The click is judged when it lands on something else than the field (S6-B6). */
@@ -1294,8 +1344,30 @@ export class ErrandBrowser {
       if (typeof text !== 'string' || text.length > 2000) return { ok: false, says: 'That text cannot be typed.' };
       const can = await this.inPage<{ password: boolean; type: string }>('canType', { n, gen: this.gen });
       if ('error' in can) return this.itemError(can);
-      return this.typeIn(n, text, can.type);
+      if (PICKED.has(can.type)) return this.typeIn(n, text, can.type);
+      // A2: written into the field itself, never through the cursor; marked as handed over (B3).
+      const b = await this.before();
+      const r = await this.fill(n, text, 'hand');
+      if (!r.ok) return r;
+      this.typed.add(text);
+      await this.settle();
+      return { ok: true, says: r.says, changed: await this.changed(b) };
     });
+  }
+
+  /**
+   * Milestone 3 (A2): writes `text` into field n itself, from the app's own world of the page's main frame (the
+   * value's own setter, then the events typing fires), never through the cursor. `as`: a saved user name, a saved
+   * password (only into a password field), or what he handed over. Fixed words only.
+   */
+  private async fill(n: number, text: string, as: 'user' | 'secret' | 'hand', userStep = false): Promise<ActResult> {
+    const r = await this.inPage<{ same: boolean }>('fill', { n, gen: this.gen, text, as, userStep });
+    if ('error' in r) {
+      if (r.error === 'framed') return { ok: false, says: 'Not typed: that field is inside a frame, not on the page itself.' };
+      if (r.error === 'notpassword') return { ok: false, says: 'Not typed: a saved password goes only into a password field.' };
+      return this.itemError(r);
+    }
+    return { ok: true, says: r.same ? 'Typed.' : 'Typed, but the field does not hold it as typed.' };
   }
 
   /** Types `text` into field n (not a password field): the body of `type`, also used by the app for a saved user name. */
@@ -1543,56 +1615,71 @@ export class ErrandBrowser {
       this.audit('errand: refused a saved password for a field that is not a password field');
       return { ok: false, says: 'Not typed: a saved password goes only into a password field.' };
     }
-    const focus = await this.focusField(n);
-    if (focus) return focus;
     this.secretTyped = true;
-    await this.replaceText(secret);
-    await this.inPage('mark', { n, gen: this.gen, secret: true });
+    const r = await this.fill(n, secret, 'secret');
+    if (!r.ok) {
+      this.audit('errand: refused a saved password for that field');
+      return r;
+    }
     this.audit('errand: typed a saved password into a password field');
-    const back = await this.inPage<{ same: boolean }>('readback', { n, gen: this.gen, text: secret });
-    return { ok: true, says: 'error' in back || back.same ? 'Typed.' : 'Typed, but the field does not hold it as typed.' };
+    return r;
   }
 
   /**
-   * Milestone 3 (S6-V6): types a saved login into the page in view, for the app (use_login). The page is numbered
-   * afresh; the user name goes into the form's user field when there is one, the password only into a field of kind
-   * password. Before anything is typed the errand is tied to the page's site (S6-V7) and the password registered as
-   * a secret. The answer is fixed words; `typed` is true when anything was typed (or the user name stood there).
+   * Milestone 3 (S6-V6): types a saved login into the page in view, for the app (use_login). `site` is the site the
+   * login was saved for: the page must be exactly that site (https, the usual port, with or without "www."), checked
+   * before the errand is tied, again before the user name and again before the password (A1); without it, the page's
+   * own site stands in. The errand is tied to the site first (S6-V7) and the password registered as a secret. Both go
+   * into the fields themselves from the app's own world of the main frame, never through the cursor (A2). The
+   * answer is fixed words; `typed` is true when anything was typed (or the user name stood there).
    */
-  useLogin(user: string, secret: string): Promise<ActResult & { typed?: boolean }> {
+  useLogin(user: string, secret: string, site?: string): Promise<ActResult & { typed?: boolean }> {
     return this.act<ActResult & { typed?: boolean }>(async () => {
+      const expect = site !== undefined ? siteName(site) : await this.loginSite();
+      if (!expect) return { ok: false, says: 'Not typed: the page in view is not an https page of a site a login can be saved for.' };
+      const moved = { ok: false, says: `Not typed: the page in view is no longer on ${expect}, the site of the saved login.` };
+      const still = async () => (await this.loginSite()) === expect;
+      if (!(await still())) return moved;
+      if (this.guard.tiedTo && !onSite(expect, this.guard.tiedTo)) return { ok: false, says: `Not typed: this errand is tied to ${this.guard.tiedTo}.` };
+      // Tied first: from here what the page shows cannot be carried to another site.
+      if (!this.guard.tiedTo) this.tieTo(expect);
       const off = this.offSite();
       if (off) return off;
+      if (!(await still())) return moved;
       const snap = await this.inPage<Snapshot>('snapshot', { max: ITEMS_MAX, skip: 0 });
       if ('error' in snap) return this.itemError(snap);
       this.looked = true;
       this.gen = snap.gen;
       this.skip = 0;
       this.lastTotal = snap.skipped + snap.items.length + snap.more;
-      const f = await this.inPage<{ pw: number; user: number; userValue: string; notSignIn?: boolean }>('loginFields', { gen: this.gen });
+      const f = await this.inPage<{ pw: number; user: number; userValue: string; notSignIn?: boolean; framed?: boolean }>('loginFields', { gen: this.gen });
       if ('error' in f) return this.itemError(f);
       if (f.notSignIn) return { ok: false, says: 'Not typed: this page asks for a new password (a sign-up or a change of password), not a sign-in.' };
       if (!f.pw && !f.user) return { ok: false, says: "Not typed: there is no sign-in field on this page. Open the site's sign-in page, look, then call use_login again." };
-      // Tied first: from here what the page shows cannot be carried to another site.
-      const host = await this.pageHost();
-      if (!host) return { ok: false, says: 'Not typed: the page in view has no site.' };
-      if (!this.guard.tiedTo) this.tieTo(host);
+      if (f.framed) return { ok: false, says: 'Not typed: the sign-in fields are inside a frame, not on the page itself. A saved login is typed only into the page itself.' };
       this.registerSecret(secret);
+      const tab = this.current!;
       let typedUser = false;
       if (f.user && user) {
         if (f.userValue.trim() !== user.trim()) {
-          const r = await this.typeIn(f.user, user, 'text');
+          if (!(await still())) return moved;
+          const r = await this.fill(f.user, user, 'user', !f.pw);
           if (!r.ok) return { ok: false, says: 'Not typed: the user name field did not take the saved user name.' };
-        }
+          this.typed.add(user);
+        } else if (!f.pw) await this.inPage('mark', { n: f.user, gen: this.gen, user: true });
         typedUser = true;
-        if (!f.pw) await this.inPage('mark', { n: f.user, gen: this.gen, user: true });
       }
       if (f.pw) {
+        if (!(await still())) return { ...moved, ...(typedUser ? { typed: true } : {}) };
         const r = await this.secretInto(f.pw, secret);
         if (!r.ok) return { ...r, ...(typedUser ? { typed: true } : {}) };
-        return { ok: true, typed: true, says: `Typed the saved ${typedUser ? 'user name and password' : 'password'}${r.says === 'Typed.' ? '' : ', but the field does not hold it as typed'}. Look again, then press the sign-in button: that one press needs no approval.` };
+        this.loginPending = { targetId: tab.targetId, doc: tab.doc, kind: 'signIn' };
+        const pass = this.signInUsed ? ' The sign-in press of this errand was used already: a press now needs his approval (press_final).' : ' Look again, then press the sign-in button: that one press needs no approval.';
+        return { ok: true, typed: true, says: `Typed the saved ${typedUser ? 'user name and password' : 'password'}${r.says === 'Typed.' ? '' : ', but the field does not hold it as typed'}.${pass}` };
       }
-      return { ok: true, typed: true, says: 'Typed the saved user name. Look again and press the button that goes on (that one press needs no approval); when the page asks for the password, call use_login again.' };
+      this.loginPending = { targetId: tab.targetId, doc: tab.doc, kind: 'userStep' };
+      const pass = this.signInUsed || this.userStepUsed ? ' The pass for this step was used already: a press now needs his approval (press_final).' : ' Look again and press the button that goes on (that one press needs no approval); when the page asks for the password, call use_login again.';
+      return { ok: true, typed: true, says: `Typed the saved user name.${pass}` };
     });
   }
 

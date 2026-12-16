@@ -265,6 +265,12 @@ export class StatusLine {
     return true;
   }
 
+  /** Steps that wait for their moment (a hold, a gap) are dropped; later steps are shown as usual (E8-c: a tap was taken). */
+  hush(): void {
+    this.unhold();
+    if (this.live) this.quiet(this.live);
+  }
+
   /** Something else was sent to him while the line is on show (a "still working" notice): the answer must then come below it. */
   passedBy(): void {
     if (this.live) this.live.passed = true;

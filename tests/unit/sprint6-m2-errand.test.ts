@@ -606,19 +606,25 @@ test('E8-c shutdown sends nothing and keeps the record; after a restart one line
   const path = join(dir, 'agent.sqlite');
   const fake = fakeRunner();
   const profileDir = join(dir, 'profiles');
+  // Cleaned up in finally whatever fails (the fixer of milestone 3: a failure here once left the errand running and
+  // the process waiting for minutes, with its folders in temp).
+  let app: App | undefined;
+  let store: Store | undefined;
+  let store2: Store | undefined;
   try {
     const hands = new FakeHands();
     const brain = new CheckBrain();
     brain.delayMs = 1;
-    const store = new Store(path);
+    store = new Store(path);
     const channel = new LiveChannel();
     const { errandWeb } = await import('../real-ai/errand-kit.js');
     const web = errandWeb();
     const errands = { browser: errandBrowser({ profileDir, testPages: web.serve, resolver: async () => ['93.184.216.34'] }), runner: fake.runner, writer: new Writer() };
-    const app = new App(store, brain, channel, () => new Date(), { timeZone: 'Asia/Kolkata', feel: { ...FEEL_ON, burstMs: 0, bubbleMs: 0 }, hands, errands });
-    await app.start();
-    const code = app.gate.newPairingCode();
-    const say = async (text: string) => (await app.enqueue({ channel: 'telegram', senderId: OWNER, chatId: OWNER, text, at: new Date() }), await app.idle());
+    const a1 = new App(store, brain, channel, () => new Date(), { timeZone: 'Asia/Kolkata', feel: { ...FEEL_ON, burstMs: 0, bubbleMs: 0 }, hands, errands });
+    app = a1;
+    await a1.start();
+    const code = a1.gate.newPairingCode();
+    const say = async (text: string) => (await a1.enqueue({ channel: 'telegram', senderId: OWNER, chatId: OWNER, text, at: new Date() }), await a1.idle());
     await say('/start');
     await say(code);
     fake.script(BOOK_STEPS([{ tool: 'press_final', args: { n: { label: 'Book now' }, what: 'books it' } }, { sleep: 30_000 }]));
@@ -626,16 +632,20 @@ test('E8-c shutdown sends nothing and keeps the record; after a restart one line
     await say('book it');
     assert.ok(await until(() => channel.sent.some((m) => m.buttons?.some((b) => b.data.startsWith('er:'))), 30_000));
     const card = channel.sent.find((m) => m.buttons?.some((b) => b.data.startsWith('er:')))!;
-    await app.enqueue({ channel: 'telegram', senderId: OWNER, chatId: OWNER, text: '', at: new Date(), tap: { proposalId: '', choice: 'cancel', data: card.buttons![0]!.data, ackId: 'a1' } });
+    await a1.enqueue({ channel: 'telegram', senderId: OWNER, chatId: OWNER, text: '', at: new Date(), tap: { proposalId: '', choice: 'cancel', data: card.buttons![0]!.data, ackId: 'a1' } });
     assert.ok(await until(() => channel.edits.some((e) => /Approved and pressed at/.test(e.text)), 20_000));
     const sent = channel.sent.length;
-    await app.stopErrand();
+    await a1.stopErrand();
+    app = undefined;
     assert.equal(errandOpen(), false);
-    assert.equal(channel.sent.length, sent, 'shutdown sends nothing');
+    // Read a moment later too: a status step that was waiting must not go out after the shutdown began.
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(channel.sent.length, sent, `shutdown sends nothing: ${JSON.stringify(channel.sent.slice(sent).map((m) => m.text))}`);
     assert.ok(store.getKv(ERRAND_KEY), 'the record is kept');
     store.close();
+    store = undefined;
     // The restart.
-    const store2 = new Store(path);
+    store2 = new Store(path);
     const channel2 = new LiveChannel();
     const app2 = new App(store2, brain, channel2, () => new Date(), { timeZone: 'Asia/Kolkata', feel: { ...FEEL_ON, burstMs: 0, bubbleMs: 0 }, hands, errands });
     await app2.start();
@@ -645,8 +655,10 @@ test('E8-c shutdown sends nothing and keeps the record; after a restart one line
     assert.equal(store2.getKv(ERRAND_KEY), undefined, 'said once');
     assert.ok(store2.recentMessages(5).some((m) => m.text === lines[0] && m.tainted));
     assert.equal(errandOpen(), false, 'no errand is resumed');
-    store2.close();
   } finally {
+    await app?.stopErrand().catch(() => undefined);
+    store?.close();
+    store2?.close();
     fake.done();
     removeDir(dir);
   }

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 /**
  * Sprint 6, milestone 3 (S6-V2): the app's side of the secure page (docs/vault/index.html).
@@ -9,6 +9,11 @@ import { randomBytes } from 'node:crypto';
  * (salt: the request id, info: the site) and encrypts {site, user, password, request id} with AES-256-GCM (the
  * request id and the site are its extra data). The plaintext is padded to a fixed length so the block does not tell
  * how long the password is. The block goes back through Telegram as the Web App's data; only this side can open it.
+ *
+ * Signed requests (A8): the app signs "k|s|r" with its long-term ECDSA P-256 key (vault.signingKey) and adds the
+ * signature to the address as `g`. The owner's own copy of the page (made by `npm run agent:login -- page`, from the
+ * template docs/vault/index.html) carries the public half and refuses any request it cannot verify; the template
+ * itself refuses every request.
  *
  * The page's script and this file are two writings of one protocol: a unit row runs the page's own functions under
  * Node against these, so they cannot drift.
@@ -51,23 +56,55 @@ export interface LoginRequest {
   expires: number;
 }
 
-/** The page's address: `{page}?k={public key}&s={site}&r={request id}`. */
-export function pageAddress(page: string, publicKey: string, site: string, id: string): string {
+/** The page's address: `{page}?k={public key}&s={site}&r={request id}`, and `&g={signature}` when signed. */
+export function pageAddress(page: string, publicKey: string, site: string, id: string, signature?: string): string {
   const u = new URL(page);
   u.search = '';
   u.hash = '';
   u.searchParams.set('k', publicKey);
   u.searchParams.set('s', site);
   u.searchParams.set('r', id);
+  if (signature) u.searchParams.set('g', signature);
   return u.href;
 }
 
-/** A new request for `site` on the page at `page` (AGENT_VAULT_PAGE). */
-export async function newRequest(page: string, site: string, now = Date.now()): Promise<LoginRequest> {
+/** What the signature covers: "k|s|r", as the address carries them. */
+export function signedText(publicKey: string, site: string, id: string): string {
+  return `${publicKey}|${site}|${id}`;
+}
+
+/**
+ * A new request for `site` on the page at `page` (AGENT_VAULT_PAGE), signed with `signKey` (the vault's long-term
+ * ECDSA key) when given. An unsigned request is refused by every page; only tests make one.
+ */
+export async function newRequest(page: string, site: string, now = Date.now(), signKey?: CryptoKey): Promise<LoginRequest> {
   const pair = (await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits'])) as CryptoKeyPair;
   const publicKey = b64u(new Uint8Array(await subtle.exportKey('raw', pair.publicKey)));
   const id = randomBytes(16).toString('hex');
-  return { id, site, url: pageAddress(page, publicKey, site, id), privateKey: pair.privateKey, publicKey, expires: now + REQUEST_MS };
+  const sig = signKey ? b64u(new Uint8Array(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, signKey, enc.encode(signedText(publicKey, site, id))))) : undefined;
+  return { id, site, url: pageAddress(page, publicKey, site, id, sig), privateKey: pair.privateKey, publicKey, expires: now + REQUEST_MS };
+}
+
+/** The line of the template that the owner's copy replaces with his public key. */
+const KEY_LINE = /const SIGNING_KEY = '[^'\n]*';/;
+
+const cspHash = (t: string) => `'sha256-${createHash('sha256').update(t, 'utf8').digest('base64')}'`;
+
+/**
+ * The page as a file (S6-V2, A8): the template with `publicKey` (base64url, 65 raw bytes) written in, and its
+ * content policy's script and style hashes computed for the text that results. Without a key: the template with its
+ * hashes made right (it refuses every request). Throws on a template that is not the page.
+ */
+export function buildPage(template: string, publicKey?: string): string {
+  if (!KEY_LINE.test(template)) throw new Error('not the page template');
+  if (publicKey !== undefined && !/^[A-Za-z0-9_-]{87}$/.test(publicKey)) throw new Error('not a public key');
+  const html = publicKey === undefined ? template : template.replace(KEY_LINE, `const SIGNING_KEY = '${publicKey}';`);
+  const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1];
+  const style = /<style>([\s\S]*?)<\/style>/.exec(html)?.[1];
+  if (script === undefined || style === undefined) throw new Error('not the page template');
+  return html
+    .replace(/script-src '[^']*'/, `script-src ${cspHash(script)}`)
+    .replace(/style-src '[^']*'/, `style-src ${cspHash(style)}`);
 }
 
 /** The AES-GCM key both sides derive. */

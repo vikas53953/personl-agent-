@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { Store } from '../../src/store.js';
 import { VAULT_ERROR, Vault, VaultError, dpapiProtector, fileProtector, type Protector } from '../../src/vault.js';
-import { DATA_MAX, PADDED, newRequest, openBlock, pageAddress } from '../../src/vault-page.js';
+import { DATA_MAX, PADDED, buildPage, newRequest, openBlock, pageAddress } from '../../src/vault-page.js';
 import { LOGIN_TEXT, LoginDesk } from '../../src/logins.js';
 import { bareSuffix, baseSite, loginSiteOf, siteName } from '../../src/errand/site.js';
 import { Guard } from '../../src/errand/guard.js';
@@ -62,7 +62,9 @@ test('V1-a (S6-V1): a login is saved encrypted; list, sites and has never give t
     assert.equal(vault.list()[0]!.n, 1);
     // The API: the only method that takes a callback is use, and it returns a boolean.
     const methods = Object.getOwnPropertyNames(Vault.prototype).filter((k) => k !== 'constructor');
-    assert.deepEqual(methods.sort(), ['dataKey', 'has', 'list', 'loadKey', 'onSaved', 'remove', 'save', 'sites', 'use'].sort());
+    // The fixer of milestone 3 added the signing key of the page's requests (S6-V2 as rewritten: it gives a CryptoKey
+    // that cannot be exported, and a public key) and reset (B6): neither hands out a password.
+    assert.deepEqual(methods.sort(), ['dataKey', 'has', 'list', 'loadKey', 'loadSigning', 'onSaved', 'remove', 'reset', 'save', 'signingKey', 'signingPath', 'sites', 'use'].sort());
     let got: [string, string] | undefined;
     assert.equal(await vault.use('www.shop.test', async (u, p) => void (got = [u, p])), true);
     assert.deepEqual(got, [USER, PW]);
@@ -222,6 +224,12 @@ test('V1-f (S6-V7): the one press of the user-name step after a saved user name;
 // S6-V2: the secure page and the app's side of it
 // ---------------------------------------------------------------------------------------------------------------
 
+/** A signing key pair as the vault makes one: the private half, and the public half as his page carries it. */
+async function signer(): Promise<{ privateKey: CryptoKey; publicKey: string }> {
+  const keys = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
+  return { privateKey: keys.privateKey, publicKey: Buffer.from(await crypto.subtle.exportKey('raw', keys.publicKey)).toString('base64url') };
+}
+
 const HTML = readFileSync(new URL('../../../docs/vault/index.html', import.meta.url), 'utf8');
 const sha = (t: string) => `sha256-${createHash('sha256').update(t, 'utf8').digest('base64')}`;
 
@@ -241,7 +249,19 @@ test('V2-a (S6-V2): the page is one static file: a strict policy whose hashes fi
   assert.ok(!/\sstyle=|\son[a-z]+=/i.test(HTML), 'no inline style or handler (the policy would block them)');
   assert.match(HTML, /This goes encrypted to your own PC\. Telegram and this page's host cannot read it\./);
   assert.match(HTML, /prefers-color-scheme: dark/);
-  assert.match(HTML, /autocomplete="off"/);
+  // Changed by the milestone 3 fixer (lead's decision): the fields say what they hold, so the phone's own password
+  // manager can fill them; and a line for a browser with scripts off.
+  assert.match(HTML, /autocomplete="username"/);
+  assert.match(HTML, /autocomplete="current-password"/);
+  assert.match(HTML, /<noscript>/);
+  // The template carries no key: it refuses every request until "agent:login -- page" makes his own copy.
+  assert.match(script, /const SIGNING_KEY = 'NOT-SET';/);
+  const pub = 'B' + 'A'.repeat(86);
+  const own = buildPage(HTML, pub);
+  const ownScript = /<script>([\s\S]*?)<\/script>/.exec(own)![1]!;
+  assert.ok(ownScript.includes(`const SIGNING_KEY = '${pub}';`));
+  assert.ok(own.includes(`script-src '${sha(ownScript)}'`), 'his copy\'s script hash is computed for it');
+  assert.ok(own.includes(`style-src '${sha(style)}'`));
 });
 
 test('V2-b (S6-V2): the page\'s own script (run under Node) seals what the app\'s side opens; every block has the same length; a changed block, another request\'s key and another site do not open', async () => {
@@ -249,7 +269,10 @@ test('V2-b (S6-V2): the page\'s own script (run under Node) seals what the app\'
   const req = await newRequest(PAGE, 'shop.test');
   const u = new URL(req.url);
   assert.equal(`${u.origin}${u.pathname}`, PAGE);
+  // Changed by the milestone 3 fixer: a request made with the signing key carries its signature as "g" (S6-V2).
   assert.deepEqual([...u.searchParams.keys()], ['k', 's', 'r']);
+  const signed = new URL((await newRequest(PAGE, 'shop.test', Date.now(), (await signer()).privateKey)).url);
+  assert.deepEqual([...signed.searchParams.keys()], ['k', 's', 'r', 'g']);
   assert.equal(u.searchParams.get('s'), 'shop.test');
   assert.equal(req.privateKey.extractable, false, 'the private key cannot leave memory');
   const r = page.readRequest(u.search)!;
@@ -286,16 +309,25 @@ test('V2-c (S6-V2): the bridge posts the block as Telegram\'s web-events say on 
   const w: Record<string, unknown> = {};
   w.parent = { postMessage: (d: string, origin: string) => got.push(['parent', d, origin]) };
   assert.equal(page.postEvent(w, 'web_app_data_send', { data: 'B' }), true);
-  assert.deepEqual(got.pop(), ['parent', '{"eventType":"web_app_data_send","eventData":{"data":"B"}}', '*']);
+  // Changed by the milestone 3 fixer (A8): in a frame the block goes only to Telegram Web's own address, never to "*".
+  assert.deepEqual(got.pop(), ['parent', '{"eventType":"web_app_data_send","eventData":{"data":"B"}}', 'https://web.telegram.org']);
+  // Framed by another page (as far as the browser tells): nothing is posted at all.
+  const framed: Record<string, unknown> = { location: { ancestorOrigins: ['https://evil.test'] } };
+  framed.parent = { postMessage: () => got.push('leaked') };
+  assert.equal(page.postEvent(framed, 'web_app_data_send', { data: 'B' }), false);
+  assert.equal(got.length, 0);
   const alone: Record<string, unknown> = {};
   alone.parent = alone;
   assert.equal(page.postEvent(alone, 'web_app_data_send', { data: 'B' }), false);
 });
 
-test('V2-d (S6-V2): the page in use: no request shows the error state; Save seals, clears both fields and posts the block, then closes', async () => {
-  const html = HTML;
-  const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1]!;
-  const start = new Function(`${script}\nreturn start;`)() as (w: object, d: object) => void;
+test('V2-d (S6-V2, A8): the page in use: only his own copy takes a request, and only one signed with his key; Save seals, posts the block, then clears both fields and closes', async () => {
+  // Changed by the milestone 3 fixer for the rewritten S6-V2: the page made by "agent:login -- page" carries the
+  // public half of his signing key; the template and a request signed by another key show the error state.
+  const mine = await signer();
+  const other = await signer();
+  const own = buildPage(HTML, mine.publicKey);
+  const startOf = (html: string) => new Function(`${/<script>([\s\S]*?)<\/script>/.exec(html)![1]!}\nreturn start;`)() as (w: object, d: object) => Promise<void>;
   const el = () => {
     const classes = new Set(['hidden']);
     const listeners: Record<string, () => Promise<void>> = {};
@@ -305,23 +337,43 @@ test('V2-d (S6-V2): the page in use: no request shows the error state; Save seal
     const els: Record<string, ReturnType<typeof el>> = {};
     return { els, getElementById: (id: string) => (els[id] ??= el()) };
   };
-  const d1 = doc();
-  start({ location: { search: '?k=bad' }, crypto }, d1);
-  assert.equal(d1.els.error!.classList.has('hidden'), false, 'the error state shows');
-  assert.equal(d1.els.form?.classList.has('hidden') ?? true, true);
-  const req = await newRequest(PAGE, 'shop.test');
+  const refused = async (html: string, search: string, why: string) => {
+    const posted: string[] = [];
+    const d = doc();
+    await startOf(html)({ location: { search }, crypto, TelegramWebviewProxy: { postEvent: (t: string) => posted.push(t) } }, d);
+    assert.equal(d.els.error!.classList.has('hidden'), false, `${why}: the error state shows`);
+    assert.equal(d.els.form?.classList.has('hidden') ?? true, true, `${why}: no form`);
+    assert.ok(!posted.includes('web_app_data_send'), `${why}: nothing sent`);
+  };
+  await refused(own, '?k=bad', 'no request');
+  const good = await newRequest(PAGE, 'shop.test', Date.now(), mine.privateKey);
+  await refused(HTML, new URL(good.url).search, 'the template');
+  await refused(own, new URL((await newRequest(PAGE, 'shop.test', Date.now(), other.privateKey)).url).search, 'another key');
+  await refused(own, new URL((await newRequest(PAGE, 'shop.test')).url).search, 'no signature');
+  const forged = new URL(good.url);
+  forged.searchParams.set('s', 'evil.test');
+  await refused(own, forged.search, 'the site changed under the signature');
   const posted: [string, string][] = [];
   const d2 = doc();
-  start({ location: { search: new URL(req.url).search }, crypto, TelegramWebviewProxy: { postEvent: (t: string, j: string) => posted.push([t, j]) } }, d2);
+  await startOf(own)({ location: { search: new URL(good.url).search }, crypto, TelegramWebviewProxy: { postEvent: (t: string, j: string) => posted.push([t, j]) } }, d2);
   assert.equal(d2.els.site!.textContent, 'shop.test', 'the site in large type');
   d2.els.user!.value = USER;
   d2.els.pass!.value = PW;
   await d2.els.save!.listeners.click!();
   assert.equal(d2.els.user!.value, '');
   assert.equal(d2.els.pass!.value, '');
-  assert.deepEqual(posted.map((p) => p[0]), ['web_app_data_send', 'web_app_close']);
-  const data = (JSON.parse(posted[0]![1]) as { data: string }).data;
-  assert.deepEqual(await openBlock(req, data), { user: USER, password: PW });
+  assert.deepEqual(posted.map((p) => p[0]), ['web_app_ready', 'web_app_expand', 'web_app_data_send', 'web_app_close']);
+  const data = (JSON.parse(posted[2]![1]) as { data: string }).data;
+  assert.deepEqual(await openBlock(good, data), { user: USER, password: PW });
+  // A6 on the page: the password typed into the user name box too is not sent.
+  const d3 = doc();
+  const p3: string[] = [];
+  await startOf(own)({ location: { search: new URL(good.url).search }, crypto, TelegramWebviewProxy: { postEvent: (t: string) => p3.push(t) } }, d3);
+  d3.els.user!.value = `${PW}`;
+  d3.els.pass!.value = PW;
+  await d3.els.save!.listeners.click!();
+  assert.ok(!p3.includes('web_app_data_send'));
+  assert.equal(d3.els.user!.value, PW, 'kept, to be corrected');
 });
 
 test('V2-e (S6-V2): Telegram: one web_app button in a reply keyboard and nothing else; the keyboard removed; web_app_data comes in as data, from a private chat only', async () => {
@@ -526,15 +578,20 @@ function consoleIo(lines: string[]) {
 test('V3-b (S6-V3): agent:login add, list and remove; the password is never printed; two different passwords or a bad site save nothing', async () => {
   const v = vaultIn();
   try {
+    // Changed by the milestone 3 fixer: piped input is taken only with --stdin (a console that cannot hide the password is refused).
     let c = consoleIo([USER, PW, PW]);
-    assert.equal(await loginTool(['add', 'https://www.Shop.test/x'], v.vault, c.io), 0);
+    assert.equal(await loginTool(['add', 'shop.test'], v.vault, c.io), 1);
+    assert.match(c.out(), /not a console that can hide the password/);
+    assert.equal(v.vault.has('shop.test'), false);
+    c = consoleIo([USER, PW, PW]);
+    assert.equal(await loginTool(['add', 'https://www.Shop.test/x', '--stdin'], v.vault, c.io), 0);
     assert.match(c.out(), /Login for shop\.test\. The password is not shown while you type\.[\s\S]*Saved the login for shop\.test\./);
     assert.ok(!c.out().includes(PW));
     c = consoleIo([]);
     assert.equal(await loginTool(['list'], v.vault, c.io), 0);
     assert.equal(c.out(), `1. shop.test, user ${USER}\n`);
     c = consoleIo([USER, PW, 'other']);
-    assert.equal(await loginTool(['add', 'bank.test'], v.vault, c.io), 1);
+    assert.equal(await loginTool(['add', 'bank.test', '--stdin'], v.vault, c.io), 1);
     assert.match(c.out(), /The two passwords differ\. Nothing was saved\./);
     assert.equal(v.vault.has('bank.test'), false);
     c = consoleIo([]);
@@ -556,7 +613,7 @@ test('V3-c (S6-V3): the console command, as its own process, saves into the data
     const desk = new LoginDesk({ vault: bot, send: async () => undefined, keep: () => undefined, audit: () => undefined });
     const waiting = desk.waitFor('shop.test', 30_000);
     const tool = new URL('../../src/tools/login.js', import.meta.url).pathname;
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', tool, 'add', 'shop.test'], { env: { ...process.env, AGENT_DATA_DIR: dir }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', tool, 'add', 'shop.test', '--stdin'], { env: { ...process.env, AGENT_DATA_DIR: dir }, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
     child.stdout.on('data', (d) => (out += String(d)));
     child.stderr.on('data', (d) => (out += String(d)));
@@ -639,4 +696,123 @@ test('V9 (S6-V9): the workings say never to ask for a password, PIN or card numb
   const t = handTools([]).find((x) => x.name === 'save_login')!;
   assert.deepEqual(t.inputSchema.required, ['site']);
   assert.deepEqual(Object.keys(t.inputSchema.properties), ['site'], 'a site only: never a user name or a password');
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Milestone 3 fixes (the two checkers' findings, docs/sprint6/test-contract.md rows VF-1 to VF-6)
+// ---------------------------------------------------------------------------------------------------------------
+
+test('VF-1 (S6-V2, A8): the signing key is made once, beside the vault key and wrapped the same way; a second vault reads the same key; reset deletes it and every login after a typed yes', async () => {
+  const v = vaultIn();
+  try {
+    const a = await v.vault.signingKey(true);
+    assert.equal(a.privateKey.extractable, false, 'the private half cannot leave memory');
+    assert.match(a.publicKey, /^[A-Za-z0-9_-]{87}$/);
+    const file = readFileSync(join(v.dir, 'vault-sign.key'), 'utf8');
+    assert.equal((JSON.parse(file) as { kind: string }).kind, 'test', 'wrapped by the same protector');
+    if (process.platform !== 'win32') assert.equal(statSync(join(v.dir, 'vault-sign.key')).mode & 0o777, 0o600);
+    const again = new Vault(v.store, join(v.dir, 'vault.key'), testProtector());
+    const b = await again.signingKey(true);
+    assert.equal(b.publicKey, a.publicKey, 'made once: the second reads the first');
+    const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, b.privateKey, new TextEncoder().encode('x'));
+    const pub = await crypto.subtle.importKey('raw', Buffer.from(a.publicKey, 'base64url'), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    assert.ok(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pub, sig, new TextEncoder().encode('x')));
+    // No temporary file is left beside them (the first write is to a temporary name, then linked).
+    await v.vault.save('shop.test', USER, PW);
+    const { readdirSync } = await import('node:fs');
+    assert.deepEqual(readdirSync(v.dir).filter((f) => f.endsWith('.tmp')), []);
+    // reset: refused without a typed yes, then everything goes.
+    let c = consoleIo(['no']);
+    assert.equal(await loginTool(['reset'], v.vault, c.io), 1);
+    assert.equal(v.vault.has('shop.test'), true);
+    c = consoleIo(['yes']);
+    assert.equal(await loginTool(['reset'], v.vault, c.io), 0);
+    assert.equal(v.vault.list().length, 0);
+    assert.deepEqual(readdirSync(v.dir).filter((f) => f.endsWith('.key')), []);
+  } finally {
+    v.done();
+  }
+});
+
+test('VF-2 (S6-V2, A8): "agent:login -- page" writes his own copy with the public half and its own hashes; that copy takes the desk\'s requests', async () => {
+  const v = vaultIn();
+  try {
+    const out = join(v.dir, 'site', 'index.html');
+    const c = consoleIo([]);
+    assert.equal(await loginTool(['page', out], v.vault, c.io, { template: new URL('../../../docs/vault/index.html', import.meta.url).pathname }), 0, c.out());
+    const own = readFileSync(out, 'utf8');
+    const key = await v.vault.signingKey(false);
+    assert.ok(own.includes(`const SIGNING_KEY = '${key.publicKey}';`));
+    const script = /<script>([\s\S]*?)<\/script>/.exec(own)![1]!;
+    assert.ok(own.includes(`script-src '${sha(script)}'`));
+    // The desk signs with the same key: the copy's own script accepts the request; the template does not.
+    const sent: OutboundMessage[] = [];
+    const desk = new LoginDesk({ vault: v.vault, page: PAGE, send: async (m) => void sent.push(m), keep: () => undefined, audit: () => undefined });
+    assert.equal(await desk.ask('shop.test', 'telegram', 'owner'), true);
+    const search = new URL(sent[0]!.webApp!.url).search;
+    const check = (html: string) => new Function(`${/<script>([\s\S]*?)<\/script>/.exec(html)![1]!}\nreturn (s) => checkRequest(crypto.subtle, readRequest(s), SIGNING_KEY);`)() as (s: string) => Promise<boolean>;
+    assert.equal(await check(own)(search), true);
+    assert.equal(await check(HTML)(search), false);
+  } finally {
+    v.done();
+  }
+});
+
+test('VF-3 (A6, A9, B5, B6, B7, B9 and the ask texts): the desk\'s words', async () => {
+  const v = vaultIn();
+  try {
+    await assert.rejects(v.vault.save('shop.test', `x${PW}`, PW), (e: unknown) => e instanceof VaultError && e.why === 'same');
+    assert.equal(LOGIN_TEXT.button('irctc.co.in'), 'Type the login for irctc.co.in');
+    const long = 'a'.repeat(30) + '.' + 'b'.repeat(30) + '.test';
+    assert.equal(LOGIN_TEXT.button(long), 'Type the login', 'never a cut of the name');
+    assert.ok(LOGIN_TEXT.ask(long).includes(long), 'the message carries the whole name');
+    assert.ok(!/goes on/.test(LOGIN_TEXT.askErrand('shop.test')), 'the runner is told to finish without it');
+    assert.match(LOGIN_TEXT.locked, /agent:login -- reset/);
+    const sent: OutboundMessage[] = [];
+    const desk = new LoginDesk({ vault: v.vault, page: PAGE, send: async (m) => void sent.push(m), keep: () => undefined, audit: () => undefined });
+    await v.vault.save('shop.test', USER, PW);
+    await desk.ask('shop.test', 'telegram', 'owner');
+    assert.match(sent.at(-1)!.text, /You have a saved login for shop\.test; a new one replaces it\./);
+    assert.equal(desk.entry('shop.test')?.site, 'shop.test');
+    assert.equal(desk.entry('https://www.shop.test/x')?.site, 'shop.test');
+    assert.equal(desk.entry('1')?.site, 'shop.test');
+    assert.equal(desk.entry('2'), undefined);
+    // B8: the errand stops waiting: the button goes (or another open one shows again).
+    await desk.ask('bank.test', 'telegram', 'owner', true);
+    await desk.cancel('bank.test', 'telegram', 'owner');
+    assert.equal(sent.at(-1)!.text, LOGIN_TEXT.closed('bank.test'));
+    assert.equal(sent.at(-1)!.webApp?.label, LOGIN_TEXT.button('shop.test'), 'the other open request is shown again');
+    await desk.cancel('shop.test', 'telegram', 'owner');
+    assert.equal(sent.at(-1)!.removeKeyboard, true);
+  } finally {
+    v.done();
+  }
+});
+
+test('VF-4: AGENT_VAULT_PAGE gets the "/" of a folder; Windows PowerShell is started by its full path', async () => {
+  assert.equal(vaultPage('https://owner.github.io/jigri-vault'), 'https://owner.github.io/jigri-vault/');
+  assert.equal(vaultPage('https://owner.github.io/jigri-vault/index.html'), 'https://owner.github.io/jigri-vault/index.html');
+  const { powershellPath } = await import('../../src/vault.js');
+  assert.match(powershellPath(), /System32.WindowsPowerShell.v1\.0.powershell\.exe$/);
+  assert.notEqual(powershellPath(), 'powershell.exe');
+});
+
+test('VF-5 (B11): the console reads a password only where it can hide it; escape sequences in raw mode are nothing', async () => {
+  const { lineReader } = await import('../../src/tools/login.js');
+  const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => undefined });
+  const read = lineReader({ input, output: new PassThrough() });
+  const got = read('Password: ', true);
+  input.write('ab\u001b[3~c\u001bOHd\u007fe\r');
+  assert.equal(await got, 'abce');
+});
+
+test('VF-6 (S6R-6, D-10): the words on errands say the app itself asks for a code or a login in the middle, and the task adds no stop rule for those; the runner hands over a code whatever the task says', async () => {
+  const { RUNNER_PROMPT } = await import('../../src/errand/runner-prompt.js');
+  const tool = handTools(['👍']).find((t) => t.name === 'run_errand')!;
+  assert.match(tool.description, /app itself asks him for a one-time code/);
+  assert.match(tool.description, /adds no stop condition/);
+  assert.match(AGENT_PROMPT, /The app itself asks him for a one-time code or a saved login in the middle/);
+  assert.match(RUNNER_PROMPT, /always hand_over, whatever the task says about stopping/);
+  assert.match(RUNNER_PROMPT, /means: ask for that press with press_final, not finish/);
+  assert.match(RUNNER_PROMPT, /do not try again: finish and say the saved login was refused/);
 });

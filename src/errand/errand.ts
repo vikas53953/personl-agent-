@@ -9,6 +9,7 @@ import { withLastLine } from '../actions/proposal.js';
 import { formatTime } from '../time.js';
 import { plain } from '../followups.js';
 import { ErrandBrowser, ErrandBusy, LIMITS, outsideText, type ActResult, type Limits, type PressResult, type TestPages } from './session.js';
+import { baseSite, siteName } from './site.js';
 import type { RunnerLike } from './runner.js';
 import { ERRAND_TEXT, PRESS_CARD, factLines, jigriLine, lineNote, pressCard, pressLine, quoteSafe, requestOf, runnerNote, taskShort, type ErrandRequest, type PressFact, type PressState } from './texts.js';
 
@@ -195,6 +196,12 @@ export class Errand {
   private lastAddress = '';
   /** Milestone 3: the sites whose login he was asked for in this errand. */
   private readonly loginAsked = new Set<string>();
+  /** S6-V6: the site the errand started on (the site it was given, else the first page opened): the only one he is asked a login for in the middle. */
+  private startSite: string | undefined;
+  /** Sites that wanted a login he has not saved, and was not asked for: the result names them. */
+  private readonly loginMissing: string[] = [];
+  /** The closing screenshot is missing because the page holds parts the app cannot check after a sign-in (B4). */
+  private noPicture = false;
   private closed = false;
   private running: Promise<void> | undefined;
 
@@ -202,6 +209,7 @@ export class Errand {
     this.now = o.now ?? (() => new Date());
     this.startedAt = this.now();
     this.limits = { ...ERRAND_LIMITS, ...o.limits };
+    this.startSite = o.site ? siteOfAddress(o.site) : undefined;
   }
 
   /** The task as the app's lines quote it. */
@@ -344,6 +352,8 @@ export class Errand {
       case 'open':
         doing = 'opening a page';
         r = await s.open(typeof a.address === 'string' ? a.address.slice(0, 2000) : '');
+        // With no site given, the first page opened is where the errand started (S6-V6).
+        if (r.ok && !this.startSite) this.startSite = siteOfAddress(await s.currentAddress().catch(() => '')) ?? siteOfAddress(String(a.address ?? ''));
         break;
       case 'look':
         r = await s.look();
@@ -441,6 +451,7 @@ export class Errand {
     if (n === undefined) return 'Give the number of the control from the last look.';
     const shot = await s.see();
     const ask = await s.askFinal(n, { enter: a.enter === true });
+    const noShot = !shot.png && shot.refused === 'unreadable';
     if (ask.ok === false && (s.over || (ask as ActResult).over)) {
       void this.stop(s.over && s.over !== 'closed' ? s.over : 'its limits ran out');
       return OVER;
@@ -460,6 +471,8 @@ export class Errand {
     try {
       // The card goes as a reply to its screenshot, so the two stay together (S6-E5).
       const photoId = shot.png ? ((await this.o.io.photo(shot.png).catch(() => undefined)) ?? undefined) : undefined;
+      // B4: no picture, and he is told why in one fixed line.
+      if (noShot) await this.o.io.send(ERRAND_TEXT.noPicture).catch(() => undefined);
       try {
         mid = await this.o.io.card(card, [{ label: PRESS_CARD.approve, data: `er:${id}:a` }, { label: PRESS_CARD.cancel, data: `er:${id}:c` }], `Card shown: errand press "${quoteSafe(words)}" on ${pageHost}`, photoId);
       } catch {
@@ -594,6 +607,13 @@ export class Errand {
     const site = await s.loginSite().catch(() => undefined);
     if (!site) return 'No saved login is typed here: the page in view is not an https page of a site a login can be saved for.';
     if (!logins.has(site)) {
+      // S6-V6: he is asked in the middle only for the site the errand started on; for any other the result names it.
+      const started = this.startSite !== undefined && baseSite(site) === baseSite(this.startSite);
+      if (!started) {
+        if (!this.loginMissing.includes(site)) this.loginMissing.push(site);
+        this.o.io.audit('errand: a login was wanted on another site than the one it started on; he was not asked');
+        return `There is no saved login for ${site}, and he is not asked for one in the middle of an errand on another site than the one it started on. Finish and say ${site} needs his login.`;
+      }
       if (this.loginAsked.has(site) || this.loginAsked.size >= this.limits.loginAsks) return `There is no saved login for ${site}. Finish and say the site needs him to sign in.`;
       this.loginAsked.add(site);
       this.status('waiting for your login', site);
@@ -606,12 +626,16 @@ export class Errand {
         s.resumeClock();
       }
       if (this.why || this.closed) return OVER;
-      if (!got) return `He did not save a login for ${site}. Finish and say the site needs him to sign in.`;
+      if (!got) {
+        if (!this.loginMissing.includes(site)) this.loginMissing.push(site);
+        return `He did not save a login for ${site}. Finish and say the site needs him to sign in.`;
+      }
     }
     let r: (ActResult & { typed?: boolean }) | undefined;
     try {
+      // The session checks again that the page is still exactly this site, before each field (A1).
       const found = await logins.use(site, async (user, secret) => {
-        r = await s.useLogin!(user, secret);
+        r = await s.useLogin!(user, secret, site);
       });
       if (!found) return `There is no saved login for ${site}. Finish and say the site needs him to sign in.`;
     } catch {
@@ -657,7 +681,9 @@ export class Errand {
     let address = this.lastAddress;
     if (s && !this.fast && !this.quiet && !s.over) {
       address = (await s.currentAddress().catch(() => '')) || address;
-      shot = (await s.see().catch(() => undefined))?.png;
+      const seen = await s.see().catch(() => undefined);
+      shot = seen?.png;
+      this.noPicture = !shot && seen?.refused === 'unreadable';
     }
     if (s) await s.end(this.why ?? 'finished').catch(() => undefined);
     await this.o.io.statusEnd(this.fast).catch(() => undefined);
@@ -665,7 +691,7 @@ export class Errand {
     // A press whose result was never seen is told so.
     for (const p of this.presses) if (p.state === 'pressing') p.state = 'unseen';
     if (this.quiet) return this.o.io.save(this.record()); // kept for the restart line
-    const fact = factLines(this.presses, address, this.o.tz, this.now(), s?.signIns ? [...s.signIns] : []);
+    const fact = factLines(this.presses, address, this.o.tz, this.now(), s?.signIns ? [...s.signIns] : [], this.loginMissing);
     const told = await this.closing(fact, shot);
     if (this.quiet) return this.o.io.save(this.record());
     this.o.io.save(told ? undefined : { ...this.record(), untold: true });
@@ -679,6 +705,7 @@ export class Errand {
     if (this.why || !this.report) {
       const ok = await this.sendPart(() => io.send(ended()));
       if (ok && shot && !this.fast) await this.sendPart(() => io.photo(shot));
+      else if (ok && this.noPicture && !this.fast) await this.sendPart(() => io.send(ERRAND_TEXT.noPicture));
       return ok;
     }
     const r = this.report;
@@ -691,8 +718,14 @@ export class Errand {
     if (this.halt.signal.aborted) return this.quiet ? false : this.sendPart(() => io.send(ended()));
     const ok = await this.sendPart(() => io.send(fact.join('\n')));
     if (ok && shot && !this.halt.signal.aborted) await this.sendPart(() => io.photo(shot));
+    else if (ok && this.noPicture && !this.halt.signal.aborted) await this.sendPart(() => io.send(ERRAND_TEXT.noPicture));
     return ok;
   }
+}
+
+/** The exact site name of an address (or a bare name), for the site an errand started on. */
+function siteOfAddress(address: string): string | undefined {
+  return address ? siteName(address) : undefined;
 }
 
 /** S6-E8: the one line after a restart, from what was kept. A press under way when it stopped is said so; a time not of today has its date. */

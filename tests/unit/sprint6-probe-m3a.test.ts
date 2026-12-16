@@ -346,7 +346,11 @@ test('A7 (law 4): a host chosen by a page reaches the chat the brain reads as an
       { tool: 'finish', args: { done: false, report: 'It needs a sign-in.' } },
     ]);
     await k.app.errandIdle();
-    assert.ok(k.channel.sent.some((m) => m.webApp && m.text.includes(host)), 'he was asked for a login for the host the page chose');
+    // Changed by the milestone 3 fixer: S6-V6 as the lead rewrote it asks him in the middle of an errand only for the
+    // site the errand started on (shop.test here), so he is not asked for the host the page chose at all; the runner is
+    // told there is none. The probe's point stands: no line naming that host is kept unmarked.
+    assert.ok(!k.channel.sent.some((m) => m.webApp && m.text.includes(host)), 'he was asked for a login for a host the page chose, not the site the errand started on');
+    assert.match(k.answers('use_login')[0] ?? '', /no saved login/i, 'the runner is told there is none');
     const unmarked = k.store.recentMessages(200).filter((t) => !t.tainted && t.role === 'assistant' && t.text.includes(host));
     assert.deepEqual(unmarked.map((t) => t.text), [], 'the page\'s host is in the chat the brain reads, not marked as outside text');
   } finally {

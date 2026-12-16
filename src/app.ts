@@ -701,7 +701,8 @@ export class App {
         ...(opts.logins.page ? { page: opts.logins.page } : {}),
         send: (out) => this.channel.send(out),
         // Only the app's own words go into the chat: never what came from the page.
-        keep: (channel, text) => this.store.addMessage(channel, { role: 'assistant', text }, this.now()),
+        // A line about a login asked for from inside an errand names a site a page chose: kept marked (A7).
+        keep: (channel, text, outside) => this.store.addMessage(channel, { role: 'assistant', text, ...(outside ? { tainted: true } : {}) }, this.now()),
         audit: (detail) => this.store.audit('login', detail),
         now: () => this.now().getTime(),
       });
@@ -788,6 +789,8 @@ export class App {
       this.watchers?.stop(); // a watcher's check being made now is given up; it is made again at the next tick
       // S6-E8: the errand's runner and browser end at once, and its open card is closed.
       // Its fixed words go out before the reply to /stop, and nothing of it comes after (S6-E7).
+      // E8-c: the errand's status line goes quiet the moment the stop begins; no delayed step goes out after it.
+      this.errand?.status?.settle();
       const errandStopped = this.errand ? Promise.race([this.errand.e.stop('you sent /stop', { fast: true }), new Promise<void>((go) => setTimeout(go, ERRAND_STOP_MS).unref())]) : undefined;
       this.store.audit('stop', 'owner sent /stop');
       this.react(m, '🫡');
@@ -2297,6 +2300,7 @@ export class App {
           if (mine.length === 0 && !errandToo) throw new ToolRefused(others.length === 0 && !shownErrand ? 'Nothing else is running now, so there is nothing to stop.' : 'That work is no longer running: it has finished or was stopped already. Nothing was stopped.');
           const told: string[] = [];
           if (errandToo) {
+            shownErrand.status?.settle();
             void shownErrand.e.stop('you asked me to stop it', { fast: true });
             told.push(shownErrand.outside ? 'Stopped: the errand.' : `Stopped: the errand "${shownErrand.e.what}".`);
           }
@@ -2463,11 +2467,13 @@ export class App {
             this.store.audit('approval', 'hands: save_login was not found in his own words; nothing sent');
             throw new ToolRefused(`Nothing was sent: the app did not find him asking for this in his own words. If he did ask in his last message, tell him in a few words to send ${cmd}, which always works. If he did not, say nothing about it.`);
           }
+          let offered: boolean;
           try {
-            await desk.ask(site, m.channel, m.senderId);
+            offered = await desk.ask(site, m.channel, m.senderId);
           } catch {
             throw new ToolRefused(`The button could not be sent. Tell him to send ${cmd}.`);
           }
+          if (!offered) throw new ToolRefused('No button was sent: the saved logins cannot be unlocked on this PC, and the app told him how to start over. Add a line at most.');
           acted = true;
           return desk.way(m.channel) === 'page'
             ? `Sent: the app's own message with the button for ${site} is in the chat. Add a line at most; never ask for the password yourself.`
@@ -2736,14 +2742,15 @@ export class App {
     if (args[0] === 'add') {
       const site = siteName(args[1] ?? '');
       if (!site) return this.send(m, LOGIN_TEXT.badSite);
-      return desk.ask(site, m.channel, m.senderId).catch((e) => {
+      await desk.ask(site, m.channel, m.senderId).catch((e) => {
         this.store.audit('error', `logins add: ${errText(e)}`);
         return this.send(m, 'The button could not be sent. Try again in a moment.');
       });
+      return;
     }
     if (args[0] === 'remove') {
-      const n = Number(args[1]);
-      const entry = Number.isInteger(n) ? desk.vault.list()[n - 1] : undefined;
+      // B9: by its number in the list, or by its site.
+      const entry = desk.entry(args.slice(1).join(' '));
       if (!entry) return this.send(m, `${LOGIN_TEXT.noSuch}\n${desk.listText()}`);
       desk.vault.remove(entry.site);
       const line = LOGIN_TEXT.removed(entry.site);
@@ -2762,8 +2769,11 @@ export class App {
       has: (site) => desk.vault.has(site),
       use: (site, type) => desk.vault.use(site, type),
       ask: async (site, ms, signal) => {
-        await desk.ask(site, channel, to, true);
-        return desk.waitFor(site, ms, signal);
+        if (!(await desk.ask(site, channel, to, true))) return false;
+        const got = await desk.waitFor(site, ms, signal);
+        // B8: the errand stopped waiting (the time ran out, or it ended): the button goes with it.
+        if (!got) await desk.cancel(site, channel, to).catch(() => undefined);
+        return got;
       },
     };
   }
@@ -2862,6 +2872,8 @@ export class App {
       this.store.audit('drop', `${m.channel} errand button press for a card that is not open`);
       return ack(CARD.toastExpired);
     }
+    // E8-c: a status step still waiting to show ("waiting for your tap") is dropped once his tap is taken.
+    held.status?.hush();
     this.store.audit('approval', `errand card ${p[2] === 'a' ? 'approved' : 'cancelled'}`);
     return ack();
   }
@@ -2908,6 +2920,8 @@ export class App {
    * Resolves once the runner is ended (its process tree), the browser closed and their folders removed.
    */
   async stopErrand(): Promise<void> {
+    // E8-c: nothing more goes out at shutdown, a status step waiting for its moment included.
+    this.errand?.status?.settle();
     await this.errand?.e.stop('the app was shut down', { quiet: true });
     await this.errand?.done;
   }

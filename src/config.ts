@@ -103,7 +103,8 @@ export function deadmanUrl(raw: string | undefined): string | undefined {
 
 /**
  * Sprint 6, milestone 3 (S6-V2): AGENT_VAULT_PAGE, the https address where docs/vault/index.html is published (GitHub
- * Pages). Empty: the secure page is off and logins are typed at the PC. Anything but a plain https address is refused.
+ * Pages). Empty: the secure page is off and logins are typed at the PC. Anything but a plain https address is refused
+ * (src/main.ts then leaves the page way off and says why; the bot still starts). A folder's address gets its "/".
  */
 export function vaultPage(raw: string | undefined): string | undefined {
   const url = raw?.trim();
@@ -115,6 +116,9 @@ export function vaultPage(raw: string | undefined): string | undefined {
     throw new Error('AGENT_VAULT_PAGE is not a web address. Leave it empty, or paste the https address of the published login page (see docs/SETUP-VAULT.md).');
   }
   if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) throw new Error('AGENT_VAULT_PAGE must be a plain https address, with no ? or # part (see docs/SETUP-VAULT.md).');
+  // The address of a folder ends with "/": GitHub Pages answers "/repo" with a redirect to "/repo/", which the request
+  // need not survive. A path that names a file (index.html) is kept as it is.
+  if (!u.pathname.endsWith('/') && !/\.html?$/i.test(u.pathname)) u.pathname = `${u.pathname}/`;
   return u.href;
 }
 

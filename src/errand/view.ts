@@ -59,6 +59,8 @@ export interface RawField {
   /** The element was typed in by the errand (the session adds: or it holds a text the errand typed). */
   byErrand: boolean;
   visible: boolean;
+  /** Filled by the app with what he handed over (a code, a captcha's letters, S6-E6): not counted against the sign-in pass (B3). */
+  handOver?: boolean;
 }
 
 export interface RawControl {
@@ -112,6 +114,7 @@ export function pageAgent(op: string, arg: any): any {
   const G = globalThis as any;
   const S = (G.__jigri ||= { items: [] as any[], filled: new WeakSet(), secretForms: new WeakSet(), userForms: new WeakSet(), gen: 0 });
   S.userForms ||= new WeakSet();
+  S.handed ||= new WeakSet();
   const ROLES = new Set(['button', 'link', 'checkbox', 'radio', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'switch', 'combobox', 'textbox', 'searchbox']);
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'META', 'LINK', 'TITLE']);
   const DATES = new Set(['date', 'time', 'month', 'week', 'datetime-local']);
@@ -290,7 +293,7 @@ export function pageAgent(op: string, arg: any): any {
     }
     const hints = [f.getAttribute('autocomplete'), f.getAttribute('name'), f.id, labelOf(f), f.getAttribute('placeholder'), f.getAttribute('inputmode')].map(norm).join(' ');
     const visible = drawn(f) || ((t === 'checkbox' || t === 'radio') && !!(f as any).labels && [...(f as any).labels].some((l: Element) => drawn(l)));
-    return { tag, type: tag === 'textarea' ? 'textarea' : t, hints, label: clip(labelOf(f), 1000), value, filled, byErrand: S.filled.has(f), visible };
+    return { tag, type: tag === 'textarea' ? 'textarea' : t, hints, label: clip(labelOf(f), 1000), value, filled, byErrand: S.filled.has(f), visible, ...(S.handed.has(f) ? { handOver: true } : {}) };
   };
   const isField = (f: Element) => {
     const tag = tagOf(f);
@@ -749,13 +752,21 @@ export function pageAgent(op: string, arg: any): any {
     // Milestone 3 (S6-V6): where a saved login goes on the page in view, by the numbers of the last look. The password
     // only into a field of kind password; the user name into the form's user field: one marked for a user name or a
     // mail by its autocomplete, else the text or mail field just before the password field, else (a page that asks
-    // for the user name first) the single visible text or mail field. Several password fields in one form (a sign-up,
-    // a change of password): none.
+    // for the user name first, B2) a field in a form not sent by GET, or one whose label, name, type or autocomplete
+    // says mail, phone, user or login; a search box is never one. Several password fields in one form (a sign-up, a
+    // change of password): none.
     if (arg.gen !== undefined && arg.gen !== S.gen) return { error: 'stale' };
-    const list = S.items.map((it: any, i: number) => ({ el: it.el as Element, n: i + 1 }));
+    const list = S.items.map((it: any, i: number) => ({ el: it.el as Element, n: i + 1, framed: it.frames.length > 0 }));
     const usable = (el: Element) => el.isConnected && !(el as any).disabled && !(el as any).readOnly && drawn(el);
     const ac = (el: Element) => norm(el.getAttribute('autocomplete')).toLowerCase();
     const textLike = (el: Element) => tagOf(el) === 'input' && ['text', 'email', 'tel', ''].includes(typeOf(el));
+    const hint = (el: Element) => norm([ac(el), el.getAttribute('name'), el.id, typeOf(el), labelOf(el), el.getAttribute('placeholder'), el.getAttribute('aria-label')].join(' ')).toLowerCase();
+    const saysUser = (el: Element) => /e-?mail|phone|mobile|\buser|login|log-in|sign-?in|account|\bid\b/.test(hint(el));
+    const searchy = (el: Element) => typeOf(el) === 'search' || !!el.closest('[role=search],search') || /\bsearch\b|\bq\b/.test(hint(el));
+    const sentByGet = (el: Element) => {
+      const f = formOf(el);
+      return !!f && String(formProp(f, 'method') || 'get').toLowerCase() === 'get';
+    };
     const pws = list.filter((x: any) => isPassword(x.el) && usable(x.el) && !/new-password/.test(ac(x.el)));
     const pw = pws[0];
     // Only fields for a new password: a sign-up or a change of password, never a sign-in.
@@ -764,11 +775,40 @@ export function pageAgent(op: string, arg: any): any {
       const f = formOf(pw.el);
       if (f && elementsOf(f).filter((e) => isPassword(e)).length > 1) return { notSignIn: true };
     }
-    const users = list.filter((x: any) => textLike(x.el) && usable(x.el) && (!pw || formOf(x.el) === formOf(pw.el)));
+    const users = list.filter((x: any) => textLike(x.el) && usable(x.el) && !searchy(x.el) && (pw ? formOf(x.el) === formOf(pw.el) : saysUser(x.el) || (!!formOf(x.el) && !sentByGet(x.el))));
     let user = users.find((x: any) => /\b(username|email)\b/.test(ac(x.el)));
     if (!user && pw) user = users.filter((x: any) => x.n < pw.n).at(-1);
-    if (!user && !pw && users.length === 1) user = users[0];
-    return { pw: pw ? pw.n : 0, user: user ? user.n : 0, userValue: user ? String((user.el as HTMLInputElement).value ?? '') : '' };
+    if (!user && !pw) user = users.length === 1 ? users[0] : users.find((x: any) => saysUser(x.el));
+    return { pw: pw ? pw.n : 0, user: user ? user.n : 0, userValue: user ? String((user.el as HTMLInputElement).value ?? '') : '', framed: !!(pw?.framed || user?.framed) };
+  }
+
+  if (op === 'fill') {
+    // Milestone 3 (A2): a saved user name, a saved password or a code he handed over is written into the element
+    // itself, from the app's own world of the page's main frame: the value set as the browser's own setter sets it,
+    // then the events typing fires. Never through the cursor, so a frame that takes the focus gets nothing. A field
+    // inside a frame is refused.
+    const got = item(arg.n);
+    if (got.error) return got;
+    const it = got.it;
+    if (it.frames.length) return { error: 'framed' };
+    const el = it.el as HTMLInputElement | HTMLTextAreaElement;
+    const tag = tagOf(el);
+    if (tag !== 'input' && tag !== 'textarea') return { error: 'notfield' };
+    if (arg.as === 'secret' && !isPassword(el)) return { error: 'notpassword' };
+    if (tag === 'input' && ['checkbox', 'radio', 'file', 'hidden', 'submit', 'button', 'image', 'reset', 'range', 'color'].includes(typeOf(el))) return { error: 'notfield' };
+    if ((el as any).disabled) return { error: 'disabled' };
+    if ((el as any).readOnly) return { error: 'readonly' };
+    const text = String(arg.text ?? '');
+    const proto = tag === 'textarea' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, text);
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertReplacementText' }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    S.filled.add(el);
+    const f = formOf(el);
+    if (arg.as === 'secret' && f) S.secretForms.add(f);
+    if (arg.as === 'user' && arg.userStep && f) S.userForms.add(f);
+    if (arg.as === 'hand') S.handed.add(el);
+    return { same: Object.getOwnPropertyDescriptor(proto, 'value')!.get!.call(el) === text };
   }
 
   if (op === 'unsecret') {

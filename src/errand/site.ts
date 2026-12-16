@@ -12,12 +12,18 @@ import { hostRefused, isIP } from './guard.js';
  */
 
 /** Second-level labels under a two-letter country ending that are endings themselves ("co.in", "gov.uk", "nic.in"). */
-const SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'ac', 'edu', 'nic', 'res', 'gen', 'ind', 'firm']);
+const SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'ac', 'edu', 'nic', 'res', 'gen', 'ind', 'firm', 'ltd', 'plc', 'me', 'info', 'biz', 'mil', 'int', 'or', 'ne', 'go', 'gob', 'nom', 'sch', 'nhs', 'police', 'mod', 'govt', 'web']);
+
+/**
+ * Shared endings whose own sub-names are endings again (a service, a region: "s3.ap-south-1.amazonaws.com"): the
+ * list cannot tell where the owner's label is, so a host under them is tied to itself exactly (fail closed).
+ */
+const EXACT_UNDER: readonly string[] = ['amazonaws.com', 'cloudapp.azure.com', 'cloudapp.net', 'appspot.com'];
 
 /** Endings under which every sub-site is its own site (shared hosting). A short built-in list, not the whole public list. */
 export const SHARED_SUFFIXES: readonly string[] = [
   'github.io', 'gitlab.io', 'blogspot.com', 'web.app', 'firebaseapp.com', 'vercel.app', 'netlify.app', 'pages.dev', 'workers.dev',
-  'herokuapp.com', 'azurewebsites.net', 'cloudfront.net', 'amazonaws.com', 'appspot.com', 'glitch.me', 'repl.co', 'onrender.com', 'fly.dev',
+  'herokuapp.com', 'azurewebsites.net', 'cloudfront.net', 'amazonaws.com', 'appspot.com', 'cloudapp.azure.com', 'cloudapp.net', 'glitch.me', 'repl.co', 'onrender.com', 'fly.dev',
 ];
 
 /** Lower case, no trailing dot. */
@@ -45,12 +51,18 @@ export function baseSite(host: string): string {
   const h = plain(host);
   if (isIP(h) || h.startsWith('[')) return h;
   const labels = h.split('.').filter(Boolean);
+  if (EXACT_UNDER.some((e) => h === e || h.endsWith(`.${e}`))) return h;
   const shared = sharedEnding(h);
   if (shared) {
     const n = shared.split('.').length;
     return labels.slice(-(Math.min(labels.length, n + 1))).join('.');
   }
-  if (labels.length >= 3 && labels.at(-1)!.length === 2 && SECOND_LEVEL.has(labels.at(-2)!)) return labels.slice(-3).join('.');
+  if (labels.length >= 3 && labels.at(-1)!.length === 2) {
+    if (SECOND_LEVEL.has(labels.at(-2)!)) return labels.slice(-3).join('.');
+    // A short second-level label under a country ending that the list does not know ("x.ab.cd") may be an ending
+    // itself: the exact host, not a guess one level too wide (fail closed, A5).
+    if (labels.at(-2)!.length <= 3) return h;
+  }
   return labels.slice(-2).join('.');
 }
 
@@ -84,6 +96,7 @@ export function loginSiteOf(url: string): string | undefined {
   } catch {
     return undefined;
   }
-  if (u.protocol !== 'https:') return undefined;
+  // https on its usual port only (A3): another port of the same host is another program.
+  if (u.protocol !== 'https:' || u.port !== '') return undefined;
   return siteName(u.href);
 }

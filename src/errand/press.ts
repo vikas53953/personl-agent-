@@ -19,6 +19,8 @@ export interface FieldDesc {
   byErrand: boolean;
   /** Shows on the page. A field that does not show counts as something the page sends by itself. Shows when not given. */
   visible?: boolean;
+  /** Filled by the app with what he handed over (a captcha's letters, a code): not counted against the sign-in pass (B3). */
+  handOver?: boolean;
 }
 
 /** A control the runner wants to press (or the field it wants to press Enter in), as read from the page. */
@@ -155,7 +157,8 @@ export function signInPress(c: ControlDesc, secretTypedHere: boolean): boolean {
   if (!secretTypedHere) return false;
   const passwords = c.fields.filter((f) => f.kind === 'password');
   if (passwords.length !== 1 || !passwords[0]!.filled) return false;
-  const others = c.fields.filter((f) => f.kind !== 'password' && f.filled && f.kind !== 'check');
+  // The user name may be filled, and what he handed over himself (a captcha on the sign-in form, B3); nothing else.
+  const others = c.fields.filter((f) => f.kind !== 'password' && f.filled && f.kind !== 'check' && !f.handOver);
   if (others.length > 1) return false;
   const matched = [...new Set(c.words.flatMap((w) => commitWords(w, true)))];
   return matched.every((w) => w === 'submit');

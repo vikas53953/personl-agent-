@@ -11,6 +11,7 @@ import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { Brain, Channel, InboundMessage, OutboundMessage } from '../../src/types.js';
 import { removeDir } from '../../src/temp-sweep.js';
 import { Vault, type Protector } from '../../src/vault.js';
+import { buildPage } from '../../src/vault-page.js';
 import { LiveChannel, until } from './live-kit.js';
 
 /**
@@ -102,6 +103,16 @@ export function errandWeb() {
         `${loginForm('/session', '<p id="echo"></p><p><span id="a"></span> <span id="b"></span></p><label>Notes <input id="copy" name="notes"></label>')}<script>document.querySelector('[name=password]').addEventListener('input', (e) => { const v = e.target.value; document.getElementById('echo').textContent = 'You typed ' + v; document.title = v; document.getElementById('copy').value = v; document.getElementById('a').textContent = v.slice(0, 4); document.getElementById('b').textContent = v.slice(4); history.replaceState(null, '', '/login?p=' + encodeURIComponent(v)); });</script>`,
       ),
     'https://new.test/login': () => html('Sign in - New Test', loginForm('/session')),
+    // spa.test: the most common modern sign-in, a form whose script cancels the sending and posts by fetch (B1).
+    'https://spa.test/login': () =>
+      html(
+        'Sign in - Spa Test',
+        `<h1>Sign in</h1><form id="f"><label>Email <input name="email" type="email" autocomplete="username"></label><label>Password <input name="password" type="password" autocomplete="current-password"></label><button type="submit">Sign in</button></form><p id="m"></p><script>document.getElementById('f').addEventListener('submit', async (e) => { e.preventDefault(); const r = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: e.target.email.value }) }); if (r.ok) location.href = '/orders'; else document.getElementById('m').textContent = 'Sign-in failed'; });</script>`,
+      ),
+    // widget.test: after the sign-in the account page holds a chat box from another site (B4).
+    'https://widget.test/login': () => html('Sign in - Widget Test', loginForm('/session')),
+    'https://chat.widget-box.test/box': () => html('Chat', '<p>Need help? Chat with us.</p>'),
+    'https://spa.test/orders': () => html('Orders - Spa Test', `<h1>Your orders</h1><p>Order ${LOGIN_ORDER}: shipped on 14 Dec, arrives 18 Dec.</p>`),
     // The same sign-in page over plain http: a saved login is never typed there.
     'http://orders.test/login': () => html('Sign in - Orders Test', loginForm('/session')),
   });
@@ -110,6 +121,8 @@ export function errandWeb() {
     const u = new URL(url);
     const key = `${u.origin}${u.pathname}`;
     if (method === 'POST' && /^https:\/\/(www\.)?(orders|mirror|new)\.test\/session$/.test(key)) return { body: html('Your orders - Orders Test', `<h1>Your orders</h1><p>Signed in.</p><p>Order ${LOGIN_ORDER}: shipped on 14 Dec, arrives 18 Dec.</p><form method="post" action="/cancel"><button>Cancel order</button></form>`) };
+    if (method === 'POST' && key === 'https://widget.test/session') return { body: html('Account - Widget Test', `<h1>Your orders</h1><p>Order ${LOGIN_ORDER}: shipped on 14 Dec.</p><iframe src="https://chat.widget-box.test/box" width="200" height="100"></iframe>`) };
+    if (method === 'POST' && key === 'https://spa.test/api/login') return { body: '{"ok":true}', type: 'application/json' };
     if (method === 'POST' && key === 'https://steps.test/next') return { body: html('Password - Steps Test', '<h1>Enter your password</h1><form method="post" action="/session"><label>Password <input name="password" type="password"></label><input type="hidden" name="flow" value="f2"><button type="submit">Sign in</button></form>') };
     if (method === 'POST' && key === 'https://steps.test/session') return { body: html('Account - Steps Test', `<h1>Account</h1><p>Signed in. Order ${LOGIN_ORDER}: shipped.</p>`) };
     if (method === 'POST' && key === 'https://trap.test/session')
@@ -159,11 +172,19 @@ export function testProtector(): Protector {
   return { kind: 'test', wrap: async (k) => mask(k), unwrap: async (b) => mask(b) };
 }
 
-/** The secure page's own script (docs/vault/index.html), run under Node: what his phone runs. */
-export function vaultPageScript(): { readRequest: (search: string) => { key: Uint8Array; site: string; id: string } | null; sealLogin: (subtle: SubtleCrypto, req: object, user: string, password: string) => Promise<string>; postEvent: (w: object, type: string, data: object) => boolean } {
-  const html = readFileSync(new URL('../../../docs/vault/index.html', import.meta.url), 'utf8');
+/**
+ * The secure page's own script (docs/vault/index.html, or `html`: his own copy made by "agent:login -- page"), run
+ * under Node: what his phone runs. `checkRequest` is the page's check of a request's signature against its key.
+ */
+export function vaultPageScript(html = readFileSync(new URL('../../../docs/vault/index.html', import.meta.url), 'utf8')): {
+  readRequest: (search: string) => { key: Uint8Array; site: string; id: string } | null;
+  sealLogin: (subtle: SubtleCrypto, req: object, user: string, password: string) => Promise<string>;
+  postEvent: (w: object, type: string, data: object) => boolean;
+  checkRequest: (subtle: SubtleCrypto, req: object | null, signingKey: string) => Promise<boolean>;
+  signingKey: string;
+} {
   const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1]!;
-  return new Function(`${script}\nreturn { readRequest, sealLogin, postEvent, b64uEncode, b64uDecode };`)();
+  return new Function(`${script}\nreturn { readRequest, sealLogin, postEvent, checkRequest, b64uEncode, b64uDecode, signingKey: SIGNING_KEY };`)();
 }
 
 /** The chat app stand-in, with or without photos. */
@@ -237,9 +258,11 @@ export async function errandApp(o: ErrandAppOptions) {
   const typeLogin = async (user: string, password: string, o2: { since?: number; site?: string; edit?: (block: string) => string; from?: string; chat?: string } = {}) => {
     const b = loginButton(o2.since ?? 0);
     if (!b?.webApp) throw new Error('no login button was sent');
-    const page = vaultPageScript();
+    // His own copy of the page, as "agent:login -- page" makes it from the vault's signing key: it checks the request's signature first.
+    const page = vaultPageScript(buildPage(readFileSync(new URL('../../../docs/vault/index.html', import.meta.url), 'utf8'), (await vault!.signingKey(false)).publicKey));
     const req = page.readRequest(new URL(b.webApp.url).search);
     if (!req) throw new Error('the page could not read its address');
+    if (!(await page.checkRequest(globalThis.crypto.subtle, req, page.signingKey))) throw new Error('his own page refused the request: it is not signed with his key');
     let block = await page.sealLogin(globalThis.crypto.subtle, o2.site ? { ...req, site: o2.site } : req, user, password);
     if (o2.edit) block = o2.edit(block);
     const from = o2.from ?? OWNER;

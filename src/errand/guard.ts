@@ -244,6 +244,8 @@ export interface Asked {
   method: string;
   /** A document for the page itself (the main frame of a tab), not a frame inside it or a resource. */
   topLevel: boolean;
+  /** Made by the page in view itself (its main frame: its document, a fetch of its script), not a frame or a worker. */
+  fromPage?: boolean;
 }
 
 /**
@@ -256,6 +258,8 @@ export class Guard {
   private sendingUntil = 0;
   /** The one sending a press that passed rule (b) may make: that form, to its own address, by its own method. */
   private one: { url: string; method: string } | undefined;
+  /** The sign-in press after a saved login (B1): one sending of the page itself to its own site, by any address. */
+  private oneSite: string | undefined;
 
   constructor(
     private readonly resolve: Resolver = systemResolver,
@@ -288,10 +292,20 @@ export class Guard {
     this.one = { url: withoutFragment(url), method: method.toUpperCase() };
   }
 
-  /** Closes both again (the next action of the runner). */
+  /**
+   * Milestone 3 (B1): lets through exactly one request that sends data from the page in view itself to `site` (that
+   * site or one under it, https only): the sign-in a page's script sends by fetch, or its form. Used once, or closed
+   * by the next action.
+   */
+  allowOneOnSite(site: string): void {
+    this.oneSite = site;
+  }
+
+  /** Closes them again (the next action of the runner). */
   stopSending(): void {
     this.sendingUntil = 0;
     this.one = undefined;
+    this.oneSite = undefined;
   }
 
   get sendingOpen(): boolean {
@@ -327,6 +341,14 @@ export class Guard {
     if (READING.has(method) || this.sendingOpen) return OK;
     const one = this.one;
     if (one && r.topLevel && method === one.method && withoutFragment(r.url) === one.url) {
+      this.one = undefined;
+      this.oneSite = undefined;
+      return OK;
+    }
+    const site = this.oneSite;
+    const u = parseAddress(r.url);
+    if (site && r.fromPage && u && u.protocol === 'https:' && onSite(plainHost(u), site)) {
+      this.oneSite = undefined;
       this.one = undefined;
       return OK;
     }
