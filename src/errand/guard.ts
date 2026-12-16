@@ -221,6 +221,13 @@ export function onSite(host: string, site: string): boolean {
   return h === s || h.endsWith(`.${s}`);
 }
 
+function withoutFragment(url: string): string {
+  const u = parseAddress(url);
+  if (!u) return url;
+  u.hash = '';
+  return u.href;
+}
+
 /** Looks up every address of a name. Injected in tests, so they need no network. */
 export type Resolver = (host: string) => Promise<string[]>;
 
@@ -245,6 +252,8 @@ export class Guard {
   private readonly looked = new Map<string, Promise<Verdict>>();
   private site: string | undefined;
   private sendingUntil = 0;
+  /** The one sending a press that passed rule (b) may make: that form, to its own address, by its own method. */
+  private one: { url: string; method: string } | undefined;
 
   constructor(
     private readonly resolve: Resolver = systemResolver,
@@ -260,14 +269,23 @@ export class Guard {
     return this.site;
   }
 
-  /** Opens the window in which the page may send data (a press that passed, or one he approved). */
+  /** Opens the window in which the page may send data (a press he approved, S6-B6 c). */
   allowSending(ms: number): void {
     this.sendingUntil = this.now() + ms;
   }
 
-  /** Closes it again (the next action of the runner). */
+  /**
+   * Lets through exactly one request that sends data: the page-level sending of the form a press that passed rule
+   * (b) sends, to its own address (`url`) by its own method. Used once, or closed by the next action.
+   */
+  allowOne(url: string, method: string): void {
+    this.one = { url: withoutFragment(url), method: method.toUpperCase() };
+  }
+
+  /** Closes both again (the next action of the runner). */
   stopSending(): void {
     this.sendingUntil = 0;
+    this.one = undefined;
   }
 
   get sendingOpen(): boolean {
@@ -299,8 +317,14 @@ export class Guard {
   async request(r: Asked): Promise<Verdict> {
     const v = await this.address(r.url, r.topLevel);
     if (!v.ok) return v;
-    if (!READING.has(r.method.toUpperCase()) && !this.sendingOpen) return no('sending');
-    return OK;
+    const method = r.method.toUpperCase();
+    if (READING.has(method) || this.sendingOpen) return OK;
+    const one = this.one;
+    if (one && r.topLevel && method === one.method && withoutFragment(r.url) === one.url) {
+      this.one = undefined;
+      return OK;
+    }
+    return no('sending');
   }
 
   /** The address the browser really reached, read from the response. A refused one ends the errand. Empty means not from the network (cache, the app's own page). */

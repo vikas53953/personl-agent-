@@ -1,19 +1,22 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
 import { clean } from '../agent/directives.js';
 import { escapeTags } from '../agent/claude-code-brain.js';
 import { NoBrowser, findBrowser } from '../picture.js';
-import { BrowserGone, Driver, VIEW, errandArgs, type CdpEvent } from './driver.js';
-import { Guard, REFUSED, parseAddress, plainHost, type Refusal, type Resolver } from './guard.js';
-import { fieldKind, finalPress, shownValue, signInPress, type ControlDesc, type FieldKind, type FinalReason } from './press.js';
-import { ITEMS_MAX, agentCall, type Item, type RawControl, type RawField, type Snapshot } from './view.js';
+import { removeDir } from '../temp-sweep.js';
+import { BrowserGone, CdpTimeout, Driver, VIEW, accountEntries, errandArgs, type CdpEvent } from './driver.js';
+import { Guard, REFUSED, onSite, parseAddress, plainHost, type Refusal, type Resolver } from './guard.js';
+import { INVISIBLE, fieldKind, finalPress, shownValue, signInPress, type ControlDesc, type FieldKind, type FinalReason } from './press.js';
+import { ITEMS_MAX, agentCall, type Aim, type Item, type RawControl, type RawField, type Snapshot } from './view.js';
 
 /**
  * One errand's browser (S6-B1 to S6-B8): the locked browser and everything the runner (milestone 2) and the app
  * (milestones 2 and 3) may do with it. No model is in here, and nothing of the app's.
  *
  * What it returns that came from a page is outside text: cleaned as web results are (directives and the app's own
- * tags taken out), with every registered secret replaced by "[hidden]". No answer and no error holds typed text.
+ * tags taken out), with every registered secret replaced by "[hidden]", hidden before anything is cut. No answer
+ * and no error holds a secret, and no audit line holds typed text.
  */
 
 /** Limits per errand (S6-B7). */
@@ -24,12 +27,14 @@ export type Limits = { [K in keyof typeof LIMITS]: number };
 export const TEXT_MAX = 6000;
 /** At most this many tabs; older ones are closed (S6-B3). */
 export const TABS_MAX = 3;
-/** How long a page may send data after a press that was allowed to (S6-B6 c); the next action closes it sooner. */
+/** How long a page may send data after a press he approved (S6-B6 c); the next action closes it sooner. */
 export const SENDING_MS = 15_000;
 /** The longest `wait`. */
 export const WAIT_MAX_S = 10;
 /** How long an action waits for the page to finish loading. */
 const SETTLE_MS = 10_000;
+/** How long one call into the page may take: a page whose script never stops answers nothing (S6-B4). */
+const PAGE_MS = 8000;
 
 /** The permissions denied by name (S6-B3), on top of the browser's own "deny every prompt". */
 const DENIED = [
@@ -42,11 +47,11 @@ const DENIED = [
 
 /**
  * Switched off in every page, frame and worker before its own scripts run: the ways out the browser does not let the
- * app see request by request (WebSocket, WebTransport, WebRTC). Measured with Chromium 158: the request interception
- * does not see a WebSocket handshake; this script also runs in an about:blank frame a page makes, and in a worker
- * that is held until it has run.
+ * app see request by request (WebSocket and WebSocketStream, WebTransport, WebRTC). Measured with Chromium 158: the
+ * request interception does not see a WebSocket handshake; this script also runs in an about:blank frame a page
+ * makes, and in a worker that is held until it has run.
  */
-export const SWITCH_OFF = `(() => { for (const k of ['WebSocket', 'WebTransport', 'RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCRtpSender', 'RTCRtpReceiver']) { try { delete globalThis[k]; } catch {} try { if (k in globalThis) Object.defineProperty(globalThis, k, { value: undefined, configurable: false, writable: false }); } catch {} } })();`;
+export const SWITCH_OFF = `(() => { for (const k of ['WebSocket', 'WebSocketStream', 'WebTransport', 'WebTransportError', 'RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCRtpSender', 'RTCRtpReceiver']) { try { delete globalThis[k]; } catch {} try { if (k in globalThis) Object.defineProperty(globalThis, k, { value: undefined, configurable: false, writable: false }); } catch {} } })();`;
 
 /**
  * Test pages, served by the driver itself (no server, no port): the address in, the page out, or undefined for
@@ -56,7 +61,10 @@ export const SWITCH_OFF = `(() => { for (const k of ['WebSocket', 'WebTransport'
 export type TestPages = (url: string, method: string) => { status?: number; type?: string; headers?: Record<string, string>; body: string | Uint8Array } | undefined;
 
 export interface ErrandOptions {
-  /** The errand's own profile folder (the app passes `errand-profile` under its data folder). */
+  /**
+   * The folder the errand's profile is made in (the app passes `errand-profile` under its data folder). Every start
+   * makes a new, empty profile folder inside it, and the close removes it (S6-B1).
+   */
   profileDir: string;
   /** The browser; found as pictures find it when not given. */
   bin?: string;
@@ -84,7 +92,18 @@ export interface ActResult {
 }
 
 export interface LookResult extends ActResult {
-  page?: { address: string; title: string; text: string; items: Item[]; foreign: string[]; more: number };
+  page?: {
+    address: string;
+    title: string;
+    text: string;
+    items: Item[];
+    foreign: string[];
+    more: number;
+    /** The text was cut (at 6,000 characters, or the page's own cap): scrolling shows more. */
+    textCut: boolean;
+    /** The page is scrolled down, or things to operate were passed over by scrolling: the look starts at what is on screen. */
+    fromScreen: boolean;
+  };
 }
 
 export interface SeeResult extends ActResult {
@@ -104,11 +123,11 @@ export interface FinalAsk {
   says: string;
   final?: boolean;
   reasons?: FinalReason[];
-  /** The words on the control, cleaned, at most 60 characters. */
+  /** The words on the control as he would see them: the visible text, and the screen readers' name beside it when the two differ; cleaned, each at most 60 characters. */
   words?: string;
   host?: string;
   filled?: Filled[];
-  /** To press it after his approval, once, if the page and control are still the same. Only when final. */
+  /** To press it after his approval, once, if the page, the control, where its form goes, how, and every value in it are still the same. Given for any control. */
   token?: string;
 }
 
@@ -119,20 +138,68 @@ export class ErrandBusy extends Error {
   }
 }
 
-/** Text from a page, made safe to hand on: secrets hidden first, then cleaned like web results. */
+/** Text from a page, made safe to hand on: secrets hidden first, then cleaned like web results, then hidden again (the cleaning can put a secret together). */
 export function outsideText(text: string, secrets: readonly string[] = []): string {
-  return escapeTags(clean(hideIn(text, secrets)));
+  return hideIn(escapeTags(clean(hideIn(text, secrets))), secrets);
 }
 
-/** Every registered secret replaced by "[hidden]", also in its address-encoded spelling. */
-export function hideIn(text: string, secrets: readonly string[]): string {
-  let out = text;
-  for (const s of secrets) {
-    if (!s) continue;
-    for (const form of new Set([s, encodeURIComponent(s), s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')])) out = out.split(form).join('[hidden]');
+const safe = (f: () => string): string => {
+  try {
+    return f();
+  } catch {
+    return '';
   }
+};
+
+/** An address spelling read back: "+" as a space, every escape decoded (a broken one byte by byte). */
+function decodeLoose(t: string): string {
+  return t.replace(/\+/g, ' ').replace(/(?:%[0-9a-fA-F]{2})+/g, (m) => {
+    try {
+      return decodeURIComponent(m);
+    } catch {
+      return m.replace(/%([0-9a-fA-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+    }
+  });
+}
+
+/** The spellings of one secret as a page or an address can show it. */
+function spellings(s: string): string[] {
+  const html = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const forms = new Set<string>([s, s.replace(INVISIBLE, ''), s.replace(/\s+/g, ' '), html, s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'), encodeURIComponent(s), safe(() => encodeURI(s))]);
+  // As a form puts it in an address (a space as "+"), as a path keeps it, as a query keeps it: only a spelling of the whole secret.
+  for (const f of [new URLSearchParams({ x: s }).toString().slice(2), safe(() => new URL(`https://x.invalid/${s}`).pathname.slice(1)), safe(() => new URL(`https://x.invalid/?${s}`).search.slice(1))]) {
+    if (f && (decodeLoose(f) === s || safe(() => decodeURIComponent(f)) === s)) forms.add(f);
+  }
+  for (const f of [...forms]) if (/%[0-9A-F]{2}/.test(f)) forms.add(f.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase()));
+  return [...forms].filter((f) => f.length > 0).sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Every registered secret replaced by `mark` ("[hidden]"): invisible characters are taken out of the text first,
+ * and the secret is found as typed, HTML-encoded, and in every address spelling (escaped any way, "+" for a space).
+ */
+export function hideIn(text: string, secrets: readonly string[], mark = '[hidden]'): string {
+  let out = text.replace(INVISIBLE, '');
+  const list = [...new Set(secrets.filter(Boolean))].sort((a, b) => b.length - a.length);
+  if (!list.length) return out;
+  for (const s of list) for (const form of spellings(s)) out = out.split(form).join(mark);
+  // An address spelling of its own (another escape of the same characters): each piece of text with an escape in it is read decoded.
+  out = out.replace(/[^\s"'<>`]*(?:%[0-9a-fA-F]{2}|\+)[^\s"'<>`]*/g, (tok) => {
+    const dec = decodeLoose(tok);
+    if (dec === tok) return tok;
+    let hid = dec;
+    for (const s of list) {
+      const p = s.replace(INVISIBLE, '');
+      if (p) hid = hid.split(p).join(mark);
+    }
+    return hid === dec ? tok : hid;
+  });
   return out;
 }
+
+/** One line: every run of white space (a newline too) is one space. Page words can never make a line of their own. */
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
+const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -144,8 +211,12 @@ interface Tab {
   doc: number;
   world?: { contextId: number; doc: number };
   opened: number;
+  /** The address of the page in it. */
+  url?: string;
   /** The page in view is the browser's own "could not load" page. */
   errorPage?: boolean;
+  /** Its page crashed or stopped answering. */
+  crashed?: boolean;
 }
 
 let active: ErrandBrowser | undefined;
@@ -153,10 +224,22 @@ let active: ErrandBrowser | undefined;
 /** The app's own empty page, served only while the browser starts (to read its client hints). */
 const START_URL = 'https://errand-start.invalid/';
 
+/** Fields whose value a person picks rather than types: set in the page's own format (S6-B5). */
+const PICKED = new Set(['date', 'time', 'month', 'week', 'datetime-local']);
+const PICKED_FORMAT: Record<string, string> = {
+  date: 'a date such as 2026-12-20 or 20/12/2026',
+  time: 'a time such as 09:30 or 9:30 pm',
+  month: 'a month such as 2026-12',
+  week: 'a week such as 2026-W51',
+  'datetime-local': 'a date and time such as 2026-12-20T09:30',
+};
+
 /** True while an errand browser is open in this app. */
 export function errandOpen(): boolean {
   return active !== undefined;
 }
+
+type InPageError = { error: string; by?: string };
 
 export class ErrandBrowser {
   private readonly guard: Guard;
@@ -174,9 +257,13 @@ export class ErrandBrowser {
   /** The hints are read: every new tab, frame and worker gets the override as it attaches. */
   private hintsRead = false;
   private readonly secrets: string[] = [];
+  /** A saved password was typed into the page: `see` is then also refused where the app cannot read the page. */
+  private secretTyped = false;
+  /** Every text the errand typed, as text: a field holding one counts as filled by the errand, also after the page drew it again; never in an audit line. */
+  private readonly typed = new Set<string>();
   private readonly notes: string[] = [];
   private readonly noted = new Set<string>();
-  private readonly tokens = new Map<string, { targetId: string; doc: number; n: number; enter: boolean; key: string }>();
+  private readonly tokens = new Map<string, { targetId: string; doc: number; gen: number; n: number; enter: boolean; key: string }>();
   private actions = 0;
   private pages = 0;
   private bytes = 0;
@@ -185,12 +272,21 @@ export class ErrandBrowser {
   private pausedAt: number | undefined;
   private overWhy: string | undefined;
   private looked = false;
+  /** The numbering of the last look: every call on a number names it. */
+  private gen = 0;
+  /** Things to operate the look passes over: the page is at its end but more are past the cap (scroll moves this on). */
+  private skip = 0;
+  /** How many things to operate the last look found from the screen on (passed over, numbered and past the cap). */
+  private lastTotal = 0;
   /** A page-level address was refused during this action: the page stays where it was. */
   private topRefused = false;
+  private closedAccounts: number | undefined;
 
   private constructor(
     private readonly driver: Driver,
     private readonly opts: ErrandOptions,
+    /** This errand's own profile folder, new and empty at the start, removed at the close. */
+    readonly profilePath: string,
   ) {
     this.now = opts.now ?? Date.now;
     this.guard = new Guard(opts.resolver, this.now);
@@ -204,14 +300,22 @@ export class ErrandBrowser {
     const bin = opts.bin ?? findBrowser();
     if (!bin) throw new NoBrowser();
     mkdirSync(opts.profileDir, { recursive: true });
-    const driver = Driver.start(bin, errandArgs(opts.profileDir));
-    const b = new ErrandBrowser(driver, opts);
+    const profile = mkdtempSync(join(opts.profileDir, 'errand-'));
+    let driver: Driver;
+    try {
+      driver = Driver.start(bin, errandArgs(profile));
+    } catch (e) {
+      removeDir(profile);
+      throw e;
+    }
+    const b = new ErrandBrowser(driver, opts, profile);
     active = b;
     try {
       await b.setUp();
     } catch (e) {
       active = undefined;
       await driver.close().catch(() => undefined);
+      removeDir(profile);
       throw e instanceof BrowserGone ? new Error('the browser did not start') : e;
     }
     return b;
@@ -318,7 +422,7 @@ export class ErrandBrowser {
       case 'Page.javascriptDialogOpening': {
         const kind = String(p.type ?? 'alert');
         void this.driver.send('Page.handleJavaScriptDialog', { accept: kind === 'beforeunload' }, e.sessionId).catch(() => undefined);
-        this.note(`The page showed a box (${kind}), closed without saying yes: "${String(p.message ?? '').slice(0, 300)}"`);
+        this.note(`The page showed a box (${oneLine(kind)}), closed without saying yes: "${oneLine(String(p.message ?? '')).slice(0, 300)}"`);
         return;
       }
       case 'Page.fileChooserOpened':
@@ -342,6 +446,11 @@ export class ErrandBrowser {
         if (tab && !frame.parentId) this.navigated(tab, frame);
         return;
       }
+      case 'Inspector.targetCrashed': {
+        const tab = this.tabOf(e.sessionId);
+        if (tab) tab.crashed = true;
+        return;
+      }
       default:
         return;
     }
@@ -362,10 +471,11 @@ export class ErrandBrowser {
     this.bySession.set(sessionId, { type: info.type, targetId: info.targetId });
     const autoAttach = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
     if (info.type === 'page') {
-      const tab: Tab = { targetId: info.targetId, sessionId, loading: false, doc: 0, opened: ++this.tabOrder };
+      const tab: Tab = { targetId: info.targetId, sessionId, loading: false, doc: 0, opened: ++this.tabOrder, url: info.url };
       this.tabs.set(info.targetId, tab);
       send('Page.enable');
       send('Network.enable');
+      send('Inspector.enable');
       send('Page.addScriptToEvaluateOnNewDocument', { source: SWITCH_OFF, runImmediately: true });
       send('Runtime.evaluate', { expression: SWITCH_OFF });
       if (this.hintsRead) send('Network.setUserAgentOverride', this.uaParams());
@@ -373,8 +483,7 @@ export class ErrandBrowser {
       send('Emulation.setDeviceMetricsOverride', { width: VIEW.width, height: VIEW.height, deviceScaleFactor: 1, mobile: false });
       send('Target.setAutoAttach', autoAttach);
       // A new tab becomes the page in view; past three, the oldest is closed.
-      this.current = tab;
-      this.looked = false;
+      this.show(tab);
       const pages = [...this.tabs.values()].sort((x, y) => x.opened - y.opened);
       while (pages.length > TABS_MAX) {
         const old = pages.shift()!;
@@ -397,25 +506,39 @@ export class ErrandBrowser {
     await Promise.all(sent);
   }
 
+  /** Makes `tab` the page in view: the numbers of the last look are gone. */
+  private show(tab: Tab | undefined): void {
+    this.current = tab;
+    this.looked = false;
+    this.skip = 0;
+  }
+
   private detach(sessionId: string): void {
     const s = this.bySession.get(sessionId);
     this.bySession.delete(sessionId);
     if (!s || s.type !== 'page') return;
     const tab = this.tabs.get(s.targetId);
     this.tabs.delete(s.targetId);
-    if (tab && this.current === tab) {
-      this.current = [...this.tabs.values()].sort((a, b) => b.opened - a.opened)[0];
-      this.looked = false;
-      if (!this.current && !this.overWhy) void this.driver.send('Target.createTarget', { url: 'about:blank' }).catch(() => undefined);
-    }
+    if (tab && this.current === tab) this.showNewest();
+  }
+
+  /** The newest tab left becomes the page in view (an empty one when none is left). */
+  private showNewest(): void {
+    this.show([...this.tabs.values()].sort((a, b) => b.opened - a.opened)[0]);
+    if (!this.current && !this.overWhy) void this.driver.send('Target.createTarget', { url: 'about:blank' }).catch(() => undefined);
   }
 
   /** The main frame of a tab has a new document. */
   private navigated(tab: Tab, frame: { url: string; unreachableUrl?: string }): void {
     tab.doc++;
     tab.world = undefined;
-    if (tab === this.current) this.looked = false;
+    tab.crashed = false;
+    if (tab === this.current) {
+      this.looked = false;
+      this.skip = 0;
+    }
     const url = frame.url;
+    tab.url = url;
     tab.errorPage = !!frame.unreachableUrl || url.startsWith('chrome-error:');
     if (tab.errorPage) return; // the browser's own "could not load" page
     if (url === 'about:blank' || this.starting) return;
@@ -489,12 +612,14 @@ export class ErrandBrowser {
     const u = parseAddress(url);
     if (!u) return '(not an address)';
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return `${u.protocol}…`;
-    return this.hide(`${plainHost(u)}${u.pathname}`).slice(0, 200);
+    return cut(this.hide(`${plainHost(u)}${u.pathname}`), 200);
   }
 
+  /** One audit line: secrets hidden, every text the errand typed masked (S6-B8: never typed text), one line. */
   private audit(line: string): void {
     try {
-      this.opts.audit?.(this.hide(line));
+      const typed = [...this.typed].map((t) => t.trim()).filter((t) => t.length >= 3);
+      this.opts.audit?.(oneLine(hideIn(this.hide(line), typed, '[typed text]')));
     } catch {
       // the log's fault never stops the errand
     }
@@ -520,6 +645,11 @@ export class ErrandBrowser {
 
   private outside(text: string): string {
     return outsideText(text, this.secrets);
+  }
+
+  /** Page words for one line of an answer: hidden, cleaned, on one line, then cut. */
+  private line(text: string, n: number): string {
+    return cut(oneLine(this.outside(text)), n);
   }
 
   // ------------------------------------------------------------------------------------------
@@ -564,13 +694,20 @@ export class ErrandBrowser {
     this.audit(`errand: ended (${why})`);
   }
 
-  /** Ends the errand and closes its browser (its whole process tree). Every later call answers that it is over. */
+  /**
+   * Ends the errand and closes its browser (its whole process tree), then removes its profile folder. Every later
+   * call answers that it is over.
+   */
   async end(why: string): Promise<void> {
     this.finish(why);
     try {
       await this.driver.close();
     } finally {
       if (active === this) active = undefined;
+      if (this.closedAccounts === undefined) {
+        this.closedAccounts = accountEntries(this.profilePath);
+        removeDir(this.profilePath);
+      }
     }
   }
 
@@ -579,34 +716,43 @@ export class ErrandBrowser {
     return this.end('closed');
   }
 
+  /** How many browser accounts the profile held when the browser was closed, read just before it was removed (S6-B1: none). */
+  get accountsAtClose(): number | undefined {
+    return this.closedAccounts;
+  }
+
   // ------------------------------------------------------------------------------------------
   // Page calls
   // ------------------------------------------------------------------------------------------
 
   private async world(tab: Tab): Promise<number> {
     if (tab.world && tab.world.doc === tab.doc) return tab.world.contextId;
-    const r = await this.driver.send<{ executionContextId: number }>('Page.createIsolatedWorld', { frameId: tab.targetId, worldName: 'jigri-errand', grantUniveralAccess: false }, tab.sessionId);
+    const r = await this.driver.send<{ executionContextId: number }>('Page.createIsolatedWorld', { frameId: tab.targetId, worldName: 'jigri-errand', grantUniveralAccess: false }, tab.sessionId, PAGE_MS);
     tab.world = { contextId: r.executionContextId, doc: tab.doc };
     return r.executionContextId;
   }
 
-  /** Runs one op of the page agent in the app's own world of the page in view. */
-  private async inPage<T>(op: string, arg: unknown = {}): Promise<T | { error: string; by?: string }> {
+  /** Runs one op of the page agent in the app's own world of the page in view. A page that does not answer in 8 s is "hung". */
+  private async inPage<T>(op: string, arg: unknown = {}): Promise<T | InPageError> {
     const tab = this.current;
     if (!tab) return { error: 'nopage' };
+    if (tab.crashed) return { error: 'hung' };
     for (let attempt = 0; attempt < 2; attempt++) {
       let contextId: number;
       try {
         contextId = await this.world(tab);
-      } catch {
+      } catch (e) {
+        if (e instanceof BrowserGone) throw e;
+        if (e instanceof CdpTimeout) return { error: 'hung' };
         return { error: 'nopage' };
       }
       try {
-        const r = await this.driver.send<{ result?: { value?: T }; exceptionDetails?: unknown }>('Runtime.evaluate', { expression: agentCall(op, arg), contextId, returnByValue: true }, tab.sessionId);
+        const r = await this.driver.send<{ result?: { value?: T }; exceptionDetails?: unknown }>('Runtime.evaluate', { expression: agentCall(op, arg), contextId, returnByValue: true }, tab.sessionId, PAGE_MS);
         if (r.exceptionDetails) return { error: 'failed' };
         return (r.result?.value ?? { error: 'failed' }) as T;
       } catch (e) {
         if (e instanceof BrowserGone) throw e;
+        if (e instanceof CdpTimeout) return { error: 'hung' };
         // The document went away under the call: a new world for the new one, and the numbers are gone.
         tab.world = undefined;
         if (op !== 'snapshot' && op !== 'clear' && op !== 'signature' && op !== 'size') return { error: 'stale' };
@@ -639,18 +785,21 @@ export class ErrandBrowser {
     }
   }
 
-  /** Runs one action of the runner or the app: limits first, the window for sending closed, notes gathered. */
-  private async act<T extends ActResult>(fn: () => Promise<T>, keepSending = false): Promise<T | ActResult> {
+  /**
+   * Runs one action of the runner or the app: limits first, the window for sending closed, notes gathered.
+   * `count: false` for what is not an action (S6-B7: looking at the page, an approved press).
+   */
+  private async act<T extends ActResult>(fn: () => Promise<T>, opts: { count?: boolean; keepSending?: boolean } = {}): Promise<T | ActResult> {
     if (this.overWhy) return this.overResult();
     if (this.workedMs() > this.limits.workMs) {
       await this.end(`it worked for more than ${Math.round(this.limits.workMs / 60_000)} minutes`);
       return this.overResult();
     }
-    if (++this.actions > this.limits.actions) {
+    if (opts.count !== false && ++this.actions > this.limits.actions) {
       await this.end(`it took more than ${this.limits.actions} actions`);
       return this.overResult();
     }
-    if (!keepSending) this.guard.stopSending();
+    if (!opts.keepSending) this.guard.stopSending();
     this.notes.length = 0;
     this.noted.clear();
     this.topRefused = false;
@@ -686,24 +835,37 @@ export class ErrandBrowser {
     gone: 'That element is gone from the page. Look again.',
     stale: 'The page changed. Look again.',
     nopage: 'There is no page open.',
+    hung: 'The page stopped responding; open it again.',
     hidden: 'That element cannot be seen on the page.',
     outside: 'That element could not be scrolled into view.',
     disabled: 'That element is switched off on the page.',
     readonly: 'That field cannot be typed in.',
     notfield: 'That is not a field one can type in.',
     notchoice: 'That is not a list to choose from.',
+    custom: 'That list is drawn by the page, not a real list: click it open, then click the option.',
     nooption: 'That list has no such option.',
     failed: 'That did not work on this page.',
   };
 
-  private itemError(r: { error: string; by?: string }): ActResult {
-    if (r.error === 'covered') return { ok: false, says: `Something else covers that element (${r.by ?? 'unknown'}). Nothing was pressed.` };
+  private itemError(r: InPageError): ActResult {
+    if (r.error === 'covered') return { ok: false, says: `Something else covers that element (${oneLine(r.by ?? 'unknown')}). Nothing was pressed.` };
     return { ok: false, says: ErrandBrowser.ITEM_ERRORS[r.error] ?? ErrandBrowser.ITEM_ERRORS.failed! };
   }
 
   private needsLook(): ActResult | undefined {
     if (!this.looked) return { ok: false, says: 'Look at the page first: the numbers come from the last look at this page.' };
     return undefined;
+  }
+
+  /** Tied to a site (milestone 3), the page in view must be on it to be looked at, typed in or pressed. */
+  private offSite(): ActResult | undefined {
+    const site = this.guard.tiedTo;
+    const url = this.current?.url;
+    if (!site || !url) return undefined;
+    const u = parseAddress(url);
+    if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return undefined;
+    if (onSite(plainHost(u), site)) return undefined;
+    return { ok: false, says: `The page in view is not on ${site}, the one site this errand is tied to. Open a page of ${site}.` };
   }
 
   private async mouseClick(x: number, y: number): Promise<void> {
@@ -720,9 +882,67 @@ export class ErrandBrowser {
     await this.driver.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, ...extra }, tab.sessionId);
   }
 
+  /** Filled by the errand: the element was typed in, or it holds a text the errand typed (also after the page drew it again). */
+  private byErrand(f: RawField): boolean {
+    return f.byErrand || (f.value !== '' && this.typed.has(f.value));
+  }
+
   /** The control as the press rules see it. */
-  private static desc(raw: RawControl): ControlDesc {
-    return { words: raw.words, submits: raw.submits, fields: raw.fields.map((f: RawField) => ({ kind: fieldKind(f.tag, f.type, f.hints), label: f.label, value: f.value, filled: f.filled, byErrand: f.byErrand })) };
+  private desc(raw: RawControl): ControlDesc {
+    return {
+      words: raw.words,
+      submits: raw.submits,
+      method: raw.method,
+      hidden: raw.hidden,
+      ...(raw.link !== undefined ? { link: raw.link } : {}),
+      fields: raw.fields.map((f) => ({ kind: fieldKind(f.tag, f.type, f.hints), label: f.label, value: f.value, filled: f.filled, byErrand: this.byErrand(f), visible: f.visible })),
+    };
+  }
+
+  /**
+   * The words naming a control, for the runner, the card and the audit: what it shows first, with its name for
+   * screen readers beside it when the two differ (S6-B6). Hidden, cleaned, on one line, each cut at 60.
+   */
+  private wordsLine(raw: Pick<RawControl, 'shown' | 'name'>): string {
+    const shown = this.line(raw.shown, 60);
+    const name = this.line(raw.name, 60);
+    if (!shown) return name || 'unnamed';
+    return name && name.toLowerCase() !== shown.toLowerCase() ? `${shown} (${name})` : shown;
+  }
+
+  private reasonWords(r: FinalReason[]): string {
+    return r.map((x) => (x === 'words' ? 'its words commit' : 'it sends a filled form')).join(' and ');
+  }
+
+  /**
+   * Judges a press (S6-B6) on what it really activates. Refused: the answer for the runner. Allowed: what the press
+   * may send is opened (exactly one request: that form to its own address by its own method; a GET form needs none).
+   */
+  private async judge(raw: RawControl, n: number, what: 'click' | 'enter' | 'focus'): Promise<{ refused?: ActResult; how: string }> {
+    // Ticking a real box commits nothing by itself; the press that sends the form is judged.
+    if (what !== 'enter' && raw.realBox) return { how: '' };
+    const desc = this.desc(raw);
+    const verdict = finalPress(desc);
+    const words = this.wordsLine(raw);
+    let how = '';
+    if (verdict.final) {
+      if (raw.secretForm && desc.submits && signInPress(desc, true)) {
+        await this.inPage('unsecret', { n, gen: this.gen });
+        how = ' (sign-in after a saved login)';
+      } else {
+        const why = this.reasonWords(verdict.reasons);
+        this.audit(`errand: refused press ${what === 'enter' ? 'enter' : raw.kind} "${words}" (needs his approval: ${verdict.reasons.join(', ')})`);
+        const says =
+          what === 'enter'
+            ? `Enter was not pressed: it needs his approval (${why}). Ask for it with press_final.`
+            : what === 'focus'
+              ? `Not typed: the click into that field would press "${words}", which needs his approval (${why}). Ask for it with press_final.`
+              : `Not pressed: "${words}" needs his approval (${why}). Ask for it with press_final.`;
+        return { refused: { ok: false, final: true, says }, how: '' };
+      }
+    }
+    if (desc.submits && raw.method !== 'get') this.guard.allowOne(raw.action, raw.method === 'post' ? 'POST' : raw.method);
+    return { how };
   }
 
   private async pageHost(): Promise<string> {
@@ -754,104 +974,157 @@ export class ErrandBrowser {
     });
   }
 
-  /** The page in view: address, title, text (6,000 characters at most) and the numbered things to operate. */
+  /**
+   * The page in view: address, title, text (6,000 characters at most) and the numbered things to operate, from what
+   * is on screen on. Not counted as an action.
+   */
   look(): Promise<LookResult> {
-    return this.act<LookResult>(async () => {
-      const r = await this.inPage<Snapshot>('snapshot', { max: ITEMS_MAX });
-      if ('error' in r) return this.itemError(r);
-      this.looked = true;
-      const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
-      const out = (s: string) => this.outside(s);
-      const text = clip(out(r.text), TEXT_MAX);
-      const items = r.items.map((i) => ({ ...i, label: out(i.label), ...(i.value !== undefined ? { value: out(i.value) } : {}), ...(i.options ? { options: i.options.map(out) } : {}), ...(i.to ? { to: out(i.to) } : {}) }));
-      const address = out(r.url);
-      const title = out(r.title);
-      const lines = [`Address: ${address}`, `Title: ${title}`, '', 'Text:', text, '', 'Things to operate:'];
-      for (const i of items) {
-        const kind = i.kind === 'field' && i.type && i.type !== 'text' ? `field (${i.type})` : i.kind;
-        let line = `[${i.n}] ${kind} "${i.label}"`;
-        if (i.value !== undefined && i.value !== '') line += `: ${i.kind === 'field' && i.type !== 'password' ? `"${i.value}"` : i.value}`;
-        if (i.options) line += ` options: ${i.options.join(' | ')}`;
-        if (i.to) line += ` -> ${i.to}`;
-        if (i.disabled) line += ' (switched off)';
-        lines.push(line);
-      }
-      if (!items.length) lines.push('(none)');
-      if (r.more) lines.push(`… and ${r.more} more; scroll or open a part of the site to see them.`);
-      if (r.foreign.length) lines.push('', `Parts from other sites (named, cannot be operated): ${r.foreign.map(out).join(', ')}`);
-      return { ok: true, says: lines.join('\n'), page: { address, title, text, items, foreign: r.foreign.map(out), more: r.more } };
-    }) as Promise<LookResult>;
+    return this.act<LookResult>(
+      async () => {
+        const off = this.offSite();
+        if (off) return off;
+        const r = await this.inPage<Snapshot>('snapshot', { max: ITEMS_MAX, skip: this.skip });
+        if ('error' in r) return this.itemError(r);
+        this.looked = true;
+        this.gen = r.gen;
+        this.lastTotal = r.skipped + r.items.length + r.more;
+        const one = (s: string, n: number) => this.line(s, n);
+        const full = this.outside(r.text);
+        const text = cut(full, TEXT_MAX);
+        const textCut = r.textCut || full.length > TEXT_MAX;
+        const items: Item[] = r.items.map((i) => ({
+          ...i,
+          label: one(i.label, 100),
+          ...(i.value !== undefined ? { value: one(i.value, 120) } : {}),
+          ...(i.options ? { options: i.options.map((o) => one(o, 60)) } : {}),
+          ...(i.to ? { to: one(i.to, 200) } : {}),
+        }));
+        const address = one(r.url, 500);
+        const title = one(r.title, 200);
+        const foreign = r.foreign.map((f) => one(f, 200));
+        const fromScreen = r.scrolled || r.above > 0 || r.skipped > 0;
+        // Page words never make a line of their own: every single value is one line, and each line of the page's
+        // text is quoted with "| ".
+        const lines = [`Address: ${address}`, `Title: ${title}`, '', 'Text:'];
+        if (r.scrolled || r.above > 0) lines.push('(The page is scrolled down: the text and the numbers start at what is on screen. Scroll up to see what is above.)');
+        for (const l of text.split('\n')) lines.push(`| ${l}`);
+        if (textCut) lines.push('(The text is cut here. Scroll down and look again to read more.)');
+        lines.push('', 'Things to operate:');
+        if (r.skipped) lines.push(`(${r.skipped} things to operate before these were passed over by scrolling. Scroll up to see them again.)`);
+        for (const i of items) {
+          const kind = i.kind === 'field' && i.type && i.type !== 'text' ? `field (${i.type})` : i.kind;
+          let line = `[${i.n}] ${kind} "${i.label}"`;
+          if (i.value !== undefined && i.value !== '') line += `: ${i.kind === 'field' && i.type !== 'password' ? `"${i.value}"` : i.value}`;
+          if (i.options) line += ` options: ${i.options.join(' | ')}`;
+          if (i.to) line += ` -> ${i.to}`;
+          if (i.disabled) line += ' (switched off)';
+          lines.push(line);
+        }
+        if (!items.length) lines.push('(none)');
+        if (r.more) lines.push(`… and ${r.more} more; scroll down to see them.`);
+        if (foreign.length) lines.push('', `Parts from other sites (named, cannot be operated): ${foreign.join(', ')}`);
+        return { ok: true, says: lines.join('\n'), page: { address, title, text, items, foreign, more: r.more, textCut, fromScreen } };
+      },
+      { count: false },
+    ) as Promise<LookResult>;
   }
 
-  /** A screenshot of the page in view (1280 x 900). Refused while a registered secret shows in clear. */
+  /**
+   * A screenshot of the page in view (1280 x 900). Refused while a registered secret shows in clear anywhere it can
+   * be read, and, after a saved password was typed, while the page holds a part the app cannot read. Not counted as
+   * an action.
+   */
   see(): Promise<SeeResult> {
-    return this.act<SeeResult>(async () => {
-      if (await this.secretShows()) return { ok: false, says: 'No screenshot: a saved password shows in clear on the page.' };
-      const r = await this.driver.send<{ data: string }>('Page.captureScreenshot', { format: 'png' }, this.current!.sessionId);
-      return { ok: true, says: 'Screenshot taken.', png: new Uint8Array(Buffer.from(r.data, 'base64')) };
-    }) as Promise<SeeResult>;
+    return this.act<SeeResult>(
+      async () => {
+        const off = this.offSite();
+        if (off) return off;
+        if (await this.secretShows()) return { ok: false, says: 'No screenshot: a saved password shows in clear on the page, or may show where the app cannot read the page.' };
+        const r = await this.driver.send<{ data: string }>('Page.captureScreenshot', { format: 'png' }, this.current!.sessionId, PAGE_MS);
+        return { ok: true, says: 'Screenshot taken.', png: new Uint8Array(Buffer.from(r.data, 'base64')) };
+      },
+      { count: false },
+    ) as Promise<SeeResult>;
   }
 
-  /** True when a registered secret shows anywhere on the page in clear (a field that is not a password, or text). */
+  /**
+   * True when a registered secret shows on the page in clear: as typed (or in any spelling hideIn knows) in its
+   * text, a field that is not a password, what a field shows when empty, a list's options, the words on a picture or
+   * a control, the title. After a saved password was typed: also when the page has a closed shadow root or a frame
+   * from another site (the app cannot read those). When it cannot tell: true.
+   */
   async secretShows(): Promise<boolean> {
     if (!this.secrets.length) return false;
-    const r = await this.inPage<{ parts: string[] }>('clear');
-    if ('error' in r) return true; // cannot tell: treated as showing
+    const r = await this.inPage<{ parts: string[]; foreign: number }>('clear');
+    if ('error' in r) return true;
+    if (this.secretTyped && (r.foreign > 0 || (await this.closedShadow()))) return true;
     const all = r.parts.join('\n');
-    return this.secrets.some((s) => all.includes(s));
+    return hideIn(all, this.secrets) !== all.replace(INVISIBLE, '');
+  }
+
+  /** True when the page in view holds a closed shadow root (read by the browser's own view of the page). */
+  private async closedShadow(): Promise<boolean> {
+    const tab = this.current;
+    if (!tab) return false;
+    interface DomNode {
+      shadowRootType?: string;
+      children?: DomNode[];
+      shadowRoots?: DomNode[];
+      contentDocument?: DomNode;
+    }
+    const r = await this.driver.send<{ root: DomNode }>('DOM.getDocument', { depth: -1, pierce: true }, tab.sessionId, PAGE_MS).catch(() => undefined);
+    if (!r) return true;
+    const stack: DomNode[] = [r.root];
+    while (stack.length) {
+      const n = stack.pop()!;
+      if (n.shadowRootType === 'closed') return true;
+      if (n.children) stack.push(...n.children);
+      if (n.shadowRoots) stack.push(...n.shadowRoots);
+      if (n.contentDocument) stack.push(n.contentDocument);
+    }
+    return false;
   }
 
   /** A click on item n, unless it is a final press (S6-B6). */
   click(n: number): Promise<ActResult> {
     return this.act(async () => {
-      const need = this.needsLook();
+      const need = this.needsLook() ?? this.offSite();
       if (need) return need;
-      const raw = await this.inPage<RawControl>('control', { n });
-      if ('error' in raw) return this.itemError(raw);
-      const desc = ErrandBrowser.desc(raw);
-      const words = this.wordsLine(raw.words);
-      const boxes = raw.kind === 'checkbox' || raw.kind === 'radio';
-      // Ticking a box commits nothing by itself; the press that sends the form is judged.
-      const verdict = boxes ? { final: false, reasons: [] as FinalReason[], matched: [] } : finalPress(desc);
-      let how = '';
-      if (verdict.final) {
-        if (raw.secretForm && desc.submits && signInPress(desc, true)) {
-          await this.inPage('unsecret', { n });
-          how = ' (sign-in after a saved login)';
-        } else {
-          this.audit(`errand: refused press ${raw.kind} "${words}" (needs his approval: ${verdict.reasons.join(', ')})`);
-          return { ok: false, final: true, says: `Not pressed: "${words}" needs his approval (${this.reasonWords(verdict.reasons)}). Ask for it with press_final.` };
-        }
-      }
-      const at = await this.inPage<{ x: number; y: number }>('locate', { n });
-      if ('error' in at) return this.itemError(at);
-      if (desc.submits || how) this.guard.allowSending(SENDING_MS);
-      const b = await this.before();
-      await this.mouseClick(at.x, at.y);
-      if (boxes) await this.inPage('mark', { n });
-      this.audit(`errand: press ${raw.kind} "${words}"${how}`);
-      await this.settle();
-      const changed = await this.changed(b);
-      return { ok: true, says: `Pressed "${words}".${changed === 'none' ? ' Nothing changed on the page.' : changed === 'new page' ? ' A new page opened.' : ' The page changed.'}`, changed };
+      return this.press(n);
     });
   }
 
-  private wordsLine(words: string[]): string {
-    const w = this.outside(words[0] ?? '').replace(/\s+/g, ' ');
-    return w.length > 60 ? `${w.slice(0, 60)}…` : w || 'unnamed';
+  /**
+   * The press itself: where item n is now (the element the number stood for at the last look, nothing else), what a
+   * click there activates, the rules on that, then a real click.
+   */
+  private async press(n: number): Promise<ActResult> {
+    const a = await this.inPage<Aim>('aim', { n, gen: this.gen });
+    if ('error' in a) return this.itemError(a);
+    const raw = a.ctl;
+    const j = await this.judge(raw, n, 'click');
+    if (j.refused) return j.refused;
+    const words = this.wordsLine(raw);
+    const b = await this.before();
+    await this.mouseClick(a.x, a.y);
+    if (raw.realBox) await this.inPage('mark', { n, gen: this.gen });
+    this.audit(`errand: press ${raw.kind} "${words}"${j.how}`);
+    await this.settle();
+    const changed = await this.changed(b);
+    return { ok: true, says: `Pressed "${words}".${changed === 'none' ? ' Nothing changed on the page.' : changed === 'new page' ? ' A new page opened.' : ' The page changed.'}`, changed };
   }
 
-  private reasonWords(r: FinalReason[]): string {
-    return r.map((x) => (x === 'words' ? 'its words commit' : 'it sends a filled form')).join(' and ');
-  }
-
-  /** Clicks into field n so the keys go there. */
-  private async focusField(n: number): Promise<ActResult | undefined> {
-    const at = await this.inPage<{ x: number; y: number }>('locate', { n });
-    if ('error' in at) return this.itemError(at);
-    await this.mouseClick(at.x, at.y);
+  /** Clicks into field n so the keys go there. The click is judged when it lands on something else than the field (S6-B6). */
+  private async focusField(n: number, judge = true): Promise<ActResult | undefined> {
+    const a = await this.inPage<Aim>('aim', { n, gen: this.gen });
+    if ('error' in a) return this.itemError(a);
+    if (judge && a.other) {
+      const j = await this.judge(a.ctl, n, 'focus');
+      if (j.refused) return j.refused;
+    }
+    await this.mouseClick(a.x, a.y);
     await sleep(50);
-    const f = await this.inPage<{ ok: boolean }>('focused', { n });
+    const f = await this.inPage<{ ok: boolean }>('focused', { n, gen: this.gen });
     if ('error' in f || !f.ok) return { ok: false, says: 'Could not put the cursor in that field.' };
     return undefined;
   }
@@ -863,24 +1136,46 @@ export class ErrandBrowser {
     else await this.key('Backspace', 'Backspace', 8);
   }
 
-  /** Types `text` into field n (replacing what is in it); `enter` presses Enter after, unless that is a final press. */
+  /** What the field holds after typing, said when it is not what was typed. */
+  private async readBack(n: number, text: string): Promise<string> {
+    const r = await this.inPage<{ same: boolean; empty: boolean; value: string; password: boolean }>('readback', { n, gen: this.gen, text });
+    if ('error' in r || r.same) return 'Typed.';
+    if (r.empty) return 'Typed, but the field is empty: the page did not take it.';
+    if (r.password) return 'Typed, but the field does not hold it as typed.';
+    return `Typed, but the field now holds "${this.line(r.value, 120)}".`;
+  }
+
+  /**
+   * Types `text` into field n (replacing what is in it); `enter` presses Enter after, unless that is a final press.
+   * A date, time, month or week field is set in the page's own format. The field is read back after.
+   */
   type(n: number, text: string, opts: { enter?: boolean } = {}): Promise<ActResult> {
     return this.act(async () => {
-      const need = this.needsLook();
+      const need = this.needsLook() ?? this.offSite();
       if (need) return need;
       if (typeof text !== 'string' || text.length > 2000) return { ok: false, says: 'That text cannot be typed (2,000 characters at most).' };
-      const can = await this.inPage<{ password: boolean }>('canType', { n });
+      const can = await this.inPage<{ password: boolean; type: string }>('canType', { n, gen: this.gen });
       if ('error' in can) return this.itemError(can);
       const b = await this.before();
-      const focus = await this.focusField(n);
-      if (focus) return focus;
-      await this.replaceText(text);
-      await this.inPage('mark', { n });
-      let said = 'Typed.';
+      let said: string;
+      if (PICKED.has(can.type)) {
+        const r = await this.inPage<{ ok: boolean; value?: string; format?: string }>('setValue', { n, gen: this.gen, text });
+        if ('error' in r) return this.itemError(r);
+        if (r.format) return { ok: false, says: `Not typed: that field takes ${PICKED_FORMAT[r.format] ?? 'another format'}.` };
+        this.typed.add(text);
+        said = r.ok ? 'Typed.' : `Typed, but the field did not take it: it holds "${this.line(r.value ?? '', 60)}".`;
+      } else {
+        const focus = await this.focusField(n);
+        if (focus) return focus;
+        await this.replaceText(text);
+        await this.inPage('mark', { n, gen: this.gen });
+        this.typed.add(text);
+        said = await this.readBack(n, text);
+      }
       if (opts.enter) {
         const pressed = await this.enterIn(n);
-        if (!pressed.ok) return { ...pressed, says: `Typed. ${pressed.says}` };
-        said = 'Typed and pressed Enter.';
+        if (!pressed.ok) return { ...pressed, says: `${said} ${pressed.says}` };
+        said = said === 'Typed.' ? 'Typed and pressed Enter.' : `${said} Pressed Enter.`;
       }
       await this.settle();
       const changed = await this.changed(b);
@@ -890,62 +1185,64 @@ export class ErrandBrowser {
 
   /** Enter in field n, unless it is a final press. */
   private async enterIn(n: number): Promise<ActResult> {
-    const raw = await this.inPage<RawControl>('control', { n, enter: true });
-    if ('error' in raw) return this.itemError(raw);
-    const desc = ErrandBrowser.desc(raw);
-    const verdict = finalPress(desc);
-    let how = '';
-    if (verdict.final) {
-      if (raw.secretForm && desc.submits && signInPress(desc, true)) {
-        await this.inPage('unsecret', { n });
-        how = ' (sign-in after a saved login)';
-      } else {
-        this.audit(`errand: refused press enter "${this.wordsLine(raw.words)}" (needs his approval: ${verdict.reasons.join(', ')})`);
-        return { ok: false, final: true, says: `Enter was not pressed: it needs his approval (${this.reasonWords(verdict.reasons)}). Ask for it with press_final.` };
-      }
-    }
-    if (desc.submits || how) this.guard.allowSending(SENDING_MS);
+    const a = await this.inPage<Aim>('aim', { n, gen: this.gen, enter: true });
+    if ('error' in a) return this.itemError(a);
+    const j = await this.judge(a.ctl, n, 'enter');
+    if (j.refused) return j.refused;
     await this.key('Enter', 'Enter', 13, '\r');
-    this.audit(`errand: press enter in field "${this.wordsLine(raw.words)}"${how}`);
+    this.audit(`errand: press enter in field "${this.wordsLine(a.ctl)}"${j.how}`);
     return { ok: true, says: 'Pressed Enter.' };
   }
 
   /** Chooses an option in list n, or ticks ("yes") or unticks ("no") box n. */
   choose(n: number, option: string): Promise<ActResult> {
     return this.act(async () => {
-      const need = this.needsLook();
+      const need = this.needsLook() ?? this.offSite();
       if (need) return need;
-      const raw = await this.inPage<RawControl>('control', { n });
-      if ('error' in raw) return this.itemError(raw);
-      const b = await this.before();
-      if (raw.kind === 'checkbox' || raw.kind === 'radio') {
+      // Read on the element the number stood for at the last look: the page is never numbered again here.
+      const st = await this.inPage<{ kind: string; tag: string; checked: boolean }>('state', { n, gen: this.gen });
+      if ('error' in st) return this.itemError(st);
+      if (st.kind === 'checkbox' || st.kind === 'radio') {
         const want = /^(yes|tick|ticked|on|check|checked|true|select|1|haan|ha)$/i.test(String(option).trim());
-        const snap = await this.inPage<Snapshot>('snapshot', { max: ITEMS_MAX });
-        const now = 'error' in snap ? undefined : snap.items.find((i) => i.n === n)?.value === 'ticked';
-        if (now === want) return { ok: true, says: want ? 'Already ticked.' : 'Already not ticked.', changed: 'none' };
-        const at = await this.inPage<{ x: number; y: number }>('locate', { n });
-        if ('error' in at) return this.itemError(at);
-        await this.mouseClick(at.x, at.y);
-        await this.inPage('mark', { n });
-        await this.settle();
-        return { ok: true, says: want ? 'Ticked.' : 'Unticked.', changed: await this.changed(b) };
+        if (st.checked === want) return { ok: true, says: want ? 'Already ticked.' : 'Already not ticked.', changed: 'none' };
+        const r = await this.press(n);
+        if (!r.ok) return r;
+        const after = await this.inPage<{ checked: boolean }>('state', { n, gen: this.gen });
+        if (!('error' in after) && after.checked !== want) return { ok: true, says: `${r.says} It is still ${want ? 'not ticked' : 'ticked'}.`, changed: r.changed };
+        return { ok: true, says: want ? 'Ticked.' : 'Unticked.', changed: r.changed };
       }
+      const b = await this.before();
       // A native list: its popup is not drawn by a headless browser, so the option is set in the page as a pick would set it.
-      const r = await this.inPage<{ chosen: string }>('choose', { n, option: String(option ?? '') });
+      const r = await this.inPage<{ chosen: string }>('choose', { n, gen: this.gen, option: String(option ?? '') });
       if ('error' in r) return this.itemError(r);
       await this.settle();
-      return { ok: true, says: `Chose "${r.chosen}".`, changed: await this.changed(b) };
+      return { ok: true, says: `Chose "${this.line(r.chosen, 60)}".`, changed: await this.changed(b) };
     });
   }
 
-  /** Scrolls the page in view by most of a screen, with the mouse wheel. */
+  /**
+   * Scrolls the page in view by most of a screen, with the mouse wheel. A page at its end with more things to
+   * operate than one look numbers: the next look numbers the next ones.
+   */
   scroll(direction: 'down' | 'up' = 'down'): Promise<ActResult> {
     return this.act(async () => {
       const b = await this.before();
+      const s0 = await this.inPage<{ scrollY: number; full: number; height: number }>('size');
       await this.driver.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: VIEW.width / 2, y: VIEW.height / 2, deltaX: 0, deltaY: direction === 'up' ? -700 : 700 }, this.current!.sessionId);
       await sleep(300);
       const s = await this.inPage<{ scrollY: number; full: number; height: number }>('size');
-      const where = 'error' in s ? '' : s.scrollY + s.height >= s.full - 2 ? ' At the end of the page.' : s.scrollY <= 0 ? ' At the top of the page.' : '';
+      const moved = !('error' in s0) && !('error' in s) && Math.abs(s.scrollY - s0.scrollY) >= 1;
+      let where = '';
+      if (moved) this.skip = 0;
+      if (!moved && direction === 'down' && this.skip + ITEMS_MAX < this.lastTotal) {
+        this.skip += ITEMS_MAX;
+        where = ` The page itself is at its end; the next look numbers the next things to operate (from the ${this.skip + 1}th on).`;
+      } else if (!moved && direction === 'up' && this.skip > 0) {
+        this.skip = Math.max(0, this.skip - ITEMS_MAX);
+        where = ' The page itself is at its top; the next look numbers the things to operate before the last ones.';
+      } else if (!('error' in s)) {
+        where = s.scrollY + s.height >= s.full - 2 ? ' At the end of the page.' : s.scrollY <= 0 ? ' At the top of the page.' : '';
+      }
       return { ok: true, says: `Scrolled ${direction}.${where}`, changed: await this.changed(b) };
     });
   }
@@ -985,60 +1282,78 @@ export class ErrandBrowser {
   // For the app (milestones 2 and 3): nothing here is a runner tool.
   // ------------------------------------------------------------------------------------------
 
+  /** What the card lists (S6-E5): the form's filled fields and every list's chosen option, and every field the errand filled elsewhere on the page. */
+  private filledList(raw: RawControl): Filled[] {
+    const list = [...raw.fields.filter((f) => f.filled || f.tag === 'select'), ...raw.others.filter((f) => this.byErrand(f))];
+    return list.map((f) => {
+      const kind = fieldKind(f.tag, f.type, f.hints);
+      return { label: this.line(f.label, 80), value: shownValue({ kind, value: oneLine(this.outside(f.value)), filled: f.filled }), kind };
+    });
+  }
+
   /**
-   * Is a click on n (or Enter in field n) a final press, and why: the words on the control, the host, and the
-   * filled fields of its form (label, value as the card shows it, kind). A final one gets a token for pressApproved.
-   * Does not count as an action.
+   * Is a click on n (or Enter in field n) a final press, and why: the words on the control, the host, and what the
+   * card lists. Every control gets a token for pressApproved (the runner may ask for any press, also one whose
+   * sending the backstop stopped). Does not count as an action.
    */
   async askFinal(n: number, opts: { enter?: boolean } = {}): Promise<FinalAsk> {
     if (this.overWhy) return this.overResult();
     if (!this.looked) return { ok: false, says: 'Look at the page first.' };
-    const raw = await this.inPage<RawControl>('control', { n, enter: !!opts.enter }).catch(() => ({ error: 'failed' }));
-    if ('error' in raw) return { ...this.itemError(raw), says: this.outside(this.itemError(raw).says) };
-    const desc = ErrandBrowser.desc(raw);
-    const verdict = finalPress(desc);
-    const filled: Filled[] = desc.fields.filter((f) => f.filled).map((f) => ({ label: this.outside(f.label), value: this.outside(shownValue(f)), kind: f.kind }));
+    const off = this.offSite();
+    if (off) return off;
+    const a = await this.inPage<Aim>('aim', { n, gen: this.gen, enter: !!opts.enter }).catch((): InPageError => ({ error: 'failed' }));
+    if ('error' in a) return { ...this.itemError(a), says: this.outside(this.itemError(a).says) };
+    const raw = a.ctl;
+    const verdict = raw.realBox && !opts.enter ? { final: false, reasons: [] as FinalReason[] } : finalPress(this.desc(raw));
     const host = await this.pageHost();
-    const words = this.wordsLine(raw.words);
-    const ask: FinalAsk = { ok: true, says: verdict.final ? `Final: "${words}" on ${host}.` : `Not final: "${words}" may be pressed.`, final: verdict.final, reasons: verdict.reasons, words, host, filled };
-    if (verdict.final) {
-      const token = randomBytes(12).toString('hex');
-      this.tokens.set(token, { targetId: this.current!.targetId, doc: this.current!.doc, n, enter: !!opts.enter, key: raw.key });
-      ask.token = token;
-    }
-    return ask;
+    const words = this.wordsLine(raw);
+    const token = randomBytes(12).toString('hex');
+    this.tokens.set(token, { targetId: this.current!.targetId, doc: this.current!.doc, gen: this.gen, n, enter: !!opts.enter, key: raw.key });
+    return {
+      ok: true,
+      says: this.outside(verdict.final ? `Final: "${words}" on ${host}.` : `Not final: "${words}" may be pressed; his approval lets the page send for 15 seconds after it.`),
+      final: verdict.final,
+      reasons: verdict.reasons,
+      words,
+      host,
+      filled: this.filledList(raw),
+      token,
+    };
   }
 
   /**
    * The press he approved, made by the app (S6-E5): once per token, and only if the page and the control are still
-   * what they were when askFinal gave the token (same tab, same document, same words, same filled fields).
+   * what they were when askFinal gave the token (same tab, same document and numbering, same control, same address
+   * and method of its form, same values, hidden ones too). The page may then send for 15 seconds. Not counted as an
+   * action.
    */
   pressApproved(token: string): Promise<ActResult> {
-    return this.act(async () => {
-      const t = this.tokens.get(token);
-      this.tokens.delete(token);
-      if (!t) return { ok: false, says: 'Nothing was pressed: that approval is not known or was used.' };
-      const tab = this.current;
-      if (!tab || tab.targetId !== t.targetId || tab.doc !== t.doc) return { ok: false, says: 'Nothing was pressed: the page changed since.' };
-      const raw = await this.inPage<RawControl>('control', { n: t.n, enter: t.enter });
-      if ('error' in raw || raw.key !== t.key) return { ok: false, says: 'Nothing was pressed: the control or the form changed since.' };
-      const words = this.wordsLine(raw.words);
-      const b = await this.before();
-      if (t.enter) {
-        const focus = await this.focusField(t.n);
-        if (focus) return focus;
-        this.guard.allowSending(SENDING_MS);
-        await this.key('Enter', 'Enter', 13, '\r');
-      } else {
-        const at = await this.inPage<{ x: number; y: number }>('locate', { n: t.n });
-        if ('error' in at) return this.itemError(at);
-        this.guard.allowSending(SENDING_MS);
-        await this.mouseClick(at.x, at.y);
-      }
-      this.audit(`errand: press ${t.enter ? 'enter' : raw.kind} "${words}" (approved by him)`);
-      await this.settle();
-      return { ok: true, says: `Pressed "${words}" (approved).`, changed: await this.changed(b) };
-    }, true);
+    return this.act(
+      async () => {
+        const t = this.tokens.get(token);
+        this.tokens.delete(token);
+        if (!t) return { ok: false, says: 'Nothing was pressed: that approval is not known or was used.' };
+        const tab = this.current;
+        if (!tab || tab.targetId !== t.targetId || tab.doc !== t.doc) return { ok: false, says: 'Nothing was pressed: the page changed since.' };
+        const a = await this.inPage<Aim>('aim', { n: t.n, gen: t.gen, enter: t.enter });
+        if ('error' in a || a.ctl.key !== t.key) return { ok: false, says: 'Nothing was pressed: the control or the form changed since.' };
+        const words = this.wordsLine(a.ctl);
+        const b = await this.before();
+        if (t.enter) {
+          const focus = await this.focusField(t.n, false);
+          if (focus) return focus;
+          this.guard.allowSending(SENDING_MS);
+          await this.key('Enter', 'Enter', 13, '\r');
+        } else {
+          this.guard.allowSending(SENDING_MS);
+          await this.mouseClick(a.x, a.y);
+        }
+        this.audit(`errand: press ${t.enter ? 'enter' : a.ctl.kind} "${words}" (approved by him)`);
+        await this.settle();
+        return { ok: true, says: `Pressed "${words}" (approved).`, changed: await this.changed(b) };
+      },
+      { count: false, keepSending: true },
+    );
   }
 
   /** Registers a secret: every text the session returns has it replaced by "[hidden]", and `see` is refused while it shows. */
@@ -1055,9 +1370,9 @@ export class ErrandBrowser {
   typeSecret(n: number, secret: string): Promise<ActResult> {
     this.registerSecret(secret);
     return this.act(async () => {
-      const need = this.needsLook();
+      const need = this.needsLook() ?? this.offSite();
       if (need) return need;
-      const can = await this.inPage<{ password: boolean }>('canType', { n });
+      const can = await this.inPage<{ password: boolean }>('canType', { n, gen: this.gen });
       if ('error' in can) return this.itemError(can);
       if (!can.password) {
         this.audit('errand: refused a saved password for a field that is not a password field');
@@ -1065,17 +1380,34 @@ export class ErrandBrowser {
       }
       const focus = await this.focusField(n);
       if (focus) return focus;
+      this.secretTyped = true;
       await this.replaceText(secret);
-      await this.inPage('mark', { n, secret: true });
+      await this.inPage('mark', { n, gen: this.gen, secret: true });
       this.audit('errand: typed a saved password into a password field');
-      return { ok: true, says: 'Typed.' };
+      const back = await this.inPage<{ same: boolean }>('readback', { n, gen: this.gen, text: secret });
+      return { ok: true, says: 'error' in back || back.same ? 'Typed.' : 'Typed, but the field does not hold it as typed.' };
     });
   }
 
-  /** Ties the errand to one site (milestone 3): from now on a page-level address on another site is refused. */
+  /**
+   * Ties the errand to one site (milestone 3): from now on a page-level address on another site is refused, every
+   * tab whose page is on another site is closed, and a page in view that is not on the site cannot be looked at,
+   * typed in or pressed.
+   */
   tieTo(site: string): void {
     this.guard.tieTo(site);
     this.audit(`errand: tied to ${this.hide(site)}`);
+    const tied = this.guard.tiedTo!;
+    let closedCurrent = false;
+    for (const tab of [...this.tabs.values()]) {
+      const u = tab.url ? parseAddress(tab.url) : undefined;
+      if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:') || onSite(plainHost(u), tied)) continue;
+      this.tabs.delete(tab.targetId);
+      if (tab === this.current) closedCurrent = true;
+      this.audit(`errand: closed a tab on another site (${this.where(tab.url!)})`);
+      void this.driver.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => undefined);
+    }
+    if (closedCurrent) this.showNewest();
   }
 
   get tiedTo(): string | undefined {

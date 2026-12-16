@@ -14,6 +14,8 @@ import { resolverRules } from './guard.js';
 
 /** How long one command to the browser may take. */
 const SEND_MS = 20_000;
+/** How long a browser asked to close is given to close by itself before its tree is ended. */
+const CLOSE_MS = 1500;
 /** The size of the window the pages are drawn in. */
 export const VIEW = { width: 1280, height: 900 } as const;
 
@@ -67,17 +69,27 @@ export function errandArgs(profileDir: string): string[] {
 
 /**
  * How many browser accounts the profile holds (S6-B1: none, after a run). Read from the profile's settings file
- * ("account_info", where Chromium and Edge keep the accounts signed in to the browser). 0 when there is no file yet.
+ * ("account_info", where Chromium and Edge keep the accounts signed in to the browser), and from the browser's
+ * "Local State" (its list of profiles, "profile.info_cache", where Chromium keeps a signed-in profile's "gaia_id"
+ * and "user_name"). 0 when there are no files yet.
  */
 export function accountEntries(profileDir: string): number {
-  const file = join(profileDir, 'Default', 'Preferences');
-  if (!existsSync(file)) return 0;
-  try {
-    const prefs = JSON.parse(readFileSync(file, 'utf8')) as { account_info?: unknown };
-    return Array.isArray(prefs.account_info) ? prefs.account_info.length : 0;
-  } catch {
-    return 0;
+  const read = (file: string): Record<string, unknown> | undefined => {
+    if (!existsSync(file)) return undefined;
+    try {
+      return JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    } catch {
+      return undefined;
+    }
+  };
+  let n = 0;
+  const prefs = read(join(profileDir, 'Default', 'Preferences'));
+  if (prefs && Array.isArray(prefs.account_info)) n += prefs.account_info.length;
+  const local = read(join(profileDir, 'Local State')) as { profile?: { info_cache?: Record<string, { gaia_id?: unknown; user_name?: unknown }> } } | undefined;
+  for (const p of Object.values(local?.profile?.info_cache ?? {})) {
+    if ((typeof p?.gaia_id === 'string' && p.gaia_id) || (typeof p?.user_name === 'string' && p.user_name)) n++;
   }
+  return n;
 }
 
 /** A message from the browser that is no answer: an event, with the session it came from. */
@@ -117,6 +129,13 @@ export class CdpError extends Error {
   constructor(method: string, message: string) {
     // The browser's own words never hold text the runner typed: commands that carry typed text are never echoed.
     super(`${method}: ${message.slice(0, 200)}`);
+  }
+}
+
+/** A command the browser did not answer in time (a page whose script never stops answers nothing). */
+export class CdpTimeout extends CdpError {
+  constructor(method: string) {
+    super(method, 'no answer in time');
   }
 }
 
@@ -167,15 +186,15 @@ export class Driver {
     return () => this.listeners.delete(fn);
   }
 
-  /** One command. Fails when the browser answers with an error, is gone, or takes longer than 20 s. */
-  send<T = Record<string, unknown>>(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T> {
+  /** One command. Fails when the browser answers with an error, is gone, or takes longer than `ms` (20 s). */
+  send<T = Record<string, unknown>>(method: string, params: Record<string, unknown> = {}, sessionId?: string, ms = SEND_MS): Promise<T> {
     if (this.gone) return Promise.reject(new BrowserGone());
     const id = ++this.next;
     return new Promise<T>((ok, fail) => {
       const timer = setTimeout(() => {
         this.waiting.delete(id);
-        fail(new CdpError(method, 'no answer in time'));
-      }, SEND_MS);
+        fail(new CdpTimeout(method));
+      }, ms);
       this.waiting.set(id, { ok: ok as (v: Record<string, unknown>) => void, fail, method, timer });
       this.out.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
     });
@@ -219,12 +238,18 @@ export class Driver {
     this.waiting.clear();
   }
 
-  /** Closes the browser: asked first, then its whole process tree is ended as pictures do it. Resolves once it is gone (5 s at most). */
+  /**
+   * Closes the browser: asked first (it writes its profile as it goes), for a short while, then its whole process
+   * tree is ended as pictures do it, always, also when the browser itself has already gone (on Windows its helper
+   * processes can outlive it and hold the profile folder). Resolves once it is gone (about 7 s at most, also for a
+   * browser that answers nothing).
+   */
   async close(): Promise<void> {
     if (!this.gone) {
-      const asked = this.send('Browser.close').catch(() => undefined);
-      const quick = await Promise.race([this.exited.then(() => true), asked.then(() => new Promise<boolean>((r) => setTimeout(() => r(false), 1500)))]);
-      if (quick) return;
+      void this.send('Browser.close', {}, undefined, CLOSE_MS).catch(() => undefined);
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([this.exited, new Promise<void>((r) => (timer = setTimeout(r, CLOSE_MS)))]);
+      clearTimeout(timer);
     }
     await endTree(this.child, this.exited);
     this.lost();

@@ -86,7 +86,7 @@ test('B2-d: the address a response really came from: his network refused, the pu
   assert.deepEqual(Guard.reached(undefined), { ok: true });
 });
 
-test('B6-c (pure): a request that sends data is refused unless a press opened the window; the window closes in time and at the next action', async () => {
+test('B6-c (pure): a request that sends data is refused unless a press he approved opened the window, or a press that passed rule (b) let its one form through; the window closes in time and at the next action', async () => {
   let t = 1000;
   const g = new Guard(async () => ['93.184.216.34'], () => t);
   const post = { url: 'https://shop.example/api', method: 'POST', topLevel: false };
@@ -104,6 +104,18 @@ test('B6-c (pure): a request that sends data is refused unless a press opened th
   // The address rules come first: an open window never lets a request into his network.
   g.allowSending(5000);
   assert.deepEqual(await g.request({ ...post, url: 'http://10.0.0.1/' }), { ok: false, why: 'network' });
+  g.stopSending();
+  // A press that passed rule (b): exactly one request, the page-level sending of that form to its own address by its own method.
+  const form = { url: 'https://shop.example/search', method: 'POST', topLevel: true };
+  g.allowOne('https://shop.example/search#top', 'post');
+  assert.deepEqual(await g.request({ ...form, topLevel: false }), { ok: false, why: 'sending' }, 'a fetch to the same address');
+  assert.deepEqual(await g.request({ ...form, url: 'https://shop.example/book' }), { ok: false, why: 'sending' }, 'another address');
+  assert.deepEqual(await g.request({ ...form, method: 'PUT' }), { ok: false, why: 'sending' }, 'another method');
+  assert.deepEqual(await g.request(form), { ok: true });
+  assert.deepEqual(await g.request(form), { ok: false, why: 'sending' }, 'once');
+  g.allowOne(form.url, 'POST');
+  g.stopSending();
+  assert.deepEqual(await g.request(form), { ok: false, why: 'sending' }, 'closed by the next action');
 });
 
 test('B2-e (for milestone 3): tied to one site, a page-level address elsewhere is refused; its sub-sites and the parts of a page pass', async () => {

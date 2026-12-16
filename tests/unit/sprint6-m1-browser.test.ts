@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, readlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { findBrowser } from '../../src/picture.js';
 import { removeDir } from '../../src/temp-sweep.js';
 import { accountEntries } from '../../src/errand/driver.js';
@@ -95,11 +95,13 @@ function listeningOf(root: number): { listening: number; udp: number } {
 
 const HOME = 'https://shop.example/';
 
-test('B1-d: the browser starts over the pipe, listens on no port, says no "Headless", holds no account; one at a time; closed with its whole tree', { ...T, skip: SKIP || (process.platform !== 'linux' ? 'the socket count reads /proc (Linux)' : false) }, async () => {
+test('B1-d: the browser starts over the pipe, listens on no port, says no "Headless", holds no account; one at a time; closed with its whole tree; its profile is new for the errand and removed after it', { ...T, skip: SKIP || (process.platform !== 'linux' ? 'the socket count reads /proc (Linux)' : false) }, async () => {
   const page = `<title>t</title><p id="p">x</p><script>document.getElementById('p').textContent = [navigator.userAgent, JSON.stringify(navigator.userAgentData && navigator.userAgentData.brands), navigator.webdriver].join(' | ')</script>`;
   const { b, profileDir, done } = await errand({ [HOME]: page });
   try {
     assert.equal(errandOpen(), true);
+    assert.equal(dirname(b.profilePath), profileDir, 'a profile folder of its own, made in the folder given');
+    assert.ok(existsSync(b.profilePath));
     await assert.rejects(ErrandBrowser.start({ profileDir: join(profileDir, 'other') }), ErrandBusy);
     await b.open(HOME);
     const l = await b.look();
@@ -112,10 +114,14 @@ test('B1-d: the browser starts over the pipe, listens on no port, says no "Headl
     console.log(`B1-d: UDP sockets in the browser's tree: ${s.udp}`);
   } finally {
     const pid = b.pid!;
-    await done();
+    await b.close();
     assert.equal(errandOpen(), false);
     assert.throws(() => process.kill(pid, 0), 'the browser is gone');
-    assert.equal(accountEntries(profileDir), 0, 'the profile holds no browser account after a run');
+    assert.equal(b.accountsAtClose, 0, 'the profile held no browser account when the browser closed');
+    for (let i = 0; i < 30 && existsSync(b.profilePath); i++) await sleep(100);
+    assert.equal(existsSync(b.profilePath), false, 'the profile is removed after the errand');
+    assert.equal(accountEntries(b.profilePath), 0);
+    await done();
   }
 });
 
@@ -286,6 +292,11 @@ test('B5: clicks and keys are real input events at the element; something coveri
     assert.match((await b.look()).page!.text, /trusted:true at:true/);
     const far = await b.click(item(await b.look(), 'Far below').n);
     assert.equal(far.ok, true, far.says);
+    // look starts at what is on screen (S6-B4): back to the top to read the line the click wrote there.
+    const down = await b.look();
+    assert.equal(down.page!.fromScreen, true);
+    assert.match(down.says, /The page is scrolled down/);
+    for (let i = 0; i < 10; i++) if (/At the top of the page/.test((await b.scroll('up')).says)) break;
     assert.match((await b.look()).page!.text, /far:true:1/, 'scrolled into view, then a real click at its place');
     const under = await b.click(item(await b.look(), 'Under').n);
     assert.equal(under.ok, false);
@@ -296,6 +307,7 @@ test('B5: clicks and keys are real input events at the element; something coveri
     assert.match((await b.look()).page!.text, /city:bom/);
     const sc = await b.scroll('down');
     assert.equal(sc.ok, true);
+    assert.match((await b.scroll('up')).says, /At the top of the page/);
     const t = await b.type(item(await b.look(), 'Search').n, 'trains to agra', { enter: true });
     assert.equal(t.ok, true, t.says);
     assert.equal(t.says, 'Typed and pressed Enter.', 'a one-field form passes');
@@ -460,11 +472,15 @@ test('B7: the limits: actions, pages, working time (time waiting for him not cou
     const { b, done } = await errand({ [HOME]: '<title>a</title>' }, { limits: { actions: 3 } });
     try {
       await b.open(HOME);
-      await b.look();
-      await b.look();
-      const r = await b.look();
+      // Looking at the page (look, see) is not an action (S6-B7).
+      for (let i = 0; i < 5; i++) assert.equal((await b.look()).ok, true);
+      assert.equal((await b.see()).ok, true);
+      await b.scroll('down');
+      await b.wait(0);
+      const r = await b.scroll('down');
       assert.equal(r.over, true);
       assert.match(r.says, /The errand is over: it took more than 3 actions/);
+      assert.equal((await b.look()).over, true);
       assert.equal((await b.click(1)).over, true);
       assert.throws(() => process.kill(b.pid!, 0), 'the browser was closed');
     } finally {

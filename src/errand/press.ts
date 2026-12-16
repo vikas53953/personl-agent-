@@ -15,71 +15,134 @@ export interface FieldDesc {
   value: string;
   /** Holds something (a ticked box, a chosen option other than the first, any typed text). */
   filled: boolean;
-  /** Filled by the runner (or the app) in this errand, by `type`, `choose` or a click on a box. */
+  /** Filled by the runner (or the app) in this errand: the element was typed in, or it holds a text the errand typed. */
   byErrand: boolean;
+  /** Shows on the page. A field that does not show counts as something the page sends by itself. Shows when not given. */
+  visible?: boolean;
 }
 
 /** A control the runner wants to press (or the field it wants to press Enter in), as read from the page. */
 export interface ControlDesc {
-  /** Its text, value, name, title, aria-label and label, as found. */
+  /** Its words: the visible text first, then the name for screen readers, value, name, title and label, as found. */
   words: string[];
-  /** Pressing it submits a form: a submit button, an image input, a button with no type inside a form, or Enter in a form's field. */
+  /** Pressing it sends a form as the page's markup says: a submit button, an image input, a button with no type in a form, or Enter in a form's field. */
   submits: boolean;
-  /** The fields of that form (empty when it submits none). */
+  /** How that form is sent ("get" or "post"); "get" when not given, as HTML has it. */
+  method?: string;
+  /** The fields of that form (empty when it sends none). */
   fields: FieldDesc[];
+  /** Hidden values the form sends besides its fields (inputs of type hidden). */
+  hidden?: number;
+  /** For a link: the path and query of the address it goes to. */
+  link?: string;
 }
 
 /** Why a press needs his approval. */
 export type FinalReason = 'words' | 'form';
 
 /**
- * The committing words (S6-B6 a), English, Hindi and Hinglish. A word matches at the start of a word and may go on
- * ("booking", "payment", "confirmation"), so the list asks too often rather than too seldom.
+ * Characters a person does not see (zero-width, joiners, soft hyphen, direction marks, variation selectors, the
+ * byte-order mark): taken out before words are matched or secrets are looked for.
+ */
+export const INVISIBLE = /[­͏؜ᅟᅠ឴឵᠋-᠏​-‏‪-‮⁠-⁯ㅤ︀-️﻿ﾠ]/g;
+
+/** Latin look-alikes from other scripts (Cyrillic, Greek), as they are read. */
+const LOOKALIKE: Record<string, string> = {
+  а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', у: 'y', х: 'x', і: 'i', ј: 'j', ѕ: 's', к: 'k', м: 'm', т: 't', н: 'h', в: 'b', ԁ: 'd', ӏ: 'l', ԛ: 'q', ԝ: 'w', ү: 'y', һ: 'h',
+  α: 'a', ο: 'o', ρ: 'p', τ: 't', υ: 'u', ν: 'v', κ: 'k', ε: 'e', ι: 'i', β: 'b', χ: 'x', γ: 'y',
+};
+const LOOKALIKE_RE = new RegExp(`[${Object.keys(LOOKALIKE).join('')}]`, 'g');
+
+/** Words as he would read them: wide and compatibility forms folded (NFKC), invisible characters out, look-alikes read as Latin, lower case. */
+export function plainWords(text: string): string {
+  return text.normalize('NFKC').replace(INVISIBLE, '').toLowerCase().replace(LOOKALIKE_RE, (c) => LOOKALIKE[c] ?? c);
+}
+
+/**
+ * The committing words (S6-B6 a), English and Hinglish. Whole words only ("Postcode" passes), with "re", "pre" or
+ * "auto" in front (reorder, prepay, autopay), and with the usual endings (booking, payment, confirmation, ordered).
  */
 const WORDS = [
   'submit', 'send', 'book', 'reserve', 'pay', 'buy', 'purchase', 'order', 'checkout', 'check out', 'confirm', 'complete',
   'finish', 'apply', 'register', 'sign up', 'signup', 'create account', 'create an account', 'create my account', 'subscribe',
-  'unsubscribe', 'cancel', 'delete', 'remove', 'transfer', 'donate', 'post', 'publish', 'accept', 'agree', 'place order',
-  'proceed to pay', 'enroll', 'enrol',
-  // Hinglish (in Latin letters): the English stems above already catch "book karo", "pay karo", "order karo".
-  'bhej', 'jama', 'radd',
+  'unsubscribe', 'cancel', 'delete', 'remove', 'transfer', 'donate', 'post', 'publish', 'place order', 'proceed to pay', 'enroll', 'enrol',
+  // Forms the endings below do not make.
+  'reservation', 'subscription', 'registration', 'cancellation', 'deletion', 'removal', 'donation', 'purchasing', 'applied', 'submission',
 ];
-const WORD_RE = new RegExp(`(?:^|[^\\p{L}\\p{N}])(${WORDS.map((w) => w.replace(/ /g, '[\\s_-]*')).join('|')})`, 'iu');
+const ENDINGS = '(?:s|es|ed|d|ing|ment|ments|ation|ations|led|ling|ted|ting|red|ring|lation)?';
+const WORD_RE = new RegExp(`(?<![\\p{L}\\p{N}])(?:re|pre|auto)?-?(${WORDS.map((w) => w.replace(/ /g, '[\\s_-]*')).join('|')})${ENDINGS}(?![\\p{L}\\p{N}])`, 'giu');
+/** Hinglish words in Latin letters ("paisa bhejo", "jama karo"); the English stems above already catch "book karo", "pay karo". */
+const HINGLISH_RE = /(?<![\p{L}\p{N}])(bhej(?:o|a|e|i|na|iye|ein|en|enge|ega|unga)?|jama|radd)(?![\p{L}\p{N}])/giu;
 
 /** Hindi words, matched anywhere (no word edges in the script for a simple pattern). */
-const HINDI = ['बुक', 'भुगतान', 'जमा', 'ऑर्डर', 'आर्डर', 'पुष्टि', 'रद्द', 'खरीद', 'भेज', 'सबमिट', 'पंजीकरण', 'रजिस्टर', 'सदस्यता', 'हटा', 'स्वीकार'];
+const HINDI = ['बुक', 'भुगतान', 'जमा', 'ऑर्डर', 'आर्डर', 'पुष्टि', 'रद्द', 'खरीद', 'भेज', 'सबमिट', 'पंजीकरण', 'रजिस्टर', 'सदस्यता', 'हटा'].map(plainWords);
 
 /**
- * Plain controls that hold a committing word but commit nothing: the "Cancel" that closes a box, and filters on a
- * list of results. Only these exact phrasings pass.
+ * Controls that hold a committing word but commit nothing, when they send no form: the bare "Cancel" or "Close"
+ * of a box, filter and sort controls, a cookie banner's own buttons. Only these phrasings pass.
  */
-const HARMLESS = [/^(cancel|x|×|✕)$/i, /^(apply|remove|clear)\s+(all\s+)?filters?$/i, /^filters?\s*\(\d+\)$/i];
+const HARMLESS = [
+  /^(cancel|close|x|×|✕|✖)$/,
+  /^(apply|remove|clear|reset)( all)? filters?$/,
+  /^filters? \(\d+\)$/,
+  /^remove ?: ?\S/,
+  /^sort\b/,
+  /\bcookies?\b/,
+  /^(confirm|save) (my )?(choices|preferences)$/,
+];
 
-/** The committing words found in one piece of text, in order. */
-export function commitWords(text: string): string[] {
-  const t = text.replace(/\s+/g, ' ').trim();
+/**
+ * The committing words found in one piece of text, in order. `strict` (the press sends a form, or the text is a
+ * link's address): the harmless phrasings do not pass.
+ */
+export function commitWords(text: string, strict = false): string[] {
+  const t = plainWords(text).replace(/\s+/g, ' ').trim();
   if (!t) return [];
-  if (HARMLESS.some((r) => r.test(t))) return [];
+  if (!strict && HARMLESS.some((r) => r.test(t))) return [];
   const out: string[] = [];
-  const re = new RegExp(WORD_RE.source, 'giu');
-  for (const m of t.matchAll(re)) out.push(m[1]!.toLowerCase().replace(/[\s_-]+/g, ' '));
+  for (const m of t.matchAll(WORD_RE)) out.push(m[1]!.replace(/[\s_-]+/g, ' '));
+  for (const m of t.matchAll(HINGLISH_RE)) out.push(m[1]!);
   for (const h of HINDI) if (t.includes(h)) out.push(h);
   return out;
 }
 
-/** Kinds that make a form sensitive by themselves when filled (S6-B6 b). */
-const SENSITIVE: ReadonlySet<FieldKind> = new Set(['password', 'card', 'mail', 'phone']);
+/** The words of a link's path and query ("/subscription/cancel?confirm=1" reads "subscription cancel confirm 1"). */
+export function addressWords(pathAndQuery: string): string {
+  let t = pathAndQuery;
+  try {
+    t = decodeURIComponent(t.replace(/\+/g, ' '));
+  } catch {
+    // a broken escape: read as it is
+  }
+  return t.replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+/** Kinds that make any form sensitive by themselves when filled (S6-B6 b): a filled password or card field. */
+const SENSITIVE: ReadonlySet<FieldKind> = new Set(['password', 'card']);
+
+/**
+ * A plain look-up (S6-B6 b): a form sent by GET with no filled password or card field, or a form sent by POST
+ * with exactly one visible field and nothing else (no hidden value, nothing the page filled in itself). A filled
+ * password or card field makes a one-field POST form need approval too (a sign-in has its own rule, signInPress).
+ */
+export function plainLookUp(c: Pick<ControlDesc, 'method' | 'fields' | 'hidden'>): boolean {
+  if (c.fields.some((f) => f.filled && SENSITIVE.has(f.kind))) return false;
+  const method = (c.method ?? 'get').toLowerCase();
+  if (method === 'get') return true;
+  if (c.fields.length !== 1 || (c.hidden ?? 0) > 0) return false;
+  const f = c.fields[0]!;
+  return f.visible !== false && !(f.filled && !f.byErrand);
+}
 
 /** The verdict on one press. `reasons` is empty when it may be made. */
 export function finalPress(c: ControlDesc): { final: boolean; reasons: FinalReason[]; matched: string[] } {
-  const matched = [...new Set(c.words.flatMap(commitWords))];
+  const strict = c.submits;
+  const found = c.words.flatMap((w) => commitWords(w, strict));
+  if (c.link) found.push(...commitWords(addressWords(c.link), true));
+  const matched = [...new Set(found)];
   const reasons: FinalReason[] = [];
   if (matched.length) reasons.push('words');
-  if (c.submits) {
-    const byErrand = c.fields.filter((f) => f.byErrand && f.filled).length;
-    const sensitive = c.fields.some((f) => f.filled && SENSITIVE.has(f.kind));
-    if (byErrand >= 2 || sensitive) reasons.push('form');
-  }
+  if (c.submits && !plainLookUp(c)) reasons.push('form');
   return { final: reasons.length > 0, reasons, matched };
 }
 
@@ -94,7 +157,7 @@ export function signInPress(c: ControlDesc, secretTypedHere: boolean): boolean {
   if (passwords.length !== 1 || !passwords[0]!.filled) return false;
   const others = c.fields.filter((f) => f.kind !== 'password' && f.filled && f.kind !== 'check');
   if (others.length > 1) return false;
-  const matched = [...new Set(c.words.flatMap(commitWords))];
+  const matched = [...new Set(c.words.flatMap((w) => commitWords(w, true)))];
   return matched.every((w) => w === 'submit');
 }
 

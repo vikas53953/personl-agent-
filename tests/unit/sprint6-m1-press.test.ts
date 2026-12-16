@@ -13,17 +13,26 @@ import { hideIn, outsideText } from '../../src/errand/session.js';
 
 const field = (kind: FieldDesc['kind'], filled = true, byErrand = true, value = 'x'): FieldDesc => ({ kind, label: kind, value, filled, byErrand });
 
-test('B6-a: the words on a control that commit, in English, Hindi and Hinglish; the "Cancel" that closes a box and filters pass', () => {
+test('B6-a: the words on a control that commit, in English, Hindi and Hinglish, as whole words, with re-, pre- and auto- in front, read as he sees them; the bare "Cancel", filters, sorting and cookie buttons pass when no form is sent; "Accept" and "agree" alone pass', () => {
   const final = [
     'Submit', 'Send', 'Book now', 'Reserve a table', 'Pay ₹499', 'Buy now', 'Purchase', 'Place order', 'Order', 'Checkout', 'Check out', 'Proceed to checkout', 'Confirm',
     'Complete booking', 'Finish', 'Apply', 'Apply now', 'Register', 'Sign up', 'Sign-up', 'SIGNUP', 'Create account', 'Create an account', 'Subscribe', 'Unsubscribe', 'Cancel booking', 'Cancel my order',
-    'Yes, cancel', 'Cancel subscription', 'Delete', 'Remove', 'Transfer', 'Donate', 'Post', 'Publish', 'Accept', 'I agree', 'Agree and continue', 'Payment', 'Confirmation', 'Booking',
+    'Yes, cancel', 'Cancel subscription', 'Delete', 'Remove', 'Transfer', 'Donate', 'Post', 'Publish', 'Payment', 'Confirmation', 'Booking', 'Reservation', 'Accept and pay',
+    'Reorder', 'Re-order', 'Prepay', 'Autopay', 'Repost', 'Resend',
+    'Pa\u200by now', 'Ｐａｙ ｎｏｗ', 'Bооk', // a zero-width space, wide letters, Cyrillic "о"
     'बुक करें', 'भुगतान करें', 'जमा करें', 'ऑर्डर करें', 'पुष्टि करें', 'रद्द करें', 'book karo', 'pay karo', 'order kar do', 'paisa bhejo',
   ];
   for (const w of final) assert.ok(commitWords(w).length > 0, w);
-  for (const w of ['Cancel', ' cancel ', 'X', 'Next', 'Continue', 'Search', 'Log in', 'Sign in', 'Show password', 'Apply filters', 'Clear filters', 'Remove filter', 'Back', 'Close', 'Menu', 'Facebook', 'Notebook', 'Display', 'Prepaid'.toLowerCase(), 'Repost', 'Undo', 'Help']) {
+  for (const w of ['Cancel', ' cancel ', 'X', 'Next', 'Continue', 'Search', 'Log in', 'Sign in', 'Show password', 'Apply filters', 'Clear filters', 'Remove filter', 'Remove: under 500', 'Sort order', 'Sort by price', 'Accept all cookies', 'Back', 'Close', 'Menu', 'Facebook', 'Notebook', 'Display', 'Prepaid'.toLowerCase(), 'Postcode lookup', 'Undo', 'Help', 'Accept', 'I agree', 'Agree and continue', 'OK', 'Jamaica']) {
     assert.deepEqual(commitWords(w), [], w);
   }
+  // When the press sends a form, the harmless phrasings do not pass.
+  assert.deepEqual(commitWords('Cancel', true), ['cancel']);
+  assert.equal(finalPress({ words: ['Cancel'], submits: true, method: 'get', fields: [] }).final, true);
+  assert.equal(finalPress({ words: ['Cancel'], submits: false, fields: [] }).final, false);
+  // A link is judged by its address's path and query too.
+  assert.deepEqual(finalPress({ words: ['No thanks'], submits: false, fields: [], link: '/subscription/cancel?confirm=1' }).reasons, ['words']);
+  assert.equal(finalPress({ words: ['Next page'], submits: false, fields: [], link: '/trains/list?page=2' }).final, false);
   assert.deepEqual(finalPress({ words: ['Pay now'], submits: false, fields: [] }), { final: true, reasons: ['words'], matched: ['pay'] });
   // Any of the words counts: text, value, name, title, label.
   assert.equal(finalPress({ words: ['→', 'btnPlaceOrder'], submits: false, fields: [] }).final, false, 'a name joined in camel case is one word');
@@ -31,20 +40,29 @@ test('B6-a: the words on a control that commit, in English, Hindi and Hinglish; 
   assert.equal(finalPress({ words: ['Go', 'Confirm and pay'], submits: false, fields: [] }).final, true);
 });
 
-test('B6-b: a press that sends a form with two fields filled by the errand, or any filled password, card, mail or phone field, needs his approval; one filled field passes', () => {
-  const go = (fields: FieldDesc[], submits = true) => finalPress({ words: ['Go'], submits, fields });
-  assert.equal(go([field('text')]).final, false, 'a search box');
-  assert.equal(go([field('text'), field('text', false)]).final, false, 'one filled, one empty');
-  assert.equal(go([field('text'), field('choice')]).final, true);
-  assert.deepEqual(go([field('text'), field('text')]).reasons, ['form']);
-  for (const k of ['password', 'card', 'mail', 'phone'] as const) {
-    assert.equal(go([field(k)]).final, true, k);
-    assert.equal(go([field(k, true, false)]).final, true, `${k}, filled by the page itself`);
-    assert.equal(go([field(k, false)]).final, false, `${k}, empty`);
+test('B6-b: a press that sends a form needs his approval unless it is a plain look-up: by GET with no filled password or card field, or by POST with exactly one visible field and nothing else', () => {
+  const go = (method: string, fields: FieldDesc[], hidden = 0, submits = true) => finalPress({ words: ['Go'], submits, method, fields, hidden });
+  // GET: a search, with as many fields as it likes, whoever filled them.
+  assert.equal(go('get', [field('text')]).final, false, 'a search box');
+  assert.equal(go('get', [field('text'), field('choice'), field('phone'), field('mail'), field('text', true, false)], 2).final, false, 'a GET search with many fields');
+  for (const k of ['password', 'card'] as const) {
+    assert.equal(go('get', [field(k)]).final, true, `GET with a filled ${k}`);
+    assert.equal(go('get', [field(k, true, false)]).final, true, `GET with a ${k} filled by the page itself`);
+    assert.equal(go('get', [field(k, false)]).final, false, `GET with an empty ${k}`);
   }
-  assert.equal(go([field('text', true, false), field('text', true, false)]).final, false, 'fields the page filled itself do not count as the errand\'s');
-  assert.equal(go([field('text'), field('text')], false).final, false, 'a press that sends no form');
-  assert.deepEqual(finalPress({ words: ['Book'], submits: true, fields: [field('text'), field('text')] }).reasons, ['words', 'form']);
+  // POST: exactly one visible field and nothing else.
+  assert.equal(go('post', [field('text')]).final, false, 'one field the errand typed');
+  assert.equal(go('post', [field('text', false)]).final, false, 'one empty field');
+  assert.deepEqual(go('post', [field('text'), field('text', false)]).reasons, ['form'], 'two fields, one empty');
+  assert.equal(go('post', [field('text')], 1).final, true, 'a hidden value');
+  assert.equal(go('post', [field('text', true, false)]).final, true, 'filled by the page itself');
+  assert.equal(go('post', [{ ...field('text'), visible: false }]).final, true, 'a field that does not show');
+  assert.equal(go('post', []).final, true, 'no field at all');
+  assert.equal(go('post', [field('password')]).final, true, 'a filled password');
+  // No method given: GET, as HTML has it.
+  assert.equal(finalPress({ words: ['Go'], submits: true, fields: [field('text'), field('text')] }).final, false);
+  assert.equal(go('post', [field('text'), field('text')], 0, false).final, false, 'a press that sends no form');
+  assert.deepEqual(finalPress({ words: ['Book'], submits: true, method: 'post', fields: [field('text'), field('text')] }).reasons, ['words', 'form']);
 });
 
 test('B6-d (for milestone 3): the one sign-in press after a saved password passes; a sign-up form, a payment, or a form with more in it does not', () => {

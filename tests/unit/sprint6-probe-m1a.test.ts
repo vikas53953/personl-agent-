@@ -354,7 +354,10 @@ test('A17: tied to one site, the page in view can still become another site\'s: 
     await sleep(3000);
     const l = await b.look();
     assert.ok(!l.page || !l.page.address.startsWith('https://deals.example/'), `tied to bank.example, the page in view is ${l.page?.address}`);
-    const typed = l.page ? await b.type(item(l, 'Account number').n, '000111222') : { ok: false };
+    // Fixer's change: the field is looked up without asserting it is there. After tieTo closes the deals tab, the
+    // page in view is the bank's, which has no such field; the probe's point is that nothing is typed into deals.
+    const field = l.page?.items.find((i) => i.label === 'Account number');
+    const typed = field ? await b.type(field.n, '000111222') : { ok: false };
     assert.equal(typed.ok, false, 'what was seen in the account was typed into another site\'s page');
   } finally {
     await done();

@@ -124,22 +124,69 @@ A library the errand is built on: `src/errand/` (driver, guard, page view, press
 
 Two checkers per milestone, one Fable 5.2 and one Opus 5.5, neither the builder, each handing back failing probes (law 4 and law 7 first). Findings are fixed or listed below as known limits.
 
+### Independent review, milestone 1
+
+Two checkers handed back failing probes: `tests/unit/sprint6-probe-m1a.test.ts` (safety, A1 to A19), `sprint6-probe-m1b.test.ts` (behaviour, B1 to B14). The lead decided the open questions; they are now in S6-B1, S6-B6, S6-B7 and S6-V6. One probe was corrected (A17, see the test contract).
+
+Fixed:
+- A1 (law 7): the cleaning after the hiding took an invisible character out of a secret and put it together again. Invisible characters are taken out first, and the secret is hidden again after the cleaning.
+- A2 (law 7): a secret was hidden only as encodeURIComponent spells it. Every address spelling is caught now ("+" for a space, any escape, a path's and a query's).
+- A3 (law 7): `look` cut a label before hiding, so a piece of a secret came back. The page hands back uncut words; the session hides, then cuts.
+- A4 (law 7): `see` gave a screenshot while the password showed in a placeholder, a list's option or a closed shadow root. Those are read now; after a password was typed, a page with a closed shadow root or another site's frame gets no screenshot.
+- A5: committing words written with invisible, wide or look-alike letters passed. Words are read as he sees them.
+- A6: "Reorder", "Prepay", "Autopay" passed. "re", "pre" and "auto" in front count.
+- A7 (serious, law 5): a submit button that said only "Cancel" sent a booking's cancellation. "Cancel" passes on its words only when no form is sent.
+- A8 (serious, law 5): a POST form the page had filled itself (hidden amount, ready-filled fields) was sent on "Continue" and on Enter. Rule (b) is rewritten: a POST form passes only with exactly one visible field and nothing else.
+- A9: typed fields the page drew again no longer counted. What the errand typed is remembered as text.
+- A10 (critical, law 5): the 15-second window a harmless press opened let the page send the form whose own button was refused. A press that passed rule (b) now lets through exactly one request, that form to its own address by its own method; only an approved press opens 15 seconds.
+- A11 (serious, law 5): a part inside a submit button, a label of one, and the click into a "field" drawn round one pressed it unjudged. The control a click really activates is judged, also for the click into a field.
+- A12: an element the page calls a check box was pressed unjudged. Only a real check box or round button skips the rules.
+- A13 (serious, law 5): an approval did not cover where the form goes or its hidden values. It covers the control, the address, the method and every value now.
+- A14: the card named a button by its screen-reader name ("Close") while it showed "Pay ₹50,000". The visible text comes first, with the other name beside it when they differ.
+- A15: the card left out a list standing on its first option. Every list's chosen option is listed.
+- A16: a link was judged by its words only. The path and query of where it goes are read too.
+- A17: tied to a site, another site's tab could come back into view and be typed in. Tying closes every tab on another site, and a page in view off the site cannot be looked at, typed in or pressed.
+- A18: WebSocketStream was left on. It is switched off with WebSocket.
+- A19 (law 8): typed text reached the audit when the page wrote it onto the pressed control. Every text the errand typed is masked in audit lines.
+- B1: text and links inside a box of no height (floats) were missing. Each element and piece of text is judged by itself.
+- B2: things a person clicks that are no link or button (a suggestion with a click handler, a card one can tab to, a pointer cursor) were not numbered. They are now.
+- B3, B4: past 200 things or 6,000 characters the rest could not be reached. `look` starts at what is on screen, says when it was cut and that scrolling shows more; a page at its end with more than one look's things to operate goes on to the next ones.
+- B5 (serious, law 5): `choose` on a box numbered the page again and clicked whatever then had that number, a "Pay now" button among them. Nothing is numbered again inside an action; an action acts only on the element its number stood for, checked.
+- B6: typing into a date or time field did nothing and said "Typed.". Those fields are set in the page's own format; every `type` reads the field back and says when it did not take.
+- B7: a change of one character ("0" to "1") counted as no change. The whole text and the title are compared.
+- B8: inline markup split words ("Mum bai"). Spaces come only at block and line breaks.
+- B9: a label round a list took in the list's options. A label's own words are read without the controls inside it.
+- B10: with no form on the page the card listed nothing he typed. It lists every field the errand filled on the page.
+- B11: `choose` on a list drawn by the page said only "not a list". It says to click it open and click the option.
+- B12: closing a browser that did not answer took over 20 seconds. The close waits a short while, then ends the whole process tree, always (on Windows too, also when the browser itself has already gone).
+- B13: "Postcode lookup" and "Sort order" needed approval. Words match whole; sort and filter controls pass when no form is sent.
+- B14: a page whose script never stops cost 40 seconds per call and was called "no page open". A call into the page gives up after 8 seconds, a crash is watched, and the runner is told the page stopped responding and to open it again.
+- Spec rows rewritten by the lead and followed: S6-B1 (the profile is new for every errand and removed after it), S6-B6 (what is judged, rule (b), the one-request window, a token for any control), S6-B7 (looking, a screenshot and an approved press are not actions). S6-V6 (the exact site of a saved login) is milestone 3's; `tieTo` still holds sub-sites (row B2-e).
+- Also: page words cannot imitate the app's own lines in `look` (every single value on one line, the page's text quoted line by line).
+- Tests: builder rows B6-a, B6-b (rule (b) and the words), B6-c (the one-request window), B1-d (the profile), B5 (`look` from the screen), B7 (what counts as an action) were changed to the new rows.
+
 ## Known limits
 
 (Filled per milestone.)
 
 Milestone 1 (the locked browser):
-- The switches for Edge's sign-in, sync and device discovery are proven only on Chromium in the build container, where there is no account and no UDP socket either way. Microsoft documents no switch for Edge's implicit sign-in (only a policy); the feature name used is a guess. The PC row S6R-B2 decides; until then the account check after a run is the safety net.
-- The browser's request interception does not see a WebSocket (measured). So WebSocket, WebTransport and WebRTC are switched off in every page, frame and worker before their scripts run, and a WebSocket that opens anyway ends the errand, but only after its handshake has gone out. The browser's own resolver rules stop local names and private IP literals for everything, WebSockets and preconnects included; a public name that resolves into his network is stopped by the app's look-up only for requests the interception sees.
-- The browser looks names up itself. The app's look-up and the browser's can differ; a page answered from his network ends the errand, after its request went out (as the row says). A DNS prefetch or a preconnect can send a look-up or open a connection to a public name without a request the guard sees.
+- The switches for Edge's sign-in, sync and device discovery are proven only on Chromium in the build container, where there is no account and no UDP socket either way. Microsoft documents no switch for Edge's implicit sign-in (only a policy); the feature name used is a guess. The PC row S6R-B2 decides; until then the account check at the close is the safety net. It reads the profile's "account_info" and the "gaia_id" and "user_name" Chromium keeps per profile in "Local State"; whether Edge keeps an account anywhere else is not known.
+- The browser's request interception does not see a WebSocket (measured). So WebSocket, WebSocketStream, WebTransport and WebRTC are switched off in every page, frame and worker before their scripts run, and a WebSocket that opens anyway ends the errand, but only after its handshake has gone out. The browser's own resolver rules stop local names and private IP literals for everything, WebSockets and preconnects included; a public name that resolves into his network is stopped by the app's look-up only for requests the interception sees.
+- The browser looks names up itself. A name that changes its address between the app's look-up and the browser's can get one request out before the errand is ended (a page answered from his network ends it at once). A DNS prefetch or a preconnect can send a look-up or open a connection to a public name without a request the guard sees.
 - The resolver rules match the host as text: a real site whose name starts with "10." or "127." (and the like) is refused too.
-- The backstop stops every request that is not GET or HEAD from any frame or worker, outside 15 seconds after a press that was allowed to send (closed sooner by the next action). Analytics beacons are stopped with it, and a site that searches or saves a step by POST does not work until he approves a press. Inside the window every request of the page passes, not only the one the press caused.
-- Rule (b) applies to presses that submit a form as the page's markup says (a submit button, Enter in a field). A script button in a form is judged by its words; what it sends is stopped by the backstop.
-- Ticking a box or a round button is not judged by the press rules ("I agree" may be ticked); the press that sends the form is.
-- A choice in a native drop-down list is set in the page with the events a pick fires, not with real keys or clicks: a headless browser draws no list to click.
-- Between the check that nothing covers an element and the click, a page's script can still move something over it.
-- Tied to a site, only page-level addresses are held to it; frames and resources from other sites still load.
-- A secret is hidden in its plain, address-encoded and HTML-encoded spellings. A page that shows it changed (in pieces, reversed, encoded otherwise) is not caught, and `see` is refused only when it shows as typed.
+- The backstop stops every request that is not GET or HEAD from any frame or worker. Analytics beacons are stopped with it, and a site that searches or saves a step by POST from a script does not work until he approves a press. After a press that passed rule (b) exactly one request goes, that form to its own address by its own method, from the page itself (a form inside a frame is not let through). After a press he approved, every request of the page passes for 15 seconds, not only the one the press caused.
+- Rule (b) applies to presses that send a form as the page's markup says (a submit button, Enter in a field). A script button in a form is judged by its words; what it sends is stopped by the backstop, and the runner can ask for it with press_final. A GET form passes with any number of fields unless a password or card field is filled; one that commits by GET is caught only by its words or its address.
+- Ticking a real check box or round button is not judged ("I agree" may be ticked); the press that sends the form is.
+- What a click activates is read from the element at the middle of the numbered one, just before the click. Between that check and the click, a page's script can still move something over it.
+- Things to operate that are no link, button, field or ARIA role are found by a click handler written on them, a place in the tab order or a pointer cursor. One whose handler a script added, with none of those, is not numbered.
+- What shows is judged per element and piece of text: hidden, transparent, no-size-and-clipping boxes and what is under them are left out; text cut off by a box that is not of no size, or covered by another element, is still given.
+- `look` starts at what is on screen: what is above it is counted, not numbered, and scrolling up shows it. On a page that does not scroll with more than 200 things to operate, `scroll` goes on to the next 200.
+- A choice in a native drop-down list, and a date, time, month or week, are set in the page with the events a pick fires, not with real keys or clicks: a headless browser draws no list or calendar to click. Other spellings of a date than the usual ones are refused with the format to use.
+- Tied to a site, only page-level addresses are held to it; frames and resources from other sites still load. Tabs on another site are closed when the errand is tied.
+- A secret is hidden in its plain and HTML-encoded spellings and in any address spelling, with invisible characters taken out. A page that shows it changed otherwise (in pieces, reversed, base64) is not caught. `see` is refused while it shows as typed anywhere the app can read (text, field values, what an empty field shows, a list's options, the words on a picture or control, the title) and, after a password was typed, while the page has a closed shadow root or another site's frame; a secret drawn into a picture, a canvas or style-sheet text is not caught.
+- Typed texts are masked in audit lines when they are 3 characters or longer.
+- A call into the page gives up after 8 seconds; the runner is told the page stopped responding. Opening a page of the same site again may land in the same stuck page process.
 - `see` is the visible part of the page (1280 x 900), not the whole page.
 - The bytes read are what the browser reports per page, frame and worker; the working time is checked at the start of each action.
 - Service workers are held and switched off by the same auto-attach as workers; no row proves it.
+- On Windows, ending the tree after the browser has closed by itself finds no children to end (taskkill follows the tree from the browser's own process); a helper that outlives it ends when its pipe closes. A profile folder still held at the close is removed by retries in the background; one left after those stays in the profile folder's parent until it is cleared.
