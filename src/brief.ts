@@ -27,6 +27,15 @@ export function validCity(s: string): string | undefined {
   return city.length > 0 && city.length <= 40 && /^[\p{L}\p{M}][\p{L}\p{M} -]*$/u.test(city) ? city : undefined;
 }
 
+/** A brief time as /brief takes it: "8:05" or "08:05", from 07:00 to 11:59. Returns "08:05", or undefined. */
+export function validBriefTime(s: string): string | undefined {
+  const t = /^(\d{1,2}):(\d{2})$/.exec(s.trim());
+  const h = Number(t?.[1]);
+  const mi = Number(t?.[2]);
+  if (!t || h < 7 || h > 11 || mi > 59) return undefined;
+  return `${String(h).padStart(2, '0')}:${t[2]}`;
+}
+
 export function briefCity(store: Store): string | undefined {
   return validCity(store.getKv('brief_city') ?? '');
 }

@@ -104,12 +104,32 @@ export function confirmation(r: ReminderRequest, tz: string): string {
   return line;
 }
 
+/** One numbered line per reminder, as /reminders shows them. The brain is given the same lines (Sprint 4, S4-P1). */
+export function reminderLines(jobs: Job[], tz: string): string[] {
+  return jobs.map((j, i) => `${i + 1}. ${formatWhen(j.dueAt, tz)}${REPEAT_WORDS[j.repeat]}: ${j.text}${j.urgent ? ' (urgent)' : ''}`);
+}
+
 export function listText(jobs: Job[], tz: string): string {
   if (jobs.length === 0) return 'No reminders pending.';
-  const lines = jobs.map(
-    (j, i) => `${i + 1}. ${formatWhen(j.dueAt, tz)}${REPEAT_WORDS[j.repeat]}: ${j.text}${j.urgent ? ' (urgent)' : ''}`,
-  );
-  return `${lines.join('\n')}\nTo cancel one, send: /reminders cancel ${jobs.length}`;
+  return `${reminderLines(jobs, tz).join('\n')}\nTo cancel one, send: /reminders cancel ${jobs.length}`;
+}
+
+/** The most reminders the brain is shown in one run: more would crowd out the chat. /reminders shows them all. */
+const NOTE_MAX = 30;
+
+/**
+ * Sprint 4, S4-P1: his pending reminders and his morning brief setting, as the brain is given them each run,
+ * beside what it remembers about him. The numbers are the ones /reminders shows and cancel_reminder takes.
+ * `briefAt` is "HH:MM" or "off"; `city` is the brief's weather city, if any.
+ */
+export function settingsNote(jobs: Job[], tz: string, briefAt: string, city: string | undefined): string {
+  const more = jobs.length - NOTE_MAX;
+  const reminders =
+    jobs.length === 0
+      ? 'His pending reminders: none.'
+      : ['His pending reminders:', ...reminderLines(jobs.slice(0, NOTE_MAX), tz), ...(more > 0 ? [`and ${more} more, which he sees with /reminders.`] : [])].join('\n');
+  const brief = briefAt === 'off' ? 'His morning brief: off.' : `His morning brief: at ${briefAt}, ${city ? `with the weather for ${city}` : 'no city set, so no weather'}.`;
+  return `${reminders}\n${brief}`;
 }
 
 const POLITE = '(?:\\s+(?:please|pls|plz|na|yaar|ji))?';
