@@ -230,6 +230,25 @@ export class TelegramAdapter implements ChannelAdapter {
     await this.call('setMessageReaction', { chat_id: to, message_id: Number(messageId), reaction: [{ type: 'emoji', emoji }] });
   }
 
+  /** M11: takes the bot's own reaction off a message again (the "seen" eyes, once the answer is there). */
+  async unreact(to: string, messageId: string): Promise<void> {
+    if (!/^\d{1,15}$/.test(messageId)) return;
+    await this.call('setMessageReaction', { chat_id: to, message_id: Number(messageId), reaction: [] });
+  }
+
+  /** M11: live writing (core.telegram.org/bots/api#sendmessagedraft, Bot API 9.5). Plain text, private chats only. */
+  private noDraft = false;
+  async draft(to: string, draftId: number, text: string): Promise<void> {
+    if (this.noDraft || draftId === 0 || !text.trim() || !/^\d{1,15}$/.test(to)) return;
+    try {
+      await this.call('sendMessageDraft', { chat_id: Number(to), draft_id: draftId, text: text.slice(0, 4096) });
+    } catch (e) {
+      // A server or chat that does not know the method: not tried again in this run of the app. The answer goes out the usual way.
+      this.noDraft = true;
+      throw e;
+    }
+  }
+
   /** "typing" for 5 seconds or until a message goes out (core.telegram.org/bots/api#sendchataction). */
   async typing(to: string): Promise<void> {
     await this.call('sendChatAction', { chat_id: to, action: 'typing' });

@@ -47,6 +47,29 @@ function blockStep(b: unknown): Step | undefined {
  *
  * Lines of a subagent (a non-empty `parent_tool_use_id`) are left out: only the main run counts.
  */
+/**
+ * M11, live writing: what one output line adds to the text the main run is writing (only with
+ * `--include-partial-messages`). `start`: a new block begins, of text or not. `add`: more letters of
+ * the text block being written. Undefined for every other line. Never throws.
+ */
+export function textOf(line: string): { start: 'text' | 'other' } | { add: string } | undefined {
+  try {
+    if (typeof line !== 'string' || line.length > MAX_LINE) return undefined;
+    const t = line.trim();
+    if (!t.startsWith('{"type":"stream_event"') && !t.includes('"stream_event"')) return undefined;
+    const o: unknown = JSON.parse(t);
+    if (!isObj(o) || o.type !== 'stream_event') return undefined;
+    if (typeof o.parent_tool_use_id === 'string' && o.parent_tool_use_id !== '') return undefined;
+    const ev = o.event;
+    if (!isObj(ev)) return undefined;
+    if (ev.type === 'content_block_start') return { start: isObj(ev.content_block) && ev.content_block.type === 'text' ? 'text' : 'other' };
+    if (ev.type === 'content_block_delta' && isObj(ev.delta) && ev.delta.type === 'text_delta' && typeof ev.delta.text === 'string') return { add: ev.delta.text };
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function stepOf(line: string): Step | undefined {
   try {
     if (typeof line !== 'string' || line.length > MAX_LINE) return undefined;

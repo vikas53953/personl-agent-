@@ -235,3 +235,21 @@ test('PK-7: a small lookup answer: facts on their own lines, no bold marks, a li
     k.close();
   }
 });
+
+// ---- Milestone 3: signs of life ----
+
+test('PK-8: eyes are on his message within a second of it, before any answer', { skip: SKIP, timeout: 300_000 }, async () => {
+  const k = await pokeApp();
+  try {
+    const m = await k.say('hey, you up?');
+    const mine = k.channel.reactions.filter((r) => r.messageId === m.id);
+    assert.ok(mine.length >= 1 && mine[0]!.emoji === '👀', `the first reaction is the eyes: ${JSON.stringify(mine.map((r) => r.emoji))}`);
+    assert.ok(mine[0]!.at - m.at <= 1000, `eyes came ${mine[0]!.at - m.at} ms after his message`);
+    const first = Math.min(...k.bubbles(m.at).map((b) => b.sentAt));
+    assert.ok(mine[0]!.at <= first, 'before the first bubble');
+    note(`PK-8 eyes after ${mine[0]!.at - m.at} ms, first bubble after ${first - m.at} ms, reactions ${JSON.stringify(mine.map((r) => r.emoji))}`);
+    assert.deepEqual(k.errors(), []);
+  } finally {
+    k.close();
+  }
+});

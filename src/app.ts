@@ -303,6 +303,22 @@ function ago(ms: number): string {
 
 /** Hands: how many runs go on side by side. A message over that waits, and the line behind it waits with it. */
 export const HANDS_AT_ONCE = LANES;
+/** M11, live writing: an answer shorter than this just arrives; a longer one is shown while it is written. */
+export const DRAFT_MIN_CHARS = 80;
+/** M11, live writing: at least this long between two updates of the preview. */
+export const DRAFT_EVERY_MS = 400;
+/** M11, live writing: the words so far as he may see them: no control lines of the app, no block tags, no bold marks, no half-written tag at the end. */
+export function draftText(soFar: string): string {
+  return soFar
+    .replace(/\[\[[\s\S]*?(\]\]|$)/g, '')
+    .replace(/<\/?block>/gi, '\n')
+    .replace(/<\/?[a-z]*$/i, '')
+    .replace(/(\*\*|__)/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, 4000);
+}
+
 /** Live status: no line for a run younger than this. */
 const STATUS_HOLD_MS = 2000;
 /** Live status: how often the words of a step that is still going are looked at again. */
@@ -597,7 +613,7 @@ export class App {
     this.picture = opts.picture;
     this.earlyCheck = opts.earlyCheck ?? true;
     this.liveStatus = {
-      holdMs: opts.liveStatus?.holdMs ?? STATUS_HOLD_MS,
+      holdMs: opts.liveStatus?.holdMs ?? this.feel.statusHoldMs ?? STATUS_HOLD_MS,
       steps: { ...(opts.liveStatus?.gapMs !== undefined ? { gapMs: opts.liveStatus.gapMs } : {}), ...(opts.liveStatus?.replaceMaxMs !== undefined ? { replaceMaxMs: opts.liveStatus.replaceMaxMs } : {}) },
     };
     this.feelSetup();
@@ -1639,6 +1655,7 @@ export class App {
       // The run is over, however it ended. An own-words check nothing asked for is ended here and leaves nothing behind.
       job.check.abort();
       this.jobs.delete(job);
+      this.eyesOff(m);
       job.flight = undefined;
       clearInterval(job.beat);
       t.job = undefined;
@@ -2105,6 +2122,23 @@ export class App {
     // Problem 8: his own words may ask for a reminder or a memory change, so the check of them is asked for now, beside the run.
     if (this.earlyCheck && checkable) void askOwn();
 
+    // M11, live writing: a longer answer shows in the chat while it is written. Only words written from his own lines:
+    // never once text he did not type is in view, and never the app's control lines. It is a preview; the answer is sent as always.
+    const draftId = (Date.now() % 2_000_000_000) + 1;
+    let drafted = 0;
+    let draftAt = 0;
+    const onText =
+      this.feel.liveWriting && this.channel.draft && m.channel === 'telegram' && !fwd && media === undefined
+        ? (soFar: string): void => {
+            if (!open || stopped() || outside || fromUntrusted || this.historyTainted()) return;
+            const text = draftText(soFar);
+            if (text.length < DRAFT_MIN_CHARS || text.length <= drafted || Date.now() - draftAt < DRAFT_EVERY_MS) return;
+            drafted = text.length;
+            draftAt = Date.now();
+            void this.channel.draft!(m.senderId, draftId, text, m.channel).catch(() => undefined);
+          }
+        : undefined;
+
     let reply: BrainReply | undefined;
     for (let attempt = 1; attempt <= 2 && !reply; attempt++) {
       const ctl = new AbortController();
@@ -2115,7 +2149,7 @@ export class App {
       // A run started again for more thinking time is told so: it does not ask for it, or react, a second time.
       const noteNow = deep ? [note, `${DEEP_NOTE}${reacted ? ` ${DEEP_REACTED_NOTE}` : ''}`].join('\n\n') : note;
       try {
-        reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), call, onStep });
+        reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), call, onStep, ...(onText ? { onText } : {}) });
       } catch (e) {
         if (stopped()) return; // halted by /stop
         if (restart) {
@@ -2625,7 +2659,14 @@ export class App {
     try {
       if (!m.messageId || !this.channel.react) return;
       // Hands: the one reaction on his message is the one the brain itself taps, with the whole chat in view.
-      if (this.hands) return;
+      // M11: until then "seen" eyes show at once that the message landed. They say nothing about its words, so no model is asked.
+      if (this.hands) {
+        if (this.feel.eyes && m.channel === 'telegram' && !m.tap) {
+          this.eyed.add(m.messageId);
+          this.react(m, SEEN);
+        }
+        return;
+      }
       const text = m.text.trim();
       // A photo, file or voice note has nothing to read yet; with no picker at all there is nobody to ask. "Seen" goes on at once.
       // Law 4: a forwarded message is not his words, so the picker is not asked about it.
@@ -2674,10 +2715,30 @@ export class App {
     }
   }
 
+  /** M11: his messages that carry the "seen" eyes put on arrival, until an answer's emoji takes their place or they are taken off. */
+  private eyed = new Set<string>();
+
+  /**
+   * M11: the answer for `m` is there. The eyes come off his message unless the answer put its own emoji.
+   * When no other job is running they come off every message that still has them (lines read as one turn keep only the last id).
+   */
+  private eyesOff(m: InboundMessage): void {
+    if (this.eyed.size === 0) return;
+    const ids = this.jobs.size === 0 ? [...this.eyed] : m.messageId && this.eyed.has(m.messageId) ? [m.messageId] : [];
+    for (const id of ids) {
+      this.eyed.delete(id);
+      if (this.answerReacted.has(id) || !this.channel.unreact) continue;
+      // After a reaction still on its way for this message, so the eyes cannot land on top of the clean-up.
+      const off = (this.reacting.get(id) ?? Promise.resolve()).then(() => this.channel.unreact!(m.senderId, id, m.channel)).catch(() => undefined);
+      void off;
+    }
+  }
+
   /** The answer has put, or is putting, its own emoji on this message: an instant pick still on its way must not overwrite it. */
   private answerPicked(m: InboundMessage): void {
     if (!m.messageId) return;
     this.answerReacted.add(m.messageId);
+    this.eyed.delete(m.messageId);
     if (this.answerReacted.size > 200) this.answerReacted.delete(this.answerReacted.values().next().value!);
   }
 

@@ -107,6 +107,13 @@ export interface ChannelAdapter {
   ack?(ackId: string, text?: string): Promise<void>;
   /** Puts one emoji reaction on the owner's message. Best effort: a failure is never an error for the turn. */
   react?(to: string, messageId: string, emoji: string, channel?: Channel): Promise<void>;
+  /** M11: takes the app's own reaction off the owner's message again. Best effort. */
+  unreact?(to: string, messageId: string, channel?: Channel): Promise<void>;
+  /**
+   * M11, live writing: shows `text` as a message still being written (Telegram's sendMessageDraft, private chats).
+   * The same `draftId` (not 0) changes the same bubble. It is not a message: the answer is still sent the usual way.
+   */
+  draft?(to: string, draftId: number, text: string, channel?: Channel): Promise<void>;
   /** Shows "typing" for a few seconds. The app repeats it while it works. */
   typing?(to: string, channel?: Channel): Promise<void>;
   stop(): void;

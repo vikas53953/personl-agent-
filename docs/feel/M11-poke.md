@@ -86,15 +86,29 @@ Counts of bubbles and words are saved under `data/test-output/poke/counts.txt`.
 Unit rows: P-20 link alone. P-21 bold marks. P-22 facts and link through the app. P-23 the prompt lines.
 Real-AI rows: PK-6 a kept fact comes up when it bears on his next line (2 of 3 chats). PK-7 a link answer.
 
-## Milestone 3: signs of life (not built)
+## Milestone 3: signs of life (built)
 
-- X4 eyes emoji on his message within 2 s, replaced by the answer's own emoji. Reverses "one reaction per
-  message" of 14 Dec.
-- R5 no separate status message for short jobs; typing dots and the emoji. Long jobs keep one status line.
-- R6 a reaction alone is a full reply when nothing more is needed.
-- X5 the answer is written live in the bubble (Telegram `sendMessageDraft`, with edit in place as the
-  fallback).
-- X6 fast messages read as one turn. Reverses his 15 Dec "answer every line".
+- X4 eyes: the "seen" eyes go on his typed message the moment it arrives (`feel.eyes`), with no model asked.
+  The emoji the answer itself picks takes their place; if it picks none, the eyes are taken off when the
+  answer is there (`Channel.unreact`). Not on a command or a tap. This reverses "one emoji per message,
+  nothing before the answer" of 14 Dec, as he chose.
+- R5 no status message for short jobs: the live status line appears only when a job is older than 20 s
+  (`feel.statusHoldMs`; before: 2 s). Until then typing dots and the eyes show it is alive.
+- R6 a reaction alone as the whole reply: was already allowed (M2-2); nothing changed.
+- X5 live writing: an answer of 80 characters or more is shown while it is written, with Telegram's
+  `sendMessageDraft` (Bot API 9.5, private chats), updated at most every 0.4 s. It is a preview: the
+  answer is still sent the usual way when it is complete. Law 4: never for a forwarded message, a photo or
+  file, or once text he did not type is in view; the app's control lines and block tags are never shown.
+  If Telegram refuses the method once, it is not tried again until the app restarts.
+- X6 fast messages read as one: already live since M2 (`burstMs` 2000: lines typed within 2 s of each other
+  are one turn). A line sent while a job is running still gets its own answer (his choice of 15 Dec), which
+  is also what the real Poke screens show. Nothing changed here.
+
+Unit rows: P-24 eyes on, then off. P-25 the answer's emoji stays. P-26 none with the old look or on a
+command. P-27 a long answer is previewed, a short one is not. P-28 nothing previewed from a forward.
+P-29 `draftText`, `textOf`. P-30 switches. P-31 the Telegram calls.
+Real-AI row: PK-8 eyes within a second. Live writing cannot be seen by a test: it needs his phone
+(whether the preview bubble looks right and gives way cleanly to the sent answer).
 
 ## Not in this build
 

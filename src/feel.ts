@@ -61,13 +61,19 @@ export interface Feel {
    * an answer quotes his message only when he has written again since.
    */
   poke?: boolean;
+  /** M11: "seen" eyes go on his typed message at once; the answer's own emoji takes their place, or they are taken off when the answer is there. */
+  eyes?: boolean;
+  /** M11: no status line for a job younger than this many ms (typing and the eyes show it is alive). Absent: the app's own short hold. */
+  statusHoldMs?: number;
+  /** M11: an answer longer than a line or two is shown while it is written, where the chat app can (Telegram's message draft). */
+  liveWriting?: boolean;
 }
 
 /** What the live bot runs with. */
 export const FEEL_ON: Feel = { burstMs: 2000, searching: true, stopSays: true, replyTo: true, sources: true, reminderButtons: true, choices: true, friend: true, bubbles: true, bubbleMs: 700, oneReaction: true, quietWait: true, webBubbles: true };
 
 /** What the live bot runs with from M11 on: FEEL_ON, texting like Poke, with a longer pause between two bubbles. */
-export const POKE_ON: Feel = { ...FEEL_ON, poke: true, bubbleMs: 1500 };
+export const POKE_ON: Feel = { ...FEEL_ON, poke: true, bubbleMs: 1500, eyes: true, statusHoldMs: 20_000, liveWriting: true };
 
 /**
  * M2-2: the model may answer with only [[REACT {"emoji":"👍"}]] when no words are needed.

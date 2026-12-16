@@ -10,7 +10,7 @@ import { escapeTags, mediaBlocks } from './claude-code-brain.js';
 import { agentPrompt } from './agent-prompt.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
 import { HANDS_SERVER, allowedToolNames, handTools } from './hands-tools.js';
-import { stepOf, type Step } from './steps.js';
+import { stepOf, type Step, textOf } from './steps.js';
 import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
 import type { Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
 
@@ -41,7 +41,7 @@ export interface HandsRunner {
    * `onStep`: called for each step the run takes while it works (a tool it starts, text it writes).
    * Several runs may be going at the same time; each one's tool calls reach its own `call` only.
    */
-  run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; onStep?: (s: Step) => void }): Promise<BrainReply>;
+  run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; onStep?: (s: Step) => void; onText?: (soFar: string) => void }): Promise<BrainReply>;
 }
 
 /**
@@ -260,22 +260,32 @@ export class AgentBrain implements HandsRunner, Brain {
     this.waiting.shift()?.();
   }
 
-  async run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; onStep?: (s: Step) => void }): Promise<BrainReply> {
+  async run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; onStep?: (s: Step) => void; onText?: (soFar: string) => void }): Promise<BrainReply> {
     await this.start();
     const lane = await this.take(opts.deep === true, opts.signal);
     try {
       const onStep = opts.onStep;
-      const onLine = onStep
-        ? (line: string) => {
-            const step = stepOf(line);
-            if (!step) return;
-            try {
-              onStep(step);
-            } catch {
-              // showing a step is a nicety: it must never break the run
+      const onText = opts.onText;
+      // M11, live writing: the text block being written, so far. A tool call or a new block starts it over.
+      let soFar = '';
+      const onLine =
+        onStep || onText
+          ? (line: string) => {
+              try {
+                if (onText) {
+                  const t = textOf(line);
+                  if (t && 'start' in t) {
+                    soFar = '';
+                    if (t.start === 'other') onText('');
+                  } else if (t && soFar.length < 8192) onText((soFar += t.add));
+                }
+                const step = onStep ? stepOf(line) : undefined;
+                if (step) onStep!(step);
+              } catch {
+                // showing a step or the words so far is a nicety: it must never break the run
+              }
             }
-          }
-        : undefined;
+          : undefined;
       // From the moment the process is taken to end(), its tool calls, and no other process's, reach this run's `call`.
       const bind = (token: string | undefined) => lane.host.begin(opts.call, token);
       const out = await (opts.deep ? lane.deepProc : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind);
