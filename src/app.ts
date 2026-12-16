@@ -1922,6 +1922,11 @@ export class App {
             this.store.audit('job', `picture drawn in ${Date.now() - began} ms from a page of ${html.length} chars`);
           } catch (e) {
             if (e instanceof NoBrowser) throw new ToolRefused('No browser was found on the PC to draw with. Tell him: Edge or Chrome is needed, or AGENT_BROWSER in .env must point to one.');
+            if (e instanceof BlankPicture && e.unpainted) {
+              this.store.audit('error', 'picture: the browser had not drawn the page after every try');
+              throw new ToolRefused('The PC was too busy to draw the picture this time; the page itself is fine. Send the very same page once more, unchanged.');
+            }
+            if (e instanceof BlankPicture) this.store.audit('error', 'picture: refused as empty (one flat colour)');
             if (e instanceof BlankPicture) throw new ToolRefused('The picture came out empty: nothing on the page shows in a still frame (it starts hidden, off screen, or only shows on hover). Draw it again with everything visible without animation, or tell him plainly.');
             this.store.audit('error', `picture: ${errText(e)}`);
             throw new ToolRefused('The picture could not be drawn this time. You may try once more with a simpler page; otherwise tell him plainly.');

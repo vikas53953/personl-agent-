@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync, inflateSync } from 'node:zlib';
-import { BLANK_INK, BlankPicture, UNPAINTED_RGB, browserRenderer, drawBest, findBrowser, inkShare, look, pageKind, wrapHtml, type Motion } from '../../src/picture.js';
+import { BLANK_INK, BlankPicture, UNPAINTED_RGB, browserRenderer, drawBest, findBrowser, fitHeight, inkShare, look, pageKind, rowMarks, wrapHtml, type Motion } from '../../src/picture.js';
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -60,7 +60,7 @@ test('M10-pic-1b: a picture taken before the frame was drawn (all the outer page
   assert.deepEqual(s.asked, ['end', 'end', 'end']);
   const n = script();
   await assert.rejects(drawBest(n.draw), BlankPicture, 'a frame that never got drawn is refused');
-  assert.deepEqual(n.asked, ['end', 'end', 'end'], 'after a couple of tries');
+  assert.deepEqual(n.asked, ['end', 'end', 'end', 'end', 'end'], 'after a few tries');
   const seen = look(UNPAINTED)!;
   assert.equal(seen.unpainted, true);
   assert.equal(look(FLAT)!.unpainted, false, 'a white page the model drew is not taken for an undrawn frame');
@@ -68,12 +68,12 @@ test('M10-pic-1b: a picture taken before the frame was drawn (all the outer page
 });
 
 test('M10-pic-1c: a moving page still undrawn after the tries at the finished frame is drawn with motion off; still undrawn: refused, nothing is sent', async () => {
-  const s = script(UNPAINTED, UNPAINTED, UNPAINTED, FULL);
+  const s = script(UNPAINTED, UNPAINTED, UNPAINTED, UNPAINTED, UNPAINTED, FULL);
   assert.equal(await drawBest(s.draw, { moving: true }), FULL);
-  assert.deepEqual(s.asked, ['end', 'end', 'end', 'off']);
+  assert.deepEqual(s.asked, ['end', 'end', 'end', 'end', 'end', 'off']);
   const none = script();
   await assert.rejects(drawBest(none.draw, { moving: true }), BlankPicture);
-  assert.deepEqual(none.asked, ['end', 'end', 'end', 'off', 'off'], 'a bounded number of tries');
+  assert.deepEqual(none.asked, ['end', 'end', 'end', 'end', 'end', 'off', 'off'], 'a bounded number of tries');
 });
 
 test('M10-pic-1d: a thin picture of a moving page is compared with motion off and the fuller one is kept; a full one is sent at once', async () => {
@@ -263,10 +263,42 @@ setTimeout(() => { fs.copyFileSync(${JSON.stringify(pic)}, shot); fs.appendFileS
       now += m === '+' ? 1 : -1;
       most = Math.max(most, now);
     }
-    assert.equal(marks.replace(/-/g, '').length, 4, `four browsers started, the stopped one never did: ${marks}`);
+    // Each picture is drawn as asked and once on a taller sheet, to see whether the page went on under the edge.
+    assert.equal(marks.replace(/-/g, '').length, 8, `two starts for each of four pictures, the stopped one never started: ${marks}`);
     assert.equal(most, 2, `at most two at once: ${marks}`);
     assert.ok(Date.now() - t0 >= 550, 'four drawings of 0.3 s, two at a time');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const block = (n: number) => Array.from({ length: n }, (_v, i) => `<div style="margin:20px;height:160px;border:3px solid #123;font:40px sans-serif">Day ${i + 1}</div>`).join('');
+
+test('M10-pic-12: a page longer than the height asked for is not cut off: the picture grows to where the page ends (real browser)', { skip: !HAS_BROWSER, timeout: 60_000 }, async () => {
+  // 12 blocks with a fixed-height body: 2,252 px of page on a sheet asked for at 1,350.
+  const html = `<!doctype html><html><head><style>html{background:#fff}body{margin:0;height:1350px}</style></head><body>${block(12)}</body></html>`;
+  const png = await browserRenderer()(html, 1080, 1350);
+  const m = rowMarks(png)!;
+  const k = m.width / 1080;
+  assert.ok(m.height >= 2252 * k && m.height <= 2320 * k, `height ${m.height}`);
+  // The last block's bottom border is in the picture: rows near the end differ from the last row.
+  assert.ok(m.marks.slice(2200 * k, 2252 * k).some((v) => v !== m.marks[m.height - 1]));
+});
+
+test('M10-pic-13: a page that fits keeps the height asked for (real browser)', { skip: !HAS_BROWSER, timeout: 60_000 }, async () => {
+  const png = await browserRenderer()(`<!doctype html><html><head><style>html{background:#fff}body{margin:0}</style></head><body>${block(4)}</body></html>`, 1080, 1350);
+  const m = rowMarks(png)!;
+  assert.equal(m.height, (1350 * m.width) / 1080);
+});
+
+test('M10-pic-14: a page that stretches with its sheet (footer pinned to the bottom) keeps the height asked for (real browser)', { skip: !HAS_BROWSER, timeout: 60_000 }, async () => {
+  const html = `<!doctype html><html><head><style>html{background:#fff}body{margin:0;min-height:100vh;display:flex;flex-direction:column;justify-content:space-between}</style></head><body><div>${block(3)}</div><footer style="background:#123;color:#fff;font:30px sans-serif;padding:20px">source: example</footer></body></html>`;
+  const png = await browserRenderer()(html, 1080, 1350);
+  const m = rowMarks(png)!;
+  assert.equal(m.height, (1350 * m.width) / 1080);
+});
+
+test('M10-pic-15: the fitted height is the asked one unless the long picture repeats the first and goes on under it', async () => {
+  const none = new Uint8Array([1, 2, 3]);
+  assert.equal(fitHeight(none, none, 1350), undefined);
 });

@@ -55,3 +55,4 @@ An independent checker found six defects after the first merge (LP-1 to LP-6 in 
 
 - The Claude Code processes read the owner's personal Claude instructions file from his user folder. Every process is now started with `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`; the sign-in still works. Rows CE-1, CE-2.
 - On Windows the tool server outlived its parent and kept working folders in use. The whole process tree is now ended at close, and folders older than a day are swept 30 s after start (`src/temp-sweep.ts`, row TS-1).
+- The brain guesses the height of its page; a longer page was cut off at the bottom. Each picture is now also drawn on a taller sheet, and a page that went on under the edge is drawn at the height it needs (up to 4000). A page that stretches with its sheet is left as asked. Costs one more drawing (2 to 3 s) per picture. Rows M10-pic-12 to 15.

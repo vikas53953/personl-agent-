@@ -82,7 +82,8 @@ export function browserArgs(htmlPath: string, pngPath: string, profileDir: strin
     `--user-data-dir=${profileDir}`,
     `--window-size=${size.width},${size.height}`,
     '--force-device-scale-factor=2',
-    '--virtual-time-budget=3000',
+    // Measured on the owner's PC: with 3000 the picture was often taken before the page's frame was drawn.
+    '--virtual-time-budget=10000',
     `--screenshot=${pngPath}`,
     pathToFileURL(htmlPath).href,
   ];
@@ -136,8 +137,9 @@ export type Renderer = (html: string, width?: number, height?: number, signal?: 
 
 /** The picture came out empty: nothing of the page shows. It is never sent. */
 export class BlankPicture extends Error {
-  constructor() {
-    super('the picture came out empty: one flat colour, nothing of the page shows');
+  /** True when the browser took the picture before it had drawn the page at all (a busy PC), so the page itself is not at fault. */
+  constructor(readonly unpainted = false) {
+    super(unpainted ? 'the picture came out empty: the browser had not drawn the page yet' : 'the picture came out empty: one flat colour, nothing of the page shows');
   }
 }
 
@@ -146,7 +148,7 @@ export const BLANK_INK = 0.0001;
 /** Below this a moving page is drawn a second time with its motion off, and the fuller picture is kept. */
 const THIN_INK = 0.003;
 /** How often a picture taken before the frame was drawn is taken again. */
-const PAINT_TRIES = 3;
+const PAINT_TRIES = 5;
 /** A flat colour this light is an empty page, not a colour card. */
 const NEAR_WHITE = 240;
 
@@ -295,8 +297,85 @@ export function browserRenderer(bin: string | undefined = findBrowser()): Render
     if (!bin) throw new NoBrowser();
     if (html.length > HTML_MAX) throw new Error('the page is too long to draw');
     const size = clampSize(width, height);
-    return drawBest((motion) => drawOnce(bin, wrapHtml(html, size, motion), size, signal), pageKind(html));
+    const kind = pageKind(html);
+    const at = (s: { width: number; height: number }) => drawBest((motion) => drawOnce(bin, wrapHtml(html, s, motion), s, signal), kind);
+    const first = await at(size);
+    if (size.height >= PICTURE_MAX.height) return first;
+    // The brain guesses the height of its page. A page longer than the guess was cut off at the bottom:
+    // it is drawn once more on a taller sheet to see where it really ends, and then at that height.
+    const tall = { width: size.width, height: Math.min(PICTURE_MAX.height, Math.max(size.height * 2, size.height + 1200)) };
+    let fit: number | undefined;
+    let long: Uint8Array | undefined;
+    try {
+      long = await drawOnce(bin, wrapHtml(html, tall, 'end'), tall, signal);
+      fit = fitHeight(first, long, size.height);
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      return first; // the picture as asked for is still a picture
+    }
+    if (fit === undefined) return first;
+    if (fit >= tall.height && long) return long;
+    try {
+      return await at({ width: size.width, height: fit });
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      return first;
+    }
   };
+}
+
+/** Room left under the last thing on a page that was made taller to fit. */
+const FIT_PAD = 40;
+/** A page whose end is this close under the asked height is taken as fitting. */
+const FIT_SLACK = 0;
+
+/** Width, height and one mark per row of pixels. Undefined when the PNG is of a kind this does not read. */
+export function rowMarks(png: Uint8Array): { width: number; height: number; marks: Uint32Array } | undefined {
+  try {
+    const marks: number[] = [];
+    let width = 0;
+    const ok = scanPng(png, (_y, row, _up, channels) => {
+      width = row.length / channels;
+      let h = 2166136261;
+      for (let o = 0; o < row.length; o += channels) {
+        h = Math.imul(h ^ row[o]!, 16777619);
+        h = Math.imul(h ^ row[o + 1]!, 16777619);
+        h = Math.imul(h ^ row[o + 2]!, 16777619);
+      }
+      marks.push(h >>> 0);
+    });
+    if (!ok || marks.length === 0) return undefined;
+    return { width, height: marks.length, marks: Uint32Array.from(marks) };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The height a page needs when the asked height cut it off; undefined when it fits or it cannot be told.
+ * `first` is the page at the asked height, `long` the same page on a taller sheet.
+ * - The page ends where the rows of the long picture stop changing (everything under it is one row repeated).
+ * - It counts as cut only when the top of the long picture is the first picture again: then the page just
+ *   went on under the edge. A page that stretches with its sheet (a footer pinned to the bottom, a
+ *   background over the full height) looks different on a taller sheet, and is left as it was asked for.
+ */
+export function fitHeight(first: Uint8Array, long: Uint8Array, asked: number): number | undefined {
+  const a = rowMarks(first);
+  const b = rowMarks(long);
+  if (!a || !b || a.width !== b.width || b.height <= a.height) return undefined;
+  // The browser draws at a whole number of picture rows per row of the page.
+  const scale = a.height / asked;
+  if (!Number.isInteger(scale) || scale < 1) return undefined;
+  let same = 0;
+  for (let y = 0; y < a.height; y++) if (a.marks[y] === b.marks[y]) same++;
+  if (same < a.height * 0.97) return undefined;
+  const last = b.marks[b.height - 1];
+  let end = b.height;
+  while (end > 0 && b.marks[end - 1] === last) end--;
+  // Nothing but one repeated row: there is no end to find.
+  if (end === 0) return undefined;
+  if (end <= a.height + FIT_SLACK * scale) return undefined;
+  return Math.min(b.height / scale, Math.ceil(end / scale) + FIT_PAD);
 }
 
 /**
@@ -318,7 +397,7 @@ export async function drawBest(draw: (motion: Motion) => Promise<Uint8Array>, pa
     if (fuller) [best, seen] = [second, seen2];
   }
   if (!seen) return best;
-  if (seen.unpainted) throw new BlankPicture();
+  if (seen.unpainted) throw new BlankPicture(true);
   if (seen.flat && (page.content || seen.flat.every((c) => c >= NEAR_WHITE))) throw new BlankPicture();
   return best;
 }
