@@ -4,7 +4,7 @@ import type { ReminderRequest } from '../reminders.js';
 import { formatTime, formatWhen } from '../time.js';
 import { errText } from '../errors.js';
 import { Executors } from './execute.js';
-import { capOf, eventCard, firstTimeAddresses, mailCard, writeShown, type WriteRequest } from './google-write.js';
+import { capOf, eventCard, eventShort, firstTimeAddresses, mailCard, writeShown, type EventPayload, type MailPayload, type WriteRequest } from './google-write.js';
 import { WATCH_CARD, watchCard, watchShown, type WatchRequest } from '../watchers.js';
 import {
   APPROVAL_TTL_MS,
@@ -299,7 +299,13 @@ export class Approvals {
     }
     // A watcher's card becomes the app's own "Watching: ..." line (S5-W2), as an approved reminder card becomes "Reminder set: ...".
     if (p.kind === 'watch') return this.finish(p, 'set', WATCH_CARD.done, res.line);
-    const done = p.kind === 'mail' ? CARD.mailDone(time) : CARD.eventDone(time);
+    // S5-R1: the receipt says what is known and no more: a mail names its addresses and that its arrival is not known.
+    let done: string;
+    try {
+      done = p.kind === 'mail' ? CARD.mailDone(time, (payload as MailPayload).to) : CARD.eventDone(time, eventShort(payload as EventPayload), res.link);
+    } catch {
+      done = p.kind === 'mail' ? CARD.mailDone(time) : CARD.eventDone(time);
+    }
     await this.finish(p, DONE_RESULT[p.kind], done);
   }
 
@@ -373,9 +379,13 @@ export class Approvals {
     await this.editCard(p, line, whole);
   }
 
-  /** The chat keeps the outcome as an app line, so the model can say what happened, never how to approve. */
+  /**
+   * The chat keeps the outcome as an app line, so the model can say what happened, never how to approve.
+   * S5-R1: a sent mail's line says, as his receipt does, that whether it arrived is not known.
+   */
   private result(p: Proposal, result: Result): void {
-    this.store.addMessage(p.channel, { role: 'assistant', text: `Card result: ${result}` }, this.now());
+    const known = p.kind === 'mail' && result === 'sent' ? ' (Gmail took it; whether it arrived is not known)' : '';
+    this.store.addMessage(p.channel, { role: 'assistant', text: `Card result: ${result}${known}` }, this.now());
   }
 
   /** `whole`, when given, replaces the entire card instead of only its last line. */

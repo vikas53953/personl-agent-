@@ -9,6 +9,7 @@ import { deliveryChannel } from './channels/whatsapp/service.js';
 import { ONE_MESSAGE, dropFired, expireFired, expireUndo, firedButtons, newToken, noteFired, noteFiredMessage } from './reminder-taps.js';
 import type { Friend } from './followups.js';
 import type { Watchers } from './watchers.js';
+import type { Receipts } from './receipts.js';
 
 const TICK_MS = 20_000;
 const LATE_MS = 120_000;
@@ -53,6 +54,8 @@ export class Scheduler {
     private friend?: Friend,
     /** Sprint 5 (CR-9): watchers and calendar clash flags. Without one, nothing here changes. */
     private watchers?: Watchers,
+    /** Sprint 5 (CR-10, S5-R2): the bounce checks after a mail went out. Without one, nothing here changes. */
+    private receipts?: Receipts,
   ) {}
 
   start(): void {
@@ -113,6 +116,10 @@ export class Scheduler {
       // and sends the lines that are ready. An alert is kept in the chat marked as written from outside text.
       await this.watchers?.tick(now, async (text, how) => {
         await this.send(owner, text, how?.kept ?? text, undefined, how);
+      });
+      // S5-R2: the same way: the inbox checks run off to the side; a correction that is ready goes out, kept in the chat as an app line.
+      await this.receipts?.tick(now, async (text) => {
+        await this.send(owner, text);
       });
       await this.maybeBrief(owner, now, quiet);
     } catch (e) {

@@ -67,6 +67,8 @@ export class FakeGoogle {
   /** Every send and insert, with its body read back. */
   sent: { raw: string; message: string }[] = [];
   inserted: Record<string, unknown>[] = [];
+  /** Sprint 5 (S5-R1): the htmlLink an insert answers with. Undefined: none, as before. */
+  eventLink: string | undefined;
   private issued = 0;
 
   fetch: FetchLike = async (url, init = {}) => {
@@ -117,7 +119,7 @@ export class FakeGoogle {
         return json(200, { id: `sent-${this.sent.length}`, labelIds: ['SENT'] });
       }
       this.inserted.push(body);
-      return json(200, { id: `ev-${this.inserted.length}`, status: 'confirmed' });
+      return json(200, { id: `ev-${this.inserted.length}`, status: 'confirmed', ...(this.eventLink ? { htmlLink: this.eventLink } : {}) });
     }
     if (this.apiStatus !== 200) return json(this.apiStatus, { error: { message: 'SECRET-GOOGLE-ERROR-TEXT' } });
     if (u.hostname === 'gmail.googleapis.com' && u.pathname === '/gmail/v1/users/me/messages') {

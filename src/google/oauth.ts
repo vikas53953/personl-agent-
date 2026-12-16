@@ -219,7 +219,7 @@ export class GoogleAuth {
    * module has moved to `executing`, and only with both write scopes granted. Sent once:
    * never retried here. Resolves with Google's answer; throws when no answer came back.
    */
-  async write(url: string, body: unknown, proposalId: string, signal?: AbortSignal): Promise<{ ok: boolean; status: number }> {
+  async write(url: string, body: unknown, proposalId: string, signal?: AbortSignal): Promise<{ ok: boolean; status: number; reply?: unknown }> {
     const kind = url === MAIL_SEND_URL ? 'mail' : url === EVENT_INSERT_URL ? 'event' : undefined;
     const p = this.store.getProposal(proposalId);
     if (!kind || !p || p.kind !== kind || p.status !== 'executing') throw new Error('google request failed');
@@ -233,7 +233,15 @@ export class GoogleAuth {
     });
     // Not retried: a stale token gets renewed before the owner's next try.
     if (res.status === 401) this.store.deleteKv('google_access');
-    return { ok: res.ok, status: res.status };
+    if (!res.ok) return { ok: false, status: res.status };
+    // Sprint 5 (S5-R1, R2): what Google says it made (the mail's id, the event's link). It went out whether or not this can be read.
+    let reply: unknown;
+    try {
+      reply = await res.json();
+    } catch {
+      reply = undefined;
+    }
+    return { ok: true, status: res.status, reply };
   }
 
   /** Only the four known scopes are kept, so the list cannot grow into something else. */

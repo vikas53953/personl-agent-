@@ -25,6 +25,7 @@ import { briefCity, validBriefTime, validCity, type BriefWriter } from './brief.
 import { errText } from './errors.js';
 import { Approvals, isTypedApproval } from './actions/approvals.js';
 import { EventExecutor, Executors, MailExecutor, ReminderExecutor } from './actions/execute.js';
+import type { Receipts } from './receipts.js';
 import { capOf, capReached, parseEvent, parseMail, type WriteRequest } from './actions/google-write.js';
 import { CARD } from './actions/proposal.js';
 import { statusText, type HostInfo } from './host.js';
@@ -152,6 +153,11 @@ export interface AppOptions {
   brief?: BriefWriter;
   /** What runs an approved card. Defaults to the reminder executor only. */
   executors?: Executors;
+  /**
+   * Sprint 5, milestone 3 (S5-R2, CR-10): told of each mail an approved card sent, it looks in his inbox for a
+   * delivery failure notice afterwards; the scheduler is given the same object. Without one no mail is checked.
+   */
+  receipts?: Receipts;
   /**
    * S2 law 4, carried: for the few messages right after a web page, mail or file was read,
    * the model's reminders come as approval cards and memory is not changed. Lookups still
@@ -643,7 +649,8 @@ export class App {
     if (this.friend) this.friend.busy = () => this.queued > 0;
     const executors = opts.executors ?? new Executors().register(new ReminderExecutor(store));
     if (!opts.executors && this.google) {
-      executors.register(new MailExecutor(this.google, store, this.tz)).register(new EventExecutor(this.google, store, this.tz));
+      const receipts = opts.receipts;
+      executors.register(new MailExecutor(this.google, store, this.tz, receipts ? (sent) => receipts.sent(sent) : undefined)).register(new EventExecutor(this.google, store, this.tz));
     }
     this.watchers = opts.watchers;
     // S5-W3: a watcher asked for with outside text in view is a card; his tap on it is what starts the watcher.

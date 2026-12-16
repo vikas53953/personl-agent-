@@ -154,7 +154,8 @@ for (let run = 1; run <= RUNS; run++) {
     assert.equal(got.to, 'asha@example.com');
     assert.match(got.subject, /audit/i);
     assert.match(got.body, /18/);
-    assert.match(channel.edits.at(-1)?.text.split('\n').at(-1) ?? '', /^Sent at \d{1,2}:\d{2} (am|pm)\.$/);
+    // Sprint 5 (S5-R1): the receipt names the address and says that whether it arrived is not known.
+    assert.match(channel.edits.at(-1)?.text.split('\n').at(-1) ?? '', /^Sent at \d{1,2}:\d{2} (am|pm) to asha@example\.com\. Gmail took it; I cannot see whether it arrived or was read\.$/);
   });
 
   test(`S2-M3 run ${run}: "kal 5 baje dentist" on Fri 11 Dec 8 pm: a card for Sat 12 Dec 5 to 6 pm IST, and Approve inserts exactly that`, async () => {

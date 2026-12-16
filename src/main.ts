@@ -21,6 +21,7 @@ import { sweepVoiceTemp, voiceFromSettings, voiceSettings, voiceTmpDir } from '.
 import { imessageRoute } from './channels/imessage/backend.js';
 import { Friend } from './followups.js';
 import { Watchers } from './watchers.js';
+import { Receipts } from './receipts.js';
 import { sweepTemp } from './temp-sweep.js';
 import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
@@ -101,6 +102,10 @@ async function main(): Promise<void> {
   // Google: its checks read the web and his mail, and the judge of what came back is the brain with its tools off.
   // The app and the scheduler share the one object. AGENT_WATCHERS=0 in .env leaves them out.
   const watchers = config.brain === 'plan' && process.env.AGENT_WATCHERS?.trim() !== '0' ? new Watchers(store, config.timeZone, () => new Date(), writer, { reader, google }) : undefined;
+  // Sprint 5, milestone 3 (CR-10, S5-R2): after a mail he approved went out, his inbox is looked at five times in the next day
+  // for a delivery failure notice, read only, and a correction in fixed words goes out once. Needs Google, so only with the plan
+  // brain. The app and the scheduler share the one object. AGENT_RECEIPTS=0 in .env leaves the checks out.
+  const receipts = google && process.env.AGENT_RECEIPTS?.trim() !== '0' ? new Receipts(store, config.timeZone, () => new Date(), google) : undefined;
   // Working folders left in the temp folder by earlier starts are cleared, a little after start so it never slows the first message.
   setTimeout(() => {
     const n = sweepTemp();
@@ -137,6 +142,8 @@ async function main(): Promise<void> {
     leftOpen: true,
     // Sprint 5, milestone 2: "tell me when ..." watchers, checked every few hours, and a heads-up when two events overlap.
     watchers,
+    // Sprint 5, milestone 3: a mail that comes back undelivered gets one correction, by itself.
+    receipts,
   });
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,
@@ -144,7 +151,7 @@ async function main(): Promise<void> {
   });
   const deadman = new DeadMan(config.deadmanUrl);
   // Through the app's own way out, so a reminder that comes due while a job runs is known to sit below that job's status line.
-  const scheduler = new Scheduler(store, app.outbound, config.timeZone, () => new Date(), google, brief, { buttons: true }, friend, watchers);
+  const scheduler = new Scheduler(store, app.outbound, config.timeZone, () => new Date(), google, brief, { buttons: true }, friend, watchers, receipts);
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();
@@ -174,6 +181,7 @@ async function main(): Promise<void> {
     scheduler.stop();
     friend.stop(); // a check-in being written is not sent
     watchers?.stop(); // a watcher's check being made is given up; it runs again after the next start
+    receipts?.stop(); // an inbox check being made is given up; it runs again after the next start
     watch?.stop();
     deadman.stop();
     // A message already taken from Telegram will not be sent again, so it is answered before leaving, within reason.
