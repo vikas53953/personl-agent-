@@ -307,7 +307,8 @@ export function browserRenderer(bin: string | undefined = findBrowser()): Render
     let fit: number | undefined;
     let long: Uint8Array | undefined;
     try {
-      long = await drawOnce(bin, wrapHtml(html, tall, 'end'), tall, signal);
+      // Taken again while the browser had not drawn the frame yet: an empty tall sheet would pass a cut-off page as fitting.
+      [long] = await drawPainted(() => drawOnce(bin, wrapHtml(html, tall, 'end'), tall, signal), PAINT_TRIES);
       fit = fitHeight(first, long, size.height);
     } catch (e) {
       if (signal?.aborted) throw e;
