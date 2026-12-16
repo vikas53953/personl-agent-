@@ -302,3 +302,26 @@ test('M10-pic-15: the fitted height is the asked one unless the long picture rep
   const none = new Uint8Array([1, 2, 3]);
   assert.equal(fitHeight(none, none, 1350), undefined);
 });
+
+test('M10-pic-16: a browser whose first process ends at once and whose picture is written a moment later by another process still gives the picture', { skip: process.platform === 'win32', timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pic-late-'));
+  try {
+    const pic = join(dir, 'full.png');
+    writeFileSync(pic, FULL);
+    const bin = join(dir, 'browser.cjs');
+    // Stands in for the browser: hands the work to a process of its own and ends; that one writes the file in two parts, late.
+    writeFileSync(bin, `#!${process.execPath}
+const { spawn } = require('node:child_process');
+const shot = process.argv.find((a) => a.startsWith('--screenshot=')).slice('--screenshot='.length);
+const late = "const fs=require('node:fs');const b=fs.readFileSync(process.argv[1]);setTimeout(()=>{fs.writeFileSync(process.argv[2],b.subarray(0,b.length-20));setTimeout(()=>fs.appendFileSync(process.argv[2],b.subarray(b.length-20)),300)},500)";
+spawn(process.execPath, ['-e', late, ${JSON.stringify(pic)}, shot], { detached: true, stdio: 'ignore' }).unref();
+`);
+    chmodSync(bin, 0o755);
+    const t0 = Date.now();
+    const png = await browserRenderer(bin)('<b>late</b>', 400, 300);
+    assert.ok(Buffer.from(png).equals(Buffer.from(FULL)), 'the whole picture, not a part of it');
+    assert.ok(Date.now() - t0 >= 700, 'it waited for the file');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

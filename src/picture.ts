@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { inflateSync } from 'node:zlib';
+import { removeDir } from './temp-sweep.js';
 
 /**
  * Hands: turns a small web page the model wrote into a PNG, with the browser the PC already
@@ -17,6 +18,8 @@ export const PICTURE_MAX = { width: 2000, height: 4000 } as const;
 export const PICTURE_DEFAULT = { width: 1080, height: 1350 } as const;
 const HTML_MAX = 400_000;
 const RENDER_MS = 45_000;
+/** How long the picture file is waited for after the started browser process has ended. */
+export const AFTER_EXIT_MS = 30_000;
 
 export class NoBrowser extends Error {
   constructor() {
@@ -476,6 +479,7 @@ async function drawNow(bin: string, page: string, size: { width: number; height:
     const htmlPath = join(dir, 'page.html');
     const pngPath = join(dir, 'page.png');
     writeFileSync(htmlPath, page);
+    const began = Date.now();
     await new Promise<void>((done, fail) => {
       const child = spawn(bin, browserArgs(htmlPath, pngPath, join(dir, 'profile'), size), { shell: false, windowsHide: true, stdio: 'ignore' });
       // On Windows the launcher's children hold the profile folder; the whole tree is ended.
@@ -490,15 +494,31 @@ async function drawNow(bin: string, page: string, size: { width: number; height:
       child.on('error', () => (end(), fail(new Error('the browser did not start'))));
       child.on('exit', () => (end(), done()));
     });
-    if (!existsSync(pngPath)) throw new Error('the browser made no picture');
-    const png = readFileSync(pngPath);
-    if (png.length < 100) throw new Error('the browser made an empty picture');
+    // Some browser versions end the process that was started a second or two in and hand the work to another one,
+    // which writes the picture seconds later (seen with Edge 159: 3 to 26 s). So the file is waited for, whole.
+    const ended = Date.now();
+    let png = readWhole(pngPath);
+    while (!png) {
+      if (signal?.aborted) throw new Error('stopped');
+      if (Date.now() - began > RENDER_MS || Date.now() - ended > AFTER_EXIT_MS) throw new Error(existsSync(pngPath) ? 'the browser made an empty picture' : 'the browser made no picture');
+      await new Promise((r) => setTimeout(r, 150));
+      png = readWhole(pngPath);
+    }
     return new Uint8Array(png);
   } finally {
-    try {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
-    } catch {
-      // a locked profile file on Windows: the temp folder is cleaned by the system later
-    }
+    // A browser process still going holds its profile folder for a moment: the removal waits for it in the background.
+    removeDir(dir);
+  }
+}
+
+/** The PNG at this path when it is there and complete (it ends with the PNG end mark), otherwise undefined. */
+function readWhole(path: string): Buffer | undefined {
+  try {
+    if (!existsSync(path)) return undefined;
+    const png = readFileSync(path);
+    if (png.length < 100) return undefined;
+    return png.subarray(png.length - 8, png.length - 4).toString('latin1') === 'IEND' ? png : undefined;
+  } catch {
+    return undefined; // still being written
   }
 }
