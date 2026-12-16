@@ -3,7 +3,7 @@ import type { Store } from './store.js';
 import { Gate } from './gate.js';
 import { SEEN, TYPING_EVERY_MS, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
-import { bubbles, unblock } from './bubbles.js';
+import { MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
 import { Burst } from './burst.js';
 import { StatusLine, type StepOptions } from './status-line.js';
 import { STOP_SAYS_NO_TEXT, stopSays } from './stop-says.js';
@@ -16,7 +16,7 @@ import { asksToKeep, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS 
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { DEFAULT_BRIEF } from './scheduler.js';
-import { formatWhen, localIso } from './time.js';
+import { dayKey, formatWhen, localIso, saysTime, shortWhen } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
 import { daysIn, eventsText, listEvents, parseDay, MAX_RANGE_DAYS, type Day } from './google/calendar.js';
@@ -762,9 +762,20 @@ export class App {
     }
   }
 
+  /** M11: the id of the owner's newest Telegram message. */
+  private newest: string | undefined;
+
   /** M2-9: the id to quote, once, when this message had to wait. */
   private quoteFor(m: InboundMessage): string | undefined {
-    return m.messageId && this.waited.delete(m.messageId) ? m.messageId : undefined;
+    const waited = m.messageId !== undefined && this.waited.delete(m.messageId);
+    // M11: like a person, quote only when he has written again since. An answer that lands right under its own message needs no quote.
+    if (waited && this.feel.poke && this.newest === m.messageId) return undefined;
+    return waited ? m.messageId : undefined;
+  }
+
+  /** M11: the cap on bubbles for one reply. */
+  private get maxBubbles(): number {
+    return this.feel.poke ? MAX_BUBBLES_POKE : MAX_BUBBLES;
   }
 
   /**
@@ -779,6 +790,8 @@ export class App {
 
   /** M2-9: a typed line from the owner that arrives while another turn runs will get a quoted answer. */
   private markWaited(m: InboundMessage): void {
+    // M11: his newest message in this chat app, for quoteFor. Only ever the paired owner's.
+    if (m.messageId && !m.tap && m.channel === 'telegram' && this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) this.newest = m.messageId;
     if (!this.feel.replyTo || this.open.size === 0 || m.tap || !m.messageId || m.channel !== 'telegram' || m.text.trim().startsWith('/')) return;
     if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) this.waited.add(m.messageId);
   }
@@ -993,7 +1006,7 @@ export class App {
         // M5: a question left open by buttons is an open loop too (no outside text here: checked above).
         if (this.friend && !m.forwarded) this.friend.afterReply(m.text, reply.text, own.set.length);
         // Bubbles: the lines before the question go out first, the question carries the buttons.
-        const parts = this.feel.bubbles ? bubbles(own.text) : [unblock(own.text)];
+        const parts = this.feel.bubbles ? bubbles(own.text, [], this.maxBubbles) : [unblock(own.text)];
         if (parts.length < 2) return this.choices!.ask(m, parts[0] ?? unblock(own.text), options);
         this.store.addMessage(m.channel, { role: 'assistant', text: parts.slice(0, -1).join('\n') }, this.now());
         const heard = this.ownerSeq;
@@ -1277,21 +1290,26 @@ export class App {
     undo?: { set: ReminderRequest[]; ids: number[]; lines?: string[] },
     /** A web answer: its Sources block ('' when it has none). With feel.webBubbles it goes out in bubbles too, the block last. */
     webBlock?: string,
+    /** M11: what the chat the model reads keeps for this reply, when it is more than what is sent (the app's full "Reminder set: ..." lines). */
+    stored?: string,
   ): Promise<void> {
     const t = this.of(m);
     const web = this.feel.bubbles === true && this.feel.webBubbles === true && webBlock !== undefined;
     // Bubbles: a chat reply written from his own words goes out line by line; the history keeps it as one reply.
     // Splitting a web answer into several messages changes nothing in what it may do: it is still marked as outside text.
     const parts = web
-      ? bubbles(text, webBlock ? [webBlock] : [])
+      ? bubbles(text, webBlock ? [webBlock] : [], this.maxBubbles)
       : this.feel.bubbles && undo && !tainted && !t.status?.showing
-        ? bubbles(text, undo.lines)
+        ? bubbles(text, undo.lines, this.maxBubbles)
         : [unblock(text)];
     text = web ? unblock(text) : parts.join('\n');
     t.speech?.said.push(text);
+    const sent = text;
+    if (stored !== undefined) text = stored;
     // An answer that takes the place of a "Searching..." line has not reached him until that line is rewritten.
     t.answered = t.status?.showing !== true;
     this.store.addMessage(m.channel, { role: 'assistant', text, ...(tainted ? { tainted: true } : {}) }, this.now());
+    text = sent;
     // The app's own lines ("Reminder set: ...", "Saved: ..."): what they say is done, so he is told whatever happens to the rest.
     // Under a web answer they are the lines of the reply that asked for the lookup.
     const own = (undo?.lines ?? (web ? t.ownDone : [])).filter(Boolean).join('\n');
@@ -1754,6 +1772,8 @@ export class App {
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       if (done) {
         acted = true;
+        if (!outside && this.feel.poke && kind === 'REMIND' && done.length > 0)
+          return `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry the time, the way a friend texts back ("done, 10am"). Nothing more is needed.`;
         if (!outside) return done.length > 0 ? `Done. The app shows him this line under your reply, so do not repeat it: ${done.join(' | ')}` : 'Done, quietly or already. Say nothing about it.';
         return `Text he did not write is in view, so the app went by his own words alone and did this: ${done.join(' | ') || 'what he asked, already done or kept quietly'}. Nothing else was changed. The app shows him those lines; do not repeat them.`;
       }
@@ -2153,6 +2173,12 @@ export class App {
       } else await this.say(m, TEXT.noAnswer, fromUntrusted);
     } else if (fromUntrusted) {
       await this.say(m, [text, ...tail].filter(Boolean).join('\n'), true);
+    } else if (this.feel.poke) {
+      // M11: the reply's own words tell a reminder set. The chat the model reads keeps the app's full lines.
+      const shown = this.pokeTail(text, own);
+      const full = [text, ...tail].filter(Boolean).join('\n');
+      const out = [text, ...shown].filter(Boolean).join('\n');
+      await this.say(m, out, false, { set: [], ids: [], lines: shown }, undefined, out === full ? undefined : unblock(full));
     } else {
       await this.say(m, [text, ...tail].filter(Boolean).join('\n'), false, own);
     }
@@ -2168,6 +2194,32 @@ export class App {
     if (cards.length === 0 && !write) return;
     if (epoch !== this.epoch) return void this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_CARD_NOTE }, this.now());
     await this.propose(m, cards, write, outside || this.historyTainted(), () => epoch === this.epoch);
+  }
+
+  /**
+   * M11: the app's own lines that are still shown under a reply when texting like Poke.
+   * A reminder's "Reminder set: ..." line is left out when it is the only reminder, for today, with no repeat and not
+   * urgent, and the reply's own words carry its clock time. Any other reminder is shown the short way
+   * ("tomorrow 9:00 am: pay rent"), with the time as the app stored it, so a wrong day or time is always seen.
+   * Every other line ("Saved: ...", "Stopped: ...") is shown as it is.
+   */
+  private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[] }): string[] {
+    const now = this.now();
+    const byLine = new Map(own.set.map((r) => [confirmation(r, this.tz), r] as const));
+    const alone = own.set.length === 1;
+    const out: string[] = [];
+    for (const line of own.lines.filter(Boolean)) {
+      const r = byLine.get(line);
+      if (!r) {
+        out.push(line);
+        continue;
+      }
+      const plain = alone && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(now, this.tz);
+      if (plain && saysTime(text, r.at, this.tz)) continue;
+      const rest = line.slice(line.indexOf(formatWhen(r.at, this.tz)) + formatWhen(r.at, this.tz).length);
+      out.push(plain ? shortWhen(r.at, now, this.tz) : `${shortWhen(r.at, now, this.tz)}${rest}`);
+    }
+    return out;
   }
 
   /**

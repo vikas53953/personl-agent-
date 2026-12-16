@@ -91,3 +91,28 @@ export function inQuietHours(date: Date, tz: string): boolean {
   const h = wall(date, tz).h;
   return h >= QUIET_START_H || h < QUIET_END_H;
 }
+
+/**
+ * M11: a reminder's time the short way a person texts it. "12:04 am" on the same day,
+ * "tomorrow 9:00 am" for the next day, "wed 23 dec, 9:00 am" after that.
+ */
+export function shortWhen(at: Date, now: Date, tz: string): string {
+  const time = formatTime(at, tz);
+  if (dayKey(at, tz) === dayKey(now, tz)) return time;
+  if (dayKey(at, tz) === dayKey(new Date(now.getTime() + 24 * 3600_000), tz)) return `tomorrow ${time}`;
+  return formatWhen(at, tz).replace(/\s+\S+$/, '').toLowerCase();
+}
+
+/**
+ * M11: true when `text` carries the clock time of `at` in digits: "12:04", "12.04", "0:04",
+ * and for a full hour also "10am", "10 am", "10 baje", "22:00". Words alone ("in five minutes") do not count.
+ */
+export function saysTime(text: string, at: Date, tz: string): boolean {
+  const w = wall(at, tz);
+  const h12 = w.h % 12 === 0 ? 12 : w.h % 12;
+  const hours = [...new Set([String(h12), String(w.h), String(w.h).padStart(2, '0')])].join('|');
+  const mm = String(w.mi).padStart(2, '0');
+  if (new RegExp(`(?<![\\d:.])(?:${hours})[:.]${mm}(?!\\d)`).test(text)) return true;
+  if (w.mi !== 0) return false;
+  return new RegExp(`(?<![\\d:.])(?:${hours})\\s*(?:am|pm|a\\.m\\.|p\\.m\\.|baje|vaje|o'?clock)(?![a-z])`, 'i').test(text);
+}

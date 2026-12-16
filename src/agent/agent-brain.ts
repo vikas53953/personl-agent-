@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { findClaude } from './find-claude.js';
 import { ClaudeProc, STREAM_ARGS, resultOf, type Spawn } from './claude-proc.js';
 import { escapeTags, mediaBlocks } from './claude-code-brain.js';
-import { AGENT_PROMPT } from './agent-prompt.js';
+import { agentPrompt } from './agent-prompt.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
 import { HANDS_SERVER, allowedToolNames, handTools } from './hands-tools.js';
 import { stepOf, type Step } from './steps.js';
@@ -108,6 +108,9 @@ export class AgentBrain implements HandsRunner, Brain {
     this.textProc = new ClaudeProc(this.bin, () => [...this.pre, ...this.textArgs()], this.cwd, 'Claude Code');
   }
 
+  /** M11: the prompt and the tool words for texting like Poke. Set before the first message; a process started earlier keeps what it had. */
+  poke = false;
+
   /** The first lane's tool folder. */
   get host(): HandsHost {
     return this.lanes[0]!.host;
@@ -137,7 +140,7 @@ export class AgentBrain implements HandsRunner, Brain {
   private settings(lane: number, token: string): string {
     const host = (this.lanes[lane] ?? this.lanes[0]!).host;
     const config = join(this.cwd, `hands-${lane}-${++this.spawned}.json`);
-    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token } };
+    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.poke ? { HANDS_POKE: '1' } : {}) } };
     writeFileSync(config, JSON.stringify({ mcpServers: { [HANDS_SERVER]: server } }), { mode: 0o600 });
     return config;
   }
@@ -158,14 +161,14 @@ export class AgentBrain implements HandsRunner, Brain {
       '--tools', '',
       '--mcp-config', config,
       '--strict-mcp-config',
-      '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS])),
+      '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS], this.poke)),
       '--setting-sources', 'project',
       '--disable-slash-commands',
       '--no-session-persistence',
       '--permission-prompts', 'none',
       '--max-turns', String(MAX_STEPS),
       '--effort', effort,
-      '--system-prompt', AGENT_PROMPT,
+      '--system-prompt', agentPrompt(this.poke),
       ...STREAM_ARGS,
       // Live status: the output also says when the model starts a tool call, not only when the call is written out in full.
       // A long picture page then shows its step while it is still being written.
@@ -188,7 +191,7 @@ export class AgentBrain implements HandsRunner, Brain {
       '--permission-prompts', 'none',
       '--max-turns', '1',
       '--effort', this.effort,
-      '--system-prompt', AGENT_PROMPT,
+      '--system-prompt', agentPrompt(this.poke),
       ...STREAM_ARGS,
     ];
     if (this.model) a.push('--model', this.model);

@@ -231,6 +231,11 @@ REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, goog
   - Owner's choice (card, 16 Dec, "Yes, after safety tests pass"): the browser setting `--disable-features=IsolateSandboxedIframes` is on. It gave 18 good of 18 single drawings; it removes one layer of separation (the page's frame is drawn in the same process as the outer page); the sandbox and the page policy stay. Rows P1b, P1c, P1d (no script runs, nothing reaches the network, no file of the PC is pulled in) pass with it on the build machine; the run on his PC is recorded below when done.
   - Bot NOT restarted on this code: needs his typed go-ahead.
 
+- **17 Dec, M11 "text like Poke" (owner: "pick all", base "On today's live Jigri first").** Spec: `docs/feel/M11-poke.md`. Branch `claude/project-thread-a06vd4`, from live 8a8de98.
+  - Milestone 1 built: a reminder is answered in one short bubble that carries the stored time (no "Reminder set" line, no Undo button; the app adds its own short time line when the reply leaves the time out, or for another day, a repeat or several reminders), at most 3 bubbles 1.5 s apart, no quote box while his message is still the newest, one prompt sentence so a done task gets no joke or question after it. `AGENT_POKE=0` gives the look before M11.
+  - Unit: 1069 tests, 1067 pass, 2 todo (rows P-1 to P-11).
+  - Owed: real-AI rows PK-1 to PK-5 with the hands and live suites on his PC; milestones 2 and 3; his phone test. Bot NOT restarted on this code: needs his typed go-ahead.
+
 ## Open questions (waiting on owner)
 
 1. From Sprint 2 the agent moves to an always-on server. Claude Code with a plan sign-in there, or an API key? (Max plans include monthly API credits.)

@@ -8,6 +8,8 @@
  */
 
 export const MAX_BUBBLES = 4;
+/** M11: the cap when texting like Poke. */
+export const MAX_BUBBLES_POKE = 3;
 /** Chat lines together longer than this, written without the tags, are an answer, not banter: one message. */
 const MAX_CHAT_CHARS = 600;
 
@@ -61,7 +63,7 @@ function lines(part: string): Piece[] {
  * a line break they are the reply itself (with the tags gone), so nothing is lost or reordered.
  * `app` are the app's own lines the text ends with.
  */
-export function bubbles(text: string, app: string[] = []): string[] {
+export function bubbles(text: string, app: string[] = [], max: number = MAX_BUBBLES): string[] {
   const tail = app.filter(Boolean).join('\n');
   if (tail && text.endsWith(tail)) text = text.slice(0, text.length - tail.length);
   // A block he never closed runs to the end.
@@ -83,9 +85,9 @@ export function bubbles(text: string, app: string[] = []): string[] {
 
   const loose = pieces.filter((p) => !p.whole);
   const long = !tagged && loose.reduce((n, p) => n + p.text.length, 0) > MAX_CHAT_CHARS;
-  if (long || (pieces.length > MAX_BUBBLES && !pieces.some((p) => p.whole))) {
+  if (long || (pieces.length > max && !pieces.some((p) => p.whole))) {
     pieces = [{ text: pieces.map((p) => p.text).join('\n'), whole: true }];
-  } else if (pieces.length > MAX_BUBBLES) {
+  } else if (pieces.length > max) {
     // Too many pieces around a block: the chat lines on each side of it go together, the block stays alone.
     const merged: Piece[] = [];
     for (const p of pieces) {

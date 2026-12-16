@@ -54,10 +54,20 @@ export interface Feel {
   quietWait?: boolean;
   /** 14 Dec 2026: a web answer goes out as short bubbles too, with its Sources block as the last one. */
   webBubbles?: boolean;
+  /**
+   * M11 (17 Dec 2026, the owner's "pick all" on the side-by-side with Poke): text like Poke.
+   * At most 3 bubbles; a reminder set is told in the reply's own few words and the app's
+   * "Reminder set: ..." line and its Undo button are not shown (the chat the model reads keeps the line);
+   * an answer quotes his message only when he has written again since.
+   */
+  poke?: boolean;
 }
 
 /** What the live bot runs with. */
 export const FEEL_ON: Feel = { burstMs: 2000, searching: true, stopSays: true, replyTo: true, sources: true, reminderButtons: true, choices: true, friend: true, bubbles: true, bubbleMs: 700, oneReaction: true, quietWait: true, webBubbles: true };
+
+/** What the live bot runs with from M11 on: FEEL_ON, texting like Poke, with a longer pause between two bubbles. */
+export const POKE_ON: Feel = { ...FEEL_ON, poke: true, bubbleMs: 1500 };
 
 /**
  * M2-2: the model may answer with only [[REACT {"emoji":"👍"}]] when no words are needed.

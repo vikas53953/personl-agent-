@@ -1,7 +1,7 @@
 import { dataPaths, loadConfig, loadEnv } from './config.js';
 import { Store } from './store.js';
 import { App } from './app.js';
-import { FEEL_ON } from './feel.js';
+import { FEEL_ON, POKE_ON } from './feel.js';
 import { ClaudeBrain } from './agent/brain.js';
 import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
 import { ClaudeCodeReader } from './agent/reader.js';
@@ -79,6 +79,9 @@ async function main(): Promise<void> {
   // Normal chat runs at AGENT_EFFORT; when the brain asks for more thinking time (a picture, research, a plan) that message runs at AGENT_EFFORT_DEEP.
   const deepEffort = process.env.AGENT_EFFORT_DEEP?.trim() || 'high';
   const hands = config.brain === 'plan' && process.env.AGENT_HANDS?.trim() !== '0' ? new AgentBrain(config.model, config.effort, undefined, true, undefined, deepEffort) : undefined;
+  // M11: texting like Poke. AGENT_POKE=0 goes back to the look before it.
+  const feel = process.env.AGENT_POKE?.trim() === '0' ? FEEL_ON : POKE_ON;
+  if (hands) hands.poke = feel.poke === true;
   if (hands) await hands.start();
   // M9 (his choice, 15 Dec): what Jigri writes on its own (the check-in, the morning brief) comes from the same brain, with its tools off.
   const writer = hands ?? brain;
@@ -91,8 +94,8 @@ async function main(): Promise<void> {
       : undefined;
   // M5: follow-ups, the daily check-in and open loops. The app and the scheduler share the one object.
   // The emoji on his message at arrival is picked by a small fast model on his own Claude Code. With the API brain it is a plain "seen".
-  // With one reaction per message (FEEL_ON.oneReaction) there is no second model to ask, so none is started.
-  const reactor = config.brain === 'plan' && !FEEL_ON.oneReaction ? new ClaudeCodeReactor(process.env.AGENT_REACT_MODEL?.trim() || 'haiku', undefined, true) : undefined;
+  // With one reaction per message (feel.oneReaction) there is no second model to ask, so none is started.
+  const reactor = config.brain === 'plan' && !feel.oneReaction ? new ClaudeCodeReactor(process.env.AGENT_REACT_MODEL?.trim() || 'haiku', undefined, true) : undefined;
   const friend = new Friend(store, config.timeZone, () => new Date(), writer);
   // Working folders left in the temp folder by earlier starts are cleared, a little after start so it never slows the first message.
   setTimeout(() => {
@@ -116,7 +119,7 @@ async function main(): Promise<void> {
     whatsapp,
     voiceIn: voice.voiceIn,
     voiceOut: voice.voiceOut,
-    feel: FEEL_ON,
+    feel,
     reactor,
     friend,
     hands,
