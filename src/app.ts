@@ -42,7 +42,8 @@ import { statusText as stepWords } from './live-status.js';
 import { ToolRefused } from './agent/hands-host.js';
 import { TELEGRAM_REACTIONS } from './channels/telegram.js';
 import type { Renderer } from './picture.js';
-import { BlankPicture, NoBrowser } from './picture.js';
+import { BlankPicture, BrowserSlow, NoBrowser } from './picture.js';
+import { BlankPdf, PDF_MAX, PdfTooBig, pdfFits, type Printer } from './pdf.js';
 import { quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
@@ -191,6 +192,8 @@ export interface AppOptions {
   hands?: HandsRunner;
   /** Hands: draws the page the model wrote into a PNG. Without one, send_picture says no browser was found. */
   picture?: Renderer;
+  /** Hands (S5-L1): prints the page the model wrote to a PDF, with the same browser. Without one, send_pdf says no browser was found. */
+  pdf?: Printer;
   /**
    * Live status (M10): how the line that follows a job's steps behaves. `holdMs`: no line for a run
    * younger than this, so a quick answer shows none. `gapMs`: at most one change of the line in this
@@ -584,6 +587,7 @@ export class App {
   /** Hands: the brain with real tools, and what draws its pictures. Undefined: the text-only path, unchanged. */
   private hands: HandsRunner | undefined;
   private picture: Renderer | undefined;
+  private pdf: Printer | undefined;
   /** Hands: the runs in flight, oldest first, at most HANDS_AT_ONCE. /stop ends them all. */
   private jobs = new Set<Job>();
   /** Hands: a message that waits for one of those runs to end before its own starts. It holds the line, so there is at most one. */
@@ -638,6 +642,7 @@ export class App {
     this.reactorMs = opts.reactorMs ?? REACTOR_TIMEOUT_MS;
     this.hands = opts.hands;
     this.picture = opts.picture;
+    this.pdf = opts.pdf;
     this.earlyCheck = opts.earlyCheck ?? true;
     this.welcomeOn = opts.welcome === true;
     this.liveStatus = {
@@ -2039,6 +2044,64 @@ export class App {
           delivered++;
           t.answered = true;
           this.store.audit('send', `${m.channel} file ${content.length} chars`);
+          this.store.addMessage(m.channel, { role: 'assistant', text: sentRow('file', fileName.replace(/[^\w.\- ]/g, '_'), job.what, job.startedAt, this.now(), this.tz), ...(fromUntrusted ? { tainted: true } : {}) }, this.now());
+          stillTyping();
+          return sentSays('file', job.startedAt, this.now());
+        }
+        case 'send_pdf': {
+          // S5-L1: a page printed to an A4 PDF by the browser that draws the pictures, under the same lock, and sent as a file is.
+          const html = typeof a.html === 'string' ? a.html : '';
+          // The name is cleaned as a file's name is, and it always ends in .pdf.
+          const stem = s(a.name, 80).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').replace(/\.pdf$/i, '').slice(0, 76).replace(/[. ]+$/, '');
+          // A name with no letter or digit in it (dots, dashes, what the cleaning left) names nothing.
+          if (!html.trim() || !/[\p{L}\p{N}]/u.test(stem)) throw new ToolRefused('A PDF needs a name and its page.');
+          if (!this.channel.sendFile || m.channel !== 'telegram') throw new ToolRefused('This chat app cannot take a file from here. Tell him so once.');
+          if (!this.pdf) throw new ToolRefused('No browser was found on the PC to make a PDF with. Tell him: Edge or Chrome is needed, or AGENT_BROWSER in .env must point to one.');
+          const fileName = `${stem}.pdf`;
+          const ctl = new AbortController();
+          const onStop = () => ctl.abort();
+          const flight = job.flight;
+          flight?.signal.addEventListener('abort', onStop, { once: true });
+          let pdf: Uint8Array;
+          try {
+            const began = Date.now();
+            pdf = await this.pdf(html, stem, ctl.signal);
+            const pages = pdfFits(pdf);
+            // How long the print took and how big it came out, for finding slow steps. Numbers only.
+            this.store.audit('job', `pdf printed in ${Date.now() - began} ms: ${pages} page(s), ${pdf.length} bytes, from a page of ${html.length} chars`);
+          } catch (e) {
+            // Ended by /stop or with its run: that is not a failure of the page or the PC.
+            if (stopped() || ctl.signal.aborted) throw new ToolRefused('He stopped this. Do nothing more.');
+            if (e instanceof NoBrowser) throw new ToolRefused('No browser was found on the PC to make a PDF with. Tell him: Edge or Chrome is needed, or AGENT_BROWSER in .env must point to one.');
+            if (e instanceof PdfTooBig) {
+              this.store.audit('error', `pdf: refused as over the limit (${e.why}: ${e.pages} pages, ${e.bytes} bytes)`);
+              const came = e.why === 'pages' ? `to ${e.pages} pages; the most that can be sent is ${PDF_MAX.pages}` : `out bigger than ${PDF_MAX.bytes / (1024 * 1024)} MB, the most that can be sent`;
+              throw new ToolRefused(`The PDF was not sent: it came ${came}. Make it shorter${e.why === 'bytes' ? ' or lighter (fewer or smaller images)' : ''}, or split it into parts and send each as its own PDF.`);
+            }
+            if (e instanceof BlankPdf) {
+              this.store.audit('error', 'pdf: refused as empty (nothing on its pages)');
+              throw new ToolRefused('The PDF came out empty: nothing on the page shows in print (it starts hidden, or shows only on a screen or on hover). Write it again with everything visible without animation, or tell him plainly.');
+            }
+            if (e instanceof BrowserSlow) {
+              this.store.audit('error', 'pdf: the browser did not finish in time');
+              throw new ToolRefused('The PC was too busy to make the PDF this time. Send the very same page once more, unchanged; if it fails again, make it shorter or tell him plainly.');
+            }
+            this.store.audit('error', `pdf: ${errText(e)}`);
+            throw new ToolRefused('The PDF could not be made this time. You may try once more with a simpler page; otherwise tell him plainly.');
+          } finally {
+            flight?.signal.removeEventListener('abort', onStop);
+          }
+          // A run that failed or was stopped while this was being printed has been given up on: its PDF is not sent.
+          if (stopped() || ctl.signal.aborted) throw new ToolRefused('He stopped this. Do nothing more.');
+          const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
+          sending = true;
+          // S4-T1: as the first thing this run sends, it quotes his message when something stands between the two.
+          this.between(m);
+          await this.channel.sendFile(m.senderId, fileName, pdf, caption || undefined, m.channel, this.quoteFor(m));
+          delivered++;
+          t.answered = true;
+          this.store.audit('send', `${m.channel} pdf ${pdf.length} bytes`);
+          // S5-L3: made with text he did not write in view, it is kept marked as any answer from such text is. Nothing else follows from it.
           this.store.addMessage(m.channel, { role: 'assistant', text: sentRow('file', fileName.replace(/[^\w.\- ]/g, '_'), job.what, job.startedAt, this.now(), this.tz), ...(fromUntrusted ? { tainted: true } : {}) }, this.now());
           stillTyping();
           return sentSays('file', job.startedAt, this.now());

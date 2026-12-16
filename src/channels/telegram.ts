@@ -493,7 +493,9 @@ export class TelegramAdapter implements ChannelAdapter {
   /** Hands: one file he can open or save. The name is reduced to plain characters. */
   async sendFile(to: string, name: string, bytes: Uint8Array, caption?: string, _channel?: Channel, replyTo?: string): Promise<string | undefined> {
     const safe = name.replace(/[^\w.\- ]/g, '_').replace(/^\.+/, '').slice(0, 80) || 'file.txt';
-    return this.upload('sendDocument', 'document', to, new Blob([new Uint8Array(bytes)], { type: 'application/octet-stream' }), safe, caption, replyTo);
+    // A PDF is named as one, so the phone shows and opens it as a PDF.
+    const type = /\.pdf$/i.test(safe) ? 'application/pdf' : 'application/octet-stream';
+    return this.upload('sendDocument', 'document', to, new Blob([new Uint8Array(bytes)], { type }), safe, caption, replyTo);
   }
 
   /** One multipart upload. Errors carry Telegram's text only, never the address with the token. */

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -15,7 +15,8 @@ import { inflateSync } from 'node:zlib';
 
 export const PICTURE_MAX = { width: 2000, height: 4000 } as const;
 export const PICTURE_DEFAULT = { width: 1080, height: 1350 } as const;
-const HTML_MAX = 400_000;
+/** The longest page that is drawn or printed, in characters. */
+export const HTML_MAX = 400_000;
 const RENDER_MS = 45_000;
 
 export class NoBrowser extends Error {
@@ -61,8 +62,11 @@ export function clampSize(width?: unknown, height?: unknown): { width: number; h
   return { width: n(width, PICTURE_DEFAULT.width, PICTURE_MAX.width), height: n(height, PICTURE_DEFAULT.height, PICTURE_MAX.height) };
 }
 
-/** The arguments the browser is started with. No shell is used, so nothing in the page can become a command. */
-export function browserArgs(htmlPath: string, pngPath: string, profileDir: string, size: { width: number; height: number }): string[] {
+/**
+ * The flags every start of the browser gets, whatever it is to make (a picture here, a PDF in pdf.ts):
+ * no window, a profile folder of its own, and the lock. No shell is used, so nothing in the page can become a command.
+ */
+export function lockedArgs(profileDir: string): string[] {
   return [
     '--headless=new',
     '--disable-gpu',
@@ -80,10 +84,22 @@ export function browserArgs(htmlPath: string, pngPath: string, profileDir: strin
     '--webrtc-ip-handling-policy=disable_non_proxied_udp',
     ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
     `--user-data-dir=${profileDir}`,
+  ];
+}
+
+/**
+ * How long the browser lets the page's own clock run before it takes the picture or prints.
+ * Measured on the owner's PC: with 3000 the picture was often taken before the page's frame was drawn.
+ */
+export const VIRTUAL_MS = 10_000;
+
+/** The arguments the browser is started with for a picture. */
+export function browserArgs(htmlPath: string, pngPath: string, profileDir: string, size: { width: number; height: number }): string[] {
+  return [
+    ...lockedArgs(profileDir),
     `--window-size=${size.width},${size.height}`,
     '--force-device-scale-factor=2',
-    // Measured on the owner's PC: with 3000 the picture was often taken before the page's frame was drawn.
-    '--virtual-time-budget=10000',
+    `--virtual-time-budget=${VIRTUAL_MS}`,
     `--screenshot=${pngPath}`,
     pathToFileURL(htmlPath).href,
   ];
@@ -99,10 +115,16 @@ export function browserArgs(htmlPath: string, pngPath: string, profileDir: strin
  */
 export type Motion = 'end' | 'off';
 const ALL = ':is(#a#a#a,*),:is(#a#a#a,*)::before,:is(#a#a#a,*)::after';
-const MOTION: Record<Motion, string> = {
+export const MOTION: Record<Motion, string> = {
   end: `${ALL}{animation-delay:0s!important;animation-duration:0s!important;animation-fill-mode:forwards!important;animation-play-state:running!important;transition-delay:0s!important;transition-duration:0s!important}`,
   off: `${ALL}{animation:none!important;transition:none!important}`,
 };
+
+/**
+ * The policy that stands in front of everything the model wrote, in a picture and in a print: no script,
+ * nothing loaded from anywhere; only the page's own inline styles, and images and fonts written into the page itself.
+ */
+export const POLICY = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">`;
 
 /**
  * The page the browser opens. It is fixed and written by the app; the model's page sits inside
@@ -112,14 +134,13 @@ const MOTION: Record<Motion, string> = {
  * The app's motion style is put in front of the model's page, never inside it.
  */
 export function wrapHtml(html: string, size: { width: number; height: number }, motion: Motion = 'end'): string {
-  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">`;
   // A fragment gets a plain page around it. A whole page is used as it is.
   const page = /<html[\s>]/i.test(html) ? html : `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0}</style></head><body>${html}</body></html>`;
   // The doctype first keeps the page in standards mode; the page's own doctype and <html>/<head> tags after it are taken as before.
   const inner = `<!doctype html><style>${MOTION[motion]}</style>${page}`;
   const escaped = inner.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   const box = `width:${size.width}px;height:${size.height}px`;
-  return `<!doctype html><html><head><meta charset="utf-8">${policy}<style>html,body{margin:0;padding:0;${box};overflow:hidden;background:${UNPAINTED_CSS}}iframe{display:block;border:0;${box}}</style></head><body><iframe sandbox srcdoc="${escaped}"></iframe></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8">${POLICY}<style>html,body{margin:0;padding:0;${box};overflow:hidden;background:${UNPAINTED_CSS}}iframe{display:block;border:0;${box}}</style></head><body><iframe sandbox srcdoc="${escaped}"></iframe></body></html>`;
 }
 
 /**
@@ -452,39 +473,82 @@ async function drawTurn(signal: AbortSignal | undefined): Promise<() => void> {
 
 /** One start of the browser: the wrapped page in, the PNG out. */
 async function drawOnce(bin: string, page: string, size: { width: number; height: number }, signal?: AbortSignal): Promise<Uint8Array> {
+  const png = await browserOnce(bin, { name: 'page.html', text: page }, 'page.png', (html, out, profile) => browserArgs(html, out, profile, size), signal);
+  if (!png) throw new Error('the browser made no picture');
+  if (png.length < 100) throw new Error('the browser made an empty picture');
+  return png;
+}
+
+/** The browser did not finish in time and was ended. */
+export class BrowserSlow extends Error {
+  constructor() {
+    super('drawing the picture took too long');
+  }
+}
+
+/** The file the browser wrote is bigger than the caller takes. It is not read. */
+export class TooBig extends Error {
+  constructor(readonly bytes: number) {
+    super('the browser made a file that is too big');
+  }
+}
+
+/**
+ * One start of the locked browser, for a picture or a print: it waits for a free place, writes the page into a
+ * working folder of its own, starts the browser on it with the arguments `args` gives, and reads back the file
+ * the browser was to make (undefined when it made none). Everything it wrote to disk is removed again.
+ * A file over `maxBytes` is not read: TooBig.
+ */
+export async function browserOnce(
+  bin: string,
+  page: { name: string; text: string },
+  made: string,
+  args: (pagePath: string, madePath: string, profileDir: string) => string[],
+  signal?: AbortSignal,
+  maxBytes?: number,
+): Promise<Uint8Array | undefined> {
   const done = await drawTurn(signal);
   try {
-    return await drawNow(bin, page, size, signal);
+    return await browserNow(bin, page, made, args, signal, maxBytes);
   } finally {
     done();
   }
 }
 
-async function drawNow(bin: string, page: string, size: { width: number; height: number }, signal?: AbortSignal): Promise<Uint8Array> {
+async function browserNow(
+  bin: string,
+  page: { name: string; text: string },
+  made: string,
+  args: (pagePath: string, madePath: string, profileDir: string) => string[],
+  signal?: AbortSignal,
+  maxBytes?: number,
+): Promise<Uint8Array | undefined> {
   if (signal?.aborted) throw new Error('stopped');
   const dir = mkdtempSync(join(tmpdir(), 'agent-picture-'));
   try {
-    const htmlPath = join(dir, 'page.html');
-    const pngPath = join(dir, 'page.png');
-    writeFileSync(htmlPath, page);
+    const pagePath = join(dir, page.name);
+    const madePath = join(dir, made);
+    writeFileSync(pagePath, page.text);
     await new Promise<void>((done, fail) => {
-      const child = spawn(bin, browserArgs(htmlPath, pngPath, join(dir, 'profile'), size), { shell: false, windowsHide: true, stdio: 'ignore' });
+      const child = spawn(bin, args(pagePath, madePath, join(dir, 'profile')), { shell: false, windowsHide: true, stdio: 'ignore' });
       // On Windows the launcher's children hold the profile folder; the whole tree is ended.
       const stop = () => {
         if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' }).on('error', () => undefined);
         else child.kill();
       };
       const onAbort = () => (stop(), fail(new Error('stopped')));
-      const timer = setTimeout(() => (stop(), fail(new Error('drawing the picture took too long'))), RENDER_MS);
+      const timer = setTimeout(() => (stop(), fail(new BrowserSlow())), RENDER_MS);
       signal?.addEventListener('abort', onAbort, { once: true });
       const end = () => (clearTimeout(timer), signal?.removeEventListener('abort', onAbort));
       child.on('error', () => (end(), fail(new Error('the browser did not start'))));
       child.on('exit', () => (end(), done()));
     });
-    if (!existsSync(pngPath)) throw new Error('the browser made no picture');
-    const png = readFileSync(pngPath);
-    if (png.length < 100) throw new Error('the browser made an empty picture');
-    return new Uint8Array(png);
+    if (!existsSync(madePath)) return undefined;
+    if (maxBytes !== undefined) {
+      const bytes = statSync(madePath).size;
+      if (bytes > maxBytes) throw new TooBig(bytes);
+    }
+    return new Uint8Array(readFileSync(madePath));
   } finally {
     try {
       rmSync(dir, { recursive: true, force: true, maxRetries: 3 });

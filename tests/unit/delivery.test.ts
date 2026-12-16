@@ -315,7 +315,8 @@ test('D-10: the workings part says how words and deliveries reach him, stays sho
   // Before this change the whole prompt was 12,040 characters. It may grow by about 600, no more.
   // Sprint 5, milestone 2 (S5-W10, S5-W7): the spec adds one line and one command name to the workings, 156 characters.
   // Sprint 5, milestone 3 (S5-R2, S5-R4): "Correction: ..." in the list of app lines, and the sentence on proof and "not checked live" extended, 136 characters.
-  assert.ok(AGENT_PROMPT.length <= 12_040 + 650 + 156 + 136, `the prompt is now ${AGENT_PROMPT.length} characters`);
+  // Sprint 5, milestone 4 (S5-L1, S5-L2): send_pdf named beside send_file (47 characters) and the one line on long results (197 with its line end), 244 characters.
+  assert.ok(AGENT_PROMPT.length <= 12_040 + 650 + 156 + 136 + 244, `the prompt is now ${AGENT_PROMPT.length} characters`);
   // Nothing from the recording is wired in as a phrase to avoid.
   assert.ok(!/take your time|page is up|broken on your end|one word|stll/i.test(workings));
   // No "never say" list of its own: the only one is in his part.

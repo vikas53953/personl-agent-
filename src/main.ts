@@ -25,6 +25,7 @@ import { Receipts } from './receipts.js';
 import { sweepTemp } from './temp-sweep.js';
 import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
+import { browserPrinter } from './pdf.js';
 
 async function main(): Promise<void> {
   const upSince = new Date();
@@ -112,7 +113,7 @@ async function main(): Promise<void> {
     if (n > 0) store.audit('job', `temp: ${n} old working folder(s) removed`);
   }, 30_000).unref();
   const browser = findBrowser();
-  if (hands && !browser) console.error('No Edge or Chrome found: pictures are off. Set AGENT_BROWSER in .env to the browser program to turn them on.');
+  if (hands && !browser) console.error('No Edge or Chrome found: pictures and PDFs are off. Set AGENT_BROWSER in .env to the browser program to turn them on.');
   const app = new App(store, brain, channels, () => new Date(), {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.
@@ -133,6 +134,8 @@ async function main(): Promise<void> {
     friend,
     hands,
     picture: browser ? browserRenderer(browser) : undefined,
+    // Sprint 5, milestone 4 (CR-11): a long result as a PDF, printed by the same browser under the same lock as a picture.
+    pdf: browser ? browserPrinter(browser) : undefined,
     // The check of his own words is asked for beside every message of his, so a reminder does not wait for it (one more small model call per message).
     // AGENT_EARLY_CHECK=0 asks for it only when a reminder or memory change is on its way: fewer calls on his plan, a few seconds slower then.
     earlyCheck: process.env.AGENT_EARLY_CHECK?.trim() !== '0',
