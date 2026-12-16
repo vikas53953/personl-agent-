@@ -1,4 +1,4 @@
-import type { Button, ChannelAdapter, InboundFile, InboundMessage, OutboundMessage, Tap } from '../types.js';
+import type { Button, Channel, ChannelAdapter, InboundFile, InboundMessage, OutboundMessage, Tap } from '../types.js';
 import { FileTooBig, LIMITS, declaredKind } from '../media.js';
 import { namedSources } from '../links.js';
 
@@ -420,29 +420,31 @@ export class TelegramAdapter implements ChannelAdapter {
   }
 
   /** Hands: one picture, uploaded as multipart. A picture Telegram will not show as a photo (too tall, too big) goes as a file instead. */
-  async sendPhoto(to: string, image: Uint8Array, caption?: string): Promise<string | undefined> {
+  async sendPhoto(to: string, image: Uint8Array, caption?: string, _channel?: Channel, replyTo?: string): Promise<string | undefined> {
     const jpeg = image.length > 2 && image[0] === 0xff && image[1] === 0xd8;
     const type = jpeg ? 'image/jpeg' : 'image/png';
     const name = jpeg ? 'picture.jpg' : 'picture.png';
     try {
-      return await this.upload('sendPhoto', 'photo', to, new Blob([new Uint8Array(image)], { type }), name, caption);
+      return await this.upload('sendPhoto', 'photo', to, new Blob([new Uint8Array(image)], { type }), name, caption, replyTo);
     } catch (e) {
       if (!(e instanceof TelegramError) || e.code !== 400) throw e;
-      return this.upload('sendDocument', 'document', to, new Blob([new Uint8Array(image)], { type }), name, caption);
+      return this.upload('sendDocument', 'document', to, new Blob([new Uint8Array(image)], { type }), name, caption, replyTo);
     }
   }
 
   /** Hands: one file he can open or save. The name is reduced to plain characters. */
-  async sendFile(to: string, name: string, bytes: Uint8Array, caption?: string): Promise<string | undefined> {
+  async sendFile(to: string, name: string, bytes: Uint8Array, caption?: string, _channel?: Channel, replyTo?: string): Promise<string | undefined> {
     const safe = name.replace(/[^\w.\- ]/g, '_').replace(/^\.+/, '').slice(0, 80) || 'file.txt';
-    return this.upload('sendDocument', 'document', to, new Blob([new Uint8Array(bytes)], { type: 'application/octet-stream' }), safe, caption);
+    return this.upload('sendDocument', 'document', to, new Blob([new Uint8Array(bytes)], { type: 'application/octet-stream' }), safe, caption, replyTo);
   }
 
   /** One multipart upload. Errors carry Telegram's text only, never the address with the token. */
-  private async upload(method: string, field: string, to: string, blob: Blob, name: string, caption?: string): Promise<string | undefined> {
+  private async upload(method: string, field: string, to: string, blob: Blob, name: string, caption?: string, replyTo?: string): Promise<string | undefined> {
     const form = new FormData();
     form.append('chat_id', to);
     if (caption) form.append('caption', caption.slice(0, 1000));
+    // S4-T1: a picture or file quotes the message it answers, as a text does (see send); if that message is gone it is sent plain.
+    if (replyTo && /^\d{1,15}$/.test(replyTo)) form.append('reply_parameters', JSON.stringify({ message_id: Number(replyTo), allow_sending_without_reply: true }));
     form.append(field, blob, name);
     let json: TgReply;
     try {

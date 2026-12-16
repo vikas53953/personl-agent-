@@ -99,10 +99,13 @@ export interface ChannelAdapter {
   remove?(to: string, messageId: string): Promise<void>;
   /** Sends a voice note (Ogg Opus bytes). Only Telegram has it; the bytes are not kept (S3-T6). */
   sendVoice?(to: string, ogg: Uint8Array): Promise<void>;
-  /** Hands: sends a picture (PNG or JPEG bytes) with an optional caption. Resolves to the sent message's id when there is one. */
-  sendPhoto?(to: string, image: Uint8Array, caption?: string, channel?: Channel): Promise<string | undefined>;
-  /** Hands: sends a file he can open or save, with an optional caption. */
-  sendFile?(to: string, name: string, bytes: Uint8Array, caption?: string, channel?: Channel): Promise<string | undefined>;
+  /**
+   * Hands: sends a picture (PNG or JPEG bytes) with an optional caption. Resolves to the sent message's id when there is one.
+   * `replyTo` is the id of the owner's message it answers, shown as a quote. An adapter without quotes ignores it.
+   */
+  sendPhoto?(to: string, image: Uint8Array, caption?: string, channel?: Channel, replyTo?: string): Promise<string | undefined>;
+  /** Hands: sends a file he can open or save, with an optional caption, and `replyTo` as for a picture. */
+  sendFile?(to: string, name: string, bytes: Uint8Array, caption?: string, channel?: Channel, replyTo?: string): Promise<string | undefined>;
   /** Answers a tap so the button stops spinning, with an optional short toast. */
   ack?(ackId: string, text?: string): Promise<void>;
   /** Puts one emoji reaction on the owner's message. Best effort: a failure is never an error for the turn. */

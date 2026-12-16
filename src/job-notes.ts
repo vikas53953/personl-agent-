@@ -48,6 +48,8 @@ export function sentSays(kind: 'picture' | 'file', startedAt: Date, now: Date): 
 /**
  * The closing lines of the note a run gets while other work of his is still going: that the work
  * runs by itself, how long he has been waiting on it, and what a new line from him most likely is about.
+ * S4-T4: a line that corrects the work ("not AWS, Azure") is named beside cancelling it, since the work
+ * cannot be changed while it runs: it is ended, and the run that got the correction does the corrected thing.
  * `startedAts`: when each piece of that work began.
  */
 export function waitNote(startedAts: readonly Date[], now: Date): string {
@@ -56,6 +58,6 @@ export function waitNote(startedAts: readonly Date[], now: Date): string {
   return [
     'That work goes on by itself as he first asked for it, and its result arrives in this chat on its own when it is ready. It cannot be changed from here. Do not do it again here and do not send its result from here.',
     `He is the one waiting, on you: ${waiting}. What that work has already sent him, if anything, stands in the chat as a "[... sent ...]" line. His new message came during this wait, so a short or impatient line from him is most likely about the wait itself.`,
-    'Answer his new message now, and keep your words brief. If he asks how it is going, tell him from the lines above. If he wants that work cancelled, or something else instead of it, call stop_job first.',
+    'Answer his new message now, and keep your words brief. If he asks how it is going, tell him from the lines above. If he wants that work cancelled or corrected, or something else instead of it, call stop_job first; what he now wants is then yours to do here.',
   ].join(' ');
 }

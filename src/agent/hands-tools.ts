@@ -54,10 +54,10 @@ export function handTools(reactions: readonly string[]): HandTool[] {
     },
     {
       name: 'ask_choice',
-      description: 'Ask him one question with 2 to 4 short answers he can tap. Use it when a tap is easier for him than typing (which one, yes or no, when). The app sends the question with the buttons after your reply, so do not write the question in your final message as well. One per message.',
+      description: 'Ask him one question with 2 to 4 short answers he can tap, the likeliest first. Use it when a tap is easier for him than typing (which one, yes or no, when). The app adds a last button "Something else" itself, so do not give one; when he picks it, ask him in plain words. The app sends the question with the buttons after your reply, so do not write the question in your final message as well. One per message.',
       inputSchema: {
         type: 'object',
-        properties: { question: str('The question, one short line in your voice.'), options: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4, description: 'The answers, each at most 24 characters.' } },
+        properties: { question: str('The question, one short line in your voice.'), options: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4, description: 'The answers, the likeliest first, each at most 24 characters.' } },
         required: ['question', 'options'],
       },
     },
@@ -74,7 +74,7 @@ export function handTools(reactions: readonly string[]): HandTool[] {
     {
       name: 'stop_job',
       description:
-        'End other work of yours that is still running in the background (the numbered list in <context>), when he asks to cancel it or wants something else instead of it. Give its number from that list, or leave the number out to end all of it. What that work already sent stays in the chat; the app shows him its own "Stopped" line. To replace the work, call this first and then do the new work yourself.',
+        'End other work of yours that is still running in the background (the numbered list in <context>), when he asks to cancel it, corrects what he asked for, or wants something else instead of it. Give its number from that list, or leave the number out to end all of it. What that work already sent stays in the chat; the app shows him its own "Stopped" line. To replace the work, call this first and then do the new work yourself.',
       inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'Number of the work in the list in <context>. Leave it out to end all of it.' } } },
     },
     {

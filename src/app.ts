@@ -225,6 +225,8 @@ interface Turn {
   status: StatusLine | undefined;
   /** M2-9: the id its next message out quotes. */
   quoting: string | undefined;
+  /** S4-T1: its quote has gone out. Nothing more this turn sends quotes his message a second time. */
+  quoted?: boolean;
   /** The Sources block of its web answer going out now; the message that is exactly it is sent with `sources: true`. */
   sourcesNow: string | undefined;
   /** Hands: its run, while that goes on beside the line. */
@@ -762,19 +764,43 @@ export class App {
     }
   }
 
-  /** M2-9: the id to quote, once, when this message had to wait. */
+  /**
+   * M2-9: the id to quote, once, when this message had to wait. S4-T1: whatever the turn sends first for it
+   * asks here (words, a picture, a file, a question with buttons), and a turn quotes his message once only.
+   */
   private quoteFor(m: InboundMessage): string | undefined {
-    return m.messageId && this.waited.delete(m.messageId) ? m.messageId : undefined;
+    const t = this.of(m);
+    if (t.quoted || !m.messageId || !this.waited.delete(m.messageId)) return undefined;
+    t.quoted = true;
+    return m.messageId;
   }
 
   /**
    * M2-9: he sent something (a line, a command, a choice) while an earlier message was still being
-   * answered. That answer will land under his newer message, so it quotes the message it is for.
+   * answered, or still waited in line. That answer will land under his newer message, so it quotes the message it is for.
    */
   private markOvertaken(m: InboundMessage): void {
-    if (!this.feel.replyTo || m.channel !== 'telegram' || this.open.size === 0) return;
+    if (!this.feel.replyTo || m.channel !== 'telegram' || this.open.size + this.lined.size === 0) return;
     if (!this.gate.isPaired(m.channel) || !this.gate.isOwner(m.channel, m.senderId)) return;
-    for (const { m: r } of this.open) if (r.messageId && r !== m && r.channel === 'telegram') this.waited.add(r.messageId);
+    for (const r of this.unanswered(m)) if (r.messageId) this.waited.add(r.messageId);
+  }
+
+  /** The other Telegram messages from the sender of `m` that are being worked on now, or still wait in line. */
+  private unanswered(m: InboundMessage): InboundMessage[] {
+    return [...[...this.open].map((t) => t.m), ...this.lined].filter((r) => r !== m && r.channel === 'telegram' && r.senderId === m.senderId);
+  }
+
+  /**
+   * S4-T1: something of the turn of `m` is going out to him now (words, a picture, a file, a question).
+   * For every other message of his that is not answered yet, that now stands between the message and its
+   * own answer, although he wrote nothing new: that answer quotes its message. A status line does not
+   * count (it is taken away again), and nothing sent to anyone else does.
+   */
+  private between(m: InboundMessage): void {
+    if (!this.feel.replyTo || m.channel !== 'telegram' || this.open.size + this.lined.size === 0) return;
+    if (!this.gate.isPaired(m.channel) || !this.gate.isOwner(m.channel, m.senderId)) return;
+    // The text of his voice note is the same turn as the voice note, under the same id.
+    for (const r of this.unanswered(m)) if (r.messageId && r.messageId !== m.messageId) this.waited.add(r.messageId);
   }
 
   /** M2-9: a typed line from the owner that arrives while another turn runs will get a quoted answer. */
@@ -1359,7 +1385,10 @@ export class App {
   /** The last (or only) message of a reply: with its Undo buttons, or over the "Searching..." line, or plainly. */
   private async sayLast(m: InboundMessage, text: string, undo?: { set: ReminderRequest[]; ids: number[] }, quote = false): Promise<void> {
     // With bubbles the first one carried the quote; the last message never quotes a second time.
-    if (undo?.ids.length && this.feel.reminderButtons && this.taps && m.channel === 'telegram') return this.taps.sendSet(m, text, undo.set, undo.ids, quote ? this.quoteFor(m) : undefined);
+    if (undo?.ids.length && this.feel.reminderButtons && this.taps && m.channel === 'telegram') {
+      this.between(m);
+      return this.taps.sendSet(m, text, undo.set, undo.ids, quote ? this.quoteFor(m) : undefined);
+    }
     // M2-3: the first answer after a "Searching..." line is written over that line instead of sent as a new message.
     const t = this.of(m);
     const epoch = this.epoch;
@@ -1804,9 +1833,10 @@ export class App {
       const words = stepWords(step, job.startedAt, this.now());
       if (!words) return;
       job.step = step;
-      // The line quotes his message when he has written again since, so he can tell which work it is about.
-      // The quote is not used up: the answer itself may still carry it.
-      const quote = m.messageId && this.waited.has(m.messageId) ? m.messageId : undefined;
+      // The line quotes his message when he has written again since, or another run has sent him something (S4-T2),
+      // so he can tell which work it is about. The quote is not used up: the answer itself may still carry it,
+      // and the line goes on quoting after a picture of this run has carried it.
+      const quote = m.messageId && (this.waited.has(m.messageId) || t.quoted) ? m.messageId : undefined;
       t.status?.step(m, words, quote, Math.max(0, this.liveStatus.holdMs - (Date.now() - started)));
     };
     /**
@@ -1862,7 +1892,9 @@ export class App {
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
           sending = true;
           // Every status line now sits above the picture: the channel notes that itself, as for every message out.
-          await this.channel.sendPhoto(m.senderId, png, caption || undefined, m.channel);
+          // S4-T1: as the first thing this run sends, it quotes his message when something stands between the two.
+          this.between(m);
+          await this.channel.sendPhoto(m.senderId, png, caption || undefined, m.channel, this.quoteFor(m));
           delivered++;
           t.answered = true;
           this.store.audit('send', `${m.channel} picture ${png.length} bytes`);
@@ -1879,7 +1911,8 @@ export class App {
           if (!this.channel.sendFile || m.channel !== 'telegram') throw new ToolRefused('This chat app cannot take a file from here. Tell him so once.');
           sending = true;
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
-          await this.channel.sendFile(m.senderId, fileName, new TextEncoder().encode(content), caption || undefined, m.channel);
+          this.between(m);
+          await this.channel.sendFile(m.senderId, fileName, new TextEncoder().encode(content), caption || undefined, m.channel, this.quoteFor(m));
           delivered++;
           t.answered = true;
           this.store.audit('send', `${m.channel} file ${content.length} chars`);
@@ -2201,7 +2234,8 @@ export class App {
     if (question && epoch === this.epoch) {
       if (buttons) {
         t.speech?.said.push(question.question);
-        await this.choices!.ask(m, question.question, question.options);
+        this.between(m);
+        await this.choices!.ask(m, question.question, question.options, this.quoteFor(m));
         t.answered = true;
       } else await this.say(m, question.question, true);
     }
@@ -2878,6 +2912,7 @@ export class App {
     const t = this.of(m);
     const quote = t.quoting ? { replyTo: t.quoting } : {};
     t.quoting = undefined;
+    this.between(m);
     const sources = t.sourcesNow !== undefined && text === t.sourcesNow ? { sources: true } : {};
     await this.channel.send({ channel: m.channel, to: m.senderId, text, ...quote, ...sources });
     this.store.audit('send', `${m.channel} ${text.length} chars`);
