@@ -64,6 +64,26 @@ export async function countMail(auth: GoogleAuth, query: string, signal?: AbortS
   return { count: found.ids.length, more: found.more };
 }
 
+/** Sprint 5 (watchers): the ids of the mail that matches, newest first, in one request. No mail is opened. */
+export function mailIds(auth: GoogleAuth, query: string, max: number, signal?: AbortSignal): Promise<{ ids: string[]; more: boolean }> {
+  return ids(auth, query, max, signal);
+}
+
+/**
+ * Sprint 5 (watchers): one mail by its id, as listMail gives it, with its id. Its date here is only ever the
+ * time Google itself took the mail in, never the Date line its sender wrote.
+ */
+export async function mailById(auth: GoogleAuth, id: string, signal?: AbortSignal): Promise<Mail & { id: string }> {
+  const m = (await auth.get(`${BASE}/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`, signal)) as {
+    snippet?: unknown;
+    internalDate?: unknown;
+    payload?: { headers?: { name?: unknown; value?: unknown }[] };
+  };
+  const header = (name: string) => m.payload?.headers?.find((h) => typeof h.name === 'string' && h.name.toLowerCase() === name)?.value;
+  const ms = Number(m.internalDate);
+  return { id, from: oneLine(header('from'), 120), subject: oneLine(header('subject'), 200), date: Number.isFinite(ms) && ms > 0 ? new Date(ms) : undefined, snippet: oneLine(unescaped(m.snippet), 300) };
+}
+
 /** Gmail sends the preview line HTML-escaped. */
 function unescaped(s: unknown): string {
   if (typeof s !== 'string') return '';

@@ -720,7 +720,7 @@ export class App {
       clearTimeout(this.mediaTimer);
       this.briefWriter?.stop(); // a brief being written, by the scheduler too, falls back to the plain one
       this.friend?.stop(); // a check-in being written is not sent
-      this.watchers?.stop(); // a watcher's check being made now is given up; the next one comes at its time
+      this.watchers?.stop(); // a watcher's check being made now is given up; it is made again at the next tick
       this.store.audit('stop', 'owner sent /stop');
       this.react(m, '🫡');
       // M2: lines still waiting to be read are dropped, a "Searching..." line says Stopped, and the reply names what was halted.
@@ -1777,7 +1777,8 @@ export class App {
     // The same for his reminders (S4-P2): cancel_reminder's number means the list this run was shown, whatever was set or cancelled since.
     const shownJobs = this.store.pendingJobs();
     // And for his watchers (S5-W7): stop_watch's number means this list. Beside a forwarded message, photo or file no list is shown, so there is none to pick from.
-    const shownWatchers: Watcher[] = this.watchers && !fwd && !media ? this.watchers.active() : [];
+    // The same while he has watchers switched off (WA4): the run is shown no numbers, so none of them means anything.
+    const shownWatchers: Watcher[] = this.watchers?.enabled() && !fwd && !media ? this.watchers.active() : [];
     const stopped = () => epoch !== this.epoch || !open || job.cancelled;
     // The chat as of his message. Every try of this run, and its own-words check, read this and nothing newer:
     // a line he sends later, or an answer another run writes meanwhile, belongs to that other run.
@@ -2226,12 +2227,21 @@ export class App {
             if (watchers.same(req)) return already;
             const late = watchers.whyNot(req);
             if (late) throw new ToolRefused(late.say);
-            const w = watchers.add(req, false);
+            // WA1 (law 4): the yes says his own lines ask for a watch like this one; the sentence and the search words are still
+            // this run's. With text he did not write in view, in this run or in the chat it was given, they may carry that text:
+            // the watcher is kept as not in his own words, exactly as one made from a card is.
+            const born = outside || history.some((h) => h.tainted);
+            const w = watchers.add(req, born);
             acted = true;
             // S5-W2: the app's own line under the reply, and so in the chat the model reads, once.
             const line = watchers.confirmation(w);
             own.lines.push(line);
             this.store.audit('job', 'hands: a watcher started on his ask');
+            if (born) {
+              // The line carries those words: the reply that holds it is kept marked, like any answer written from outside text.
+              outside = true;
+              fromUntrusted = true;
+            }
             return `Watching. The app shows him this line under your reply, so do not repeat it, and do not say it is checked live or all the time: ${line}`;
           }
           if (outside || history.some((h) => h.tainted)) {
@@ -2252,7 +2262,12 @@ export class App {
           const shown = n !== undefined && n >= 1 ? shownWatchers[n - 1] : undefined;
           const w = shown ? this.store.getWatcher(shown.id) : undefined;
           if (!w || w.status !== 'active') throw new ToolRefused(`There is no such number in the list you were shown, or that watcher is already gone. Nothing was changed. He can also send ${cmd}.`);
-          // The same double-check as watch. The words of a watcher that came from a card are not put in front of the check.
+          // Choice 17: as S4-P4 rules cancel_reminder, nothing of his is stopped while text he did not write is in view, in this
+          // run or in the chat it was given. No question is put to the own-words check; /watchers cancel always works.
+          if (outside || history.some((h) => h.tainted)) {
+            throw new ToolRefused(`Nothing was changed: text he did not write is in view in this chat. If he himself asked for this in his last message, tell him in a few words to send ${cmd}, which always works. If he did not, say nothing about it.`);
+          }
+          // Otherwise the same double-check as watch. The words of a watcher that was made with outside text in view are not put in front of the check.
           const yes =
             checkable &&
             (await ownYes(`stop the watcher ${w.outside ? '' : `${JSON.stringify(w.tellIf)} `}that checks ${w.kind === 'mail' ? 'his mail' : 'the web'} every ${w.everyHours} hour(s) until ${formatWhen(w.until, this.tz).split(',')[0]}?`));
@@ -2440,7 +2455,9 @@ export class App {
     if (this.friend && !fwd && !this.historyTainted()) this.friend.afterReply(ownerText, reply.text, own.set.length);
     if (cards.length === 0 && !write && watchCards.length === 0) return;
     if (epoch !== this.epoch) return void this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_CARD_NOTE }, this.now());
-    await this.propose(m, cards, write, outside || this.historyTainted(), () => epoch === this.epoch, watchCards);
+    // A watcher card is only ever made with outside text in view of the run, so it is always marked, also when that text has
+    // since left the messages a run reads.
+    await this.propose(m, cards, write, outside || watchCards.length > 0 || this.historyTainted(), () => epoch === this.epoch, watchCards);
   }
 
   /**

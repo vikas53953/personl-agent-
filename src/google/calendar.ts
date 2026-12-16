@@ -17,6 +17,8 @@ export interface CalEvent {
   location: string;
   /** Google's own id of the event, when it gives one (Sprint 5: a clash is flagged once per pair of events). */
   id?: string;
+  /** Google's id of the repeating event this is one day of, when it is one (Sprint 5: a standing overlap is flagged once, not every week). */
+  series?: string;
   /** He said no to this invite. Present only when true. */
   declined?: boolean;
 }
@@ -63,6 +65,7 @@ export async function listEvents(auth: GoogleAuth, from: Day, to: Day, tz: strin
       allDay: start.allDay,
       location: oneLine(item.location, 120),
       ...(typeof item.id === 'string' && item.id ? { id: item.id.slice(0, 200) } : {}),
+      ...(typeof item.recurringEventId === 'string' && item.recurringEventId ? { series: item.recurringEventId.slice(0, 200) } : {}),
       ...(declinedByHim(item.attendees) ? { declined: true } : {}),
     });
   }

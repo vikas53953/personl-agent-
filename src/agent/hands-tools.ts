@@ -119,7 +119,7 @@ export function handTools(reactions: readonly string[]): HandTool[] {
         type: 'object',
         properties: {
           kind: { type: 'string', enum: ['mail', 'web'], description: '"mail" to watch his mail (needs Google connected), "web" to watch the open web.' },
-          look: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 2, description: 'What the app searches at each check. mail: one Gmail search, for example from:sharma invoice. web: one or two web searches. Nothing private about him in a web search.' },
+          look: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 2, description: 'What the app searches at each check. mail: one Gmail search, for example from:sharma invoice. web: one or two web searches in plain words, with no link, site address, mail address or handle (name a shop or a site in words). Nothing private about him in a web search.' },
           tell_if: str('The thing he wants to hear about, as one plain sentence of at most 200 characters with no link or address in it: "Sharma ji replies about the invoice".'),
           every_hours: { type: 'number', description: 'How often to check, a whole number from 1 to 24. Default 3.' },
           days: { type: 'number', description: 'For how many days, a whole number from 1 to 60. Default 14.' },

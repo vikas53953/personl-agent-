@@ -23,9 +23,36 @@ export interface FakeCall {
 
 const json = (status: number, body: unknown) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
+const wordsOf = (t: string): string[] => t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/**
+ * Whether a Gmail search would find this mail, as far as the stand-in goes: every word after `from:` must be in
+ * the sender, every word after `subject:` in the subject, and every plain word somewhere in sender, subject or
+ * preview. Words are whole words, as Gmail matches them. Excluded words and every other operator (after:,
+ * newer_than:, is:, in:, label:, has:) are not looked at. A search with OR or braces passes when any part does.
+ */
+export function searchFinds(m: FakeMail, q: string): boolean {
+  const all = wordsOf(`${m.from} ${m.subject} ${m.snippet}`);
+  const within = (hay: string[], needle: string) => wordsOf(needle).every((w) => hay.includes(w));
+  const parts: boolean[] = [];
+  for (const t of q.matchAll(/(-?)(?:([a-z_]+):)?(\([^)]*\)|"[^"]*"|[^\s{}]+)/gi)) {
+    const [, not, op, value] = t as unknown as [string, string, string | undefined, string];
+    if (not || /^(or|and)$/i.test(value)) continue;
+    if (op === undefined) parts.push(within(all, value));
+    else if (op.toLowerCase() === 'from') parts.push(within(wordsOf(m.from), value));
+    else if (op.toLowerCase() === 'subject') parts.push(within(wordsOf(m.subject), value));
+  }
+  return /\bOR\b|[{}]/.test(q) ? parts.length === 0 || parts.some(Boolean) : parts.every(Boolean);
+}
+
 export class FakeGoogle {
   calls: FakeCall[] = [];
   mails: FakeMail[] = [];
+  /**
+   * Off, as every test before Sprint 5 expects: every mail is listed, whatever the search says. On: only the
+   * mail the search words find (see searchFinds), so a search that would find nothing in Gmail finds nothing here.
+   */
+  honourQuery = false;
   /** Raw calendar items, as the Calendar API returns them. */
   events: Record<string, unknown>[] = [];
   /** Mail and calendar reads answer with this status. */
@@ -94,8 +121,9 @@ export class FakeGoogle {
     }
     if (this.apiStatus !== 200) return json(this.apiStatus, { error: { message: 'SECRET-GOOGLE-ERROR-TEXT' } });
     if (u.hostname === 'gmail.googleapis.com' && u.pathname === '/gmail/v1/users/me/messages') {
-      const unreadOnly = (u.searchParams.get('q') ?? '').includes('is:unread');
-      return json(200, { messages: this.mails.filter((m) => !unreadOnly || m.unread).map((m) => ({ id: m.id })) });
+      const q = u.searchParams.get('q') ?? '';
+      const unreadOnly = q.includes('is:unread');
+      return json(200, { messages: this.mails.filter((m) => (!unreadOnly || m.unread) && (!this.honourQuery || searchFinds(m, q))).map((m) => ({ id: m.id })) });
     }
     if (u.hostname === 'gmail.googleapis.com') {
       const m = this.mails.find((x) => u.pathname.endsWith(`/messages/${x.id}`));

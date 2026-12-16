@@ -83,7 +83,8 @@ CREATE TABLE IF NOT EXISTS watchers (
   fail_told    INTEGER NOT NULL DEFAULT 0,
   status       TEXT NOT NULL CHECK (status IN ('active','alert','over')),
   outside      INTEGER NOT NULL DEFAULT 0,
-  alert        TEXT
+  alert        TEXT,
+  mail         TEXT
 );
 `;
 
@@ -222,7 +223,7 @@ export interface Watcher {
   everyHours: number;
   until: Date;
   created: Date;
-  /** The last check that worked. A mail check reads mail newer than this. */
+  /** When the last check that worked was made (a mail watcher: or when it was made). What "last checked" shows him. */
   lastChecked?: Date;
   /** The last check that was started, worked or not. The next one is due `everyHours` after it. */
   lastTried?: Date;
@@ -233,10 +234,12 @@ export interface Watcher {
   /** He has been told once that the checks fail; nothing more is said until one works. */
   failTold: boolean;
   status: 'active' | 'alert' | 'over';
-  /** Made from a card while text he did not write was in view: his tap made it, its words are not his (law 4). */
+  /** Made while text he did not write was in view (on his yes, or from a card): its words are not his (law 4). */
   outside: boolean;
   /** The line waiting to go out, as JSON, while status is `alert`. */
   alert?: string;
+  /** A mail watcher's place in his mail, as JSON: which mail it has read so far (see src/watchers.ts). */
+  mail?: string;
 }
 
 interface WatcherRow {
@@ -255,6 +258,7 @@ interface WatcherRow {
   status: Watcher['status'];
   outside: number;
   alert: string | null;
+  mail: string | null;
 }
 
 function toWatcher(r: WatcherRow): Watcher {
@@ -281,18 +285,20 @@ function toWatcher(r: WatcherRow): Watcher {
     status: r.status,
     outside: r.outside === 1,
     ...(r.alert ? { alert: r.alert } : {}),
+    ...(r.mail ? { mail: r.mail } : {}),
   };
 }
 
 /** What may be changed on a watcher after it is made. `null` clears the value. */
 export interface WatcherChange {
   lastChecked?: Date;
-  lastTried?: Date;
+  lastTried?: Date | null;
   note?: string;
   fails?: number;
   failTold?: boolean;
   status?: Watcher['status'];
   alert?: string | null;
+  mail?: string;
 }
 
 export class Store {
@@ -321,6 +327,9 @@ export class Store {
     // Sprint 4: a reminder whose words came from a card made with outside text in view keeps that mark.
     const jobs = this.db.prepare('PRAGMA table_info(jobs)').all() as unknown as { name: string }[];
     if (!jobs.some((c) => c.name === 'outside')) this.db.exec('ALTER TABLE jobs ADD COLUMN outside INTEGER NOT NULL DEFAULT 0');
+    // Sprint 5, milestone 2 review (WB5, WB6): a mail watcher keeps which mail it has read. A file from the first build has no such column.
+    const watchers = this.db.prepare('PRAGMA table_info(watchers)').all() as unknown as { name: string }[];
+    if (!watchers.some((c) => c.name === 'mail')) this.db.exec('ALTER TABLE watchers ADD COLUMN mail TEXT');
     this.allowWatchCards();
   }
 
@@ -582,12 +591,13 @@ export class Store {
     const values: (string | number | null)[] = [];
     const put = (column: string, value: string | number | null) => (set.push(`${column} = ?`), values.push(value));
     if (c.lastChecked !== undefined) put('last_checked', c.lastChecked.toISOString());
-    if (c.lastTried !== undefined) put('last_tried', c.lastTried.toISOString());
+    if (c.lastTried !== undefined) put('last_tried', c.lastTried === null ? null : c.lastTried.toISOString());
     if (c.note !== undefined) put('note', noNul(c.note));
     if (c.fails !== undefined) put('fails', c.fails);
     if (c.failTold !== undefined) put('fail_told', c.failTold ? 1 : 0);
     if (c.status !== undefined) put('status', c.status);
     if (c.alert !== undefined) put('alert', c.alert === null ? null : noNul(c.alert));
+    if (c.mail !== undefined) put('mail', noNul(c.mail));
     if (set.length === 0) return false;
     const r = this.db.prepare(`UPDATE watchers SET ${set.join(', ')} WHERE id = ?${from ? ' AND status = ?' : ''}`).run(...values, id, ...(from ? [from] : []));
     return Number(r.changes) === 1;

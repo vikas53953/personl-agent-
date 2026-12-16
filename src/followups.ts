@@ -171,14 +171,24 @@ const COMMAND = /(^|[^\p{L}\p{N}_/<>])\/[a-z]/iu;
 // The card lines too (src/actions/proposal.ts CARD): "Sent at 10:00.", "Added at ...", "Expired. ...", "Tap Approve ...".
 const APP_LINE =
   /^[^\p{L}\p{N}]*(reminder(\s+set)?|saved|forgot|card\s+(shown|result)|stopped|cancelled|sent\s+at|added\s+at|expired|replaced\s+by|tap\s+approve|already\s+done|set\s+this\s+reminder|nothing\s+(is|was)\s+(sent|set|added)|i\s+could\s+not\s+confirm|google\s+(did|is)\s+not)\b/iu;
+/** Sprint 5, milestone 2 (WA2): the starts of the watchers' own lines ("Stopped watching" is caught by "stopped" above). */
+const WATCH_LINE = /^[^\p{L}\p{N}]*(watching\s*[:：]|heads-up\s*[:：]|it\s+happened\s*[:：]|watchers\s+and\s+calendar|i\s+could\s+not\s+check|start\s+this\s+watcher|nothing\s+is\s+being\s+watched|there\s+is\s+no\s+watcher)/iu;
 /** Never asked about on the agent's own. */
 const SENSITIVE = /\b(pins?|otps?|passwords?|passcodes?|cvv|upi|account\s+number|aadhaa?r|pan\s+card)\b/i;
 
-/** True when a line may not go out on the agent's own: it holds a link or a handle, reads like an app line, or asks about a secret. */
-export function notPlain(text: string): boolean {
-  if (LINK.test(text) || HANDLE.test(text) || COMMAND.test(text)) return true;
-  if ((text.match(DOTTED) ?? []).some((token) => !NUMBER.test(token))) return true;
-  return APP_LINE.test(text) || SENSITIVE.test(text);
+/** True when the text holds something he could tap or that names a fixed place: a link, a bare site name, a mail address or a handle. */
+export function holdsAddress(text: string): boolean {
+  if (LINK.test(text) || HANDLE.test(text)) return true;
+  return (text.match(DOTTED) ?? []).some((token) => !NUMBER.test(token));
+}
+
+/**
+ * True when a line may not go out on the agent's own: it holds a link or a handle, reads like an app line, or asks about a secret.
+ * `inside`: the words stand inside a line of the app's own, so how they start does not matter.
+ */
+export function notPlain(text: string, inside = false): boolean {
+  if (holdsAddress(text) || COMMAND.test(text)) return true;
+  return (!inside && (APP_LINE.test(text) || WATCH_LINE.test(text))) || SENSITIVE.test(text);
 }
 
 /**
