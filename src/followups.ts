@@ -4,6 +4,7 @@ import { clean, cut, findDirectives } from './agent/directives.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { memoryNote } from './memory.js';
 import { dayKey, formatWhen, inQuietHours, localIso, parseLocal, wall, wallToUtc } from './time.js';
+import { NUDGE_ASK, NUDGE_KEY, NUDGE_NOTE, WELCOME_TEXT, nudgeState, nudgeText, readNudge, type NudgeRow } from './welcome.js';
 
 /**
  * M5, "talks like a friend": what the agent says on its own.
@@ -200,6 +201,8 @@ export class Friend {
   busy: (() => boolean) | undefined;
   /** The check-in being written or sent now, so two never run at once. */
   private checking: Promise<void> | undefined;
+  /** Sprint 4 (S4-W2): the one nudge after pairing, while it is written and sent. */
+  private nudging: Promise<void> | undefined;
   private inFlight: AbortController | undefined;
   /** Follow-ups that went out but whose store update failed, so they are not sent twice. */
   private delivered = new Set<number>();
@@ -457,6 +460,7 @@ export class Friend {
     try {
       this.store.pruneFollowups(new Date(now.getTime() - KEEP_MS));
       await this.deliver(now, send);
+      this.maybeNudge(now, send);
       this.maybeCheckin(now, send);
     } catch (e) {
       this.store.audit('error', `follow-ups: ${errName(e)}`);
@@ -669,6 +673,59 @@ export class Friend {
     return new Date(Math.max(this.now().getTime(), started.getTime()));
   }
 
+  /**
+   * S4-W2: the one nudge the day after pairing, when he has sent nothing since. Outside the follow-up
+   * limits: it is its own kv row (src/welcome.ts), not a follow-up. Not waited for, as the check-in.
+   */
+  private maybeNudge(now: Date, send: (text: string) => Promise<void>): void {
+    if (this.nudging) return;
+    const row = readNudge(this.store);
+    if (!row) return;
+    const state = nudgeState(row, now, this.tz, this.store.lastOwnerMessageAt());
+    if (state === 'wait') return;
+    if (state !== 'go') {
+      this.store.deleteKv(NUDGE_KEY);
+      return this.store.audit('job', `welcome nudge: dropped, ${state.drop}`);
+    }
+    // Marked before the model is asked: found marked after a restart, it is dropped, never sent twice.
+    this.store.setKv(NUDGE_KEY, JSON.stringify({ ...row, writing: true } satisfies NudgeRow));
+    this.nudging = this.nudge(now, send).finally(() => (this.nudging = undefined));
+  }
+
+  private async nudge(started: Date, send: (text: string) => Promise<void>): Promise<void> {
+    let line = '';
+    const brain = this.brain;
+    if (brain) {
+      const ctl = new AbortController();
+      try {
+        const history = [...this.store.recentMessages(HISTORY_TURNS), { role: 'user' as const, text: NUDGE_ASK }];
+        const note = [clockNote(started, this.tz), memoryNote(this.store.facts()), NUDGE_NOTE].join('\n\n');
+        const reply = await within(this.modelMs, ctl.signal, (signal) => brain.reply(history, { note, signal }));
+        this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
+        // Cleaned and delivered, never acted on.
+        line = nudgeText(reply.text);
+      } catch (e) {
+        this.store.audit('error', `welcome nudge: not written (${errName(e)}), fixed line sent`);
+      }
+    }
+    // He wrote while it was being written: his message took the row away.
+    if (this.store.getKv(NUDGE_KEY) === undefined) return this.store.audit('job', 'welcome nudge: not sent, the owner wrote meanwhile');
+    // Gone before it goes out, so it is sent at most once whatever happens next.
+    this.store.deleteKv(NUDGE_KEY);
+    try {
+      await send(line || WELCOME_TEXT.nudge);
+    } catch (e) {
+      return this.store.audit('error', `welcome nudge: not sent (${errName(e)})`);
+    }
+    this.sentNow(this.later(started));
+    this.store.audit('job', 'welcome nudge sent');
+  }
+
+  /** Resolves when no nudge is being written or sent. For tests and shutdown. */
+  async nudgeDone(): Promise<void> {
+    await this.nudging;
+  }
+
   /** Resolves when no check-in is being written. For tests and shutdown. */
   async checkinDone(): Promise<void> {
     await this.checking;
@@ -694,7 +751,7 @@ function clockNote(now: Date, tz: string): string {
  * Runs fn with a signal that aborts after ms, or when `outer` does. It gives up at that
  * time even if fn ignores its signal, so a stuck model call cannot block later check-ins.
  */
-async function within<T>(ms: number, outer: AbortSignal, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+export async function within<T>(ms: number, outer: AbortSignal, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const ctl = new AbortController();
   let timer: NodeJS.Timeout | undefined;
   let onAbort: (() => void) | undefined;

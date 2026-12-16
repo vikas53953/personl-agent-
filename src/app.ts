@@ -32,7 +32,8 @@ import { FOLLOW_UP_MS, MEDIA_TEXT, inboundFiles, load, mediaLabel, mediaNote, pr
 import { WA_COMMAND_TEXT, hereCommand, isCodeReply, type WhatsAppService } from './channels/whatsapp/service.js';
 import { FileTooBig } from './media.js';
 import { IM_TEXT, type IMessageAdapter } from './channels/imessage/adapter.js';
-import { FOLLOWUP_TEXT, type Friend } from './followups.js';
+import { FOLLOWUP_TEXT, within, type Friend } from './followups.js';
+import { WELCOME_ASK, WELCOME_NOTE, WELCOME_TEXT, armNudge, capBubbles, dropNudge, welcomeText } from './welcome.js';
 import { LANES, type HandsRunner } from './agent/agent-brain.js';
 import type { Step } from './agent/steps.js';
 import { statusText as stepWords } from './live-status.js';
@@ -67,10 +68,14 @@ const REACTOR_CONTEXT = 6;
 /** How many instant picks may run at the same time. Each is a model process; the lines of a burst over this get no instant emoji. */
 const REACTOR_AT_ONCE = 2;
 const SLOW_MS = 20_000;
+/** How long the welcome may take to write before the fixed one goes. */
+const WELCOME_MS = 60_000;
 
 export const TEXT = {
   askCode: 'Enter the 6-digit code shown on the computer where I run.',
   paired: 'Paired. Only you can talk to me now.',
+  /** S4-W1: after the line above, when the brain cannot write its own welcome. */
+  welcome: WELCOME_TEXT.welcome,
   textOnly: 'I can only read text for now. Please type it.',
   forwardedCode: 'That forwarded message looks like a sign-in link or code. I did not use it or keep it.',
   wrongCode: 'That code is not right. Try again.',
@@ -193,6 +198,11 @@ export interface AppOptions {
    * check is asked for only when the run starts writing a reminder or memory call.
    */
   earlyCheck?: boolean;
+  /**
+   * Sprint 4 (S4-W1, W2): after pairing, a welcome written by the brain with its tools off, and one
+   * nudge the next day if he has sent nothing. Off unless set; on in src/main.ts.
+   */
+  welcome?: boolean;
 }
 
 /** S3 section T: what one turn said, for the voice reply after it. */
@@ -558,6 +568,7 @@ export class App {
   private cardLine: Promise<void> = Promise.resolve();
   private liveStatus: { holdMs: number; steps: StepOptions };
   private earlyCheck: boolean;
+  private welcomeOn: boolean;
   /** The chat app itself. Only the status lines write through it: a line is not a message that another line sits above. */
   private raw: ChannelAdapter;
   /** The chat app with every new message noted (see watched). Everything in the app sends through it. */
@@ -598,6 +609,7 @@ export class App {
     this.hands = opts.hands;
     this.picture = opts.picture;
     this.earlyCheck = opts.earlyCheck ?? true;
+    this.welcomeOn = opts.welcome === true;
     this.liveStatus = {
       holdMs: opts.liveStatus?.holdMs ?? STATUS_HOLD_MS,
       steps: { ...(opts.liveStatus?.gapMs !== undefined ? { gapMs: opts.liveStatus.gapMs } : {}), ...(opts.liveStatus?.replaceMaxMs !== undefined ? { replaceMaxMs: opts.liveStatus.replaceMaxMs } : {}) },
@@ -634,6 +646,8 @@ export class App {
 
   enqueue(m: InboundMessage): Promise<void> {
     const mine = this.heardFrom(m); // M5: he is here, whatever he sent
+    // S4-W2: anything from him, a tap too, and the nudge of the day after pairing is not needed.
+    if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) dropNudge(this.store);
     // A tap never waits in line and never reaches the model. The gate decides who may tap.
     if (m.tap) {
       void this.burst?.take(m); // M2-1: his tap sends the lines waiting before it on first
@@ -2515,13 +2529,62 @@ export class App {
     this.store.audit('pair', result);
     if (result === 'paired') {
       this.awaitingCode.clear();
-      return this.send(m, TEXT.paired);
+      await this.send(m, TEXT.paired);
+      if (this.welcomeOn) this.welcome(m);
+      return;
     }
     if (result === 'locked') {
       this.awaitingCode.clear();
       return this.send(m, TEXT.locked);
     }
     return this.send(m, TEXT.wrongCode);
+  }
+
+  /**
+   * S4-W1, W2: the nudge for the day after is set, and the welcome is written beside the line, so his
+   * first message is taken at once. Only here, after a pairing: /start from the owner never gets it again (S4-W3).
+   */
+  private welcome(m: InboundMessage): void {
+    try {
+      armNudge(this.store, this.now(), this.tz);
+    } catch (e) {
+      this.store.audit('error', `welcome nudge not set: ${errText(e)}`);
+    }
+    const going: Promise<void> = this.writeWelcome(m)
+      .catch((e) => this.store.audit('error', `welcome: ${errText(e)}`))
+      .finally(() => this.wholes.delete(going));
+    this.wholes.add(going);
+  }
+
+  /**
+   * Written by the brain with its tools off (the hands brain's text-only reply when there is one, else the
+   * text brain): directive and command lines are taken out and nothing in it is acted on. A brain that
+   * fails or writes nothing usable gives the fixed welcome. Not sent once he has written or sent /stop.
+   */
+  private async writeWelcome(m: InboundMessage): Promise<void> {
+    const epoch = this.epoch;
+    const seq = this.ownerSeq;
+    const hands = this.hands as Partial<Brain> | undefined;
+    const writer: Brain = typeof hands?.reply === 'function' ? (hands as Brain) : this.brain;
+    const ctl = this.fly();
+    let text = '';
+    try {
+      const reply = await within(WELCOME_MS, ctl.signal, (signal) => writer.reply([{ role: 'user', text: WELCOME_ASK }], { note: WELCOME_NOTE, signal }));
+      this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
+      text = welcomeText(reply.text);
+    } catch (e) {
+      if (epoch === this.epoch) this.store.audit('error', `welcome not written (${errText(e)}), fixed one sent`);
+    } finally {
+      this.landed(ctl);
+    }
+    if (epoch !== this.epoch || seq !== this.ownerSeq) return this.store.audit('job', 'welcome: not sent, the owner wrote first');
+    // The same bubbles as a reply, at most three; the chat the brain reads keeps it as one message of its own.
+    text ||= TEXT.welcome;
+    const parts = capBubbles(this.feel.bubbles ? bubbles(text) : [unblock(text)]);
+    this.store.addMessage(m.channel, { role: 'assistant', text: parts.join('\n') }, this.now());
+    await this.inBubbles(m, parts.slice(0, -1), async (cut) => {
+      if (!cut) await this.send(m, parts[parts.length - 1]!);
+    });
   }
 
   // ---------- Sprint 3, sections V and T: voice notes in and out ----------

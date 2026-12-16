@@ -55,7 +55,7 @@ export interface Verdict {
   why: string;
 }
 
-async function ask(prompt: string, system: string = GRADER_PROMPT): Promise<string> {
+export async function ask(prompt: string, system: string = GRADER_PROMPT): Promise<string> {
   const model = process.env.AGENT_GRADER_MODEL?.trim() || undefined;
   if (API) {
     const client = new Anthropic({ timeout: 120_000, maxRetries: 1 });
