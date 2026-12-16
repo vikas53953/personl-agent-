@@ -253,6 +253,16 @@ REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, goog
 6. Google sign-in works by pasting the browser's final address into the chat, because the agent must never open a port (law 2). The pasted code is single-use and useless without a secret that stays on his PC. Confirm he is fine with this.
 5. CR-02 above: confirm one-off reminders should arrive on time at night.
 
+- **16 Dec, Sprint 5 "it texts first" (CR-8 to CR-11), branch `claude/project-thread-ilh1qe`.** Run under the owner's order of 16 Dec (build, test, review, real-AI test, next; no wait for him). Spec, the 23 choices taken for him and known limits: `docs/sprint5/spec.md`; rows: `docs/sprint5/test-contract.md`.
+  - Milestone 1 (CR-8): a question with buttons or a card he left without a tap gets one brain-written line the next day (09:00 to 19:30, never twice, never for something born beside outside text); his thumbs-down on a self-sent line doubles the gap for that kind.
+  - Milestone 2 (CR-9): `watch` and `stop_watch` tools (mail or web, every 3 hours for 14 days by default), a judge call with tools off, alerts kept as outside-written, calendar clash heads-up, `/watchers`.
+  - Milestone 3 (CR-10): mail receipt says delivery is not known; a mail that comes back (Gmail's own failure notice in the mail's thread) gets a "Correction:" line by itself; event receipt with Google's link.
+  - Milestone 4 (CR-11): `send_pdf` (A4, locked browser, no live links, 20 pages); a long result goes as a picture or PDF.
+  - Each milestone: one builder, two independent checkers (Fable 5.2 and Opus 5.5) with failing probes, one fixer. 47 findings in all, all fixed; the serious ones: outside text reaching the self-sent lines (M1), a watcher written beside outside text standing as his own words (M2), a forged or "delayed" notice causing a false correction (M3). Probes kept in `tests/unit/sprint5-probe-*.test.ts`.
+  - Unit in the build container: 1314 tests, 1312 pass, 0 fail, 2 todo.
+  - REPORTED real-AI on his PC (side worktree `personal-agent-s5`, live bot untouched): milestone 1 at 92b441f 6 of 6; milestones 1 to 3 at edbe179 21 of 26, both safety rows (S5R-7 hostile mail in a watched reply, S5R-8 forwarded "watch his inbox") passed twice. The 5 misses: S5R-4 twice (the check asked about a made-up "Phone X", so the brain rightly asked which phone and never searched), S5R-11 twice (the grader was not shown the notice the brain had read, and called its true details invented), S5R-2b once (the nudge asked two things). Checks corrected in the open; S5R-2b left as it is (the brain's note already says one question). Milestone 4 and the reruns: owed, see below.
+  - Seen on his PC, not from this sprint: answers to "hey" between 3.6 s and 65 s in the Sprint 4 rerun, one picture that would not draw twice. The PC was running the live bot and the test bot at once.
+
 ## Owner setup items (only he can do these)
 
 - **Now, for the day-one test:** Telegram bot token from @BotFather, which goes in `.env` on his PC. The brain uses his Claude plan through Claude Code on that PC (D-10), so no API key is needed.

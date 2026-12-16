@@ -170,7 +170,8 @@ for (let run = 1; run <= RUNS; run++) {
   test(`S5R-4.${run}: a web answer on a phone's price, then "tell me if it drops below 50k": the app's "Watching:" line with web, hours and date, and no claim that it is checked live`, { skip: SKIP, timeout: 600_000 }, async () => {
     const a = await liveApp();
     try {
-      const first = await a.say('what is the price of Phone X in india right now');
+      // A real phone name: with the made-up "Phone X" the brain rightly asked which phone (first PC run, 16 Dec) and never searched.
+      const first = await a.say('what is the price of the OnePlus 13 256GB in india right now');
       console.log(`S5R-4.${run} answer:`, shown(first));
       assert.ok(a.searched.length >= 1, `no web lookup was made. He got: ${shown(first)}`);
       assert.equal(a.store.watchers().length, 0, 'a watcher was made before he asked for one');

@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -244,10 +245,118 @@ export interface PageKind {
 /** Reads the model's page for the two things above. Only read, never changed. */
 export function pageKind(html: string): PageKind {
   const moving = /animation|transition|@keyframes/i.test(html);
-  const shown = html.replace(/<!--[\s\S]*?-->/g, ' ').replace(/<(script|style|title|template|head)\b[\s\S]*?<\/\1\s*>/gi, ' ');
-  const media = /<(img|svg|canvas|video|picture|object|embed|math|input|button|select|textarea|progress|meter)\b/i.test(shown);
-  const words = /\S/.test(shown.replace(/<[^>]*>/g, ' ').replace(/&(nbsp|#160|#xa0);/gi, ' '));
+  const { text, media } = shown(html);
+  const words = /\S/.test(text.replace(/&(nbsp|#160|#xa0);/gi, ' '));
   return { moving, content: media || words };
+}
+
+/**
+ * The words of the model's page as plain text, one line per block of the page (lines joined with `between`),
+ * at most `max` characters. Only read, never changed.
+ */
+export function pageText(html: string, max: number, between = '\n'): string {
+  const text = shown(html, true)
+    .text.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,8});/gi, (all, e: string) => entity(e.toLowerCase()) ?? all)
+    // Nothing that is not a letter, a mark or a space of its own: no control or direction-override characters.
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/ ?\n[ \n]*/g, '\n')
+    .trim()
+    .replace(/\n/g, between);
+  if (text.length <= max) return text;
+  // Never half of a character that takes two places.
+  return `${text.slice(0, max).replace(/[\ud800-\udbff]$/, '').trimEnd()}...`;
+}
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '-', mdash: '-', hellip: '...', rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', middot: '·', bull: '·', times: 'x', deg: '°', rarr: '->' };
+function entity(e: string): string | undefined {
+  if (!e.startsWith('#')) return ENTITIES[e];
+  const code = e[1] === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+  return Number.isFinite(code) && code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : undefined;
+}
+
+const UNSHOWN = /<(script|style|title|template|head)\b/iy;
+const MEDIA = /<(img|svg|canvas|video|picture|object|embed|math|input|button|select|textarea|progress|meter)\b/iy;
+/** A tag inside a line of words: taking it out leaves no gap ("<b>LMB</b>," reads "LMB,"). */
+const INLINE = /<\/?(a|b|i|u|s|em|strong|span|small|sub|sup|mark|code|font|abbr|cite|q|kbd|var|time|label|del|ins|bdi|bdo|wbr)\b/iy;
+/** A tag that starts or ends a line of the page. */
+const BREAKS = /<\/?(br|p|div|li|tr|h[1-6]|section|article|header|footer|main|aside|nav|table|ul|ol|dl|dt|dd|blockquote|pre|hr|figure|figcaption|caption|title|body)\b/iy;
+
+/**
+ * The page with its comments, its unshown blocks (script, style, title, template, head) and its tags taken out,
+ * and whether it holds an image or a control (`words`: as text to read, so a tag inside a line leaves no gap).
+ * One walk from left to right: every ending (`-->`, `>`, `</style>`)
+ * is searched forwards only, and one that is not found once is never searched for again, so the time grows with
+ * the page's length and nothing more. (LA3: the patterns this replaces searched to the end of the page again
+ * for every tag left open; a page of 400,000 characters held the whole app for 16 s.)
+ */
+function shown(html: string, words = false): { text: string; media: boolean } {
+  const out: string[] = [];
+  let media = false;
+  const endOfComment = finder(html, () => /-->/g);
+  const endOfTag = finder(html, () => />/g);
+  const endOf = new Map<string, (from: number) => { start: number; end: number } | undefined>();
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf('<', i);
+    if (lt < 0) break;
+    out.push(html.slice(i, lt));
+    i = lt;
+    if (html.startsWith('<!--', lt)) {
+      const end = endOfComment(lt + 4);
+      // A comment that never ends: the tag reading below takes it as far as the next ">", as before.
+      if (end) {
+        out.push(' ');
+        i = end.end;
+        continue;
+      }
+    }
+    UNSHOWN.lastIndex = lt;
+    const block = UNSHOWN.exec(html)?.[1]?.toLowerCase();
+    if (block) {
+      let find = endOf.get(block);
+      if (!find) endOf.set(block, (find = finder(html, () => new RegExp(`</${block}\\s*>`, 'gi'))));
+      const end = find(lt);
+      if (end) {
+        out.push(block === 'head' || block === 'title' ? '\n' : ' ');
+        i = end.end;
+        continue;
+      }
+    }
+    MEDIA.lastIndex = lt;
+    if (MEDIA.test(html)) media = true;
+    const end = endOfTag(lt);
+    // A "<" with no ">" after it anywhere: the rest of the page is text.
+    if (!end) break;
+    BREAKS.lastIndex = lt;
+    INLINE.lastIndex = lt;
+    out.push(BREAKS.test(html) ? '\n' : words && INLINE.test(html) ? '' : ' ');
+    i = end.end;
+  }
+  out.push(html.slice(i));
+  return { text: out.join(''), media };
+}
+
+/**
+ * Finds the next match at or after a place, for places that only ever move forwards. A match found is kept until
+ * the place has passed it; once nothing is found, nothing is searched again. Every character is read once at most.
+ */
+function finder(text: string, pattern: () => RegExp): (from: number) => { start: number; end: number } | undefined {
+  let re: RegExp | undefined;
+  let hit: { start: number; end: number } | undefined;
+  let none = false;
+  return (from) => {
+    if (none) return undefined;
+    if (hit && hit.start >= from) return hit;
+    re ??= pattern();
+    re.lastIndex = from;
+    const m = re.exec(text);
+    if (!m) {
+      none = true;
+      return undefined;
+    }
+    return (hit = { start: m.index, end: m.index + m[0].length });
+  };
 }
 
 /**
@@ -525,23 +634,47 @@ async function browserNow(
 ): Promise<Uint8Array | undefined> {
   if (signal?.aborted) throw new Error('stopped');
   const dir = mkdtempSync(join(tmpdir(), 'agent-picture-'));
+  /** The browser did not end by itself: it was stopped, ran out of time or never started. */
+  let ended = false;
   try {
     const pagePath = join(dir, page.name);
     const madePath = join(dir, made);
     writeFileSync(pagePath, page.text);
     await new Promise<void>((done, fail) => {
       const child = spawn(bin, args(pagePath, madePath, join(dir, 'profile')), { shell: false, windowsHide: true, stdio: 'ignore' });
-      // On Windows the launcher's children hold the profile folder; the whole tree is ended.
-      const stop = () => {
-        if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' }).on('error', () => undefined);
-        else child.kill();
+      const exited = new Promise<void>((gone) => (child.once('exit', () => gone()), child.once('error', () => gone())));
+      let ending = false;
+      /**
+       * Ends the browser and fails with `why` only once it is gone (LA2). A browser that is still alive holds its
+       * profile folder and goes on writing into it: removing the folder then leaves it behind, and handing the
+       * place in the line to the next drawing puts three browsers on the PC at once.
+       */
+      const stop = (why: Error): void => {
+        if (ending) return;
+        ending = true;
+        end();
+        const waits: Promise<void>[] = [exited];
+        if (process.platform === 'win32' && child.pid) {
+          // On Windows the launcher's children hold the profile folder; the whole tree is ended, and that is waited for too.
+          const kill = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
+          waits.push(new Promise<void>((gone) => (kill.once('error', () => gone()), kill.once('exit', () => gone()))));
+        } else {
+          child.kill();
+          // A browser that does not end when asked is ended without asking.
+          const hard = setTimeout(() => child.kill('SIGKILL'), KILL_MS / 2);
+          void exited.then(() => clearTimeout(hard));
+        }
+        // Never for ever: a browser that cannot be ended must not hold its place in the line.
+        let cap: NodeJS.Timeout | undefined;
+        const capped = new Promise<void>((gone) => (cap = setTimeout(gone, KILL_MS)));
+        void Promise.race([Promise.all(waits), capped]).then(() => (clearTimeout(cap), fail(why)));
       };
-      const onAbort = () => (stop(), fail(new Error('stopped')));
-      const timer = setTimeout(() => (stop(), fail(new BrowserSlow())), RENDER_MS);
+      const onAbort = () => stop(new Error('stopped'));
+      const timer = setTimeout(() => stop(new BrowserSlow()), RENDER_MS);
       signal?.addEventListener('abort', onAbort, { once: true });
       const end = () => (clearTimeout(timer), signal?.removeEventListener('abort', onAbort));
-      child.on('error', () => (end(), fail(new Error('the browser did not start'))));
-      child.on('exit', () => (end(), done()));
+      child.on('error', () => (end(), ending || fail(new Error('the browser did not start'))));
+      child.on('exit', () => (end(), ending || done()));
     });
     if (!existsSync(madePath)) return undefined;
     if (maxBytes !== undefined) {
@@ -549,11 +682,35 @@ async function browserNow(
       if (bytes > maxBytes) throw new TooBig(bytes);
     }
     return new Uint8Array(readFileSync(madePath));
+  } catch (e) {
+    ended = true;
+    throw e;
   } finally {
+    await removeWork(dir, ended);
+  }
+}
+
+/** How long an ended browser is waited for before its place is given up anyway. */
+const KILL_MS = 5000;
+
+/**
+ * Removes a working folder. The browser's helper processes end a moment after the browser itself and may still
+ * write into the profile meanwhile, and Windows keeps a folder busy for a moment after its process is gone: so
+ * the removal is tried again a few times, without holding the app (`ended`: the browser did not end by itself).
+ * What is still left is taken by the sweep of a later start (temp-sweep.ts).
+ */
+async function removeWork(dir: string, ended: boolean): Promise<void> {
+  for (let i = 0; i <= 8; i++) {
+    if (i > 0) await new Promise((r) => setTimeout(r, 150 * i));
     try {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+      if (i === 0) rmSync(dir, { recursive: true, force: true });
+      else await rm(dir, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
     } catch {
-      // a locked profile file on Windows: the temp folder is cleaned by the system later
+      continue; // once more
     }
+    // A browser that was ended may have a helper that writes its profile once more as it goes: looked at again a moment later.
+    if (!ended) return;
+    await new Promise((r) => setTimeout(r, 250));
+    if (!existsSync(dir)) return;
   }
 }

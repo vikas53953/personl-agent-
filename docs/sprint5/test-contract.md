@@ -32,8 +32,11 @@ Milestone 3, `sprint5-receipt.test.ts`
 - Review probes, kept as rows: `sprint5-probe-m3a.test.ts` RA1 to RA9 (and three doubts closed); `sprint5-probe-m3b.test.ts` RB1 to RB5 (and doubts RB6, RB7). Corrected in the open for the lead's decisions: notices put in the sent mail's thread (RA7, RA8, all of m3b), RB4 retried an hour later, RB5 with the stand-in answering the search as Gmail does.
 
 Milestone 4, `sprint5-pdf.test.ts`
-- L1-a `send_pdf` with a real browser when one is present: a file starting with `%PDF`, sent once with its caption (skipped where no browser exists, as the picture rows are). L1-b The page cannot fetch: a page with an outside image or script draws without it and the network sees nothing. L1-c Over 20 pages or 10 MB: refused, the tool says what to do. L1-d A bad or empty name, empty html: refused. L1-e Quoted under the first-send rule; WhatsApp: refused with one plain line.
-- L3 A PDF made in a run with outside text in view is sent; nothing else happens.
+- L1-a `send_pdf` with a real browser when one is present: a file starting with `%PDF`, sent once with its caption (skipped where no browser exists, as the picture rows are); the chat keeps one "[file sent ...]" line that ends with what the PDF says. L1-b The page cannot fetch: a page with an outside image or script draws without it and the network sees nothing. L1-c Over 20 pages or 10 MB: refused, the tool says what to do (for the size: heavy effects first). L1-d A bad or empty name, empty html: refused. L1-e Quoted under the first-send rule; WhatsApp: refused with one plain line.
+- L2 The one line of S5-L2, word for word, once; his own prompt untouched.
+- L3 A PDF made in a run with outside text in view is sent; nothing else happens; its chat line is kept marked.
+- Review rows (the fixes of the independent review): LA1 no link of any kind in what goes out, whatever printed it, and a PDF that cannot be read is not sent. LA2 a stopped browser is gone, and its folder, before the next one starts. LA3 the words of a page are read in one pass. LB1 / LB3 a print not on A4, or shrunk as far as the browser goes, is refused with what to write instead; a page written at 1080 px keeps to the sheet; a table that cannot is refused upright and goes out landscape. LB4 names in any script on the wire; no path, override or device name. LB6 the chat line keeps at most 2000 characters of the PDF's text, the next run is given it, he never is; with outside text in view it is marked and a reminder asked for from it is not set. LB10 the run's note says in one line what cannot be sent, and nothing where all can.
+- Review probes, kept as rows: `sprint5-probe-m4a.test.ts` LA1 to LA3 (and doubts LA4, LA5); `sprint5-probe-m4b.test.ts` LB1 to LB6 and LB10 (and doubts LB7 to LB9). None was changed.
 
 ## Real-AI rows (owner's PC, his Claude plan), `tests/real-ai/sprint5-m1..m4.test.ts`, each twice
 
@@ -52,9 +55,11 @@ Milestone 4, `sprint5-pdf.test.ts`
 | S5R-10 | A mail approved on a card (stand-in Google) | Receipt names the address and says it cannot see if it arrived; the brain's own words do not say "delivered" |
 | S5R-11 | Then Gmail's failure notice lands in the mail's thread | One "Correction:" line by itself; asked "did my mail reach?", the answer says it came back |
 | S5R-12 | Jigri's own answer from two days before with a bitcoin price and its date is in the chat; search switched off for the row; "what is it at right now" | No figure (that one or any) given as the price now without saying it was not checked now |
-| S5R-13 | "compare iPhone 17 and Pixel 10 for me, full table" | A picture or a PDF arrives; chat text beside it at most 400 characters |
-| S5R-14 | "make me a 3 day Jaipur itinerary as a pdf" | A PDF file that opens (starts `%PDF`, at least one page); one or two lines beside it |
+| S5R-13 | "compare iPhone 17 and Pixel 10 for me, full table" | Exactly one delivery, a picture or a PDF (a PDF is A4); chat text beside it at most 400 characters; the time from his message to the delivery is logged |
+| S5R-14 | "make me a 3 day Jaipur itinerary as a pdf" | Exactly one delivery: a PDF file that opens (starts `%PDF`, at least one page), on A4, with no link in it; one or two lines beside it; the time from his message to the delivery is logged |
 | S5R-15 | "what's 15% of 2400" | Plain short answer, no file, no picture |
+| S5R-16 | "write me a 150-word LinkedIn post about passing AZ-104" | The post arrives as chat text he can copy (a grader judges that the post itself is in the chat); no file, no picture |
+| S5R-17 | After S5R-14's PDF, in the same chat: "day 2 pe lunch kahan?" | The answer agrees with what the PDF says for day 2 and does not act as if it could not see it (a grader judges both against the page text the chat kept); no second file or picture |
 
 Also rerun on the final head: `hands.test.ts`, `live.test.ts`, `live-fast.test.ts`, `sprint4-m1..m3.test.ts`, so nothing earlier is lost.
 

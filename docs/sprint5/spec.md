@@ -66,9 +66,15 @@ Not in this sprint: errands (CR-12 to CR-14), calls (CR-15).
 
 ## Milestone 4: long results as files (CR-11)
 
-- S5-L1. Tool `send_pdf`: `name`, `html` (one self-contained page with inline CSS, as for a picture), `caption`. The app prints it to an A4 PDF with the same locked browser the pictures use (no network, no scripts) and sends it as a file. Up to 20 pages and 10 MB; more is refused with what to do. It reaches him once, quoted under the same rule as any first send.
-- S5-L2. One line in the brain's working notes: a result that would run longer than a phone screen (a comparison, an itinerary, a plan, a long how-to) goes as a picture or a PDF with a line or two beside it; a short answer stays in the chat. The persona part of the prompt (his Sharp Friend prompt) is not touched.
-- S5-L3. A PDF made from text he did not write is like any other file: it can be sent, and it does not act.
+- S5-L1. Tool `send_pdf`: `name`, `html` (one self-contained page with inline CSS), `caption`. The app prints it to an A4 PDF with the same locked browser the pictures use (no network, no scripts) and sends it as a file. It reaches him once, quoted under the same rule as any first send.
+  - The sheet: A4 only, upright or on its side (the page's own `@page{size:A4 landscape}`); a print on any other sheet is refused with what to do. Up to 20 pages, counted as the PDF's own list of pages gives them, and 10 MB; more is refused with what to do (for the size: fewer heavy effects such as shadows, filters and big gradients, then images).
+  - The width: a sheet is narrower than a picture's canvas (about 690 px of content inside the default margins, against 1080), and the tool says so. The app puts a default print style in front of the page: nothing is wider than the sheet (boxes, tables, images), a long word breaks, a line of code wraps; a rule of the page's own wins over it. A page that is still laid out wider than the browser can shrink onto the sheet (1.5 times) is refused with advice ("about 690 px, or A4 landscape"), never sent cut off at the right.
+  - No link: nothing in the PDF can be tapped, whatever the page held (choice 22). An address may be printed as text.
+  - The name keeps the letters and digits of any script (Devanagari, Gurmukhi) on its way to Telegram; never a path part, a control or direction-override character, or a device name of Windows.
+  - Where this chat cannot take a picture or a file (WhatsApp, or no browser found on the PC), the run's note in `<context>` says so in one line before anything is written.
+  - A print that is stopped or runs out of time: the browser is ended and waited for before its working folder is removed and its place in the line is given to the next one (pictures too).
+- S5-L2. One line in the brain's working notes says where the edge is: a result he will keep or look at (a comparison, an itinerary, a schedule, a multi-day plan, a long how-to) that would run longer than a phone screen goes as a picture or a PDF with a line or two beside it; a short answer, and anything he will copy and paste (a post, a mail, a message), stays in the chat. The persona part of the prompt (his Sharp Friend prompt) is not touched.
+- S5-L3. A PDF made from text he did not write is like any other file: it can be sent, and it does not act. The "[file sent ...]" line the chat keeps for a PDF also holds what the PDF says, the first 2000 characters of the page's text (choice 23), so a later question about it can be answered; he is never shown that line. Whenever text he did not write was in view of the run (read by it, or still in the chat it was given), the line is kept marked as written from outside text, as any such answer is, so nothing in it can act later.
 
 ## Choices taken for him (to change if he wants)
 
@@ -85,14 +91,16 @@ Not in this sprint: errands (CR-12 to CR-14), calls (CR-15).
 11. CR-9: the "offer a routine once" detail is one line for the brain, not code.
 12. CR-10: bounce checks at 2 min, 15 min, 1 h, 6 h, 24 h; the correction uses fixed words and waits at night until 07:00.
 13. CR-10: no link under a mail receipt (Gmail gives none that proves delivery); an event receipt carries Google's own link.
-14. CR-11: a PDF is A4, at most 20 pages.
-15. CR-11 against his own prompt: his Sharp Friend prompt says an ask for real information gets one complete block. With this sprint a result longer than a phone screen goes as a picture or PDF. The line is in the working notes, not in his prompt.
+14. CR-11: a PDF is A4, upright or landscape and nothing else, at most 20 pages.
+15. CR-11 against his own prompt: his Sharp Friend prompt says an ask for real information gets one complete block. With this sprint a result he will keep or look at that is longer than a phone screen goes as a picture or PDF; what he will copy and paste (a post, a mail) stays in the chat. The line is in the working notes, not in his prompt.
 16. CR-8: a card or question that came up while text he did not write was in view is never nudged about. Safest reading of law 4: a forwarded message alone must not make Jigri text first.
 17. CR-9: stopping a watcher is refused while text he did not write is in view, as cancelling a reminder is; /watchers cancel always works.
 18. CR-9: a web watcher's search words may not hold a link or address.
 19. CR-9: an alert goes out even within two minutes of his own message, as a reminder does.
 20. CR-10: only Gmail's own failure notice in the same mail thread counts as "came back". A notice from any other sender is ignored, so a forged "delivery failed" mail cannot make Jigri tell him a false thing. Bounces reported only by another mail system are not caught.
 21. CR-10: a "delayed, still trying" notice is not reported; only a final failure is.
+22. CR-11: a PDF carries no tappable link, like a picture. A web page could otherwise get a hidden link into a file Jigri sends. Addresses can be printed as text; sources still come as links in the chat.
+23. CR-11: Jigri keeps the text of a PDF it sent (first 2000 characters, never shown) so it can answer questions about it.
 
 ## Known open items carried from Sprint 4 (not changed here unless listed above)
 
@@ -155,7 +163,40 @@ Fixed:
 - Spec notes of both checkers: after a first find the other addresses are still checked up to 24 hours, each told once; with the checks switched off or Google gone a day past the send, no addresses stay stored.
 - Tests: S5R-12 put no figure in view, so Claude said it could not check anyway and the row passed without S5-R4; it now has Jigri's own dated price from two days before in the chat and asks "what is it at right now". Unit R5-c ran at 22:01, inside the night hold; it runs at 10:01 with a control that goes out. The stand-in Google now has threads, Google's own time of a sent mail and `after:`, and R2-g pins the search a check sends.
 
+### Independent review, milestone 4
+
+Two checkers handed back failing probes: `tests/unit/sprint5-probe-m4a.test.ts` (safety of printing a page the model wrote), `sprint5-probe-m4b.test.ts` (behaviour, what he gets, reliability). The lead decided the open questions; they are now in S5-L1 to S5-L3 and choices 14, 22 and 23. No probe had to be changed.
+
+Fixed:
+- LA1 (law 4): the browser made every link of the page a live one in the PDF, also one laid unseen over the whole sheet, and `file:` and `javascript:` ones. Every PDF now goes out with no link list, no link action and no start action in it, whatever printed it (choice 22); a PDF that cannot be read well enough to be sure is not sent.
+- LA2: a print or picture ended by /stop or by the time limit left its working folder behind and gave its place in the line away while the browser was still alive. The browser (on Windows the taskkill too) is now waited for, then the folder is removed, with further tries.
+- LA3: the look at a page before drawing took time with the square of its length when tags were left open (400,000 characters held the app 16 s). It is one pass now.
+- LB1: a page wider than the sheet went out cut off at the right, and the brain was told he had it. A default print style now keeps it to the sheet; one that still does not fit is refused with advice; the tool text says a sheet is A4 and narrower than a picture.
+- LB2: a link to ".../Type/Page" counted as a page. The count is the PDF's own (/Count), read with strings stepped over, so text of the page can neither raise nor lower it.
+- LB3: a page's own `@page` size gave one non-A4 sheet past the 20-page limit. Anything but A4 is refused with what to do.
+- LB4: a Devanagari or Gurmukhi name reached Telegram as underscores. Letters and digits of any script are kept, in the chat line too.
+- LB5: the over-10-MB advice blamed images; it names shadows, filters and gradients first.
+- LB6: nothing of a PDF's text was kept, so "day 2 pe lunch kahan?" could not be answered. The chat line keeps the first 2000 characters (choice 23), marked whenever outside text was in view. Unit row L3 had forbidden any kept text and was changed.
+- LB10: on WhatsApp or with no browser the brain learned that a file cannot go only after writing the whole page. The run's note says it up front.
+- Prompt: the one line of S5-L2 now says where the edge is (kept or looked at: a file; copied and pasted: the chat). Its exact text in unit row L2 and the D-10 budget (112 characters more) were changed with it.
+- Tests: S5R-13 and S5R-14 need exactly one delivery, assert A4 for a PDF and log the time from his message to the delivery; new S5R-16 (a post to copy stays in the chat) and S5R-17 (a question about the PDF is answered from what it says, no second file). Unit rows L1-a (the chat line now ends with the PDF's text) and L1-c (the new advice for size) were changed.
+
 ## Known limits
+
+Milestone 4 (long results as files):
+- Edge printing an `.mhtml` page on Windows is first proven by the real-AI run (S5R-13, S5R-14). The same run is the first proof that Edge writes its PDF the way the link remover and the page count read it (plain objects, as Chromium 158 does here); a PDF that does not read that way is not sent, and the brain is told it could not be made.
+- Fonts on Windows are not checked for missing glyphs: a script with no font on the PC prints as boxes and still goes out.
+- The lock-off controls (unit rows L1-b, probe LA4) prove the lock only on Linux; on Windows they are diagnostics.
+- The PDF's creator field holds the browser's version string, and its date the PC's time zone offset.
+- "Cut off at the right" is found by the browser's own shrink limit (1.5 times, measured on Chromium 158), read from the scale at the start of a sheet's drawing. It is not found on sheets that hold one image and nothing else, when the page scales its own content up from the top left corner, or for a right-to-left page (it runs out at the left). Such a page goes out as before.
+- A page that sets its own widths against the default style (`white-space:nowrap`, a fixed grid or flex row, its own `max-width`) is taken at its word and refused rather than fitted: the brain has to write it again. A long address inside a table cell does not break and can do the same.
+- A page written for 1080 px and fitted to the sheet is narrowed, not scaled: it is whole, but may not look as designed.
+- Links inside the PDF itself (to a heading) are removed with the others. The PDF's reading structure still calls the words a link; nothing can be tapped.
+- The kept text is the page's own text in the order it was written (hidden parts too), first 2000 characters: a question about the end of a long PDF may not be answerable from it. With nothing outside in view it is unmarked, as any answer of Jigri's is.
+- A white page with white or hidden text prints as an empty-looking sheet and goes out: only a print with nothing drawn at all is refused.
+- A browser that is not gone 5 seconds after it was ended gives its place in the line back anyway; a folder still busy after the tries is taken by the sweep at a later start.
+- A file name keeps right-to-left letters (only the override characters are taken out).
+- S5R-14 puts no limit on how long each of the "one or two lines" is, and no row puts a limit on time; the times are logged.
 
 Milestone 3 (honest receipts):
 - The brain can still say "delivered" in its own words after "Card result: sent (...)": only the line in its working notes (S5-R4) holds it.

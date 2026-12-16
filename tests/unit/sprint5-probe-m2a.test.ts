@@ -310,6 +310,7 @@ test('WA6 doubt closed (S5-W3): a database file from before watchers keeps its p
     assert.deepEqual([p.kind, p.hash, p.tainted, p.status, p.messageId], ['mail', 'h1', true, 'pending', '42']);
     again.addProposal({ id: 'p2', kind: 'watch', payload: '{}', hash: 'h2', tainted: true, created: T0, expires: T0, status: 'pending', channel: 'telegram', chat: '1001', turn: 't2', card: 'c' });
     assert.equal(again.getProposal('p2')?.kind, 'watch');
+    again.close(); // Windows cannot delete the folder while the database file is open
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -31,10 +31,13 @@ function afterWhat(what: string): string {
  * what was sent, at what time of his day, how long after which request. Never shown to him.
  * `label` is the caption of a picture or the name of a file; `what` is the job's request as the
  * app shows it to other runs (his own words in quotes, or what kind of message it was).
+ * `says` (a PDF, choice 23): the words of the page it was printed from, so a later question about
+ * the file can be answered from what it says.
  */
-export function sentRow(kind: 'picture' | 'file', label: string, what: string, startedAt: Date, now: Date, tz: string): string {
+export function sentRow(kind: 'picture' | 'file', label: string, what: string, startedAt: Date, now: Date, tz: string, says = ''): string {
   const hm = localIso(now, tz).split('T')[1] ?? '';
-  return `[${kind} sent${label ? `: ${label}` : ''} | ${hm}, ${span(now.getTime() - startedAt.getTime())} ${afterWhat(what)}]`;
+  const text = says ? ` | what it says, for you only (he has the file; he was never shown this line): ${says}` : '';
+  return `[${kind} sent${label ? `: ${label}` : ''} | ${hm}, ${span(now.getTime() - startedAt.getTime())} ${afterWhat(what)}${text}]`;
 }
 
 /** The tool's answer after a picture or file went out: that he has it, and how long he waited for it. */
