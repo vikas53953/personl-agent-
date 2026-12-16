@@ -13,8 +13,9 @@ export const ERRAND_SERVER = 'errand';
 const str = (description: string) => ({ type: 'string', description });
 const num = (description: string) => ({ type: 'number', description });
 
-export function errandTools(): HandTool[] {
-  return [
+/** `mail`: Sprint 6, milestone 4: read_my_mail is in the list (its own mail address is on). Off: the list is exactly as before. */
+export function errandTools(o: { mail?: boolean } = {}): HandTool[] {
+  const tools: HandTool[] = [
     {
       name: 'open',
       description: 'Open a web address (http or https) in the browser.',
@@ -73,7 +74,9 @@ export function errandTools(): HandTool[] {
     {
       name: 'hand_over',
       description:
-        'The page asks for something only the owner can give: a one-time code ("code"), or letters to read off a picture ("captcha"). The app asks him in its own words and types his answer into field n itself; you never see it. A captcha that is a tick box or a picture grid cannot be handed over: finish and say so.',
+        o.mail
+          ? 'The page asks for something only the owner can give: a one-time code ("code") sent to him (by SMS, in an app, or to a mail address the task gave, his own), or letters to read off a picture ("captcha"). The app asks him in its own words and types his answer into field n itself; you never see it. A captcha that is a tick box or a picture grid cannot be handed over: finish and say so.'
+          : 'The page asks for something only the owner can give: a one-time code ("code"), or letters to read off a picture ("captcha"). The app asks him in its own words and types his answer into field n itself; you never see it. A captcha that is a tick box or a picture grid cannot be handed over: finish and say so.',
       inputSchema: {
         type: 'object',
         properties: { kind: { type: 'string', enum: ['code', 'captcha'] }, question: str('One short line: what the page asks for, and where the page says the code was sent, if it says so.'), n: num('The number of the field it goes into.') },
@@ -83,14 +86,8 @@ export function errandTools(): HandTool[] {
     {
       name: 'use_login',
       description:
-        'The page in view asks to sign in: the app types his saved login for this site itself (the user name, and the password only into the password field). You never see it and are told only whether it was typed. If none is saved, the app asks him and the errand waits. Then look, and press the sign-in button. A site that asks for the user name first: call it again on the password page. After it the errand stays on this site.',
+        'The page in view asks to sign in: the app types his saved login for this site itself (the user name, and the password only into the password field). You never see the password, and are told only whether it was typed; the user name may show in its field on the page. If none is saved, the app asks him and the errand waits. Then look, and press the sign-in button. A site that asks for the user name first: call it again on the password page. After it the errand stays on this site.',
       inputSchema: { type: 'object', properties: {} },
-    },
-    {
-      name: 'read_my_mail',
-      description:
-        'Read the mail sent to the errand\'s own mail address (the one the task says to use for sign-ups): the newest first, from the last 60 minutes, at most 5, each with its sender, subject and text (links kept as text). For the code or the confirmation link a site sends. Read only; it reads no other mail. If nothing came yet, wait a little and call it again. At most 10 calls per errand.',
-      inputSchema: { type: 'object', properties: { minutes: num('Optional: how many minutes back, 1 to 60. Default 60.') } },
     },
     {
       name: 'finish',
@@ -98,4 +95,13 @@ export function errandTools(): HandTool[] {
       inputSchema: { type: 'object', properties: { done: { type: 'boolean' }, report: str('What happened, plainly.') }, required: ['done', 'report'] },
     },
   ];
+  if (!o.mail) return tools;
+  // Before finish, as the list had it.
+  tools.splice(tools.length - 1, 0, {
+    name: 'read_my_mail',
+    description:
+      'Read the mail sent to the errand\'s own mail address (the one the app\'s line "For sign-ups use ..." gives): mail Google received since this errand began, newest first, at most 5, each with its sender, subject and text (only links with words, long addresses listed after the text under "Links:"). For the code or the confirmation link a site sends there. When nothing has come yet it waits up to 20 seconds by itself. Read only; it reads no other mail. At most 10 calls per errand.',
+    inputSchema: { type: 'object', properties: {} },
+  });
+  return tools;
 }

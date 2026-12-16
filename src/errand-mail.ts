@@ -1,10 +1,8 @@
 import type { Store } from './store.js';
-import type { GoogleAuth } from './google/oauth.js';
+import type { GoogleAuth, HeldSignIn } from './google/oauth.js';
 import { PROFILE_URL, oneLine } from './google/oauth.js';
-import { mailIds, type Mail } from './google/gmail.js';
+import { mailIds } from './google/gmail.js';
 import { plain } from './followups.js';
-import { withoutLinks } from './links.js';
-import { pageText } from './picture.js';
 import { dayKey, formatTime, formatWhen, inQuietHours } from './time.js';
 
 /**
@@ -26,12 +24,17 @@ import { dayKey, formatTime, formatWhen, inQuietHours } from './time.js';
  */
 
 export const ERRAND_MAIL_TAG = 'jigri';
-/** S6-A3: the runner reads at most this many mails per call, from at most this many minutes back, and calls at most this often per errand. */
+/** S6-A3: the runner reads at most this many mails per call, and calls at most this often per errand. */
 export const ERRAND_MAIL_LIMITS = {
   letters: 5,
+  /** The longest look back of a read outside an errand (read(minutes)). */
   minutesMax: 60,
   textMax: 1500,
   callsPerErrand: 10,
+  /** S6-A3: an errand reads mail Google received since it began, less this much. */
+  startSlackMs: 60_000,
+  /** S6-A3: when nothing has come yet, read_my_mail waits this long for it, looking again every few seconds. */
+  waitMs: 20_000,
   /** S6-A4: the scheduler looks this often, at most. */
   everyMs: 30 * 60_000,
   /** S6-A4: lines about new mail on one of his days. */
@@ -50,8 +53,15 @@ const LOOK_READ = 30;
 const SEEN_KEEP = 300;
 /** Mails waiting to be told, kept at most. */
 const QUEUE_KEEP = 100;
-/** Bytes of a mail's text decoded at most. */
-const BODY_BYTES = 200_000;
+/** A8: bytes of a mail's text decoded at most, and characters of its HTML read at most. */
+const BODY_BYTES = 100_000;
+const MAIL_HTML_MAX = 100_000;
+/** S6-A3: a link's address up to this long stays beside its words; a longer one is listed after the words. */
+const LINK_INLINE_MAX = 80;
+const LINKS_MAX = 8;
+const LINK_MAX = 1000;
+/** S6-A3 (B3): every search reads Spam too (a first mail from a new site often lands there), never Trash. */
+const WHERE = 'in:anywhere -in:trash';
 const errName = (e: unknown) => (e instanceof Error ? e.name : 'error');
 
 const KV = {
@@ -61,6 +71,14 @@ const KV = {
   /** The mailbox of its own: its address, the same way. */
   box: 'errand_mail_box',
   state: 'errand_mail_state',
+  /** Ids of mail an errand's runner read: never told (choice 25). */
+  read: 'errand_mail_read',
+  /** The ended sign-in of the mailbox of its own was told to him. */
+  endedTold: 'errand_mail_ended_told',
+  /** A line of the app's own waiting to be told (the mailbox turned out to be his own account). */
+  notice: 'errand_mail_notice',
+  /** The last look for new mail: when (PC clock) and whether it worked. */
+  last: 'errand_mail_last',
 } as const;
 
 export type ErrandMailWay = 'plus' | 'box';
@@ -85,16 +103,33 @@ export const ERRAND_MAIL_TEXT = {
     ].join('\n\n'),
   connectAgain: 'A mailbox of my own is already connected. To switch to another one, use this new link.',
   connected: (address: string) => `Connected. I now use ${address} for sign-ups and bookings, so that mail stays out of your inbox. I can only read it, never send from it. To go back: /disconnect errands.`,
-  connectedNoAddress: 'Connected, but I could not read its address from Google yet. I try again when I need it. /errandmail shows it.',
+  /** S6-A1: his own Google is not connected, so the new mailbox cannot be compared with it yet. */
+  connectedUnchecked: (address: string) =>
+    `Connected ${address}, but I cannot check yet that it is not your own account, because your own Google is not connected. I use it as soon as you send /connect google and I have checked it; until then errands get no mail address.`,
+  /** S6-A1: an address could not be read from Google, so the new sign-in is not kept. */
+  notChecked: (before: string | undefined) =>
+    `I could not check with Google that this is not your own account, so I did not keep it.${before ? ` The mailbox I had, ${before}, stays in use.` : ''} Send /connect errands again in a minute.`,
   sameAccount: 'That is your own Google account, so I did not keep it: its whole inbox would count as mine. Make a separate free Gmail account for me and send /connect errands again.',
+  /** B7: the mailbox that was working stays. */
+  sameKept: (before: string) => ` The mailbox I had, ${before}, stays in use.`,
+  /** S6-A1: his own account, connected now, is the same as the mailbox: the mailbox is dropped here (not revoked at Google). */
+  sameLater: 'The mailbox connected for me is your own Google account, so I no longer use it and deleted its sign-in from this computer. Make a separate free Gmail account for me and send /connect errands.',
+  /** S6-A1: the mailbox that waited for his own account is checked now. */
+  checkedNow: (address: string) => ` My own mailbox, ${address}, is checked and in use now.`,
+  /** S6-A1: Google ended the mailbox's sign-in (fixed words of the row). */
+  ended: "My mailbox's sign-in ended. Send /connect errands to renew it, or /disconnect errands to use your own address with +jigri.",
   partial: 'Google signed in without permission to read its mail, so nothing is connected. Send /connect errands again and allow the box.',
   disconnected: (fallback: string | undefined) =>
     `The mailbox of my own is disconnected. The sign-in is revoked at Google and deleted from this computer.${fallback ? ` I use ${fallback} again.` : ''}`,
   disconnectedUnsure: (fallback: string | undefined) =>
     `The mailbox of my own is disconnected and its sign-in deleted from this computer. Google did not confirm the revoke, so also remove this app at myaccount.google.com/permissions in that account.${fallback ? ` I use ${fallback} again.` : ''}`,
+  /** /disconnect errands after Google ended its sign-in: there is nothing left to revoke. */
+  disconnectedEnded: (fallback: string | undefined) => `Done: I no longer wait for my mailbox.${fallback ? ` I use ${fallback} again.` : ''}`,
   notConnected: 'No mailbox of my own is connected. /errandmail shows the address I use.',
   /** A bare code with two sign-ins waiting: which one it belongs to cannot be told. */
   whichSignIn: 'Two Google sign-ins are waiting. Send the whole address from the address bar, not only the code, so I can tell which one it is for.',
+  /** B6: a pasted sign-in address that belongs to no sign-in waiting now. */
+  noSignInWaits: 'That sign-in address is for no sign-in I am waiting for (each one runs out after 10 minutes, and a restart ends it). Send /connect google again for your own Google, or /connect errands for my mailbox, and use the new link.',
 } as const;
 
 /** One mail at the errand address, as the runner is given it (S6-A3). */
@@ -113,10 +148,31 @@ export interface ErrandMailAccess {
   address(signal?: AbortSignal): Promise<string | undefined>;
   /** Why there is none, in words for the runner. */
   why(): string;
-  /** The newest mail to the address from the last `minutes`, by Google's own times, at most 5. Throws fixed words. */
-  read(minutes: number, signal?: AbortSignal): Promise<ErrandLetter[]>;
-  /** The errand is over: mail its runner read is told again from now on. */
+  /**
+   * The newest mail to the address that Google received since this errand began (less one minute), by Google's own
+   * times, at most 5. `minutes` can only narrow it. Throws NoErrandAddress when there is no address now, else fixed words.
+   */
+  read(minutes?: number, signal?: AbortSignal): Promise<ErrandLetter[]>;
+  /** The errand is over. */
   end(): void;
+}
+
+/** There is no errand address now (switched off, Google off, a mailbox not checked or ended): why() says why. */
+export class NoErrandAddress extends Error {
+  constructor() {
+    super('no errand address');
+  }
+}
+
+/** Law 7 (S6-A3): hides every saved password of the vault in texts (src/vault.ts, Vault.hide). Throws when it cannot check. */
+export type MailHider = (texts: readonly string[]) => Promise<string[]>;
+
+/** One mail at the errand address as the brain's read_mail with box "jigri" gives it (S6-A4): with its text. */
+export interface JigriMail {
+  from: string;
+  subject: string;
+  date: Date | undefined;
+  text: string;
 }
 
 interface Waiting {
@@ -127,9 +183,9 @@ interface Waiting {
 }
 
 interface State {
-  /** The mailbox this state belongs to: its way and its address. Another one starts afresh. */
+  /** The mailbox this state belongs to: its way and its address. Another one starts afresh, keeping what waits to be told. */
   key: string;
-  /** When the app started looking at this mailbox, by the PC's clock: mail older than this is never told. */
+  /** Google's time from which mail of this mailbox is told: when it was connected (way b) or first looked at. */
   created: number;
   /** Google's own time of the newest mail looked at, never past the moment of that look. The search asks from an hour before it. */
   from: number;
@@ -205,35 +261,249 @@ function partOf(p: Part | undefined, kind: string, depth = 0): Part | undefined 
   return undefined;
 }
 
-/** A mail's words as plain text: its text part, else its HTML part with each link kept as text after its words. */
-export function mailBody(m: Message): string {
-  const textPart = partOf(m.payload, 'text/plain');
-  if (textPart) return plain(decode(textPart.body?.data).replace(/\r/g, '').replace(/\n+/g, ' \n '));
-  const htmlPart = partOf(m.payload, 'text/html');
-  if (htmlPart) {
-    const html = decode(htmlPart.body?.data).replace(/<a\b[^>]*?\bhref\s*=\s*["']?([^"'\s>]+)["']?[^>]*>([\s\S]*?)<\/a>/gi, (_, href: string, words: string) => `${words} (${href.replace(/&amp;/g, '&')})`);
-    return plain(pageText(html, BODY_BYTES, ' '));
+/** HTML entities a mail uses; the ones that only fill the preview line with nothing (zero-width) give nothing. */
+const MAIL_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '-', mdash: '-', hellip: '...', rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', middot: '·', bull: '·', copy: '©', reg: '®', trade: '™', zwnj: '', zwj: '', shy: '', lrm: '', rlm: '' };
+function entities(t: string): string {
+  return t.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,8});/gi, (all, e: string) => {
+    const k = e.toLowerCase();
+    if (!k.startsWith('#')) return MAIL_ENTITIES[k] ?? all;
+    const code = k[1] === 'x' ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10);
+    return Number.isFinite(code) && code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : '';
+  });
+}
+/** Characters a person does not see (zero-width, direction marks, the preheader's fillers U+034F and U+00AD): left out. */
+const UNSEEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0]/g;
+
+/** Tags whose content is never shown, and tags that hold nothing (no end tag). */
+const NEVER_SHOWN = new Set(['head', 'style', 'script', 'title', 'template', 'noscript', 'xml', 'svg', 'object', 'iframe']);
+const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr', 'o:p']);
+const BLOCK = new Set(['br', 'p', 'div', 'li', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'ul', 'ol', 'blockquote', 'pre', 'hr', 'section', 'header', 'footer', 'center', 'dt', 'dd']);
+const CELL = new Set(['td', 'th']);
+
+/** The name and attributes of one tag's inside ("a href=x style='y'"), read in one pass. */
+function tagOf(inner: string): { name: string; end: boolean; attrs: Map<string, string> } {
+  let i = 0;
+  const n = inner.length;
+  const end = inner[0] === '/';
+  if (end) i++;
+  let name = '';
+  while (i < n && !/[\s/>]/.test(inner[i]!)) name += inner[i++]!.toLowerCase();
+  const attrs = new Map<string, string>();
+  while (i < n) {
+    while (i < n && /[\s/]/.test(inner[i]!)) i++;
+    let key = '';
+    while (i < n && !/[\s=/>]/.test(inner[i]!)) key += inner[i++]!.toLowerCase();
+    while (i < n && /\s/.test(inner[i]!)) i++;
+    let value = '';
+    if (inner[i] === '=') {
+      i++;
+      while (i < n && /\s/.test(inner[i]!)) i++;
+      const q = inner[i];
+      if (q === '"' || q === "'") {
+        const close = inner.indexOf(q, i + 1);
+        value = close < 0 ? inner.slice(i + 1) : inner.slice(i + 1, close);
+        i = close < 0 ? n : close + 1;
+      } else {
+        const start = i;
+        while (i < n && !/\s/.test(inner[i]!)) i++;
+        value = inner.slice(start, i);
+      }
+    }
+    if (key && !attrs.has(key)) attrs.set(key, value);
+    if (!key && i < n) i++;
   }
-  return typeof m.snippet === 'string' ? plain(m.snippet) : '';
+  return { name, end, attrs };
+}
+
+/** True when an element is hidden from the reader: display none, no size, no opacity, the preheader, `hidden`. */
+function hiddenByStyle(attrs: Map<string, string>): boolean {
+  if (attrs.has('hidden')) return true;
+  const style = (attrs.get('style') ?? '').toLowerCase().replace(/\s+/g, '');
+  if (/(^|;)display:none|(^|;)visibility:hidden|(^|;)opacity:0(\.0*)?(;|$|!)|(^|;)(max-)?height:0(px|em|%)?(;|$|!)|(^|;)(max-)?width:0(px|em|%)?(;|$|!)|(^|;)font-size:0(px|em|%|pt)?(;|$|!)|mso-hide:all/.test(style)) return true;
+  const cls = (attrs.get('class') ?? '').toLowerCase();
+  return /\b(preheader|preview-?text|hidden)\b/.test(cls);
+}
+
+/** One link of a mail's text: the words it has and where it goes. */
+interface MailLink {
+  words: string;
+  href: string;
+}
+
+/**
+ * A mail's HTML as a person reads it (S6-A3), in one pass over the text with no pattern that can go back on itself
+ * (A8: time grows with the length, never faster): comments, the head, styles and scripts left out; hidden parts
+ * (display:none, no size, the preheader) left out; a line break at each block; only links that have words, each kept
+ * with its words. At most MAIL_HTML_MAX characters of the HTML are read.
+ */
+function htmlRead(htmlIn: string): { text: string; links: MailLink[] } {
+  const html = (htmlIn.length > MAIL_HTML_MAX ? htmlIn.slice(0, MAIL_HTML_MAX) : htmlIn).replace(/\uE000/g, '');
+  const lower = html.toLowerCase();
+  const out: string[] = [];
+  const links: MailLink[] = [];
+  /** Open elements that hide what is in them, by name, with how deep each is. */
+  const hiding: string[] = [];
+  let link: { href: string; start: number } | undefined;
+  let i = 0;
+  const n = html.length;
+  const put = (t: string) => {
+    if (hiding.length === 0) out.push(t);
+  };
+  while (i < n) {
+    const lt = html.indexOf('<', i);
+    if (lt < 0) {
+      put(html.slice(i));
+      break;
+    }
+    if (lt > i) put(html.slice(i, lt));
+    if (lower.startsWith('<!--', lt)) {
+      const close = lower.indexOf('-->', lt + 4);
+      i = close < 0 ? n : close + 3;
+      continue;
+    }
+    const gt = html.indexOf('>', lt + 1);
+    if (gt < 0) break; // a tag that never closes: the rest is not text
+    const tag = tagOf(html.slice(lt + 1, gt));
+    i = gt + 1;
+    if (!tag.name || tag.name.startsWith('!') || tag.name.startsWith('?')) continue;
+    if (!tag.end && NEVER_SHOWN.has(tag.name)) {
+      const close = lower.indexOf(`</${tag.name}`, i);
+      i = close < 0 ? n : (html.indexOf('>', close) < 0 ? n : html.indexOf('>', close) + 1);
+      continue;
+    }
+    if (tag.end) {
+      const at = hiding.lastIndexOf(tag.name);
+      if (at >= 0) {
+        hiding.length = at;
+        continue;
+      }
+      if (tag.name === 'a' && link) {
+        const words = out.slice(link.start).join('');
+        out.length = link.start;
+        const shown = entities(words).replace(UNSEEN, '').replace(/\s+/g, ' ').trim();
+        if (shown && hiding.length === 0) {
+          links.push({ words: shown, href: link.href });
+          out.push(` \uE000${links.length - 1}\uE000 `);
+        }
+        link = undefined;
+        continue;
+      }
+    } else if (!VOID.has(tag.name) && (hiding.length > 0 || hiddenByStyle(tag.attrs))) {
+      hiding.push(tag.name);
+      continue;
+    } else if (tag.name === 'a') {
+      const href = entities(tag.attrs.get('href') ?? '').trim();
+      link = /^https?:\/\//i.test(href) && hiding.length === 0 ? { href, start: out.length } : undefined;
+      continue;
+    }
+    if (BLOCK.has(tag.name)) put('\n');
+    else if (CELL.has(tag.name)) put(' ');
+  }
+  const text = entities(out.join(''))
+    .replace(UNSEEN, '')
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/ ?\n[ \n]*/g, '\n')
+    .trim();
+  return { text, links };
+}
+
+/** Long web addresses in a mail's plain text, taken out of the words into the list of links (as an HTML mail's are). */
+function plainRead(t: string): { text: string; links: MailLink[] } {
+  const links: MailLink[] = [];
+  const text = t
+    .replace(/[\r\uE000]/g, '')
+    .replace(UNSEEN, '')
+    .replace(/https?:\/\/[^\s<>"]+/gi, (url) => {
+      if (url.length <= LINK_INLINE_MAX) return url;
+      links.push({ words: '', href: url });
+      return `\uE000${links.length - 1}\uE000`;
+    })
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/ ?\n[ \n]*/g, '\n')
+    .trim();
+  return { text, links };
+}
+
+/** The host of an address, for the short form of a link. */
+function hostOf(href: string): string {
+  try {
+    return new URL(href).hostname;
+  } catch {
+    return 'a web address';
+  }
+}
+
+/**
+ * A mail's text and its links in the shape the runner and the brain get (S6-A3): the words first, at most `max`
+ * characters, each link with words as its words and a short address: the address itself when it is short, else
+ * "[link N: host]" with the whole address listed after the words under "Links:" (at most LINKS_MAX, each kept whole up
+ * to LINK_MAX characters). A long tracking address so never pushes the code or the confirm words out of the 1,500.
+ */
+function mailShape(r: { text: string; links: MailLink[] }, max: number): string {
+  const long: { n: number; href: string }[] = [];
+  const words = r.text.replace(/ ?\uE000(\d+)\uE000 ?/g, (_, k: string) => {
+    const l = r.links[Number(k)];
+    if (!l) return ' ';
+    const lead = l.words ? `${l.words} ` : '';
+    if (l.href.length <= LINK_INLINE_MAX) return ` ${lead}(${l.href}) `;
+    long.push({ n: long.length + 1, href: l.href });
+    return ` ${lead}[link ${long.length}: ${hostOf(l.href)}] `;
+  });
+  const cut = cutAt(words.replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').trim(), max);
+  const kept = long.filter((l) => cut.includes(`[link ${l.n}: `)).slice(0, LINKS_MAX);
+  if (!kept.length) return cut;
+  return `${cut}\nLinks:\n${kept.map((l) => `[link ${l.n}] ${l.href.slice(0, LINK_MAX)}`).join('\n')}`;
+}
+
+/**
+ * A mail's words as plain text (S6-A3): its text part, else its HTML part as a person reads it, each link kept with its
+ * words; the words cut at 1,500 characters, the whole addresses of long links after them.
+ */
+export function mailBody(m: Message, max: number = ERRAND_MAIL_LIMITS.textMax): string {
+  const textPart = partOf(m.payload, 'text/plain');
+  if (textPart) return mailShape(plainRead(decode(textPart.body?.data)), max);
+  const htmlPart = partOf(m.payload, 'text/html');
+  if (htmlPart) return mailShape(htmlRead(decode(htmlPart.body?.data)), max);
+  return typeof m.snippet === 'string' ? cutAt(plain(entities(m.snippet)), max) : '';
 }
 
 /** Words cut at `n` characters, with "…" when cut. */
 const cutAt = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
+/** U+2024, a dot Telegram does not take for one: a domain reads naturally and is not tappable. */
+const LOOKALIKE_DOT = '․';
+
 /**
- * Words from a mail that go into a line of the app's own (S6-A4): one line, quote marks turned, nothing he could tap
- * (a link is taken out, a domain broken, an @ written out, a command's slash turned), cut to `max`.
+ * Words from a mail that go into a line of the app's own (S6-A4): one line, quote marks turned, nothing he could tap,
+ * and still natural to read: a link loses its scheme, a real mail address reads "name at domain", every dot of a
+ * domain is a look-alike dot, an @ of a handle is a full-width one, a command's slash is turned. Cut to `max`.
  */
 export function lineWords(raw: string, max: number): string {
-  const one = plain(raw).replace(/["“”„‟«»〝〞＂]/g, "'");
-  const tame = withoutLinks(one.replace(/@/g, ' at ')).replace(/(^|[^\p{L}\p{N}_<>])\/(?=\p{L})/gu, '$1∕');
-  return cutAt(plain(tame), max);
+  let t = plain(raw).replace(/["“”„‟«»〝〞＂]/g, "'");
+  t = t.replace(/\b(?:https?|ftp):\/\/|\bmailto:/gi, '');
+  // Only real mail addresses are written with "at".
+  t = t.replace(/([A-Za-z0-9._%+-]+)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b/g, (_, local: string, domain: string) => `${local} at ${domain}`);
+  t = t.replace(/@(?=[\p{L}\p{N}_])/gu, '＠');
+  // A dotted name whose last part is letters (x.com, Booking.com, www.evil.example.test): look-alike dots.
+  t = t.replace(/[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+/gu, (w) => (/\.\p{L}{2,}$/u.test(w) ? w.replace(/\./g, LOOKALIKE_DOT) : w));
+  t = t.replace(/(^|[^\p{L}\p{N}_<>])\/(?=\p{L})/gu, '$1∕');
+  return cutAt(plain(t), max);
 }
 
 /** The sender as the line names it: the name the sender gave, else the address. Both are the sender's own words. */
 export function senderShown(from: string): string {
   const name = from.replace(/<[^>]*>/g, '').replace(/^["'\s]+|["'\s]+$/g, '').trim();
   return lineWords(name || addressOf(from) || from || 'someone', ERRAND_MAIL_LIMITS.senderMax) || 'someone';
+}
+
+/** S6-A4: the mail at its own address as the brain is given it: sender, subject, when, and the text. */
+export function jigriText(mails: JigriMail[], tz: string): string {
+  if (mails.length === 0) return 'No mail matched.';
+  return mails
+    .map((m, i) =>
+      [`${i + 1}. From: ${m.from || '(unknown)'}`, `   Subject: ${m.subject || '(none)'}`, `   Date: ${m.date ? formatWhen(m.date, tz) : '(unknown)'}`, `   Text: ${m.text.replace(/\s*\n\s*/g, ' ') || '(empty)'}`].join('\n'),
+    )
+    .join('\n');
 }
 
 /** The brain's search for way (a), so it cannot leave the tied search: no brackets, no OR, no other address search. */
@@ -251,13 +521,12 @@ export class ErrandMail {
   /** The look being made now, so two never run at once. */
   private working: Promise<void> | undefined;
   private flights = new Set<AbortController>();
-  /** S6-A4: ids the runner of the errand running now has read: not told while it runs. */
-  private runnerRead = new Set<string>();
-  private errandOn = 0;
   private lastFailureAt = -Infinity;
   private learning: { own?: Promise<string | undefined>; box?: Promise<string | undefined> } = {};
   /** When reading an address from Google last failed, per account: not tried again for a while, so no message waits on it each time. */
   private failedAt: { own?: number; box?: number } = {};
+  /** Law 7: hides every saved password in what is shown of a mail. Set by the app when logins are on. */
+  private hider: MailHider | undefined;
 
   constructor(
     private store: Store,
@@ -268,6 +537,19 @@ export class ErrandMail {
     private tz: string,
     private now: () => Date = () => new Date(),
   ) {}
+
+  /** Law 7 (S6-A3): every saved password of the vault is hidden in what the runner, the brain and he are shown of a mail. */
+  useHider(h: MailHider): void {
+    this.hider = h;
+  }
+
+  /** Texts with every saved password hidden. Throws when they cannot be checked (then nothing of them is shown). */
+  private async hide(texts: string[]): Promise<string[]> {
+    if (!this.hider) return texts;
+    const out = await this.hider(texts);
+    if (out.length !== texts.length) throw new Error('mail could not be checked');
+    return out;
+  }
 
   /** `/errandmail off` keeps it off across restarts. */
   switchedOn(): boolean {
@@ -283,17 +565,14 @@ export class ErrandMail {
     this.store.audit('mail', `errand mail switched ${on ? 'on' : 'off'}`);
   }
 
-  /** Which way is in use now: the mailbox of its own as soon as it is connected, else "+jigri" on his own. Undefined: Google is off. */
+  /**
+   * Which way is meant now: the mailbox of its own as soon as it is connected (also while it waits to be checked, and
+   * after Google ended its sign-in until he renews or disconnects it), else "+jigri" on his own. Undefined: Google is off.
+   */
   way(): ErrandMailWay | undefined {
-    if (this.box?.connected()) return 'box';
+    if (this.box?.connected() || this.box?.ended()) return 'box';
     if (this.main?.connected()) return 'plus';
     return undefined;
-  }
-
-  /** The account read in the way in use. */
-  private auth(): GoogleAuth | undefined {
-    const w = this.way();
-    return w === 'box' ? this.box : w === 'plus' ? this.main : undefined;
   }
 
   /** An address kept for this sign-in, without asking Google. */
@@ -352,8 +631,9 @@ export class ErrandMail {
   }
 
   /**
-   * The address in use now (S6-A1), or undefined when it is off or Google is not connected. The mailbox of its own
-   * counts only when its address is not his own (the same account connected twice would make all his mail errand mail).
+   * The address in use now (S6-A1), or undefined when it is off, Google is not connected, or it cannot be checked. The
+   * mailbox of its own counts only when both its address and his own are known from Google and differ; never his own
+   * inbox by mistake, and never "+jigri" in its place.
    */
   async address(signal?: AbortSignal): Promise<string | undefined> {
     if (!this.switchedOn()) return undefined;
@@ -361,20 +641,34 @@ export class ErrandMail {
     return r?.address;
   }
 
-  /** The way and the address, read when not known yet. */
+  /** The way and the address, read when not known yet. Fails closed. */
   private async resolve(signal?: AbortSignal): Promise<{ way: ErrandMailWay; address: string; auth: GoogleAuth } | undefined> {
-    const way = this.way();
-    if (way === 'box') {
+    const box = this.box;
+    if (box?.connected()) {
       const address = await this.learn('box', signal);
-      const own = this.main?.connected() ? await this.learn('own', signal).catch(() => undefined) : undefined;
-      if (address && address !== own) return { way, address, auth: this.box! };
-      if (address && address === own) this.store.audit('mail', 'errand mail: the mailbox of its own is his own account; it is not used');
-      // A mailbox whose address cannot be read (or is his own) is not used: way (a), if his own is connected.
-      if (!this.main?.connected()) return undefined;
-    } else if (way !== 'plus') return undefined;
+      if (!address || !this.main?.connected()) return undefined;
+      const own = await this.learn('own', signal);
+      if (!own) return undefined;
+      if (address === own) {
+        this.dropSame();
+        return undefined;
+      }
+      return box.connected() ? { way: 'box', address, auth: box } : undefined;
+    }
+    // Google ended the mailbox's sign-in: no address until he renews it or disconnects it (S6-A1), never "+jigri" by itself.
+    if (box?.ended()) return undefined;
+    if (!this.main?.connected()) return undefined;
     const own = await this.learn('own', signal);
     const plus = own ? plusAddress(own) : undefined;
-    return plus && this.main ? { way: 'plus', address: plus, auth: this.main } : undefined;
+    return plus ? { way: 'plus', address: plus, auth: this.main } : undefined;
+  }
+
+  /** The mailbox turned out to be his own account: its sign-in is deleted here only (a revoke could end his own), and he is told once. */
+  private dropSame(): void {
+    this.box?.drop();
+    this.forgetBox();
+    this.store.setKv(KV.notice, ERRAND_MAIL_TEXT.sameLater);
+    this.store.audit('mail', 'errand mail: the mailbox of its own is his own account; its sign-in was deleted here, not revoked');
   }
 
   /** The address now, or undefined, waiting at most `ms` for Google to give it the first time. Never throws. */
@@ -396,18 +690,64 @@ export class ErrandMail {
     }
   }
 
+  /** The way in use with its address, for the brain's context line (S6-A2), waiting at most `ms`. */
+  async inUseSoon(ms: number): Promise<{ way: ErrandMailWay; address: string } | undefined> {
+    if (!this.switchedOn() || !this.way()) return undefined;
+    return this.resolveSoon(ms);
+  }
+
   /**
-   * Right after `/connect errands`: the new mailbox's address, read from its profile, and whether it is his own account
-   * (then all his mail would be errand mail, and it must not be kept). `unknown`: its address could not be read yet.
+   * S6-A1 (b): a new sign-in of the mailbox, checked BEFORE it is kept. `ok`: its address and his own are both read
+   * from Google and differ. `unchecked`: his own Google is not connected, so it is kept but not used until it is.
+   * `same`: his own account. `unknown`: an address could not be read: not kept.
    */
-  async checkBox(ms: number): Promise<{ kind: 'ok'; address: string } | { kind: 'same' } | { kind: 'unknown' }> {
+  async checkNew(held: HeldSignIn, ms: number): Promise<{ kind: 'ok' | 'unchecked'; address: string } | { kind: 'same' } | { kind: 'unknown' }> {
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), ms);
     try {
-      const box = await this.learn('box', ctl.signal).catch(() => undefined);
+      const p = (await held.profile(ctl.signal).catch(() => ({}))) as { emailAddress?: unknown };
+      const box = typeof p.emailAddress === 'string' ? addressOf(p.emailAddress) : undefined;
       if (!box) return { kind: 'unknown' };
-      const own = this.main?.connected() ? await this.learn('own', ctl.signal).catch(() => undefined) : undefined;
+      if (!this.main?.connected()) return { kind: 'unchecked', address: box };
+      const own = await this.learn('own', ctl.signal).catch(() => undefined);
+      if (!own) return { kind: 'unknown' };
       return own === box ? { kind: 'same' } : { kind: 'ok', address: box };
+    } finally {
+      clearTimeout(t);
+    }
+  }
+
+  /** Keeps a checked mailbox: the sign-in in place of the one before, and its address read from Google with it. */
+  keepBox(held: HeldSignIn, address: string): void {
+    const box = this.box;
+    if (!box) return;
+    box.keep(held);
+    this.failedAt.box = undefined;
+    this.store.setKv(KV.box, JSON.stringify({ grant: box.grant(), address }));
+    this.store.deleteKv(KV.endedTold);
+  }
+
+  /** The mailbox's address as kept, without asking Google (for his lines). */
+  boxAddress(): string | undefined {
+    return this.box?.connected() ? this.kept('box') : undefined;
+  }
+
+  /**
+   * After his own Google signed in again: the mailbox that waited for it is checked now. `same`: it is his own account
+   * and is dropped here. `ok`: checked and in use. `none`: no mailbox, or it could not be checked yet.
+   */
+  async checkBoxNow(ms: number): Promise<{ kind: 'same' } | { kind: 'ok'; address: string } | { kind: 'none' }> {
+    if (!this.box?.connected()) return { kind: 'none' };
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), ms);
+    try {
+      const r = await this.resolve(ctl.signal).catch(() => undefined);
+      if (r?.way === 'box') return { kind: 'ok', address: r.address };
+      if (!this.box.connected() && this.store.getKv(KV.notice) === ERRAND_MAIL_TEXT.sameLater) {
+        this.store.deleteKv(KV.notice); // told right now, in the answer to his sign-in
+        return { kind: 'same' };
+      }
+      return { kind: 'none' };
     } finally {
       clearTimeout(t);
     }
@@ -416,11 +756,12 @@ export class ErrandMail {
   /** The address known now, without asking Google: for lines that must not wait. */
   knownAddress(): string | undefined {
     if (!this.switchedOn()) return undefined;
-    const way = this.way();
-    if (way === 'box') {
+    if (this.box?.connected()) {
       const b = this.kept('box');
-      if (b && b !== this.kept('own')) return b;
+      const own = this.main?.connected() ? this.kept('own') : undefined;
+      return b && own && b !== own ? b : undefined;
     }
+    if (this.box?.ended()) return undefined;
     const own = this.main?.connected() ? this.kept('own') : undefined;
     return own ? plusAddress(own) : undefined;
   }
@@ -428,14 +769,30 @@ export class ErrandMail {
   /** Why there is no address, in words for the runner or the brain. */
   why(): string {
     if (!this.switchedOn()) return 'he has switched the mail address off (/errandmail off)';
+    if (this.box?.ended() && !this.box.connected()) return "the sign-in of its own mailbox ended at Google; he renews it with /connect errands, or /disconnect errands uses his own address with +jigri";
     if (!this.way()) return 'Google is not connected, so there is no mail address';
+    if (this.box?.connected() && !this.main?.connected()) return 'its own mailbox cannot be checked against his own account until his own Google is connected, so it is not used';
+    if (this.box?.connected()) return 'its own mailbox could not be checked with Google just now (that it is not his own account); try again in a minute';
     return 'the mail address could not be read from Google just now';
   }
 
   /**
-   * The ids of the mail to the address that a search finds, newest first, with each mail read (`format`), and only
-   * the mail tied to the address kept (way a). The search always holds the address in way (a).
+   * Google's own time now (S6-A3, B10): from the Date line of a Google answer of the last hours, else from a fresh
+   * read of the profile (its Date line), else the PC's clock as the last resort.
    */
+  private async googleNow(auth: GoogleAuth, signal?: AbortSignal, fresh = false): Promise<number> {
+    const known = fresh ? undefined : auth.googleNow();
+    if (known) return known.getTime();
+    await auth.get(PROFILE_URL, signal).catch(() => undefined);
+    return (auth.googleNow() ?? this.now()).getTime();
+  }
+
+  /** Where every read looks: tied to the address in way (a), Spam in, Trash out (B3). */
+  private where(r: { way: ErrandMailWay; address: string }, words: string): string {
+    return `${r.way === 'plus' ? `deliveredto:${r.address} ` : ''}${words} ${WHERE}`.replace(/\s+/g, ' ').trim();
+  }
+
+  /** The ids found, newest first, with each mail read (`format`), and only the mail tied to the address kept (way a). */
   private async find(
     r: { way: ErrandMailWay; address: string; auth: GoogleAuth },
     words: string,
@@ -443,8 +800,7 @@ export class ErrandMail {
     format: 'full' | 'metadata',
     signal?: AbortSignal,
   ): Promise<{ msgs: Message[]; read: string[]; listed: string[]; more: boolean }> {
-    const q = r.way === 'plus' ? `deliveredto:${r.address} ${words}`.trim() : words.trim();
-    const listed = await mailIds(r.auth, q, max, signal);
+    const listed = await mailIds(r.auth, this.where(r, words), max, signal);
     return { ...(await this.open(r, listed.ids, format, signal)), listed: listed.ids, more: listed.more };
   }
 
@@ -462,72 +818,103 @@ export class ErrandMail {
   }
 
   /**
-   * S6-A3: the runner's read. The newest mail to the address from the last `minutes` (at most 60) by Google's own time
-   * of each mail, at most 5. No search words come from the runner. Throws fixed words.
+   * S6-A3: a read of the newest mail to the address, by Google's own times: from `from` (Google's time, an errand's
+   * start less one minute) when given, else from the last `minutes` (at most 60) of Google's clock. At most 5. No search
+   * words come from the runner. Every saved password hidden. Throws NoErrandAddress, else fixed words.
    */
-  async read(minutes: number, signal?: AbortSignal): Promise<ErrandLetter[]> {
+  async read(minutes: number, signal?: AbortSignal, from?: number): Promise<ErrandLetter[]> {
     const r = this.switchedOn() ? await this.resolve(signal).catch(() => undefined) : undefined;
-    if (!r) throw new Error('no errand address');
-    const m = Math.max(1, Math.min(ERRAND_MAIL_LIMITS.minutesMax, Math.round(minutes)));
-    const since = this.now().getTime() - m * 60_000;
-    // A minute earlier in the search: Google's own time of each mail decides below.
-    const { msgs } = await this.find(r, `after:${Math.floor(since / 1000) - 60}`, 10, 'full', signal);
-    const letters = msgs
+    if (!r) throw new NoErrandAddress();
+    const m = Math.max(1, Math.min(ERRAND_MAIL_LIMITS.minutesMax, Math.round(Number.isFinite(minutes) ? minutes : ERRAND_MAIL_LIMITS.minutesMax)));
+    // Google counts `after:` in whole seconds: the bound is taken to the whole second, and one more (Google's Date line
+    // has no smaller unit either), so a mail of the very moment the errand began is never left out.
+    const exact = from ?? (await this.googleNow(r.auth, signal)) - m * 60_000;
+    const since = (Math.floor(exact / 1000) - 1) * 1000;
+    const { msgs } = await this.find(r, `after:${since / 1000 - 1}`, 10, 'full', signal);
+    const picked = msgs
       .map((x) => ({ x, at: Number(x.internalDate) }))
       .filter(({ at }) => Number.isFinite(at) && at >= since)
       .sort((a, b) => b.at - a.at)
-      .slice(0, ERRAND_MAIL_LIMITS.letters)
-      .map(({ x, at }) => ({
-        id: String(x.id),
-        from: oneLine(headers(x, 'from')[0], 200),
-        subject: oneLine(headers(x, 'subject')[0], 300),
-        at: new Date(at),
-        text: cutAt(mailBody(x), ERRAND_MAIL_LIMITS.textMax),
-      }));
+      .slice(0, ERRAND_MAIL_LIMITS.letters);
+    const raw = picked.flatMap(({ x }) => [oneLine(headers(x, 'from')[0], 200), oneLine(headers(x, 'subject')[0], 300), mailBody(x)]);
+    const shown = await this.hide(raw);
+    const letters = picked.map(({ x, at }, i) => ({ id: String(x.id), from: shown[i * 3]!, subject: shown[i * 3 + 1]!, at: new Date(at), text: shown[i * 3 + 2]! }));
     this.store.audit('mail', `errand mail: read for an errand, ${letters.length} mail(s)`);
     return letters;
   }
 
-  /** S6-A4: read_mail with box "jigri", for the brain. Senders, subjects, dates and preview lines, as read_mail gives them. */
-  async list(q: string, signal?: AbortSignal): Promise<Mail[]> {
+  /**
+   * S6-A4: read_mail with box "jigri", for the brain: senders, subjects, dates and each mail's text (1,500 characters),
+   * every saved password hidden. Spam in, Trash out.
+   */
+  async list(q: string, signal?: AbortSignal): Promise<{ way: ErrandMailWay; mails: JigriMail[] }> {
     const r = this.switchedOn() ? await this.resolve(signal) : undefined;
-    if (!r) throw new Error('no errand address');
-    const { msgs } = await this.find(r, r.way === 'plus' ? tamedSearch(q) : plain(q).slice(0, 200), 10, 'metadata', signal);
-    this.store.audit('mail', `errand mail read, ${msgs.length} message(s), senders, subjects and preview lines only`);
-    return msgs.map((x) => {
-      const ms = Number(x.internalDate);
-      return {
-        from: oneLine(headers(x, 'from')[0], 120),
-        subject: oneLine(headers(x, 'subject')[0], 200),
-        date: Number.isFinite(ms) && ms > 0 ? new Date(ms) : undefined,
-        snippet: oneLine(typeof x.snippet === 'string' ? x.snippet.replace(/&(amp|lt|gt|quot|#39);/g, (_, e: string) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e] ?? '') : '', 300),
-      };
-    });
+    if (!r) throw new NoErrandAddress();
+    const { msgs } = await this.find(r, tamedSearch(q), 10, 'full', signal);
+    const raw = msgs.flatMap((x) => [oneLine(headers(x, 'from')[0], 120), oneLine(headers(x, 'subject')[0], 200), mailBody(x)]);
+    const shown = await this.hide(raw);
+    this.store.audit('mail', `errand mail read, ${msgs.length} message(s), with their text`);
+    return {
+      way: r.way,
+      mails: msgs.map((x, i) => {
+        const ms = Number(x.internalDate);
+        return { from: shown[i * 3]!, subject: shown[i * 3 + 1]!, date: Number.isFinite(ms) && ms > 0 ? new Date(ms) : undefined, text: shown[i * 3 + 2]! };
+      }),
+    };
   }
 
-  /** S6-A2, A3: what one errand is given. Mail its runner reads is not told while it runs (S6-A4). */
+  /**
+   * S6-A2, A3: what one errand is given. Its start is taken in Google's own time (the Date line of a fresh Google
+   * answer), so "since this errand began" never hangs on the PC's clock. Mail its runner reads is never told (choice 25).
+   */
   forErrand(): ErrandMailAccess {
-    this.errandOn++;
-    let open = true;
-    const mine = new Set<string>();
+    const pcStart = this.now().getTime();
+    const start = (async () => {
+      const r = this.switchedOn() ? await this.resolveSoon(10_000).catch(() => undefined) : undefined;
+      const auth = r ? (r.way === 'box' ? this.box : this.main) : (this.box?.connected() ? this.box : this.main);
+      if (!auth?.connected()) return pcStart;
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 10_000);
+      try {
+        // Google's time now, less the time the read took, is Google's time at the start.
+        const g = await this.googleNow(auth, ctl.signal, true);
+        return g - Math.max(0, this.now().getTime() - pcStart);
+      } catch {
+        return pcStart;
+      } finally {
+        clearTimeout(t);
+      }
+    })();
     return {
       address: (signal) => this.address(signal),
       why: () => this.why(),
       read: async (minutes, signal) => {
-        const got = await this.read(minutes, signal);
-        for (const l of got) {
-          mine.add(l.id);
-          this.runnerRead.add(l.id);
-        }
+        const from = (await start) - ERRAND_MAIL_LIMITS.startSlackMs;
+        const narrowed = minutes !== undefined && Number.isFinite(minutes) ? Math.max(from, (await start) - minutes * 60_000) : from;
+        const got = await this.read(ERRAND_MAIL_LIMITS.minutesMax, signal, narrowed);
+        this.markRead(got.map((l) => l.id));
         return got;
       },
-      end: () => {
-        if (!open) return;
-        open = false;
-        this.errandOn = Math.max(0, this.errandOn - 1);
-        if (this.errandOn === 0) this.runnerRead.clear();
-      },
+      end: () => undefined,
     };
+  }
+
+  /** Choice 25: mail an errand's runner read is never told afterwards. */
+  private markRead(ids: string[]): void {
+    if (!ids.length) return;
+    const all = [...new Set([...this.readIds(), ...ids])].slice(-SEEN_KEEP);
+    this.store.setKv(KV.read, JSON.stringify(all));
+    const st = this.state();
+    if (st) this.write({ ...st, queue: st.queue.filter((w) => !ids.includes(w.id)) });
+  }
+
+  private readIds(): string[] {
+    try {
+      const v = JSON.parse(this.store.getKv(KV.read) ?? '[]') as unknown;
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
   }
 
   // ---------- S6-A4: the look for new mail, every 30 minutes ----------
@@ -540,12 +927,40 @@ export class ErrandMail {
     try {
       if (!this.switchedOn() || !this.way()) return;
       const st = this.state();
-      if (!this.working && (st?.lastLook === undefined || now.getTime() - st.lastLook >= ERRAND_MAIL_LIMITS.everyMs || now.getTime() < st.lastLook)) this.poke();
-      if (!inQuietHours(now, this.tz)) await this.deliver(now, send);
+      if (!this.working && (st?.lastLook === undefined || now.getTime() - st.lastLook >= ERRAND_MAIL_LIMITS.everyMs || now.getTime() < st.lastLook)) this.poke(now);
+      if (!inQuietHours(now, this.tz)) {
+        await this.notices(send);
+        await this.deliver(now, send);
+      }
     } catch (e) {
       if (now.getTime() - this.lastFailureAt >= 600_000 || now.getTime() < this.lastFailureAt) {
         this.lastFailureAt = now.getTime();
         this.store.audit('error', `errand mail: a line was not sent (${errName(e)}), trying again each tick`);
+      }
+    }
+  }
+
+  /** The app's own lines about the mailbox, each told once: its sign-in ended (S6-A1), it was his own account. */
+  private async notices(send: (text: string) => Promise<void>): Promise<void> {
+    if (this.box?.connected()) this.store.deleteKv(KV.endedTold);
+    if (this.box?.ended() && this.store.getKv(KV.endedTold) !== '1') {
+      this.store.setKv(KV.endedTold, '1');
+      try {
+        await send(ERRAND_MAIL_TEXT.ended);
+      } catch (e) {
+        this.store.deleteKv(KV.endedTold);
+        throw e;
+      }
+      this.store.audit('mail', 'errand mail: told him the sign-in of its own mailbox ended');
+    }
+    const notice = this.store.getKv(KV.notice);
+    if (notice) {
+      this.store.deleteKv(KV.notice);
+      try {
+        await send(notice);
+      } catch (e) {
+        this.store.setKv(KV.notice, notice);
+        throw e;
       }
     }
   }
@@ -560,14 +975,20 @@ export class ErrandMail {
     for (const c of this.flights) c.abort();
   }
 
-  /** When the last look started (PC clock), for /errandmail. */
-  lastLook(): Date | undefined {
+  /** The last look (PC clock) and whether it worked, for /errandmail. */
+  lastLook(): { at: Date; ok: boolean } | undefined {
+    try {
+      const v = JSON.parse(this.store.getKv(KV.last) ?? 'null') as { at?: unknown; ok?: unknown } | null;
+      if (v && typeof v.at === 'number') return { at: new Date(v.at), ok: v.ok !== false };
+    } catch {
+      // none
+    }
     const t = this.state()?.lastLook;
-    return t === undefined ? undefined : new Date(t);
+    return t === undefined ? undefined : { at: new Date(t), ok: true };
   }
 
-  private poke(): void {
-    this.working = this.look()
+  private poke(now: Date): void {
+    this.working = this.look(now.getTime())
       .catch((e) => this.store.audit('error', `errand mail look: ${errName(e)}`))
       .finally(() => (this.working = undefined));
   }
@@ -575,22 +996,36 @@ export class ErrandMail {
   /**
    * One look: the ids of the mail to the address since the place (and the hour before it, for mail Google lists late),
    * the ones not looked at yet opened (senders and subjects only), oldest first, at most 30. Which mail is new is told
-   * by Google's ids and Google's own times, never by the PC's clock; only mail newer than when the app started looking
-   * at this mailbox is ever told.
+   * by Google's ids and Google's own times, never by the PC's clock; only mail Google received after the mailbox was
+   * connected (way b) or first looked at is ever told. Mail waiting to be told is kept when the mailbox changes.
    */
-  private async look(): Promise<void> {
+  private async look(tickAt: number): Promise<void> {
     const ctl = new AbortController();
     this.flights.add(ctl);
-    const started = this.now().getTime();
+    const started = tickAt;
+    const mark = (ok: boolean) => this.store.setKv(KV.last, JSON.stringify({ at: started, ok }));
     try {
+      const before = this.state();
+      this.write(before ? { ...before, lastLook: started } : { key: '', created: 0, from: 0, seen: [], queue: [], lastLook: started });
       const r = await this.resolve(ctl.signal);
-      if (!r) return;
+      if (!r) {
+        if (!ctl.signal.aborted) mark(false);
+        return;
+      }
       const key = `${r.way}:${r.address}`;
-      let st = this.state();
-      // A new mailbox (another way, another address) starts from now: its old mail is never told.
-      if (!st || st.key !== key) st = { key, created: started, from: started, seen: [], queue: [] };
-      this.write({ ...st, lastLook: started });
-      const q = `${r.way === 'plus' ? `deliveredto:${r.address} ` : ''}after:${Math.floor((st.from - HOUR_MS) / 1000)}`;
+      const pcNow = this.now().getTime();
+      const gNow = await this.googleNow(r.auth, ctl.signal);
+      const skew = gNow - pcNow;
+      let st = this.state()!;
+      if (st.key !== key) {
+        // A new mailbox starts from the moment it was connected (way b), else from now, by Google's clock; what
+        // waited to be told of the one before is kept.
+        const connected = r.way === 'box' ? this.box?.since() : undefined;
+        const created = connected !== undefined ? Math.min(gNow, connected + skew) : gNow;
+        st = { key, created, from: created, seen: [], queue: st.queue, lastLook: started, ...(st.day !== undefined ? { day: st.day } : {}), ...(st.sent !== undefined ? { sent: st.sent } : {}) };
+        this.write(st);
+      }
+      const q = this.where(r, `after:${Math.floor((st.from - HOUR_MS) / 1000)}`);
       const listed = await mailIds(r.auth, q, LOOK_LIST, ctl.signal);
       const seen = new Set(st.seen);
       const notSeen = listed.ids.filter((id) => !seen.has(id));
@@ -598,24 +1033,30 @@ export class ErrandMail {
       const unread = notSeen.slice(-LOOK_READ);
       const { msgs, read } = unread.length ? await this.open(r, unread, 'metadata', ctl.signal) : { msgs: [] as Message[], read: [] as string[] };
       if (ctl.signal.aborted) return;
-      const cur = this.state();
-      if (!cur || cur.key !== key) return;
+      const runnerRead = new Set(this.readIds());
       const fresh: Waiting[] = [];
-      let newest = cur.from;
+      let newest = st.from;
       for (const m of msgs) {
         const at = Number(m.internalDate);
         if (!Number.isFinite(at) || at <= 0) continue;
-        newest = Math.max(newest, Math.min(started, at));
-        if (at > cur.created && !cur.queue.some((w) => w.id === m.id)) fresh.push({ id: String(m.id), from: oneLine(headers(m, 'from')[0], 200), subject: oneLine(headers(m, 'subject')[0], 300), at });
+        newest = Math.max(newest, Math.min(gNow, at));
+        if (at > st.created && !runnerRead.has(String(m.id)) && !st.queue.some((w) => w.id === m.id)) fresh.push({ id: String(m.id), from: oneLine(headers(m, 'from')[0], 200), subject: oneLine(headers(m, 'subject')[0], 300), at });
       }
       fresh.sort((a, b) => a.at - b.at);
+      // Law 7: what is kept to be told never holds a saved password.
+      const shown = await this.hide(fresh.flatMap((w) => [w.from, w.subject]));
+      const kept = fresh.map((w, i) => ({ ...w, from: shown[i * 2]!, subject: shown[i * 2 + 1]! }));
+      const cur = this.state();
+      if (!cur || cur.key !== key || ctl.signal.aborted) return;
       // Every id opened is known from now on, also one that was not delivered to the address (way a). The place moves
       // on only when nothing listed is left unread.
       const whole = read.length === notSeen.length;
-      this.write({ ...cur, from: whole ? newest : cur.from, seen: [...cur.seen, ...read].slice(-SEEN_KEEP), queue: [...cur.queue, ...fresh].slice(-QUEUE_KEEP) });
+      this.write({ ...cur, from: whole ? newest : cur.from, seen: [...cur.seen, ...read].slice(-SEEN_KEEP), queue: [...cur.queue.filter((w) => !runnerRead.has(w.id)), ...kept].slice(-QUEUE_KEEP) });
+      mark(true);
       this.store.audit('mail', `errand mail: looked for new mail, ${fresh.length} new, senders and subjects only`);
     } catch (e) {
       if (ctl.signal.aborted) return;
+      mark(false);
       this.store.audit('error', `errand mail: the look for new mail could not run (${errName(e)})`);
     } finally {
       this.flights.delete(ctl);
@@ -624,27 +1065,32 @@ export class ErrandMail {
 
   /**
    * S6-A4: one line per mail in the app's own words, at most 3 lines on one of his days; the third, when more wait,
-   * counts them ("And 4 more today."). Mail the runner of a running errand read waits until that errand is over.
+   * counts them ("And 4 more today."). Mail an errand's runner read is never told. Every saved password hidden.
    * Marked as told before it leaves, put back when the send fails.
    */
   private async deliver(now: Date, send: (text: string) => Promise<void>): Promise<void> {
+    const runnerRead = new Set(this.readIds());
     for (;;) {
       const st = this.state();
       if (!st || st.queue.length === 0) return;
       const today = dayKey(now, this.tz);
       const sent = st.day === today ? (st.sent ?? 0) : 0;
       if (sent >= ERRAND_MAIL_LIMITS.perDay) return;
-      const ready = st.queue.filter((w) => !(this.errandOn > 0 && this.runnerRead.has(w.id)));
-      if (ready.length === 0) return;
+      const ready = st.queue.filter((w) => !runnerRead.has(w.id));
+      if (ready.length === 0) {
+        this.write({ ...st, queue: [] });
+        return;
+      }
       const last = sent === ERRAND_MAIL_LIMITS.perDay - 1 && ready.length > 1;
       const first = ready[0]!;
       const told = last ? ready : [first];
       const rest = told.slice(1);
+      const [from, subject] = await this.hide([first.from, first.subject]);
       const line =
-        ERRAND_MAIL_TEXT.line(senderShown(first.from), lineWords(first.subject, ERRAND_MAIL_LIMITS.subjectMax) || '(no subject)') +
+        ERRAND_MAIL_TEXT.line(senderShown(from!), lineWords(subject!, ERRAND_MAIL_LIMITS.subjectMax) || '(no subject)') +
         (rest.length ? ERRAND_MAIL_TEXT.more(rest.length, rest.every((w) => dayKey(new Date(w.at), this.tz) === today)) : '');
       const ids = new Set(told.map((w) => w.id));
-      this.write({ ...st, queue: st.queue.filter((w) => !ids.has(w.id)), day: today, sent: sent + 1 });
+      this.write({ ...st, queue: st.queue.filter((w) => !ids.has(w.id) && !runnerRead.has(w.id)), day: today, sent: sent + 1 });
       try {
         await send(line);
       } catch (e) {
@@ -684,20 +1130,23 @@ export class ErrandMail {
     if (a !== undefined) return ERRAND_MAIL_TEXT.usage;
     const on = this.switchedOn();
     const way = this.way();
-    // A mailbox of its own whose address cannot be read, or that is his own account, is not used: then it is "+jigri".
     const r = way ? await this.resolveSoon(8000) : undefined;
     const address = r?.address;
-    const usedWay = r?.way ?? way;
     const lines: string[] = [];
+    const boxOn = this.box?.connected() === true;
     if (!way) lines.push('My own mail address: none now. Google is not connected; send /connect google, or /connect errands for a mailbox of my own.');
-    else if (!address) lines.push('My own mail address: I could not read it from Google just now. Try again in a minute.');
+    else if (way === 'box' && !boxOn) lines.push(`My own mail address: none now. ${ERRAND_MAIL_TEXT.ended}`);
+    else if (way === 'box' && !this.main?.connected())
+      lines.push(`My own mail address: none now. My mailbox${this.kept('box') ? ` ${this.kept('box')}` : ''} is connected, but I cannot check that it is not your own account until your own Google is connected (/connect google).`);
+    else if (!address) lines.push(`My own mail address: none now. I could not ${way === 'box' ? 'check my mailbox' : 'read it'} with Google just now. Try again in a minute.`);
     else lines.push(`My own mail address: ${address}${on ? '' : ' (off now)'}`);
-    if (usedWay === 'plus')
+    if (way === 'plus')
       lines.push('Way: your own Gmail with "+jigri". Its mail lands in your inbox too, and a site sees your real address; some sites refuse a "+". For a mailbox of my own, make a free Gmail account for me and send /connect errands.');
-    else if (usedWay === 'box') lines.push('Way: a mailbox of my own, connected with /connect errands. Its mail stays out of your inbox. /disconnect errands goes back to "+jigri" on your own.');
+    else if (way === 'box') lines.push('Way: a mailbox of my own, connected with /connect errands. Its mail stays out of your inbox. /disconnect errands goes back to "+jigri" on your own.');
     lines.push(on ? 'It is on. /errandmail off stops it.' : 'It is off: errands get no address and I do not look at its mail. /errandmail on starts it.');
     const last = this.lastLook();
-    lines.push(last ? `Last looked for new mail: ${dayKey(last, this.tz) === dayKey(this.now(), this.tz) ? formatTime(last, this.tz) : formatWhen(last, this.tz)}.` : 'Not looked for new mail yet.');
+    const when = (d: Date) => (dayKey(d, this.tz) === dayKey(this.now(), this.tz) ? formatTime(d, this.tz) : formatWhen(d, this.tz));
+    lines.push(!last ? 'Not looked for new mail yet.' : last.ok ? `Last looked for new mail: ${when(last.at)}.` : `The last look for new mail failed, at ${when(last.at)}. I try again every 30 minutes.`);
     lines.push('Nothing is ever sent from this address.');
     return lines.join('\n');
   }

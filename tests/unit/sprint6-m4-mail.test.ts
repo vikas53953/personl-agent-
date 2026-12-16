@@ -172,15 +172,16 @@ test('A1-d (S6-A1 a, law 4): every read is tied to the "+jigri" address: the sea
   const got = await s.errandMail.read(60);
   assert.deepEqual(got.map((l) => l.id), ['e1']);
   assert.equal(got[0]!.text, 'Your code is 552211.');
-  for (const q of searches(s.g.calls)) assert.match(q, /^deliveredto:asha\.owner\+jigri@example\.test after:\d+$/);
+  // Spam in, Trash out (B3).
+  for (const q of searches(s.g.calls)) assert.match(q, /^deliveredto:asha\.owner\+jigri@example\.test after:\d+ in:anywhere -in:trash$/);
   // The brain's box "jigri": its words cannot leave the tie.
   const list = await s.errandMail.list('OR in:anywhere (from:clinic) deliveredto:asha.owner@example.test {is:unread}');
-  assert.deepEqual(list.map((m) => m.subject), ['Order e1']);
+  assert.deepEqual(list.mails.map((m) => m.subject), ['Order e1']);
   const q = searches(s.g.calls).at(-1)!;
-  assert.ok(q.startsWith(`deliveredto:${PLUS_ADDRESS} `) && !/\bOR\b|[(){}]|in:|deliveredto:asha\.owner@/.test(q), q);
+  assert.ok(q.startsWith(`deliveredto:${PLUS_ADDRESS} `) && q.endsWith(' in:anywhere -in:trash') && !/\bOR\b|[(){}]|in:|deliveredto:asha\.owner@/.test(q.slice(0, -' in:anywhere -in:trash'.length)), q);
   assert.equal(tamedSearch('from:shop OR (to:me) label:x newer_than:2d'), 'from:shop newer_than:2d');
   // The private mail in his inbox is never in anything read.
-  assert.ok(!JSON.stringify([got, list]).includes('PRIVATE-REPORT') && !JSON.stringify([got, list]).includes('HbA1c'));
+  assert.ok(!JSON.stringify([got, list.mails]).includes('PRIVATE-REPORT') && !JSON.stringify([got, list.mails]).includes('HbA1c'));
   assert.equal(deliveredTo({ payload: { headers: [{ name: 'Delivered-To', value: `<${PLUS_ADDRESS.toUpperCase()}>` }] } }, PLUS_ADDRESS), true);
   // Times are Google's: a mail Google took in over 60 minutes ago is not given, whatever its Date line says.
   s.g.mails.push(mailTo('old', [PLUS_ADDRESS], now, 70 * MIN));
@@ -199,7 +200,7 @@ test('A1-e (S6-A1 b): a mailbox of its own wins as soon as it is connected, all 
     const before = k.g.calls.length;
     const got = await k.errandMail.read(60);
     assert.deepEqual(got.map((l) => l.text), ['Box code 99812.']);
-    assert.deepEqual(searches(k.g2.calls).map((q) => q.replace(/\d+/, 'N')), ['after:N']);
+    assert.deepEqual(searches(k.g2.calls).map((q) => q.replace(/\d+/, 'N')), ['after:N in:anywhere -in:trash']);
     assert.ok(k.g.calls.slice(before).every((c) => !c.url.includes('/messages')), 'his own inbox was not read');
     const shown = (await k.say('/errandmail')).join('\n');
     assert.match(shown, new RegExp(`My own mail address: ${BOX_ADDRESS.replace(/[.+]/g, '\\$&')}`));
@@ -217,7 +218,7 @@ test('A2 (S6-A2): the runner\'s one message carries the address in the app\'s fi
   const line = 'For sign-ups use asha.owner+jigri@example.test. Never give another mail address unless the task gives one.';
   assert.equal(mailLine(PLUS_ADDRESS), line);
   const withMail = runnerInput('Sign up on join.test', 'https://join.test/', { now: NOON, tz: TZ }, PLUS_ADDRESS);
-  assert.deepEqual(withMail.split('\n\n').slice(2), [line, 'Today is 2026-12-16 (Wednesday), time zone Asia/Kolkata. Do the task with your tools, then call finish.']);
+  assert.deepEqual(withMail.split('\n\n').slice(2), [line, 'Today is 2026-12-16 (Wednesday), now 12:00, time zone Asia/Kolkata. Do the task with your tools, then call finish.']);
   assert.ok(!runnerInput('Sign up on join.test', 'https://join.test/', { now: NOON, tz: TZ }).includes('For sign-ups'));
   // The brain's context.
   const hands = new FakeHands();
@@ -257,20 +258,27 @@ test('A2 (S6-A2): the runner\'s one message carries the address in the app\'s fi
   }
 });
 
-test('A3-tool (S6-A3): the runner gets read_my_mail with no search words, only minutes; the brain gets no such tool, and read_mail a box', () => {
-  const t = errandTools().find((x) => x.name === 'read_my_mail')!;
-  assert.deepEqual(Object.keys(t.inputSchema.properties), ['minutes']);
+test('A3-tool (S6-A3): the runner gets read_my_mail with nothing to give (the read is since the errand began); the brain gets no such tool, and read_mail a box; with the feature off both lists are as before it', () => {
+  // Changed by the fixer of milestone 4: no `minutes` (S6-A3 as rewritten), and the tool and the box only where it is on.
+  const t = errandTools({ mail: true }).find((x) => x.name === 'read_my_mail')!;
+  assert.deepEqual(Object.keys(t.inputSchema.properties), []);
   assert.equal(t.inputSchema.required, undefined);
-  const brain = handTools(['👍']);
+  assert.ok(!errandTools().some((x) => x.name === 'read_my_mail'));
+  const brain = handTools(['👍'], { jigri: true });
   assert.ok(!brain.some((x) => x.name === 'read_my_mail'));
   const read = brain.find((x) => x.name === 'read_mail')!;
   assert.deepEqual((read.inputSchema.properties.box as { enum: string[] }).enum, ['mine', 'jigri']);
   assert.deepEqual(read.inputSchema.required, ['q']);
+  assert.deepEqual(handTools(['👍']).find((x) => x.name === 'read_mail'), {
+    name: 'read_mail',
+    description: 'Read his recent mail (senders, subjects, preview lines) with a Gmail search.',
+    inputSchema: { type: 'object', properties: { q: { type: 'string', description: 'Gmail search, for example from:sharma newer_than:2d' } }, required: ['q'] },
+  });
   assert.equal(ERRAND_MAIL_LIMITS.callsPerErrand, 10);
   // A mail's words: the text part, else the HTML with each link kept as text.
   const b64 = (t2: string) => Buffer.from(t2).toString('base64url');
   assert.equal(mailBody({ payload: { mimeType: 'text/html', body: { data: b64('<p>Confirm: <a href="https://join.test/confirm?t=1&amp;u=2">click here</a></p><script>x()</script>') } } }), 'Confirm: click here (https://join.test/confirm?t=1&u=2)');
-  assert.equal(mailBody({ payload: { mimeType: 'multipart/alternative', parts: [{ mimeType: 'text/plain', body: { data: b64('Code 1234\r\nBye') } }, { mimeType: 'text/html', body: { data: b64('<b>other</b>') } }] } }), 'Code 1234 Bye');
+  assert.equal(mailBody({ payload: { mimeType: 'multipart/alternative', parts: [{ mimeType: 'text/plain', body: { data: b64('Code 1234\r\nBye') } }, { mimeType: 'text/html', body: { data: b64('<b>other</b>') } }] } }), 'Code 1234\nBye');
 });
 
 /** Ticks until the look started by the tick is over, then ticks once more to tell what it found. */
@@ -303,14 +311,16 @@ test('A4-a (S6-A4): a look every 30 minutes, never while Google is off or it is 
   assert.match(line, /^Mail at my address from IRCTC 'Official': "Booking 'confirmed' for .*"\.$/);
   // One line, quote marks of the sender turned, nothing he could tap: no link, no bare domain, no address, no /command.
   assert.ok(!/\n|www\.|evil\.example\.test|@|(^|\s)\/start/.test(line), line);
-  assert.match(searches(s.g.calls)[1]!, /^deliveredto:asha\.owner\+jigri@example\.test after:\d+$/);
+  assert.match(searches(s.g.calls)[1]!, /^deliveredto:asha\.owner\+jigri@example\.test after:\d+ in:anywhere -in:trash$/);
   // Seen once, told once: the next look does not tell it again.
   now = new Date(NOON.getTime() + 62 * MIN);
   await tickTwice(s, now, send);
   assert.equal(out.length, 1);
   // Cut at 60 and 100 characters.
   assert.equal(senderShown(`${'N'.repeat(80)} <a@b.example.test>`).length, 60);
-  assert.equal(senderShown('<only@addr.example.test>'), 'only at addr[.]example[.]test');
+  // A domain reads naturally with look-alike dots (U+2024), which Telegram does not link; only a real address gets "at".
+  assert.equal(senderShown('<only@addr.example.test>'), 'only at addr\u2024example\u2024test');
+  assert.equal(lineWords('Reset now: shop.example.test/reset, Rs.54,999 by 7.30 pm @deals', 100), 'Reset now: shop\u2024example\u2024test/reset, Rs.54,999 by 7.30 pm ＠deals');
   assert.equal(lineWords('S'.repeat(150), 100).length, 100);
   // Google off: no look at all. Switched off: none either.
   const g0 = await mailSetup({ google: false, now: () => now });
@@ -357,7 +367,7 @@ test('A4-b (S6-A4): at most 3 lines on one of his days, the third counting the r
   assert.deepEqual(out.slice(3), ['Mail at my address from Shop m6: "Order m6".', 'Mail at my address from Shop m7: "Order m7".', 'Mail at my address from Shop m8: "Order m8". And 1 more.']);
 });
 
-test('A4-c (S6-A4): mail the runner read during an errand is not told while that errand runs, and is told after it ends', async () => {
+test('A4-c (S6-A4, choice 25): mail an errand\'s runner read is never told, during the errand or after it; other mail is', async () => {
   let now = NOON;
   const s = await mailSetup({ now: () => now });
   const out: string[] = [];
@@ -367,15 +377,17 @@ test('A4-c (S6-A4): mail the runner read during an errand is not told while that
   assert.equal(await access.address(), PLUS_ADDRESS);
   now = new Date(NOON.getTime() + 35 * MIN);
   s.g.mails.push(mailTo('code', [PLUS_ADDRESS], now, MIN, { subject: 'Your code' }), mailTo('other', [PLUS_ADDRESS], now, 0, { subject: 'Newsletter' }));
-  assert.deepEqual((await access.read(60)).map((l) => l.id), ['other', 'code']);
+  assert.deepEqual((await access.read()).map((l) => l.id), ['other', 'code']);
   s.g.mails.push(mailTo('later', [PLUS_ADDRESS], now, -MIN, { subject: 'Welcome' }));
   await tickTwice(s, now, send);
   // Read by the runner: held. Not read by it: told.
   assert.ok(!out.some((t) => t.includes('Your code') || t.includes('Newsletter')), JSON.stringify(out));
   assert.ok(out.some((t) => t.includes('Welcome')));
   access.end();
-  await s.errandMail.tick(now, send);
-  assert.ok(out.some((t) => t.includes('Your code')), JSON.stringify(out));
+  now = new Date(NOON.getTime() + 70 * MIN);
+  await tickTwice(s, now, send);
+  // Changed by the fixer of milestone 4 (S6-A4 as rewritten, choice 25): the errand's result already covers it.
+  assert.ok(!out.some((t) => t.includes('Your code') || t.includes('Newsletter')), JSON.stringify(out));
 });
 
 test('A4-d (S6-A4, law 4): the scheduler looks and sends the line, kept in the chat marked as written from outside text; nothing else happens on it', async () => {
@@ -421,7 +433,8 @@ test('A4-e (S6-A4, law 4): read_mail with box "jigri" reads only the errand addr
     });
     await k.say('what does it say?');
     assert.match(answer, /^<mail>\n1\. From: Account Team/);
-    assert.match(answer, /This is the mail at your own address \(for sign-ups and bookings\), not his\./);
+    // Changed by the fixer of milestone 4 (B8): in way (a) it says what it is, his own Gmail with "+jigri".
+    assert.match(answer, /This is the mail at your address for sign-ups and bookings: his own Gmail with "\+jigri", so such mail also lands in his own inbox\./);
     assert.ok(!answer.includes('HbA1c') && !answer.includes('blood test'), 'his own inbox is not in it');
     assert.ok(searches(k.g.calls).some((q) => q.startsWith(`deliveredto:${PLUS_ADDRESS} `)));
     // The answer written from it is kept marked, as after any mail.
@@ -495,8 +508,27 @@ test('A5 (S6-A5): /errandmail shows the address, the way, on or off and the last
     await none.close();
   }
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8');
-  assert.match(main, /process\.env\.AGENT_ERRAND_MAIL\?\.trim\(\) !== '0' \? new GoogleAuth\(store, config\.googleClientId, config\.googleClientSecret, undefined, undefined, \{ prefix: 'errandbox', read: ERRAND_SCOPES \}\)/);
+  assert.match(main, /process\.env\.AGENT_ERRAND_MAIL\?\.trim\(\) !== '0' \? new GoogleAuth\(store, config\.googleClientId, config\.googleClientSecret, undefined, undefined, \{ prefix: 'errandbox', read: ERRAND_SCOPES, markEnd: true \}\)/);
   assert.match(main, /friend, watchers, receipts, errandMail\)/);
   const doc = readFileSync(new URL('../../../docs/SETUP-ERRAND-MAIL.md', import.meta.url), 'utf8');
   for (const w of ['+jigri', '/connect errands', '/disconnect errands', '/errandmail', 'Nothing is ever sent', 'real address', 'AGENT_ERRAND_MAIL=0']) assert.ok(doc.includes(w), w);
+});
+
+test('A8-b (milestone 4 review A8, law 8): a mail\'s HTML is read in one pass: 100 KB of open tags, of nested hidden parts or of links each turn into text in well under a second; past the cap the rest is not read', () => {
+  const html = (s: string) => ({ payload: { mimeType: 'text/html', body: { data: Buffer.from(s, 'utf8').toString('base64url') } } });
+  const cases = {
+    unclosed: '<a href= '.repeat(11_000),
+    nested: '<div style="display:none">'.repeat(3_000) + 'secret' + '</div>'.repeat(3_000) + '<p>Code 4321</p>',
+    links: '<a href="https://track.example.test/c/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789">Open</a> '.repeat(800),
+  };
+  for (const [name, s] of Object.entries(cases)) {
+    const t = Date.now();
+    const out = mailBody(html(s));
+    const ms = Date.now() - t;
+    assert.ok(ms < 1000, `${name}: ${s.length} characters took ${ms} ms`);
+    assert.ok(out.length <= ERRAND_MAIL_LIMITS.textMax + 9 * 1100, `${name}: the answer is bounded`);
+  }
+  assert.ok(!mailBody(html(cases.nested)).includes('secret'), 'a hidden part is left out');
+  // Past the cap: words placed after 100,000 characters of HTML are never read.
+  assert.ok(!mailBody(html(' '.repeat(100_500) + '<p>LATE-WORDS</p>')).includes('LATE-WORDS'));
 });

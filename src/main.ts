@@ -88,7 +88,9 @@ async function main(): Promise<void> {
   // Only with his own Claude Code. AGENT_HANDS=0 in .env goes back to the text-only brain.
   // Normal chat runs at AGENT_EFFORT; when the brain asks for more thinking time (a picture, research, a plan) that message runs at AGENT_EFFORT_DEEP.
   const deepEffort = process.env.AGENT_EFFORT_DEEP?.trim() || 'high';
-  const hands = config.brain === 'plan' && process.env.AGENT_HANDS?.trim() !== '0' ? new AgentBrain(config.model, config.effort, undefined, true, undefined, deepEffort) : undefined;
+  // Sprint 6, milestone 4: its own mail address (below) is on with Google unless AGENT_ERRAND_MAIL=0; the brain's read_mail then has its box.
+  const errandMailOn = Boolean(google) && process.env.AGENT_ERRAND_MAIL?.trim() !== '0';
+  const hands = config.brain === 'plan' && process.env.AGENT_HANDS?.trim() !== '0' ? new AgentBrain(config.model, config.effort, undefined, true, undefined, deepEffort, undefined, undefined, errandMailOn) : undefined;
   if (hands) await hands.start();
   // M9 (his choice, 15 Dec): what Jigri writes on its own (the check-in, the morning brief) comes from the same brain, with its tools off.
   const writer = hands ?? brain;
@@ -145,7 +147,7 @@ async function main(): Promise<void> {
   // Sprint 6, milestone 4 (CR-14): Jigri's own mail address, "+jigri" on his own Gmail until he connects a mailbox of its own
   // with /connect errands (a second sign-in, read only, with its own keys). Needs Google, so only with the plan brain. The app
   // and the scheduler share the one object. AGENT_ERRAND_MAIL=0 in .env leaves it out.
-  const errandBox = google && process.env.AGENT_ERRAND_MAIL?.trim() !== '0' ? new GoogleAuth(store, config.googleClientId, config.googleClientSecret, undefined, undefined, { prefix: 'errandbox', read: ERRAND_SCOPES }) : undefined;
+  const errandBox = google && process.env.AGENT_ERRAND_MAIL?.trim() !== '0' ? new GoogleAuth(store, config.googleClientId, config.googleClientSecret, undefined, undefined, { prefix: 'errandbox', read: ERRAND_SCOPES, markEnd: true }) : undefined;
   const errandMail = errandBox ? new ErrandMail(store, google, errandBox, config.timeZone) : undefined;
   const logins = process.env.AGENT_LOGINS?.trim() !== '0' ? { vault: new Vault(store, join(config.dataDir, 'vault.key')), page } : undefined;
   const app = new App(store, brain, channels, () => new Date(), {

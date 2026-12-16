@@ -79,8 +79,13 @@ export async function mailSetup(o: { box?: boolean; google?: boolean; now?: () =
   g2.honourQuery = true;
   g2.refreshToken = 'FAKE-REFRESH-BOX';
   g2.scopes = [...ERRAND_SCOPES];
+  // One clock (milestone 4 review, S6R-19): when a clock is given, Google's answers carry it too.
+  if (o.now) {
+    g.clock = now;
+    g2.clock = now;
+  }
   const google = new GoogleAuth(store, 'test-client-id', 'test-client-secret', g.fetch, now);
-  const box = new GoogleAuth(store, 'test-client-id', 'test-client-secret', g2.fetch, now, { prefix: 'errandbox', read: ERRAND_SCOPES });
+  const box = new GoogleAuth(store, 'test-client-id', 'test-client-secret', g2.fetch, now, { prefix: 'errandbox', read: ERRAND_SCOPES, markEnd: true });
   if (o.google !== false) await signIn(google);
   if (o.box) await signIn(box);
   const errandMail = new ErrandMail(store, google, box, 'Asia/Kolkata', now);
@@ -94,12 +99,13 @@ export async function mailSetup(o: { box?: boolean; google?: boolean; now?: () =
  * The errand app with its own mail address: join.test's sign-up puts its mail at the errand address `delayMs` after
  * "Create account" reached the site (Google's time of the mail is that moment).
  */
-export async function mailApp(o: Omit<ErrandAppOptions, 'store' | 'google' | 'errandMail' | 'signup'> & { box?: boolean; google?: boolean; delayMs?: number }) {
-  const s = await mailSetup({ ...(o.box !== undefined ? { box: o.box } : {}), ...(o.google !== undefined ? { google: o.google } : {}) });
+export async function mailApp(o: Omit<ErrandAppOptions, 'store' | 'google' | 'errandMail' | 'signup'> & { box?: boolean; google?: boolean; delayMs?: number; now?: () => Date }) {
+  const s = await mailSetup({ ...(o.box !== undefined ? { box: o.box } : {}), ...(o.google !== undefined ? { google: o.google } : {}), ...(o.now ? { now: o.now } : {}) });
+  const now = o.now ?? (() => new Date());
   const delivered: FakeMail[] = [];
   const signup = () => {
     setTimeout(() => {
-      const m = joinMail(s.errandAddress(), new Date(), `j${delivered.length + 1}`);
+      const m = joinMail(s.errandAddress(), now(), `j${delivered.length + 1}`);
       delivered.push(m);
       s.deliver(m);
     }, o.delayMs ?? 3000).unref();

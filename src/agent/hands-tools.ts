@@ -16,7 +16,11 @@ export const HANDS_SERVER = 'hands';
 
 const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: 'string', description, ...extra });
 
-export function handTools(reactions: readonly string[]): HandTool[] {
+/**
+ * The brain's tools. `jigri`: Sprint 6, milestone 4 (S6-A4): read_mail gets the box "jigri" (its own mail address). Left
+ * out (AGENT_ERRAND_MAIL=0, or no Google): read_mail is exactly as before that feature.
+ */
+export function handTools(reactions: readonly string[], o: { jigri?: boolean } = {}): HandTool[] {
   return [
     {
       name: 'react',
@@ -140,7 +144,7 @@ export function handTools(reactions: readonly string[]): HandTool[] {
     {
       name: 'run_errand',
       description:
-        'Get something done on a website for him: open a site and operate it (fill a form, book, sign up, find a price that needs clicks). A helper does it in a locked browser of the app\'s own and stops before anything is submitted: he approves each submit on a card. It takes minutes and goes on after your reply, so he can keep chatting. In the middle the app itself asks him for a one-time code the site sends, or for a saved login, and stops for his tap before anything is submitted: so the task says only what he wants done, and adds no stop condition for a login, a code or extra details. One errand at a time. The app confirms with its own "On it" line under your reply and sends the result itself, so do not repeat it.',
+        'Get something done on a website for him: open a site and operate it (fill a form, book, sign up, find a price that needs clicks). A helper does it in a locked browser of the app\'s own and stops before anything is submitted: he approves each submit on a card. It takes minutes and goes on after your reply, so he can keep chatting. In the middle the app itself asks him for a one-time code the site sends, or for a saved login, and stops for his tap before anything is submitted: so the task says only what he wants done, and adds no stop condition for a login, a code or extra details. One errand at a time. With text he did not write in view (a page, a mail, an earlier errand\'s lines), the app first shows him a card with the task to approve; otherwise it confirms with its own "On it" line under your reply. It sends the result itself, so do not repeat it.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -166,15 +170,21 @@ export function handTools(reactions: readonly string[]): HandTool[] {
       description: 'Plan one message you will send him first, later, about something real he left open. Or cancel a planned one by its number.',
       inputSchema: { type: 'object', properties: { at: str('Local time, YYYY-MM-DDTHH:MM'), text: str('The line you will send.'), cancel: { type: 'number', description: 'Number of a planned follow-up to cancel.' } } },
     },
-    {
-      name: 'read_mail',
-      description: 'Read his recent mail (senders, subjects, preview lines) with a Gmail search. box "jigri" reads the mail at your own address for sign-ups and bookings instead (when <context> gives one).',
-      inputSchema: {
-        type: 'object',
-        properties: { q: str('Gmail search, for example from:sharma newer_than:2d'), box: { type: 'string', enum: ['mine', 'jigri'], description: '"mine" (default): his mail. "jigri": the mail at your own address.' } },
-        required: ['q'],
-      },
-    },
+    o.jigri
+      ? {
+          name: 'read_mail',
+          description: 'Read his recent mail (senders, subjects, preview lines) with a Gmail search. box "jigri" reads the mail at your own address for sign-ups and bookings instead (when <context> gives one), with each mail\'s text.',
+          inputSchema: {
+            type: 'object',
+            properties: { q: str('Gmail search, for example from:sharma newer_than:2d'), box: { type: 'string', enum: ['mine', 'jigri'], description: '"mine" (default): his mail. "jigri": the mail at your own address.' } },
+            required: ['q'],
+          },
+        }
+      : {
+          name: 'read_mail',
+          description: 'Read his recent mail (senders, subjects, preview lines) with a Gmail search.',
+          inputSchema: { type: 'object', properties: { q: str('Gmail search, for example from:sharma newer_than:2d') }, required: ['q'] },
+        },
     {
       name: 'read_calendar',
       description: 'Read his calendar between two days.',

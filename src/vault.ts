@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { Store } from './store.js';
 import { siteName } from './errand/site.js';
+import { hideIn } from './errand/hide.js';
 
 /**
  * Sprint 6, milestone 3 (S6-V1, CR-13): the vault of saved logins.
@@ -407,6 +408,31 @@ export class Vault {
     const name = siteName(site);
     const row = name ? this.store.loginRow(name) : undefined;
     if (!name || !row) return false;
+    const secret = await this.open(name, row);
+    await type(row.user, secret);
+    return true;
+  }
+
+  /**
+   * Sprint 6, milestone 4 (S6-A3, law 7): `texts` with every saved password hidden ("[hidden]"), by the session's
+   * hiding rules (src/errand/hide.ts). It hands no password out: it takes text and gives back hidden text. With no
+   * login saved, the texts as given. Fails with a VaultError of fixed words when a saved login cannot be opened, so a
+   * caller shows nothing rather than text it could not check.
+   */
+  async hide(texts: readonly string[]): Promise<string[]> {
+    const rows = this.store.logins().map((l) => ({ site: l.site, row: this.store.loginRow(l.site) }));
+    if (rows.length === 0) return [...texts];
+    const secrets: string[] = [];
+    for (const r of rows) if (r.row) secrets.push(await this.open(r.site, r.row));
+    try {
+      return texts.map((t) => hideIn(t, secrets));
+    } finally {
+      secrets.length = 0;
+    }
+  }
+
+  /** The password of one saved row, opened. Private: only use() and hide() call it. */
+  private async open(name: string, row: { user: string; secret: string }): Promise<string> {
     const key = await this.dataKey(false);
     const m = /^v1:([A-Za-z0-9+/=]+)$/.exec(row.secret);
     if (!m) throw new VaultError('damaged');
@@ -421,7 +447,6 @@ export class Vault {
     } catch {
       throw new VaultError('damaged');
     }
-    await type(row.user, secret);
-    return true;
+    return secret;
   }
 }

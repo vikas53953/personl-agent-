@@ -52,13 +52,24 @@ export interface GoogleAccount {
   read?: readonly string[];
   /** The scopes that allow a write. None: it can never write. */
   write?: readonly string[];
+  /**
+   * Sprint 6 (S6-A1 b): keep a mark when Google ends the sign-in by itself (a refused refresh), so the app can tell him
+   * once and does not take another way in its place. Left out: no mark, as before.
+   */
+  markEnd?: boolean;
+}
+
+/** Sprint 6 (S6-A1 b): a sign-in whose tokens came back from Google but are not kept yet, so it can be checked first. */
+export interface HeldSignIn {
+  /** One signed GET of Gmail's profile with the new tokens: the only request a held sign-in can make. */
+  profile(signal?: AbortSignal): Promise<unknown>;
 }
 
 /** The small part of fetch this uses, so a test can pass a fake. */
 export type FetchLike = (
   url: string,
   init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
-) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
+) => Promise<{ ok: boolean; status: number; json(): Promise<unknown>; headers?: { get(name: string): string | null } }>;
 
 /** 'read-only': signed in with the two read scopes but not both write scopes (S2-M7). */
 export type SignIn = 'connected' | 'read-only' | 'expired' | 'state' | 'denied' | 'failed' | 'partial';
@@ -92,9 +103,14 @@ export class GoogleAuth {
   writeTimeoutMs = TIMEOUT_MS;
   /** Lives in memory only. A restart or ten minutes ends a half-done sign-in. */
   private waiting: { verifier: string; state: string; until: number } | undefined;
-  private readonly key: { refresh: string; access: string; expiry: string; scopes: string };
+  private readonly key: { refresh: string; access: string; expiry: string; scopes: string; since: string; ended: string };
   private readonly readScopes: readonly string[];
   private readonly writeScopes: readonly string[];
+  private readonly markEnd: boolean;
+  /** Sprint 6 (S6-A3): Google's clock less the PC's, from the Date line of Google's last answer, and when it was read (PC clock). */
+  private skew: { ms: number; at: number } | undefined;
+  /** Sprint 6 (S6-A1 b): sign-ins whose tokens are held until they are checked, by their one-time handle. */
+  private readonly held = new WeakMap<HeldSignIn, { refresh: string; access: string; expiresIn: number; granted: string[] }>();
 
   constructor(
     private store: Store,
@@ -105,9 +121,52 @@ export class GoogleAuth {
     account: GoogleAccount = {},
   ) {
     const prefix = account.prefix ?? 'google';
-    this.key = { refresh: `${prefix}_refresh`, access: `${prefix}_access`, expiry: `${prefix}_expiry`, scopes: `${prefix}_scopes` };
+    this.key = { refresh: `${prefix}_refresh`, access: `${prefix}_access`, expiry: `${prefix}_expiry`, scopes: `${prefix}_scopes`, since: `${prefix}_since`, ended: `${prefix}_ended` };
     this.readScopes = account.read ?? READ_SCOPES;
     this.writeScopes = account.write ?? (account.read ? [] : WRITE_SCOPES);
+    this.markEnd = account.markEnd === true;
+  }
+
+  /**
+   * Sprint 6 (S6-A3): Google's own time now, from the Date line of its last answer (read within the last 6 hours),
+   * else undefined. Never the PC's clock alone.
+   */
+  googleNow(): Date | undefined {
+    const s = this.skew;
+    const now = this.now().getTime();
+    if (!s || now - s.at > 6 * 3_600_000 || now < s.at - 60_000) return undefined;
+    return new Date(now + s.ms);
+  }
+
+  /** Keeps Google's clock from the Date line of an answer. */
+  private clockFrom(res: { headers?: { get(name: string): string | null } }): void {
+    let raw: string | null | undefined;
+    try {
+      raw = res.headers?.get('date');
+    } catch {
+      raw = undefined;
+    }
+    const ms = raw ? Date.parse(raw) : NaN;
+    if (!Number.isFinite(ms)) return;
+    const now = this.now().getTime();
+    this.skew = { ms: ms - now, at: now };
+  }
+
+  /** Sprint 6 (S6-A4): when this sign-in was kept, by the PC's clock. Undefined: not connected, or kept before this was recorded. */
+  since(): number | undefined {
+    if (!this.connected()) return undefined;
+    const v = Number(this.store.getKv(this.key.since));
+    return Number.isFinite(v) && v > 0 ? v : undefined;
+  }
+
+  /** Sprint 6 (S6-A1 b): true when Google ended this sign-in by itself and nothing has replaced or cleared it since. */
+  ended(): boolean {
+    return this.markEnd && !this.connected() && this.store.getKv(this.key.ended) !== undefined;
+  }
+
+  /** Clears the mark of an ended sign-in (he chose another way). */
+  clearEnded(): void {
+    this.store.deleteKv(this.key.ended);
   }
 
   /** Every scope a sign-in asks for, together. */
@@ -186,6 +245,34 @@ export class GoogleAuth {
 
   /** Takes the pasted address (or bare code) and finishes the sign-in. */
   async finish(pasted: string, signal?: AbortSignal): Promise<SignIn> {
+    const r = await this.finishHeld(pasted, signal);
+    if (r.held) this.keep(r.held);
+    return r.result;
+  }
+
+  /**
+   * Sprint 6 (S6-A1 b): finishes the sign-in with Google but keeps nothing yet. With `held`, the new sign-in can read
+   * its own profile; `keep` then puts it in place of the one before, and dropping the handle forgets it (nothing is
+   * revoked at Google: the same account may be his main sign-in).
+   */
+  async finishHeld(pasted: string, signal?: AbortSignal): Promise<{ result: SignIn; held?: HeldSignIn }> {
+    const result = await this.exchange(pasted, signal);
+    return typeof result === 'string' ? { result } : result;
+  }
+
+  /** Keeps a held sign-in in place of the one before. */
+  keep(h: HeldSignIn): void {
+    const t = this.held.get(h);
+    if (!t) return;
+    this.held.delete(h);
+    this.store.setKv(this.key.refresh, t.refresh);
+    this.keepScopes(t.granted);
+    this.keepAccess({ access_token: t.access, expires_in: t.expiresIn });
+    this.store.setKv(this.key.since, String(this.now().getTime()));
+    this.store.deleteKv(this.key.ended);
+  }
+
+  private async exchange(pasted: string, signal?: AbortSignal): Promise<SignIn | { result: SignIn; held: HeldSignIn }> {
     const w = this.waiting;
     if (!w || !this.pending()) {
       this.waiting = undefined;
@@ -229,10 +316,24 @@ export class GoogleAuth {
     // Without a scope list (Google always sends one) only reading is assumed.
     const granted = typeof t.scope === 'string' ? t.scope.split(/\s+/) : [...this.readScopes];
     if (!this.readScopes.every((s) => granted.includes(s))) return 'partial';
-    this.store.setKv(this.key.refresh, t.refresh_token);
-    this.keepScopes(granted);
-    this.keepAccess(t);
-    return this.writeScopes.length > 0 && this.writeScopes.every((s) => granted.includes(s)) ? 'connected' : 'read-only';
+    if (typeof t.access_token !== 'string' || !t.access_token) return 'failed';
+    const access = t.access_token;
+    const handle: HeldSignIn = {
+      profile: async (sig?: AbortSignal) => {
+        if (!this.held.has(handle)) throw new Error('google request failed');
+        const res = await this.fetchFn(PROFILE_URL, { method: 'GET', headers: { authorization: `Bearer ${access}` }, signal: limit(sig) });
+        if (!res.ok) throw new Error('google request failed');
+        this.clockFrom(res);
+        return res.json();
+      },
+    };
+    this.held.set(handle, { refresh: t.refresh_token, access, expiresIn: typeof t.expires_in === 'number' ? t.expires_in : 0, granted });
+    return { result: this.writeScopes.length > 0 && this.writeScopes.every((s) => granted.includes(s)) ? 'connected' : 'read-only', held: handle };
+  }
+
+  /** Sprint 6 (S6-A1 b): deletes the sign-in here only, with no revoke at Google (the same account may be his main sign-in). */
+  drop(): void {
+    this.forget();
   }
 
   /** Revokes the sign-in at Google, then deletes it here whatever Google said. True when Google confirmed. */
@@ -245,6 +346,7 @@ export class GoogleAuth {
       return false;
     } finally {
       this.forget();
+      this.store.deleteKv(this.key.ended);
     }
   }
 
@@ -265,6 +367,7 @@ export class GoogleAuth {
         continue;
       }
       if (!res.ok) throw new Error('google request failed');
+      this.clockFrom(res);
       return res.json();
     }
   }
@@ -325,6 +428,7 @@ export class GoogleAuth {
     if (res.status === 400 || res.status === 401) {
       // Google no longer accepts the sign-in (removed, or expired). Keeping it would fail forever.
       this.forget();
+      if (this.markEnd) this.store.setKv(this.key.ended, String(this.now().getTime()));
       throw new Error('google sign-in expired');
     }
     if (!res.ok) throw new Error('google request failed');
@@ -348,7 +452,7 @@ export class GoogleAuth {
   }
 
   private forget(): void {
-    for (const k of [this.key.refresh, this.key.access, this.key.expiry, this.key.scopes]) this.store.deleteKv(k);
+    for (const k of [this.key.refresh, this.key.access, this.key.expiry, this.key.scopes, this.key.since]) this.store.deleteKv(k);
     this.waiting = undefined;
   }
 

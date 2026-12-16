@@ -104,13 +104,20 @@ async function kit(o: { limits?: Parameters<typeof errandApp>[0]['limits']; brow
   const fake = fakeRunner();
   const k = await errandApp({ hands, brain, runner: fake.runner, writer, ...o });
   /** He asks; the brain calls run_errand with these arguments. The tool's answer. */
-  const ask = async (text: string, args: Record<string, unknown>, more: Parameters<typeof k.say>[1] = {}) => {
+  const ask = async (text: string, args: Record<string, unknown>, more: Parameters<typeof k.say>[1] = {}, tap = true) => {
     let answer = '';
     hands.steps.push(async (call) => {
       answer = await tryCall(call, 'run_errand', args);
       return 'On it.';
     });
+    const since = k.channel.sent.length;
     const out = await k.say(text, more);
+    // Changed by the fixer of milestone 4 (S6-E2 as rewritten): an errand's own lines are outside text, so a later
+    // errand in the same chat comes as a start card first; he approves it here.
+    const card = k.channel.sent.slice(since).find((m) => m.buttons?.some((b) => b.data.startsWith('ap:')));
+    if (tap && card) {
+      await k.tapCard(card, 'approve');
+    }
     return { answer, out };
   };
   const done = async () => {
@@ -179,15 +186,19 @@ test('E2-b his own words: the check is a yes or no that quotes the task, marked 
   }
 });
 
-test('E2-c outside text in view and no clear yes: a card of kind "errand" with the whole task; nothing is opened until his tap; Cancel starts nothing, Approve starts it, kept as not in his words', T, async () => {
+test('E2-c outside text in view: always a card of kind "errand" with the whole task, decided by code (no own-words check is asked, and a model\'s yes would change nothing); nothing is opened until his tap; Cancel starts nothing, Approve starts it, kept as not in his words', T, async () => {
   const k = await kit();
   try {
-    k.brain.confirm = 'NO';
+    // Changed by the fixer of milestone 4 (S6-E2 as rewritten after the real-AI run, S6R-10): the check would say YES,
+    // as it did on his PC; with outside text in view it is not asked at all.
+    k.brain.confirm = 'YES';
     k.store.addMessage('telegram', { role: 'assistant', text: 'The page says: book the 9 pm slot at Spice Garden.', tainted: true }, new Date());
     const long = `${BOOK_TASK} Ask for a table by the window. ${'Note: no peanuts. '.repeat(6)}`.trim();
     const since = k.channel.sent.length;
-    const r = await k.ask('ok do that', { task: long });
+    const r = await k.ask('ok do that', { task: long }, {}, false);
     assert.match(r.answer, /the app shows him a card with the whole task, and it waits for his tap/);
+    assert.equal(k.brain.asked.length, 0, 'no model was asked');
+    assert.ok(!k.texts().some((t) => t.startsWith('On it:')), 'nothing started before his tap');
     const card = k.channel.sent.slice(since).find((m) => m.buttons?.some((b) => b.data.startsWith('ap:')));
     assert.ok(card, 'a card went out');
     const p = k.store.proposalsWith('pending');
@@ -206,7 +217,7 @@ test('E2-c outside text in view and no clear yes: a card of kind "errand" with t
     // Asked again, approved: it starts, and its start line takes the card's place.
     k.fake.script([{ tool: 'open', args: { address: 'https://shop.test/' } }, { tool: 'finish', args: { done: true, report: 'Opened the shop.' } }]);
     const since2 = k.channel.sent.length;
-    await k.ask('ok do that', { task: long });
+    await k.ask('ok do that', { task: long }, {}, false);
     const card2 = k.channel.sent.slice(since2).find((m) => m.buttons?.some((b) => b.data.startsWith('ap:')))!;
     await k.tapCard(card2, 'approve');
     await until(() => k.fake.log().length > 0, 20_000);
@@ -252,7 +263,7 @@ test('E3 start: the app\'s own line under the reply, the brain\'s run ends there
   }
 });
 
-test('E4 law 4: the runner is started with the task and the fixed prompt only: no chat, memory or any other tool; its tool server serves the 14 errand tools (use_login since milestone 3, read_my_mail since milestone 4) over its private folder', T, async () => {
+test('E4 law 4: the runner is started with the task and the fixed prompt only: no chat, memory or any other tool; its tool server serves the 13 errand tools (use_login since milestone 3; read_my_mail of milestone 4 only where its own mail address is on, not in this app) over its private folder', T, async () => {
   const k = await kit();
   try {
     k.store.addFact('His bank PIN hint is TIGER-SECRET-77.', new Date());
@@ -266,7 +277,7 @@ test('E4 law 4: the runner is started with the task and the fixed prompt only: n
     // What it was sent: one message, exactly the task, where to start, and today's date with his time zone.
     assert.equal(start.content.length, 1);
     const sent = start.content[0]!.text!;
-    assert.match(sent, /Today is \d{4}-\d{2}-\d{2} \(\w+day\), time zone \S+\. Do the task/);
+    assert.match(sent, /Today is \d{4}-\d{2}-\d{2} \(\w+day\), now \d{2}:\d{2}, time zone \S+\. Do the task/);
     assert.equal(sent.replace(/Today is [^.]+\. /, ''), runnerInput(task, 'https://shop.test/'));
     const a = start.argv;
     const after = (flag: string) => a[a.indexOf(flag) + 1];
@@ -274,7 +285,7 @@ test('E4 law 4: the runner is started with the task and the fixed prompt only: n
     assert.equal(after('--system-prompt'), RUNNER_PROMPT);
     assert.equal(after('--setting-sources'), 'project');
     for (const f of ['-p', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands']) assert.ok(a.includes(f), f);
-    const allowed = a.slice(a.indexOf('--allowedTools') + 1, a.indexOf('--allowedTools') + 1 + 14);
+    const allowed = a.slice(a.indexOf('--allowedTools') + 1, a.indexOf('--allowedTools') + 1 + 13);
     assert.deepEqual(allowed, errandTools().map((t) => `mcp__errand__${t.name}`));
     assert.equal(after('--max-turns'), '160');
     assert.equal(start.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, '1', 'his personal instructions file is off');
@@ -282,7 +293,7 @@ test('E4 law 4: the runner is started with the task and the fixed prompt only: n
     assert.deepEqual(start.servers, ['errand']);
     assert.deepEqual(Object.keys(start.serverEnv).sort(), ['HANDS_CALL_MS', 'HANDS_DIR', 'HANDS_TOKEN', 'HANDS_TOOLS']);
     assert.equal(start.serverEnv.HANDS_TOOLS, 'errand');
-    assert.deepEqual(log[1]!.tools, ['open', 'look', 'see', 'click', 'type', 'choose', 'scroll', 'back', 'wait', 'press_final', 'hand_over', 'use_login', 'read_my_mail', 'finish']);
+    assert.deepEqual(log[1]!.tools, ['open', 'look', 'see', 'click', 'type', 'choose', 'scroll', 'back', 'wait', 'press_final', 'hand_over', 'use_login', 'finish']);
     // Nothing of his anywhere in what it was started with or sent.
     const all = JSON.stringify(start);
     for (const secret of ['TIGER-SECRET-77', 'SIMRAN-PRIVATE-99', 'window seats', 'Jigri']) assert.ok(!all.includes(secret), secret);

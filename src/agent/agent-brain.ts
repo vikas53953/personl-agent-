@@ -96,6 +96,8 @@ export class AgentBrain implements HandsRunner, Brain {
     /** Arguments put before the brain's own. Tests run a script in place of Claude Code with it. */
     private pre: string[] = [],
     laneCount = LANES,
+    /** Sprint 6, milestone 4: read_mail has the box "jigri" (its own mail address is on). Off: as before that feature. */
+    private jigri = false,
   ) {
     for (let k = 0; k < Math.max(1, laneCount); k++) {
       this.lanes.push({
@@ -137,7 +139,7 @@ export class AgentBrain implements HandsRunner, Brain {
   private settings(lane: number, token: string): string {
     const host = (this.lanes[lane] ?? this.lanes[0]!).host;
     const config = join(this.cwd, `hands-${lane}-${++this.spawned}.json`);
-    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token } };
+    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.jigri ? { HANDS_TOOLS: 'jigri' } : {}) } };
     writeFileSync(config, JSON.stringify({ mcpServers: { [HANDS_SERVER]: server } }), { mode: 0o600 });
     return config;
   }

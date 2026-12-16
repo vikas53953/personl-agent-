@@ -34,7 +34,10 @@ export type Forward = (name: string, args: Record<string, unknown>) => Promise<{
  * which gets the errand tools and nothing else. Chosen by the app in the settings file it writes, never by a model.
  */
 export function toolsFor(set: string | undefined): HandTool[] {
-  return set === 'errand' ? errandTools() : handTools([...TELEGRAM_REACTIONS]);
+  // Sprint 6, milestone 4: "errand-mail" and "jigri" are the same sets with its own mail address in them (read_my_mail
+  // for the runner, read_mail's box for the brain). Without them the lists are exactly as before that feature.
+  if (set === 'errand' || set === 'errand-mail') return errandTools({ mail: set === 'errand-mail' });
+  return handTools([...TELEGRAM_REACTIONS], { jigri: set === 'jigri' });
 }
 
 /** Answers one MCP message. Undefined for a notification, which gets no answer. */

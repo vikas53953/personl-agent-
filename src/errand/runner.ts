@@ -8,7 +8,7 @@ import { ClaudeProc, STREAM_ARGS, resultOf } from '../agent/claude-proc.js';
 import { HandsHost, type HostCall } from '../agent/hands-host.js';
 import { removeDir } from '../temp-sweep.js';
 import { ERRAND_SERVER, errandTools } from './runner-tools.js';
-import { RUNNER_PROMPT, runnerInput } from './runner-prompt.js';
+import { runnerInput, runnerPrompt } from './runner-prompt.js';
 
 /**
  * Sprint 6, milestone 2 (S6-E4): the runner, a second Claude process that operates the errand's browser.
@@ -65,9 +65,14 @@ export interface RunnerLike {
   run(task: string, site: string | undefined, call: HostCall, signal: AbortSignal, timeoutMs: number, more?: RunnerMore): Promise<string>;
 }
 
-/** Milestone 4 (S6-A2): what else the runner's one message carries. `mail`: the errand's mail address, read by the app. */
+/**
+ * Milestone 4 (S6-A2): what else the runner is given. `mail`: the errand's mail address, read by the app, in its one
+ * message. `mailTools`: its own mail address is on in this setup, so read_my_mail is among its tools and its prompt
+ * says how to use it; off, the tools and the prompt are exactly as before that feature.
+ */
 export interface RunnerMore {
   mail?: string;
+  mailTools?: boolean;
 }
 
 export class ErrandRunner implements RunnerLike {
@@ -90,21 +95,21 @@ export class ErrandRunner implements RunnerLike {
   }
 
   /** The arguments the runner is started with, given its settings file. The same for every errand. */
-  args(config: string): string[] {
+  args(config: string, mail = false): string[] {
     const a = [
       '-p',
       // None of Claude Code's own tools: no shell, no files, no web fetch.
       '--tools', '',
       '--mcp-config', config,
       '--strict-mcp-config',
-      '--allowedTools', ...errandTools().map((t) => `mcp__${ERRAND_SERVER}__${t.name}`),
+      '--allowedTools', ...errandTools({ mail }).map((t) => `mcp__${ERRAND_SERVER}__${t.name}`),
       '--setting-sources', 'project',
       '--disable-slash-commands',
       '--no-session-persistence',
       '--permission-prompts', 'none',
       '--max-turns', String(RUNNER_MAX_TURNS),
       '--effort', this.effort,
-      '--system-prompt', RUNNER_PROMPT,
+      '--system-prompt', runnerPrompt(mail),
       ...STREAM_ARGS,
     ];
     if (this.model) a.push('--model', this.model);
@@ -116,9 +121,9 @@ export class ErrandRunner implements RunnerLike {
     const host = new HandsHost();
     const token = randomBytes(24).toString('hex');
     const config = join(cwd, 'errand.json');
-    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, HANDS_TOOLS: 'errand', HANDS_CALL_MS: String(RUNNER_CALL_MS) } };
+    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, HANDS_TOOLS: more.mailTools ? 'errand-mail' : 'errand', HANDS_CALL_MS: String(RUNNER_CALL_MS) } };
     writeFileSync(config, JSON.stringify({ mcpServers: { [ERRAND_SERVER]: server } }), { mode: 0o600 });
-    const proc = new ClaudeProc(this.bin, () => ({ args: [...this.pre, ...this.args(config)], tag: token, ended: () => rmSync(config, { force: true }) }), cwd, 'the errand runner', false, { MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS) }, () => runnerEnv());
+    const proc = new ClaudeProc(this.bin, () => ({ args: [...this.pre, ...this.args(config, more.mailTools === true)], tag: token, ended: () => rmSync(config, { force: true }) }), cwd, 'the errand runner', false, { MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS) }, () => runnerEnv());
     try {
       const out = await proc.run(this.input(task, site, more.mail), signal, timeoutMs, [], undefined, (tag) => host.begin(call, tag));
       const parsed = resultOf(out);

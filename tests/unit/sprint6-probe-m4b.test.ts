@@ -173,7 +173,10 @@ test('B6 (S6-A1 b, /connect errands): the mailbox\'s sign-in address pasted afte
     // Ten minutes pass (or the bot restarts): the mailbox's sign-in no longer waits.
     (k.box as unknown as { waiting?: { until: number } }).waiting!.until = Date.now() - 1;
     const reply = (await k.say(`http://127.0.0.1:1/?state=${link.searchParams.get('state')}&code=4/late-code`)).join('\n');
-    assert.ok(!reply.includes('/connect google') && reply.includes('/connect errands'), `told the wrong command: ${reply}`);
+    // Changed by the fixer of milestone 4, as the lead decided: the answer names both commands, each with what it is
+    // for, and the address is handed to no sign-in (no code reached either Google).
+    assert.ok(/\/connect errands for my mailbox/.test(reply) && !reply.includes('Send /connect google to get a new link'), `told the wrong command: ${reply}`);
+    assert.ok(![...k.g.calls, ...k.g2.calls].some((c) => c.body.includes('late-code')), 'the late code was handed to a sign-in');
   } finally {
     await k.close();
   }
@@ -230,6 +233,9 @@ test('B10 (S6-A3): with the PC clock 10 minutes ahead of Google, read_my_mail as
   const googleNow = NOON;
   const pcNow = new Date(NOON.getTime() + 10 * MIN);
   const s = await mailSetup({ now: () => pcNow });
+  // Changed by the fixer of milestone 4: Google's own clock, as every Google answer carries it in its Date line (the
+  // stand-in sends one only when its clock is set). Without it the app has nothing but the PC's clock to go by.
+  s.g.clock = () => googleNow;
   s.g.mails.push(mailTo('fresh', [PLUS_ADDRESS], googleNow, 30_000, { from: 'Join Test <hello@join.test>', subject: 'Your Join Test code', body: 'Your code is 731904.' }));
   assert.deepEqual((await s.errandMail.read(5)).map((l) => l.id), ['fresh'], 'the fresh code mail is hidden by the PC clock');
 });

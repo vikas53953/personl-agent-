@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { QUIET_ARGS, endTree } from '../picture.js';
@@ -81,6 +81,18 @@ export function errandArgs(profileDir: string): string[] {
     `--user-data-dir=${profileDir}`,
     'about:blank',
   ];
+}
+
+/**
+ * The browser's environment (after the real-AI runs on his PC): the app's own, with the temp folder moved into the
+ * errand's own profile folder. Edge left empty "Importer_0_4 (N)" folders in the system's temp folder over the runs
+ * (most likely its first-run import step); whatever it drops in its temp folder now goes with the profile, which is
+ * removed after every errand. UNPROVEN on Edge until a run on his PC.
+ */
+export function errandEnv(profileDir: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const tmp = join(profileDir, 'tmp');
+  mkdirSync(tmp, { recursive: true });
+  return { ...base, TMP: tmp, TEMP: tmp, TMPDIR: tmp };
 }
 
 /**
@@ -179,9 +191,12 @@ export class Driver {
     out.on('error', () => undefined);
   }
 
-  /** Starts the browser at `bin` with `args` (errandArgs). No shell; stdin, stdout ignored; stderr read and dropped. */
-  static start(bin: string, args: string[]): Driver {
-    const child = spawn(bin, args, { shell: false, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+  /**
+   * Starts the browser at `bin` with `args` (errandArgs). No shell; stdin, stdout ignored; stderr read and dropped.
+   * `env`: the process's environment (errandEnv), else the app's own.
+   */
+  static start(bin: string, args: string[], env?: NodeJS.ProcessEnv): Driver {
+    const child = spawn(bin, args, { shell: false, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], ...(env ? { env } : {}) });
     child.stderr?.on('data', () => undefined);
     const out = child.stdio[3] as Writable;
     const input = child.stdio[4] as Readable;

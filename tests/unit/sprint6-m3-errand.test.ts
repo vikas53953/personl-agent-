@@ -66,7 +66,14 @@ async function kit(o: { page?: string | null; limits?: Parameters<typeof errandA
       await call('run_errand', { task, ...(site ? { site } : {}) });
       return 'On it.';
     });
+    const since = k.channel.sent.length;
     await k.say(task);
+    // Changed by the fixer of milestone 4 (S6-E2 as rewritten): an errand's own lines are outside text, so a second
+    // errand in the same chat comes as a start card first; he approves it here.
+    const card = k.channel.sent.slice(since).find((m) => m.buttons?.some((b) => b.data.startsWith('ap:')));
+    if (card) {
+      await k.tapCard(card, 'approve');
+    }
   };
   /** Keeps the restart record as it is while the errand runs. */
   const snapRecord = () => records.push(k.store.getKv(ERRAND_KEY) ?? '');
@@ -355,5 +362,33 @@ test('V6-f (milestone 3 fixes, S6-V6, B4): a login wanted on another site than t
     k.noLeak();
   } finally {
     await k.done();
+  }
+});
+
+test('VF-7 (after the real-AI run on his PC, S6-V2): a template checked out with CRLF line ends (git on Windows) still gives a page whose policy hashes fit: it runs in the real browser under its own policy with a signed request', T, async () => {
+  const { mkdtempSync, readFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { ErrandBrowser } = await import('../../src/errand/session.js');
+  const { buildPage, newRequest } = await import('../../src/vault-page.js');
+  const { removeDir } = await import('../../src/temp-sweep.js');
+  const lf = readFileSync(new URL('../../../docs/vault/index.html', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
+  const crlf = lf.replace(/\n/g, '\r\n');
+  const keys = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
+  const pub = Buffer.from(await crypto.subtle.exportKey('raw', keys.publicKey)).toString('base64url');
+  const html = buildPage(crlf, pub);
+  assert.ok(!html.includes('\r'), 'the page is built with LF only');
+  assert.equal(html, buildPage(lf, pub), 'the same page as from an LF checkout');
+  const page = 'https://owner.github.io/jigri-vault/';
+  const req = await newRequest(page, 'shop.example', Date.now(), keys.privateKey);
+  const profileDir = mkdtempSync(join(tmpdir(), 'vf7-'));
+  const b = await ErrandBrowser.start({ profileDir, resolver: async () => ['93.184.216.34'], audit: () => undefined, testPages: (url) => (url.startsWith(page) ? { body: html } : undefined) });
+  try {
+    await b.open(req.url);
+    const l = await b.look();
+    // The script ran (it writes the site into the page): with a policy hash that did not fit, nothing would show.
+    assert.match(l.page!.text, /shop\.example/, `the page did not run under its own policy: ${l.says}`);
+  } finally {
+    await b.close();
+    removeDir(profileDir);
   }
 });

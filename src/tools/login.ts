@@ -148,7 +148,8 @@ export async function run(args: string[], vault: Vault, io: Io, opts: { template
     const out = resolve(rest.join(' ').trim() || PAGE_OUT);
     try {
       mkdirSync(dirname(out), { recursive: true });
-      writeFileSync(out, html, 'utf8');
+      // Bytes as built (LF only), never text a platform could change on the way.
+      writeFileSync(out, Buffer.from(html, 'utf8'));
     } catch {
       say('No page was written: that file could not be written.');
       return 1;

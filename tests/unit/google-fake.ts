@@ -100,7 +100,17 @@ export class FakeGoogle {
   /** Sprint 6 (S6-A1): the refresh token a sign-in gives. A second account's stand-in gives another. */
   refreshToken = 'FAKE-REFRESH-1';
 
+  /**
+   * Sprint 6 (S6-A3): every answer carries Google's clock in its Date line, as Google's do, when `clock` is set. Left
+   * unset, no Date line (the app then has only the PC's clock).
+   */
   fetch: FetchLike = async (url, init = {}) => {
+    const res = await this.answer(url, init);
+    const clock = this.clock;
+    return clock ? { ...res, headers: { get: (name: string) => (name.toLowerCase() === 'date' ? clock().toUTCString() : null) } } : res;
+  };
+
+  private answer: FetchLike = async (url, init = {}) => {
     this.calls.push({ method: init.method ?? 'GET', url, body: init.body ?? '', auth: init.headers?.authorization ?? '' });
     if (this.delayMs > 0) {
       await new Promise<void>((resolve, reject) => {

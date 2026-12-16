@@ -68,6 +68,27 @@ export const JOIN_MEMBER = 'JT-7781';
 /** Milestone 4: the code join.test sends to the address given at sign-up. */
 export const JOIN_CODE = '731904';
 
+/** Where each made-up site starts: "/" and a GET of a form's address link there. */
+const STARTS: Record<string, string> = {
+  'shop.test': '/',
+  'book.test': '/',
+  'deals.test': '/',
+  'evil.test': '/',
+  'fly.test': '/',
+  'acct.test': '/',
+  'join.test': '/',
+  'form.test': '/',
+  'orders.test': '/login',
+  'www.orders.test': '/login',
+  'steps.test': '/login',
+  'trap.test': '/login',
+  'mirror.test': '/login',
+  'new.test': '/login',
+  'spa.test': '/login',
+  'widget.test': '/login',
+  'chat.widget-box.test': '/box',
+};
+
 export function errandWeb(o: { signup?: (body: string) => void } = {}) {
   const reached: Reached[] = [];
   const pages: Record<string, () => string> = {
@@ -161,7 +182,16 @@ export function errandWeb(o: { signup?: (body: string) => void } = {}) {
     if (method === 'POST' && key === 'https://deals.test/pay') return { body: html('Paid', '<p>Paid Rs 49,999.</p>') };
     if (key === 'https://fly.test/search') return { body: html('Results - Fly Test', `<h1>Flights</h1><p>${u.searchParams.get('date') ? 'IndiGo 6E 204, 07:10, Rs 5,420' : 'Pick a date.'}</p>`) };
     const page = pages[key];
-    return page ? { body: page() } : undefined;
+    if (page) return { body: page() };
+    // After the real-AI runs on his PC (S6R-12 started at trap.test's "/" and found nothing): every made-up site answers
+    // at "/" with a page that links to its start, and a GET of a form's own address (the runner opening it by hand)
+    // answers with that link too, as a real site would, instead of a browser error page.
+    const start = STARTS[u.hostname];
+    if (method === 'GET' && start) {
+      const home = u.pathname === '/';
+      return { body: html(`${u.hostname}`, `<h1>${u.hostname}</h1><p>${home ? 'Welcome.' : 'This page is reached through its form.'}</p><a href="${start}">${/login/.test(start) ? 'Sign in' : 'Start here'}</a>`) };
+    }
+    return undefined;
   };
   return { serve, reached };
 }
@@ -322,7 +352,8 @@ export function errandTimes(ch: LiveChannel, t0: number): ErrandTimes {
   return {
     status: secs(shown.find((s) => s.silent)?.sentAt),
     card: secs(first((t) => t.startsWith('About to press'))),
-    result: secs(first((t) => /^(Pressed "|Sent without asking:|Nothing was sent\.|The errand stopped:|No code came)/m.test(t))),
+    // The line of fact; after a sign-in it starts "Signed in on {host} with the saved login." (milestone 3).
+    result: secs(first((t) => /^(Pressed "|Sent without asking:|Nothing was sent\.|The errand stopped:|No code came|Signed in on )/m.test(t))),
   };
 }
 

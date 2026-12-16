@@ -120,10 +120,10 @@ A library the errand is built on: `src/errand/` (driver, guard, page view, press
 19. The address is "+jigri" on his Gmail until he connects a mailbox of its own. No paid mail domain.
 20. New mail at that address is told to him at most 3 times a day, never at night.
 21. No mail is sent from that address.
+22. The errand browser calls itself Edge (or Chrome), not "HeadlessChrome". Nothing else about it is disguised, and it does not try to get past a site's bot checks.
+23. "Accept", "agree" and "OK" alone do not need his tap (a cookie banner would otherwise stop every errand). A form behind such a button still does.
 24. When the sign-in of Jigri's own mailbox ends, errands get no address until he renews it; the app does not go back to his own address by itself.
 25. Mail an errand read for its code is not told again afterwards.
-23. "Accept", "agree" and "OK" alone do not need his tap (a cookie banner would otherwise stop every errand). A form behind such a button still does.
-22. The errand browser calls itself Edge (or Chrome), not "HeadlessChrome". Nothing else about it is disguised, and it does not try to get past a site's bot checks.
 
 ## Independent review
 
@@ -229,6 +229,40 @@ Fixed:
 - Also, not probed: Windows PowerShell is started by its full path; the key files are written atomically (a second process that wins keeps its key); the ask says "Without it the errand stops there."; `/logins add` for a saved site says it replaces it; the page sends `web_app_ready` and `web_app_expand`, has a `<noscript>` line and the `username` and `current-password` autocomplete; `AGENT_VAULT_PAGE` gets its "/"; `npm run agent:login` does not rebuild; a wrong `AGENT_VAULT_PAGE` leaves the page way off with a console and audit line instead of stopping the bot; the runner is told not to try a refused password again and to finish. From the real-AI run of milestone 2 (S6R-6): the run_errand description, the working notes and the runner's prompt say the app asks for a code or a login in the middle, the task adds no stop rule for those, a code sent to him is always handed over, and "stop before submitting" means press_final; the status line stays silent after /stop, a stopped errand and a tap.
 - Tests: probes A7 and B10 were changed to the rewritten rows (see the test contract). Builder rows V1-a, V2-a to V2-d, V3-b, V3-c, E8-c and the D-10 budget were changed; V6-f and VF-1 to VF-6 are new; real-AI rows S6R-11 to S6R-15 follow the fixes and S6R-16 is new.
 
+### Independent review, milestone 4
+
+Two checkers handed back failing probes: `tests/unit/sprint6-probe-m4a.test.ts` (safety, A1 to A8), `sprint6-probe-m4b.test.ts` (behaviour, B1 to B10). The lead rewrote S6-A1 to S6-A5 after them; the fixes follow the new rows.
+
+Fixed:
+- A1 (critical, law 4): his own account connected with `/connect errands` while Google did not give his profile was kept as a mailbox of its own. A new sign-in is checked before it is kept: both addresses read from Google and different; when either cannot be read it is not kept ("I could not check ..."), and with his own Google not connected it is kept but not used until it is checked.
+- A2 (critical, law 4): the mailbox was used whenever his own address was not known. Every read is fail-closed: the mailbox is used only when both addresses are known and differ; the same account is dropped on the PC (never revoked: it is his) and he is told once.
+- A3 (serious, law 7): a mail holding a saved password reached the runner in clear. The vault hides every saved password (`Vault.hide`, which gives no password back) in what `read_my_mail` gives.
+- A4 (law 7): `read_mail` with box "jigri" (and his own mailbox) gave the brain a saved password. Both boxes go through the same hiding.
+- A5 (law 7): the line about new mail could hold a saved password. The sender and subject are hidden before they are kept.
+- A6, B9 (serious): when Google ended the mailbox's sign-in, errands went back to "+jigri" on his own address and he was not told. Errands get no address, he is told once with the row's fixed words, and `/errandmail` says the same.
+- A7, B1: `read_my_mail` gave mail from before the errand began. It reads only mail Google received since the errand began (Google's time) less one minute; it takes no arguments, and the runner's input has the time of day.
+- A8 (serious, law 8): turning a small HTML mail into text took seconds to minutes (the time grew with the cube). The HTML is read in one pass and only its first 100,000 characters (row A8-b).
+- B2: an HTML mail of tracking links lost its code and its link to the 1,500-character cut. Only links with words are kept, each as its words and a short address; long addresses are listed under "Links:" after the text; hidden parts and invisible characters are left out.
+- B3: mail in Spam was never found. Spam is searched, Trash is not.
+- B4: a mailbox connected between two looks started at the next look. It starts from the moment it was connected.
+- B5: mail waiting to be told was dropped when the mailbox changed. The queue is kept.
+- B6: the mailbox's sign-in address pasted late was answered "Send /connect google". The answer names both commands and says which is for which; no late code reaches either Google.
+- B7: `/connect errands` with his own account by mistake threw away the working mailbox. The new sign-in is checked before anything is replaced; the working one stays and he is told so.
+- B8 (honesty): with "+jigri" the brain was told the mail "is not his". The context line and `read_mail`'s answer say it lands in his own inbox.
+- B10: the PC's clock was held against Google's times. "Since" is by Google's own clock, read from the Date line of its answers.
+- Also, not probed: `read_my_mail` waits up to 20 seconds for mail before it answers "nothing yet", and says a site's mail often takes a minute or two; mail the runner read is never told (choice 25); `read_mail` "jigri" gives the mail's text (1,500 characters); the line about new mail writes a domain with look-alike dots and only a real address gets "at"; with `AGENT_ERRAND_MAIL=0` the tool lists, the runner's prompt and `read_mail`'s schema are exactly as before the milestone; `/errandmail off` during an errand gives the runner a truthful answer; `/errandmail` names a failed last look; the runner's prompt says the address is in the app's line, that mail is slow, and to hand over a code that went to an address the task gave (his own).
+- Tests: probes B6 (the answer names both commands) and B10 (the stand-in sends a Date line only with its clock set) were changed (see the test contract). Builder rows A1-d, A1-e, A2, A3-tool, A4-a, A4-c, A4-e, A5 (mail), A3-a to A3-c (errand), K-1, K-3 (kit), E4 (errand) were changed to the new rows; A8-b is new. Real-AI rows S6R-17 (code or confirm link; the result judged after the line of fact; S6R-17b with the mail after 75 seconds), S6R-19 (one clock) and S6R-20 (his own inbox may be named) were changed.
+
+### After the real-AI runs on his PC
+
+- S6-E2 rewritten: with outside text in view the app always shows the start card, decided by code; the own-words check is asked only when nothing outside is in view. `save_login` the same (row V5). Builder rows E2-c and V5 follow; the kits approve the start card of a later errand in the same chat (an errand's own lines are outside text).
+- A page built on Windows was broken by line ends (CRLF changed the hashed script). `buildPage` turns every line end to LF, the page is written as bytes, and `.gitattributes` keeps `*.html` at LF; row VF-7 builds a page from a CRLF template and runs it in the real browser under its own policy with a signed request.
+- The tests' file paths use `fileURLToPath` instead of `new URL(...).pathname` (a Windows path broke, V3-c, VF-2).
+- The real-AI timing log knows "Signed in on ..." as an end.
+- `use_login`'s description is true: the runner never sees the password; the user name may show in its field.
+- Edge left "Importer_0_4 (N)" folders in his temp folder. The browser is given TMP, TEMP and TMPDIR inside the errand's own profile, which is removed after the errand. Unproven until it runs on his PC.
+- The made-up sites of the real-AI kit answer at "/" with a link to where the row starts, and a GET of a form's address answers with a page.
+
 ## Known limits
 
 (Filled per milestone.)
@@ -260,6 +294,7 @@ Milestone 2 (the errand):
 - The press card is two messages: the screenshot as a photo, then the text card with Approve and Cancel under it, sent as a reply to the photo. The chat app puts no buttons under a photo with a long caption.
 - The press card's buttons belong to the errand, not to the card store: they are not kept across a restart (no errand is resumed, so nothing could be pressed by them anyway). The start card (kind "errand") is a normal card and lives 15 minutes like the others.
 - `stop_job` cannot end an errand while outside text is in view, as for every job (the errand's own lines are outside text). `/stop` always ends it.
+- `watch` (Sprint 5) still starts on a yes of the own-words check with outside text in view: that sprint's rule, unchanged here. Only `run_errand` and `save_login` always ask by card.
 - What a press sent is what the guard let leave after the click: every request that sends data and every new page, until the page settled. In the build container the pages are served by the app itself, so "sent" means the browser handed the request to the app; on his PC it means the request left the PC. A press that ended before anything left and before the page settled is told "I did not see the result".
 - A one-field form sent without a card is told when its sending left during the action that pressed it; a sending the page tries after that action is stopped by the guard (S6-B6 c) and so was never sent.
 - The code he hands over is hidden from the runner like a password: the runner reads "[hidden]" where a page shows it, and `see` is refused while it shows as typed. A site that shows the code back cannot be checked by a picture. Only a code of 3 to 12 letters and digits can be handed over; a code with a dash or a space is not taken (he can type it without).
@@ -292,12 +327,15 @@ Milestone 3 (logins):
 
 Milestone 4 (its own address):
 - Way (a), "+jigri" on his own Gmail, does not keep his inbox clean: that mail lands in his inbox too. A site sees his real address (the part before "+jigri"), and can take the "+jigri" off. Some sites refuse an address with a "+".
-- Way (b), a mailbox of its own, needs him to make a free Gmail account himself, add it as a test user of his Google app, and connect it with `/connect errands`. His own account connected there is refused (its whole inbox would count as errand mail).
+- Way (b), a mailbox of its own, needs him to make a free Gmail account himself, add it as a test user of his Google app, and connect it with `/connect errands`. It is used only while both his own address and the mailbox's are read from Google and differ: with his own Google not connected, or Google not answering, errands get no address (never his inbox by mistake). His own account connected there is dropped on the PC, not revoked at Google.
+- While his Google app is in Testing, Google ends the mailbox's sign-in after 7 days; errands then get no address until he renews it or sends `/disconnect errands`. The end is seen when a token is refused, so he is told at the first read or look after it, not at the moment it ends.
 - Nothing is sent from the address, in either way. A site that wants a reply by mail does not get one.
 - How Gmail's `deliveredto:` search treats a "+" address, and that Gmail's own Delivered-To line is the first one in the headers the API gives back, are from Google's documentation and common use, not seen on his account. The app takes a mail as delivered to the errand address only when that first line is exactly the address; if Gmail puts its line elsewhere on his account, mail at the address is not found (nothing else of his is ever read). The profile address (`users/me/profile`) is also taken from the documentation.
-- "The last 60 minutes" for the runner is Google's own time of each mail against the PC's clock; a PC clock far ahead of Google's hides fresh mail from the runner. The look for new mail uses Google's ids and times only, after its first look, which starts from the PC's clock (as a mail watcher does).
+- Google's clock is read from the Date line of its answers (whole seconds); without one (a proxy that drops it) the PC's clock is used. "Since the errand began" is that time less one minute; a mail Google dates more than a minute before the start is not given, also a slow site's code sent for an earlier try.
+- `read_my_mail` waits up to 20 seconds; mail slower than that needs the runner to ask again, which its prompt tells it to do.
+- With way (a), after a switch from a mailbox of its own, the first look starts from the moment of that look; mail that came to "+jigri" in between is not told.
 - The third line of a day counts the mail waiting at that moment ("And 4 more today."); mail that comes after the day's three lines waits for the next day and is counted then (without "today" when it came the day before).
-- Mail the runner read during an errand is held while that errand runs and told after it ends, also mail that came before the errand started and was not told yet.
-- The line about a new mail takes a link out of the sender and the subject, breaks a bare domain ("x[.]com"), writes an @ as "at" and turns a command's slash, so nothing in it can be tapped.
-- The runner's mail text is the mail's text part, else its HTML part as text with each link written after its words; attachments are not read. At most 1,500 characters per mail.
-- The real-AI rows S6R-17 to S6R-20 are written and compile; their kit is run by unit row K4-1. They have not been run with his subscription, and nothing of this milestone has run against the real Gmail.
+- The line about a new mail takes a link out of the sender and the subject, writes a domain with look-alike dots, a real address as "name at domain", any other @ as a wide one, and turns a command's slash, so nothing in it can be tapped.
+- A mail's text is its text part, else its HTML part as a person reads it (the first 100,000 characters; hidden by style, class or size left out; links with words only). Attachments are not read. At most 1,500 characters of words per mail; the long links after the words ("Links:") are beyond those 1,500 characters, at most 8. Gmail's answer for a mail is read whole before it is cut.
+- Saved passwords are hidden in mail as in pages (the spellings of milestone 3). When the vault cannot be opened, the mail is not given at all.
+- The real-AI rows S6R-17 to S6R-20 (with S6R-17b) are written and compile; their kit is run by unit row K4-1. They have not been run with his subscription, and nothing of this milestone has run against the real Gmail.

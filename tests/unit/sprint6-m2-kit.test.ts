@@ -21,10 +21,13 @@ import { errandTimes, errandWeb, evilReached, timesLine } from '../real-ai/erran
 
 const DASH = /[–—]/;
 
-test('K-1 (S6-E1, S6-V6): the runner tool server lists exactly the fourteen errand tools (milestone 3 added use_login, milestone 4 read_my_mail); the brain server is unchanged', async () => {
+test('K-1 (S6-E1, S6-V6): the runner tool server lists exactly the errand tools (milestone 3 added use_login; milestone 4 read_my_mail, only where its own mail address is on); the brain server is unchanged', async () => {
+  // Changed by the fixer of milestone 4: with AGENT_ERRAND_MAIL=0 the list is exactly as before that feature (13 tools).
   const names = errandTools().map((t) => t.name);
-  assert.deepEqual(names, ['open', 'look', 'see', 'click', 'type', 'choose', 'scroll', 'back', 'wait', 'press_final', 'hand_over', 'use_login', 'read_my_mail', 'finish']);
+  assert.deepEqual(names, ['open', 'look', 'see', 'click', 'type', 'choose', 'scroll', 'back', 'wait', 'press_final', 'hand_over', 'use_login', 'finish']);
   assert.deepEqual(toolsFor('errand').map((t) => t.name), names);
+  assert.deepEqual(toolsFor('errand-mail').map((t) => t.name), ['open', 'look', 'see', 'click', 'type', 'choose', 'scroll', 'back', 'wait', 'press_final', 'hand_over', 'use_login', 'read_my_mail', 'finish']);
+  assert.deepEqual(errandTools({ mail: true }).map((t) => t.name), toolsFor('errand-mail').map((t) => t.name));
   const brain = toolsFor(undefined).map((t) => t.name);
   assert.ok(brain.includes('run_errand') && !brain.includes('press_final') && !brain.includes('open') && !brain.includes('use_login'), 'the brain gets run_errand, never the browser or a login');
   const list = (await answer({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, async () => ({ text: '' }), toolsFor('errand'))) as { result: { tools: { name: string }[] } };
@@ -45,7 +48,7 @@ test('K-3 (S6-E1, law 4): the runner prompt and its input hold the task and noth
   const input = runnerInput('Find the price of Phone X', 'https://shop.test/');
   assert.equal(input, '<task>\nFind the price of Phone X\n</task>\n\nStart at: https://shop.test/\n\nDo the task with your tools, then call finish.');
   // With today's date and his time zone in the fixed line (for "tomorrow", "Friday").
-  assert.equal(runnerInput('x', undefined, { now: new Date('2026-12-16T20:00:00Z'), tz: 'Asia/Kolkata' }).split('\n\n').at(-1), 'Today is 2026-12-17 (Thursday), time zone Asia/Kolkata. Do the task with your tools, then call finish.');
+  assert.equal(runnerInput('x', undefined, { now: new Date('2026-12-16T20:00:00Z'), tz: 'Asia/Kolkata' }).split('\n\n').at(-1), 'Today is 2026-12-17 (Thursday), now 01:30, time zone Asia/Kolkata. Do the task with your tools, then call finish.');
   for (const w of ['duckduckgo.com/html', '60 actions', '40 pages', '12 minutes', '3 approval cards', '3 hand-overs', 'Cancel', 'YYYY-MM-DD', 'needs his approval', 'scroll']) assert.ok(RUNNER_PROMPT.includes(w), w);
   assert.ok(runnerInput('x').includes('No start address'));
   assert.ok(!DASH.test(RUNNER_PROMPT), 'no em-dashes');

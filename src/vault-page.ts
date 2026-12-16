@@ -95,7 +95,10 @@ const cspHash = (t: string) => `'sha256-${createHash('sha256').update(t, 'utf8')
  * content policy's script and style hashes computed for the text that results. Without a key: the template with its
  * hashes made right (it refuses every request). Throws on a template that is not the page.
  */
-export function buildPage(template: string, publicKey?: string): string {
+export function buildPage(templateIn: string, publicKey?: string): string {
+  // A checkout on Windows (core.autocrlf) gives the template CRLF line ends; a browser reads a script's text with LF,
+  // so hashes made over CRLF never match and the page refuses everything. The page is built with LF only.
+  const template = templateIn.replace(/\r\n?/g, '\n');
   if (!KEY_LINE.test(template)) throw new Error('not the page template');
   if (publicKey !== undefined && !/^[A-Za-z0-9_-]{87}$/.test(publicKey)) throw new Error('not a public key');
   const html = publicKey === undefined ? template : template.replace(KEY_LINE, `const SIGNING_KEY = '${publicKey}';`);
