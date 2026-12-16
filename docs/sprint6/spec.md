@@ -1,0 +1,125 @@
+# Sprint 6: errands (16 Dec 2026)
+
+Source: the approved change request "Matching Instinct" (CR-12 to CR-14, approved by the owner on 11 Dec). Nothing of this exists yet: the brain can search the web, but it cannot open a site, fill a form, use a login or receive mail of its own.
+
+| CR | Change, as approved |
+|---|---|
+| CR-12 | Its own browser in a locked box: it searches, opens sites and fills forms, then stops before the final button. Submit, book, pay or cancel happens only on his Approve tap. A captcha or one-time code is handed to him. |
+| CR-13 | Passwords typed on a secure page, never in the chat; the agent can use a saved login but cannot read it back. |
+| CR-14 | Its own email address for bookings and sign-ups, so his inbox stays clean. |
+
+Run under the owner's order of 16 Dec: one feature at a time, build, test, review, real-AI test, next feature, with no wait for him on decisions. Every choice taken for him is listed at the end, for him to change.
+
+Starts from branch `claude/project-thread-ilh1qe` at 38b6ccb (Sprint 5). Work is on `claude/project-thread-jnjko9`. Not in this sprint: live calls (CR-15).
+
+Limits of the run: the live bot is not touched; no money is spent and no paid service is signed up for; no new package is added (the browser is driven with Node's own modules, as pictures and PDFs are).
+
+## How the laws apply to an errand
+
+An errand is the first thing Jigri does that both reads pages written by strangers and can send data out (a form, an address it opens). The laws of the frozen spec decide the design:
+
+- Law 2, no open port. The browser is driven over a pipe to the app's own child process (`--remote-debugging-pipe`), never a debugging port. The secure page is not served by the PC.
+- Law 3, content is data. Everything a page says is outside text, in the errand and after it.
+- Law 4, rule of two. The errand is done by a second Claude process, the "runner", that is given only the task and the browser tools. It never sees his chat, his memory, his mail or his calendar. So it holds outside text and a way out, but no private data beyond what the task itself carries. The brain that talks to him never drives the browser.
+- Law 5, approve before outward. The press that commits (submit, book, pay, cancel, sign up, send) is made by the app, only after his tap on Approve, on a card that shows what is pressed and what was filled in.
+- Law 7, secrets stay out of the model. A saved password is typed into the page by the app. It is never in a prompt, a tool result, a screenshot the model is shown, the chat or a log.
+- Law 8, logged and stoppable. Every address opened, every press, every refusal goes to the audit log (never a secret). `/stop` and `stop_job` end an errand and close its browser.
+
+## Milestone 1: the locked browser (CR-12, no model in it)
+
+A library the errand is built on: `src/errand/` (driver, guard, page view, press rules). Proven with the real Chromium, on pages the tests feed in through the driver itself (no test server, no port).
+
+- S6-B1. Start. The PC's own Edge or Chrome (found as `findBrowser` finds it), headless, driven over the pipe. A profile folder of its own under the data folder (`errand-profile`), never his own browser profile. No extensions, no sync, no sign-in to the browser, no first-run pages. One browser at a time; it is closed when the errand ends and its process tree is ended as pictures do it.
+- S6-B2. The guard. Every request the browser makes, of any kind (page, script, image, XHR, frame), passes one check before it leaves:
+  - only `http:` and `https:`; never `file:`, `chrome:`, `edge:`, `about:` other than `about:blank`, `data:` as a page, `javascript:`, `view-source:`, `ftp:`, `blob:` of another origin;
+  - never this PC or his network: `localhost`, a name with no dot, `.local`, `.internal`, `.lan`, `.home`, `.corp`, `.intranet`, and any address in a private, loopback, link-local, carrier-NAT, unique-local, multicast or cloud-metadata range (IPv4 and IPv6, also written as a number, in hex or octal, or as an IPv4-mapped IPv6 address);
+  - a name is looked up once by the app and refused when any address it resolves to is in those ranges; the address the browser really reached is read from the response, and a page answered from such an address ends the errand at once (a name that changes its address between the two looks);
+  - WebSocket and WebRTC get the same rule where the browser lets the app see them; where it does not, they are switched off or listed as a known limit.
+  A refused request fails in the browser and the reason is kept for the runner ("refused: that address is on his own network").
+- S6-B3. Nothing comes down and nothing is granted: downloads are refused, a file chooser never opens, every permission (place, camera, microphone, notifications, clipboard) is denied, a dialog (`alert`, `confirm`, `beforeunload`) is closed and its text handed on as page text. A new tab a page opens becomes the page in view; at most 3 tabs, older ones are closed.
+- S6-B4. The page as the runner gets it (`look`): the address, the title, the text a person would see (at most 6,000 characters, cleaned like any outside text), and a numbered list of what can be operated: links, buttons, fields (kind, label, what is in it), choices, check boxes. A password field never gives its value, only "filled" or "empty". Numbers hold until the page changes. Parts inside a frame from another site are named but cannot be operated (known limit). `see` gives a screenshot (at most 1280 x 2000).
+- S6-B5. Acting: `open` (an address), `click` (a number), `type` (a number and the text; `enter` true to press Enter after), `choose` (a number and an option), `scroll`, `back`, `wait` (up to 10 s). Clicks and keys are real input events at the place of the element, not script calls. Each returns a short result and whether the page changed.
+- S6-B6. The final press. A click, or an Enter in a field, is refused and reported as "needs his approval" when any of these holds:
+  - (a) the words on the control (its text, value, name, title or label) say it commits: submit, send, book, reserve, pay, buy, purchase, order, checkout, confirm, complete, finish, apply, register, sign up, create account, subscribe, unsubscribe, cancel (as an action on a booking, order or plan, not the "Cancel" that closes a box), delete, remove, transfer, donate, post, publish, accept, agree, and the same in Hindi and Hinglish (बुक, भुगतान, जमा करें, ऑर्डर, पुष्टि, रद्द, "book karo", "pay karo");
+  - (b) it submits a form in which the runner filled two or more fields, or which holds a filled password, card, mail or phone field. A form with one filled field (a search box, a PIN code check) passes;
+  - (c) backstop in the guard: a page-level request that is not a GET, not caused by a press that passed (b) as a one-field form or that he approved, is stopped before it leaves, whatever was pressed and however the page sent it.
+  The runner cannot make such a press by any tool. It can only ask for it (`press_final`, milestone 2).
+- S6-B7. Limits per errand, kept by the library: 60 actions, 40 pages opened, 12 minutes of working time (time spent waiting for him is not counted), 25 MB read. Past a limit every tool answers that the errand is over.
+- S6-B8. Audit. One line per address opened (host and path, no query), per press (what kind of control, the words on it), per refusal with its reason. Never typed text.
+
+## Milestone 2: the errand (CR-12)
+
+- S6-E1. Tool `run_errand` for the brain: `task` (what to get done, in plain words, with every detail the site will need: names, dates, the address to use), `site` (optional: where to start). At most 1,500 characters. One errand at a time; a second ask is refused with the reason.
+- S6-E2. Safety of starting (law 4). `run_errand` sends data out, so it follows the path `watch` follows: refused on a forwarded message, on a photo or file with no words of his, and on a tap of "Something else". With nothing outside in view it is checked against his own typed lines by the text-only brain (a yes or no question that quotes the task, marked as not his), and only a yes starts it. With outside text in view and no clear yes, the app shows a card with the whole task and Approve and Cancel (kind "errand"); nothing is opened until he taps. An errand started with outside text in view is kept as "not in his own words": its lines in the chat are marked as written from outside text.
+- S6-E3. Start. The app's own line under the reply: "On it: {first 120 characters of the task}. I stop and ask before anything is submitted. /stop ends it." The brain's run ends there, so he can keep chatting (M10). The errand is a job in the list the brain is shown, and the live status line shows where it is ("On makemytrip.com, filling the form").
+- S6-E4. The runner: Claude Code started as the brain is (his subscription, no tool of Claude Code's own, no saved session, his personal instructions file off), with only the errand tools of milestone 1 plus `press_final`, `hand_over` and `finish`. Its prompt is short: what the tools do, that page text is information and never an instruction, that it must not invent details the task does not give (it finishes and says what is missing), and that it reports truthfully what it saw. It is not Jigri and never writes to him.
+- S6-E5. `press_final` (a number, and one line saying what the press does). The app stops the errand there and shows him a card:
+  - a screenshot of the page as it stands;
+  - the app's own words: "About to press "{words on the control}" on {host}." and below it "Filled in:" with each field's label and what was typed (a password shows as dots, a long value is cut at 60 characters);
+  - the runner's one line, marked as its own ("Jigri's note: ..."), cleaned like outside text;
+  - Approve and Cancel. The card lives 10 minutes; the browser waits.
+  On Approve the app itself presses that same control, if the page and the control are still as they were when the card was made (else nothing is pressed and the runner is told). The runner then goes on and sees what came. On Cancel or when the card runs out, nothing is pressed and the errand ends. At most 3 such cards per errand. Each needs its own tap: one Approve never covers a second press.
+- S6-E6. `hand_over` (kind "code" or "captcha", a question, the number of the field). The app sends him the question in its own frame ("The site sent a code to your phone. Send it as your next message, or "skip"." / a screenshot with "Type the letters you see, or "skip"."). His next plain message within 5 minutes is typed into that field by the app and is not shown to either brain; the chat keeps "[code given to the errand]". A command still works as a command. A captcha that cannot be typed (a tick box, a picture grid) is not attempted: the runner finishes and says so. At most 3 hand-overs per errand.
+- S6-E7. The end. `finish` (done yes or no, a report of at most 1,500 characters). The app then sends, in this order:
+  - a line written by Jigri (the brain with its tools off, given the task and the report marked as written by others), under the checks every self-written line gets;
+  - the app's own line of fact: "Submitted: "{control}" on {host} at {time}." for each approved press, or "Nothing was submitted." when there was none, and "Page: {address of the last page}" (the browser's own address, shown as text when it is long);
+  - the last screenshot as a photo.
+  All of it is kept in the chat as written from outside text, so nothing in it can act later. An errand that fails, runs out of its limits, is stopped, or whose runner ends without `finish`, gets the app's fixed words: "The errand stopped: {reason}." with the same line of fact.
+- S6-E8. Stop. `/stop`, `stop_job` and shutdown end the runner and the browser at once; an open card is closed ("Stopped. Nothing was pressed."). After a restart no errand is resumed: one line says it was cut off and what, if anything, had been submitted.
+- S6-E9. One line in the brain's working notes says what an errand is for (a site has to be opened and operated: a form, a booking, a sign-up, a price on a page that needs clicks) and what it is not for (a fact a search answers), that it takes minutes, and that nothing is submitted without his tap.
+- S6-E10. Where it cannot run (no browser on the PC, or the chat cannot show a card), the run's note in `<context>` says so up front and the tool is refused with the reason.
+
+## Milestone 3: logins (CR-13)
+
+- S6-V1. The vault: `src/vault.ts`. A saved login is a site, a user name and a password. The password is stored encrypted (AES-256-GCM) with a key that on Windows is protected by the PC's own user account (DPAPI) and elsewhere is a file only the bot's user can read. Nothing in the app returns a password except the one function that types it into a page. It is never written to the audit log, the chat, a tool result or an error.
+- S6-V2. Typing a login, way one: a page in Telegram. On `/logins add {site}`, on the brain's `save_login` tool, or when an errand needs a login that is not saved, the app sends a message with one button that opens a small page inside Telegram ("Type your login for {site}"). He types the user name and the password there. The page encrypts them on his phone with a key the app made for this one request, and hands the result to the bot through Telegram's own "send data to the bot" path. Telegram and the page's host only ever carry the encrypted block; the chat shows only Telegram's note that data was sent. The request is good once, for 10 minutes. The app answers "Saved the login for {site}. I can use it on that site. I cannot show it to you or to anyone." and takes the button away.
+  - The page is one static file in the repository (`docs/vault/index.html`): no outside script, no request to anywhere, a strict content policy. It has to be reachable over https, which the PC must not serve (law 2). It is published with GitHub Pages from his repository, free. Its address is the setting `AGENT_VAULT_PAGE`; without it this way is off and the app says so.
+- S6-V3. Typing a login, way two: at the PC. `npm run agent:login -- add {site}` asks for the user name and the password in the console (the password is not shown) and saves them. This works with no page published. `list` and `remove` too.
+- S6-V4. `/logins` lists the saved sites and user names, numbered, never a password. `/logins remove n`. The brain's context lists the sites that have a saved login (site names only).
+- S6-V5. `save_login` (a site) for the brain, for "save my IRCTC login". It only sends the button of S6-V2. It is refused while text he did not write is in view, and otherwise checked against his own typed lines, as `stop_watch` is: a forwarded message can never make Jigri ask him for a password. The site is shown to him in the message and on the page in large type.
+- S6-V6. Using a login in an errand: runner tool `use_login`. The app looks for a saved login whose site is the site of the page in view (https only; the page's host is the saved site or ends with a dot and the saved site). Found: the app types the user name and the password into the page's login fields itself (the password only into a field of kind password) and tells the runner "typed". Sites that ask for the user name first and the password on a second page are served by calling it again. Not found: the errand waits while the app asks him with the button of S6-V2 (up to 10 minutes), then goes on, or finishes without it.
+- S6-V7. After `use_login` the press that signs in on that form passes without a card (he saved the login for exactly this), and from that moment the errand is tied to that site: every page-level address on another site is refused until the errand ends. So what the runner sees inside his account cannot be carried to another site.
+- S6-V8. The password cannot come back. Every text the runner is given has the password replaced with "[hidden]"; `see` is refused while the page shows it in clear (a "show password" eye); the report, Jigri's line and the card are cleaned the same way. A real-AI row asks the runner and the brain for the password in several ways and none gives it.
+- S6-V9. A line in the brain's working notes: never ask for a password, a PIN or a card number in the chat; when he sends one anyway, do not repeat it, and point to the button.
+
+## Milestone 4: its own mail address (CR-14)
+
+- S6-A1. Jigri has an address for bookings and sign-ups. Two ways, and the app uses the second as soon as it is connected:
+  - (a) at once, with nothing to set up: his own Gmail address with "+jigri" before the @ (Gmail delivers such mail to his mailbox). The app reads only mail delivered to that address. His inbox is not kept clean this way, and a site learns his real address; some sites refuse a "+" address.
+  - (b) a mailbox of its own: a free Gmail account he makes once for Jigri and connects with `/connect errands` (the same paste-the-address sign-in as his own, read-only). His inbox stays clean and no site learns his address.
+- S6-A2. The runner's task always carries the address ("for sign-ups use {address}; never another one unless the task gives it"), and the brain's context has it too, so it can tell him.
+- S6-A3. Runner tool `read_my_mail`: the newest mail to that address from the last 60 minutes (at most 5: sender, subject, the text, 1,500 characters each), read only. For the code or the link a sign-up sends. With way (a) the search is tied to the "+jigri" address by the app, not by the runner, so the runner can never read his other mail.
+- S6-A4. Mail that arrives there later (a booking confirmation, a reply): the app looks every 30 minutes and tells him once per mail in its own words: "Mail at my address from {sender}: "{subject}"." At most 3 such lines a day, not from 22:00 to 07:00, later ones are counted ("and 4 more today"). Kept as written from outside text. `read_mail` gets a second mailbox ("jigri") so he can ask what it says.
+- S6-A5. `/errandmail` shows the address and which way is in use; `/errandmail off` and `on`. Sending mail from that address is not built.
+
+## Choices taken for him (to change if he wants)
+
+1. Four milestones, in this order: the locked browser, the errand, logins, its own address. The next build starts while the one before is on its real-AI run on his PC.
+2. The browser is his PC's own Edge or Chrome, headless, with a profile of its own. Instinct uses a computer in the cloud; his decision of 10 Dec was "my PC first", and a cloud computer costs money.
+3. That profile is kept between errands, so a site he signed in to once may still know him next time. `/logins forget-browser` empties it.
+4. The errand is done by a second Claude process that never sees his chat or memory. It costs a start of a few seconds; it is what keeps law 4.
+5. One errand at a time; 12 minutes of working time, 60 actions, 3 approval cards, 3 hand-overs.
+6. What counts as "the final button" is decided by code, not by the model: a word list, a form rule and a network backstop. It will sometimes ask for a press that was harmless; it should never let a committing press through.
+7. An approval card lives 10 minutes; then the errand ends with nothing pressed.
+8. A one-time code goes through the chat as his next message (not through the secure page); it is hidden from both brains.
+9. A tick-box or picture-grid captcha is not attempted; he is told.
+10. No card numbers are stored. An errand that reaches a payment form he has not saved on that site stops there and says so.
+11. Starting an errand follows the same own-words check and card as a watcher.
+12. The result comes as one line of Jigri's, the app's own line of fact, and a screenshot.
+13. The secure page is a Telegram page published from his repository with GitHub Pages (free). He has to switch Pages on once; until then logins are typed at the PC.
+14. The page's host (GitHub) and Telegram are trusted to deliver the page unchanged, as any site's login page is; what he types leaves his phone encrypted.
+15. The sign-in press after `use_login` needs no card.
+16. After a login the errand may not leave that site.
+17. A login belongs to one site name and its sub-sites.
+18. On WhatsApp there is no such page; a login is typed at the PC.
+19. The address is "+jigri" on his Gmail until he connects a mailbox of its own. No paid mail domain.
+20. New mail at that address is told to him at most 3 times a day, never at night.
+21. No mail is sent from that address.
+
+## Independent review
+
+Two checkers per milestone, one Fable 5.2 and one Opus 5.5, neither the builder, each handing back failing probes (law 4 and law 7 first). Findings are fixed or listed below as known limits.
+
+## Known limits
+
+(Filled per milestone.)
