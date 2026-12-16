@@ -233,7 +233,8 @@ REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, goog
 
 - **17 Dec, M11 "text like Poke" (owner: "pick all", base "On today's live Jigri first").** Spec: `docs/feel/M11-poke.md`. Branch `claude/project-thread-a06vd4`, from live 8a8de98.
   - Milestone 1 built: a reminder is answered in one short bubble that carries the stored time (no "Reminder set" line, no Undo button; the app adds its own short time line when the reply leaves the time out, or for another day, a repeat or several reminders), at most 3 bubbles 1.5 s apart, no quote box while his message is still the newest, one prompt sentence so a done task gets no joke or question after it. `AGENT_POKE=0` gives the look before M11.
-  - Unit: 1069 tests, 1067 pass, 2 todo (rows P-1 to P-11).
+  - Independent check: 11 findings, the serious ones about the time he reads (am/pm not compared, "tomorrow" in the reply, /stop between bubbles dropping the time). All fixed with rows P-8, P-12 to P-18.
+  - Unit: 1078 tests, 1076 pass, 2 todo (rows P-1 to P-19).
   - Owed: real-AI rows PK-1 to PK-5 with the hands and live suites on his PC; milestones 2 and 3; his phone test. Bot NOT restarted on this code: needs his typed go-ahead.
 
 ## Open questions (waiting on owner)

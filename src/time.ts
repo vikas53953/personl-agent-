@@ -103,16 +103,40 @@ export function shortWhen(at: Date, now: Date, tz: string): string {
   return formatWhen(at, tz).replace(/\s+\S+$/, '').toLowerCase();
 }
 
+/** M11: clock times written in digits: "12:04", "10am", "10 am", "10 baje", "22:00". */
+const CLOCK = /(?<![\d:.,/-])(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm|a\.m\.|p\.m\.)(?![a-z])|\s*(baje|vaje|o'?clock)(?![a-z]))?(?![\d:])/gi;
+const NOT = /\b(?:not|no|never|nahi|nahin|nai|cannot|can't|couldn't|won't|didn't)\b/i;
+const OTHER_DAY =
+  /\b(?:tomorrow|tmrw|tmr|kal|parso|parson|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december)\b|\b\d{1,2}\s*may\b|\bmay\s*\d{1,2}\b|\b\d{1,2}[/.-]\d{1,2}\b|\b\d{1,2}(?:st|nd|rd|th)\b/i;
+
+/** M11: true when `text` names a day other than "today" (a weekday, a date, "tomorrow", "kal"). Read widely on purpose: a false yes only shows one more line. */
+export function namesDay(text: string): boolean {
+  return OTHER_DAY.test(text);
+}
+
 /**
- * M11: true when `text` carries the clock time of `at` in digits: "12:04", "12.04", "0:04",
- * and for a full hour also "10am", "10 am", "10 baje", "22:00". Words alone ("in five minutes") do not count.
+ * M11: true only when `text` carries the clock time of `at`, and nothing that could be read another way.
+ * It is strict on purpose, because a yes hides the app's own line with the stored time:
+ * - exactly one clock time is in the text ("12:04 am", "10am", "22:00", "10 baje"), written in digits;
+ * - with am or pm it must be the right half of the day; without, the hour must be the 24 hour one
+ *   ("10:00" is 10 in the morning, "22:00" is 10 at night; "10 baje" for a 10 pm reminder is not enough);
+ * - the minutes match; no "not" or "no" stands in the text.
+ * Words alone ("in five minutes") do not count.
  */
 export function saysTime(text: string, at: Date, tz: string): boolean {
+  if (NOT.test(text)) return false;
   const w = wall(at, tz);
-  const h12 = w.h % 12 === 0 ? 12 : w.h % 12;
-  const hours = [...new Set([String(h12), String(w.h), String(w.h).padStart(2, '0')])].join('|');
-  const mm = String(w.mi).padStart(2, '0');
-  if (new RegExp(`(?<![\\d:.])(?:${hours})[:.]${mm}(?!\\d)`).test(text)) return true;
-  if (w.mi !== 0) return false;
-  return new RegExp(`(?<![\\d:.])(?:${hours})\\s*(?:am|pm|a\\.m\\.|p\\.m\\.|baje|vaje|o'?clock)(?![a-z])`, 'i').test(text);
+  const found: { h: number; mi: number; half: 'am' | 'pm' | undefined }[] = [];
+  for (const m of text.matchAll(CLOCK)) {
+    // A bare number is not a time: it needs minutes, am/pm or "baje".
+    if (m[2] === undefined && m[3] === undefined && m[4] === undefined) continue;
+    const half = m[3] ? (m[3].toLowerCase().startsWith('a') ? 'am' : 'pm') : undefined;
+    found.push({ h: Number(m[1]), mi: m[2] === undefined ? 0 : Number(m[2]), half });
+  }
+  if (found.length !== 1) return false;
+  const f = found[0]!;
+  if (f.mi !== w.mi) return false;
+  if (f.half === undefined) return f.h === w.h;
+  if (f.h < 1 || f.h > 12) return false;
+  return (f.h % 12) + (f.half === 'pm' ? 12 : 0) === w.h;
 }

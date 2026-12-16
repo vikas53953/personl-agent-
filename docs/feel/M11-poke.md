@@ -23,11 +23,21 @@ model against named faults, never by fixed words; hard checks are only for what 
 | R7 tease | a tease or question after most replies | a task is done and said; teasing, pushback and questions stay for conversation and his ideas | one sentence added to the prompt; none of his Sharp Friend lines removed |
 
 How the time stays honest (R1): the time he reads must be the one the app stored, not the model's guess.
-After the reply is written the app checks it with `saysTime` (the stored clock time in digits, 12 or 24 hour,
-or "10am" / "10 baje" for a full hour). The receipt bubble is left out only when all of these hold: one
-reminder, due today, not repeating, not urgent, and the reply carries that time. Otherwise the app adds its
-own short line (`shortWhen`): "12:04 am", "tomorrow 9:00 am: call the plumber", "tue 22 dec, 7:30 am, every
-day: gym". The chat history keeps the full line either way, so later turns know what was stored.
+After the reply is written the app checks it. The receipt bubble is left out only when all of these hold:
+
+- one reminder, due today, not repeating, not urgent;
+- the reply has exactly one clock time in digits and it is the stored one (`saysTime`): with am or pm it must
+  be the right half of the day; without, the hour must be the 24 hour one ("10:00" for 10 in the morning,
+  "22:00" for 10 at night; "10 baje" is not enough for a 10 pm reminder);
+- the reply names no other day ("tomorrow", "kal", a weekday, a date: `namesDay`) and has no "not" or "no".
+
+In every other case the app adds its own short line (`shortWhen`): "12:04 am", "tomorrow 9:00 am: call the
+plumber", "tue 22 dec, 7:30 am, every day: gym". When in doubt the line is shown: one bubble too many is the
+cheap mistake. The chat history keeps the full line either way, so later turns know what was stored. If the
+reply is cut short by /stop or a failed send, the full "Reminder set" line is still sent.
+
+Quote boxes (R4): an answer is not quoted when it lands right under its own message. It is quoted when he
+has written again since, when an answer to another message was sent in between, or after a tap.
 
 Switch: `POKE_ON` in `src/feel.ts` is what `main.ts` runs. `AGENT_POKE=0` in `.env` gives the look before M11.
 
@@ -43,8 +53,15 @@ Known consequences, for the owner to judge on his phone:
 P-1 reply with the time: one bubble, no receipt, no button. P-2 time left out: the app adds it. P-3, P-3b
 another day, repeating, a week away: the app's short line. P-4 a wrong time in the reply does not hide the
 app's line. P-5 a kept fact still gets its line. P-6 no quote box for a quick answer; quoted once he has
-written past it. P-6b the look before M11 is unchanged. P-7 never more than 3 bubbles. P-8 `saysTime`.
-P-9 `shortWhen`. P-10 the prompt keeps every Sharp Friend line. P-11 the tool description.
+written past it. P-6b the look before M11 is unchanged. P-7 never more than 3 bubbles. P-8 `saysTime`
+(am/pm, noon, midnight, dates, prices, two times). P-8b `namesDay`. P-9 `shortWhen`. P-10 the prompt keeps
+every Sharp Friend line. P-11 the tool description. P-12 wrong half of the day, another day, "not": the
+stored time is shown. P-13 empty reply. P-14 urgent, two reminders, reminder with a kept fact. P-15 the model
+is told to say the time only when a reminder was set. P-16 /stop between two bubbles. P-17 an answer under
+another message's answer is quoted. P-18 a forwarded message sets nothing. P-19 the switch.
+
+An independent check of the first commit found the gaps behind P-8 (am/pm), P-12, P-13, P-15, P-16 and P-17;
+all are fixed.
 
 ### Real-AI rows (tests/real-ai/poke.test.ts, owner's PC, 3 runs each)
 

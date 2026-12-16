@@ -16,7 +16,7 @@ import { asksToKeep, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS 
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { DEFAULT_BRIEF } from './scheduler.js';
-import { dayKey, formatWhen, localIso, saysTime, shortWhen } from './time.js';
+import { dayKey, formatWhen, localIso, namesDay, saysTime, shortWhen } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
 import { daysIn, eventsText, listEvents, parseDay, MAX_RANGE_DAYS, type Day } from './google/calendar.js';
@@ -764,12 +764,19 @@ export class App {
 
   /** M11: the id of the owner's newest Telegram message. */
   private newest: string | undefined;
+  /** M11: the message the last thing sent since then was for ('' = something of the app's own, a tap's result). Undefined: nothing was sent since. */
+  private lastOutFor: string | undefined;
+
+  /** M11: an answer to `m` would land right under it: he has not written since, and nothing for another message stands between. */
+  private under(m: InboundMessage): boolean {
+    return m.messageId !== undefined && this.newest === m.messageId && (this.lastOutFor === undefined || this.lastOutFor === m.messageId);
+  }
 
   /** M2-9: the id to quote, once, when this message had to wait. */
   private quoteFor(m: InboundMessage): string | undefined {
     const waited = m.messageId !== undefined && this.waited.delete(m.messageId);
     // M11: like a person, quote only when he has written again since. An answer that lands right under its own message needs no quote.
-    if (waited && this.feel.poke && this.newest === m.messageId) return undefined;
+    if (waited && this.feel.poke && this.under(m)) return undefined;
     return waited ? m.messageId : undefined;
   }
 
@@ -791,7 +798,13 @@ export class App {
   /** M2-9: a typed line from the owner that arrives while another turn runs will get a quoted answer. */
   private markWaited(m: InboundMessage): void {
     // M11: his newest message in this chat app, for quoteFor. Only ever the paired owner's.
-    if (m.messageId && !m.tap && m.channel === 'telegram' && this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) this.newest = m.messageId;
+    if (m.channel === 'telegram' && this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) {
+      if (m.tap) this.lastOutFor = ''; // what a tap brings stands in the chat after his newest line
+      else if (m.messageId) {
+        this.newest = m.messageId;
+        this.lastOutFor = undefined;
+      }
+    }
     if (!this.feel.replyTo || this.open.size === 0 || m.tap || !m.messageId || m.channel !== 'telegram' || m.text.trim().startsWith('/')) return;
     if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) this.waited.add(m.messageId);
   }
@@ -1287,7 +1300,7 @@ export class App {
     m: InboundMessage,
     text: string,
     tainted = false,
-    undo?: { set: ReminderRequest[]; ids: number[]; lines?: string[] },
+    undo?: { set: ReminderRequest[]; ids: number[]; lines?: string[]; full?: string[] },
     /** A web answer: its Sources block ('' when it has none). With feel.webBubbles it goes out in bubbles too, the block last. */
     webBlock?: string,
     /** M11: what the chat the model reads keeps for this reply, when it is more than what is sent (the app's full "Reminder set: ..." lines). */
@@ -1312,7 +1325,8 @@ export class App {
     text = sent;
     // The app's own lines ("Reminder set: ...", "Saved: ..."): what they say is done, so he is told whatever happens to the rest.
     // Under a web answer they are the lines of the reply that asked for the lookup.
-    const own = (undo?.lines ?? (web ? t.ownDone : [])).filter(Boolean).join('\n');
+    // M11: `full` are those lines when fewer are shown under the reply: if the reply is cut short, he still gets all of them.
+    const own = (undo?.full ?? undo?.lines ?? (web ? t.ownDone : [])).filter(Boolean).join('\n');
     t.sourcesNow = web && webBlock ? webBlock : undefined;
     try {
       let first = true;
@@ -1772,7 +1786,7 @@ export class App {
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       if (done) {
         acted = true;
-        if (!outside && this.feel.poke && kind === 'REMIND' && done.length > 0)
+        if (!outside && this.feel.poke && kind === 'REMIND' && done.length > 0 && done.every((l) => l.startsWith('Reminder set'))) 
           return `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry the time, the way a friend texts back ("done, 10am"). Nothing more is needed.`;
         if (!outside) return done.length > 0 ? `Done. The app shows him this line under your reply, so do not repeat it: ${done.join(' | ')}` : 'Done, quietly or already. Say nothing about it.';
         return `Text he did not write is in view, so the app went by his own words alone and did this: ${done.join(' | ') || 'what he asked, already done or kept quietly'}. Nothing else was changed. The app shows him those lines; do not repeat them.`;
@@ -1812,7 +1826,8 @@ export class App {
       job.step = step;
       // The line quotes his message when he has written again since, so he can tell which work it is about.
       // The quote is not used up: the answer itself may still carry it.
-      const quote = m.messageId && this.waited.has(m.messageId) ? m.messageId : undefined;
+      const quote = m.messageId && this.waited.has(m.messageId) && !(this.feel.poke && this.under(m)) ? m.messageId : undefined;
+      if (m.channel === 'telegram') this.lastOutFor = m.messageId ?? '';
       t.status?.step(m, words, quote, Math.max(0, this.liveStatus.holdMs - (Date.now() - started)));
     };
     /**
@@ -2178,7 +2193,7 @@ export class App {
       const shown = this.pokeTail(text, own);
       const full = [text, ...tail].filter(Boolean).join('\n');
       const out = [text, ...shown].filter(Boolean).join('\n');
-      await this.say(m, out, false, { set: [], ids: [], lines: shown }, undefined, out === full ? undefined : unblock(full));
+      await this.say(m, out, false, { set: [], ids: [], lines: shown, full: own.lines }, undefined, out === full ? undefined : unblock(full));
     } else {
       await this.say(m, [text, ...tail].filter(Boolean).join('\n'), false, own);
     }
@@ -2215,9 +2230,9 @@ export class App {
         continue;
       }
       const plain = alone && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(now, this.tz);
-      if (plain && saysTime(text, r.at, this.tz)) continue;
+      if (plain && saysTime(text, r.at, this.tz) && !namesDay(text)) continue;
       const rest = line.slice(line.indexOf(formatWhen(r.at, this.tz)) + formatWhen(r.at, this.tz).length);
-      out.push(plain ? shortWhen(r.at, now, this.tz) : `${shortWhen(r.at, now, this.tz)}${rest}`);
+      out.push(plain && text.trim() !== '' ? shortWhen(r.at, now, this.tz) : `${shortWhen(r.at, now, this.tz)}${rest}`);
     }
     return out;
   }
@@ -2879,6 +2894,7 @@ export class App {
     const t = this.of(m);
     const quote = t.quoting ? { replyTo: t.quoting } : {};
     t.quoting = undefined;
+    if (m.channel === 'telegram') this.lastOutFor = m.messageId ?? '';
     const sources = t.sourcesNow !== undefined && text === t.sourcesNow ? { sources: true } : {};
     await this.channel.send({ channel: m.channel, to: m.senderId, text, ...quote, ...sources });
     this.store.audit('send', `${m.channel} ${text.length} chars`);

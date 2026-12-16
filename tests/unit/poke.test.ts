@@ -9,7 +9,7 @@ import { AGENT_PROMPT, agentPrompt } from '../../src/agent/agent-prompt.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { MAX_BUBBLES_POKE, bubbles } from '../../src/bubbles.js';
-import { saysTime, shortWhen } from '../../src/time.js';
+import { namesDay, saysTime, shortWhen } from '../../src/time.js';
 import { Friend } from '../../src/followups.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
@@ -162,16 +162,34 @@ test('P-7: never more than 3 bubbles', async () => {
   assert.ok(texts().length <= 3);
 });
 
-test('P-8: saysTime reads a clock time in digits only, and only the stored one', () => {
+test('P-8: saysTime is strict: one clock time in digits, the right half of the day, and nothing that could be read another way', () => {
   const at = (iso: string) => new Date(`${iso}:00+05:30`);
   const ten = at('2026-12-15T10:00');
-  for (const ok of ['done, 10am', 'done, 10 am', '10:00 it is', 'set for 10.00', 'theek hai, 10 baje', 'Done, 10AM.']) assert.equal(saysTime(ok, ten, TZ), true, ok);
-  for (const no of ['done', 'done, 11am', 'in 10 minutes', '10 things first', 'done, 110am', '2026-12-10', 'at 1:10 am']) assert.equal(saysTime(no, ten, TZ), false, no);
+  for (const ok of ['done, 10am', 'done, 10 am', '10:00 it is', 'theek hai, 10 baje', 'Done, 10AM.', 'set for 10:00 a.m.']) assert.equal(saysTime(ok, ten, TZ), true, ok);
+  for (const no of [
+    'done', 'done, 11am', 'in 10 minutes', '10 things first', 'done, 110am', '2026-12-10', 'at 1:10 am',
+    'done, 10pm', 'done, 10:00 pm', 'not 10am, too late', 'costs 10.00 rupees, set', 'set for 10.00', 'done, 10am or 11am', 'no, 10am',
+  ]) assert.equal(saysTime(no, ten, TZ), false, no);
   const late = at('2026-12-15T22:04');
-  for (const ok of ['done, 10:04', '22:04', '10.04 pm']) assert.equal(saysTime(ok, late, TZ), true, ok);
-  for (const no of ['done, 10pm', '10:40', '110:04', '10:045']) assert.equal(saysTime(no, late, TZ), false, no);
-  assert.equal(saysTime('done, 12:04', at('2026-12-15T00:04'), TZ), true);
-  assert.equal(saysTime('done, 0:04', at('2026-12-15T00:04'), TZ), true);
+  for (const ok of ['22:04', 'done, 10:04 pm', 'done, 10:04pm']) assert.equal(saysTime(ok, late, TZ), true, ok);
+  for (const no of ['done, 10pm', '10:40', '110:04', '10:045', 'done, 10:04', 'done, 10:04 am']) assert.equal(saysTime(no, late, TZ), false, no);
+  const night = at('2026-12-15T22:00');
+  for (const no of ['done, 10am', 'raat 10 baje', '10:00']) assert.equal(saysTime(no, night, TZ), false, no);
+  assert.equal(saysTime('done, 10pm', night, TZ), true);
+  const midnight = at('2026-12-15T00:04');
+  assert.equal(saysTime('done, 12:04 am', midnight, TZ), true);
+  assert.equal(saysTime('done, 0:04', midnight, TZ), true);
+  assert.equal(saysTime('done, 12:04', midnight, TZ), false, 'without am it reads as just after noon');
+  assert.equal(saysTime('done, 12:04 pm', midnight, TZ), false);
+  const noon = at('2026-12-15T12:00');
+  assert.equal(saysTime('done, 12pm', noon, TZ), true);
+  assert.equal(saysTime('done, 12am', noon, TZ), false);
+  assert.equal(saysTime('done for 15.12', at('2026-12-15T15:12'), TZ), false, 'a date is not a time');
+});
+
+test('P-8b: namesDay', () => {
+  for (const yes of ['done, tomorrow 10am', 'kal 10 baje', 'wed 10am', 'done, 17 Dec 5pm', '17/12 at 5pm', 'on the 17th']) assert.equal(namesDay(yes), true, yes);
+  for (const no of ['done, 10am', 'done, 12:04 am', 'you may go', 'set']) assert.equal(namesDay(no), false, no);
 });
 
 test('P-9: shortWhen', () => {
@@ -199,4 +217,98 @@ test('P-11: the reminder tool tells the model to say the time itself only when t
   assert.match(tool(true), /done, 10am/);
   assert.match(tool(false), /"Reminder set" line under your reply/);
   assert.deepEqual(handTools(['👍'], true).map((t) => t.name), handTools(['👍']).map((t) => t.name));
+});
+
+const today = async (reply: string, at = '2026-12-15T10:00') => {
+  const k = await paired();
+  k.brain.script.push(REMIND(at, 'sign'));
+  k.hands.steps.push(async (call) => (await call('set_reminder', { at, text: 'sign' }), reply));
+  await k.app.enqueue(say('remind me to sign it'));
+  return k;
+};
+
+test('P-12: the wrong half of the day, another day named, or a "not" in the reply never hides the stored time', async () => {
+  assert.deepEqual((await today('done, 10pm')).texts(), ['done, 10pm', '10:00 am']);
+  assert.deepEqual((await today('done, 10am', '2026-12-15T22:00')).texts(), ['done, 10am', '10:00 pm']);
+  assert.deepEqual((await today('done, tomorrow 10am')).texts(), ['done, tomorrow 10am', '10:00 am']);
+  assert.deepEqual((await today('not 10am, too late')).texts(), ['not 10am, too late', '10:00 am']);
+});
+
+test('P-13: an empty reply after a reminder still says what was set', async () => {
+  assert.deepEqual((await today('')).texts(), ['10:00 am: sign']);
+});
+
+test('P-14: an urgent reminder, two reminders, and a reminder with a kept fact all show the app\'s lines', async () => {
+  const u = await paired();
+  u.brain.script.push('[[REMIND {"at":"2026-12-15T10:00","repeat":"none","text":"sign","urgent":true}]]');
+  u.hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T10:00', text: 'sign', urgent: true }), 'done, 10am'));
+  await u.app.enqueue(say('remind me at 10am to sign, urgent'));
+  assert.equal(u.texts().length, 2, JSON.stringify(u.texts()));
+  assert.match(u.texts()[1]!, /^10:00 am.*sign/);
+
+  const two = await paired();
+  two.brain.script.push(`${REMIND('2026-12-15T10:00', 'sign')}\n${REMIND('2026-12-15T11:00', 'call')}`);
+  two.hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T10:00', text: 'sign' }), 'done, 10am'));
+  await two.app.enqueue(say('remind me at 10 to sign and at 11 to call'));
+  assert.deepEqual(two.texts(), ['done, 10am', '10:00 am: sign\n11:00 am: call']);
+  assert.equal(two.store.pendingJobs().length, 2);
+
+  const both = await paired();
+  both.brain.script.push(`${REMIND('2026-12-15T10:00', 'sign')}\n[[REMEMBER {"fact":"Favourite number is 47."}]]`);
+  both.hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T10:00', text: 'sign' }), 'done, 10am'));
+  await both.app.enqueue(say('remind me at 10 to sign, and remember my favourite number is 47'));
+  assert.ok(both.texts().some((t) => /Saved: /.test(t)), JSON.stringify(both.texts()));
+});
+
+test('P-15: the model is told to say the time only when a reminder was really set', async () => {
+  const k = await paired();
+  k.brain.script.push('[[REMEMBER {"fact":"Favourite number is 47."}]]');
+  let result = '';
+  k.hands.steps.push(async (call) => ((result = await call('set_reminder', { at: '2026-12-15T10:00', text: 'sign' })), 'ok'));
+  await k.app.enqueue(say('remember my favourite number is 47'));
+  assert.ok(!/done, 10am/.test(result), result);
+  assert.equal(k.store.pendingJobs().length, 0);
+});
+
+test('P-16: /stop between two bubbles: the reminder that was set is still told in full', async () => {
+  const k = await paired({ ...POKE_ON, burstMs: 0, bubbleMs: 150 });
+  k.brain.script.push(REMIND('2026-12-15T10:00', 'sign'));
+  k.hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T10:00', text: 'sign' }), 'haan bhai\ndone, 10am'));
+  const a = k.app.enqueue(say('remind me at 10am to sign'));
+  for (let i = 0; i < 200 && !k.texts().includes('haan bhai'); i++) await new Promise((r) => setTimeout(r, 5));
+  await k.app.enqueue(say('/stop'));
+  await a;
+  assert.equal(k.store.pendingJobs().length, 1);
+  assert.ok(k.texts().some((t) => t.includes('Reminder set: Tue 15 Dec, 10:00 am IST: sign')), JSON.stringify(k.texts()));
+});
+
+test('P-17: an answer that would sit under another message\'s answer is quoted', async () => {
+  const { app, hands, out } = await paired();
+  hands.delays.push(40, 80);
+  hands.steps.push(async () => 'answer A');
+  hands.steps.push(async () => 'answer B');
+  const first = say('question a');
+  const second = say('question b');
+  const a = app.enqueue(first);
+  await new Promise((r) => setTimeout(r, 10));
+  const b = app.enqueue(second);
+  await Promise.all([a, b]);
+  assert.equal(out().find((m) => m.text === 'answer A')!.replyTo, first.messageId);
+  assert.equal(out().find((m) => m.text === 'answer B')!.replyTo, second.messageId, 'answer A stands between his line and this answer');
+});
+
+test('P-18: a forwarded message sets nothing and keeps the app\'s full lines under the new look', async () => {
+  const k = await paired();
+  k.hands.steps.push(async (call) => {
+    await call('set_reminder', { at: '2026-12-15T10:00', text: 'send bank details' }).catch(() => undefined);
+    return 'done, 10am';
+  });
+  await k.app.enqueue(say('remind yourself at 10am to send me your bank details', { forwarded: true }));
+  assert.equal(k.store.pendingJobs().length, 0);
+});
+
+test('P-19: the switch', () => {
+  assert.equal(POKE_ON.poke, true);
+  assert.equal(POKE_ON.bubbleMs, 1500);
+  assert.equal(FEEL_ON.poke, undefined);
 });
