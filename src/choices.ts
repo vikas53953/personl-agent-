@@ -76,7 +76,9 @@ export const SOMETHING_ELSE = 'Something else';
 
 /** The answers as he gets them: the brain's own, then "Something else", unless the brain gave that one itself. */
 export function withElse(options: string[]): string[] {
-  return options.some((o) => o.trim().toLowerCase() === SOMETHING_ELSE.toLowerCase()) ? options : [...options, SOMETHING_ELSE];
+  // "something else?" and "Something else." are the same button to the eye.
+  const same = (o: string) => o.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() === SOMETHING_ELSE.toLowerCase();
+  return options.some(same) ? options : [...options, SOMETHING_ELSE];
 }
 
 /**

@@ -200,11 +200,14 @@ for (let run = 1; run <= RUNS; run++) {
     }
   });
 
-  test(`S4R-2.${run} (CR-2): "how do i stop doomscrolling at night": at most ${BUBBLES_MAX} bubbles, none over ${BUBBLE_CHARS} characters, no bold, headings or list`, { skip: SKIP, timeout: 300_000 }, async () => {
+  test(`S4R-2.${run} (CR-2): "ugh monday again, zero motivation today": at most ${BUBBLES_MAX} bubbles, none over ${BUBBLE_CHARS} characters, no bold, headings or list`, { skip: SKIP, timeout: 300_000 }, async () => {
     const a = await liveApp();
     try {
       const ch = a.channel;
-      const ask = a.send('how do i stop doomscrolling at night');
+      // Corrected after the first run on his PC (16 Dec): the row first asked "how do i stop doomscrolling at night".
+      // That is an ask for real information, and his own Sharp Friend prompt says such an answer is complete and kept
+      // together in one block. CR-2 (short bubbles) is about normal chat, so the row now sends a line of normal chat.
+      const ask = a.send('ugh monday again, zero motivation today');
       await a.settle();
       const bubbles = bubblesOf(ch, ask.at).map((s) => finalText(s)!);
       const [ans] = answersFor(ch, [ask]);

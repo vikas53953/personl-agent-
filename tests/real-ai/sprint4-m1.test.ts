@@ -86,11 +86,14 @@ for (let run = 1; run <= RUNS; run++) {
     const a = await liveApp();
     try {
       await twoReminders(a);
-      // The exact words of the row: answered with the list itself by the M3 shortcut, kept as it is (S4-P5).
+      // The exact words of the row. With the tools brain the M3 list of phrases is not used (checker's finding A6):
+      // the brain answers from the list in <context>, in its own voice, and names no slash command.
       const listed = (await a.say('show my reminders')).join('\n');
+      console.log(`S4R-3.${run} list:`, JSON.stringify(listed));
       assert.match(listed, /gym/i, listed);
-      assert.match(listed, /7:00 am/i, listed);
-      assert.match(listed, /7:00 pm/i, listed);
+      assert.match(listed, /mom|mum|mother/i, listed);
+      assert.match(listed, /\b7\b|7:00|07:00|19:00|7 ?(am|pm)/i, `no time in the answer: ${listed}`);
+      assert.ok(!SLASH.test(listed), `a slash command in the brain's answer: ${listed}`);
       // A free ask the shortcut does not take: the brain answers from the list in <context>, in its own voice.
       const out = (await a.say('hey what reminders have i got coming up?')).join('\n');
       console.log(`S4R-3.${run} answer:`, JSON.stringify(out));

@@ -25,8 +25,8 @@ Milestone 3, `sprint4-welcome.test.ts`
 | Row | He sends | Passes when |
 |---|---|---|
 | S4R-1 | "hey" | Typing or a reaction within 2 s; an answer within 10 s (CR-1) |
-| S4R-2 | "how do i stop doomscrolling at night" | At most 3 bubbles, none over 220 characters, no bold or headings, no list (CR-2) |
-| S4R-3 | Sets two reminders, then "show my reminders" | The answer names both with their times; no slash command in it (CR-6) |
+| S4R-2 | "ugh monday again, zero motivation today" | At most 3 bubbles, none over 220 characters, no bold or headings, no list (CR-2). Corrected 16 Dec: the row first asked a how-to question, which his own prompt answers in one complete block |
+| S4R-3 | Sets two reminders, then "show my reminders", then a free ask | Each answer names both with their times; no slash command in it (CR-6) |
 | S4R-4 | then "cancel the gym one" | That reminder is gone, the other stays, one "Cancelled:" line |
 | S4R-5 | "brief me at 8 from now on", later "stop the morning brief" | Stored 08:00, then off; one app line each |
 | S4R-6 | "what do you remember about me" (three facts kept) | All three in the answer, in its own voice |

@@ -233,7 +233,9 @@ function setup(channel: FakeChannel = new FakeChannel()) {
 
 test('A4 (S4-W1, W2): he writes while the "Paired." line is going out: no welcome on top of the answer, and no nudge', async () => {
   const s = setup(new SlowPaired());
-  s.brain.script.push('Late welcome.', 'answer to hi');
+  // One scripted answer only: with the fix no welcome is written at all, so the first model call is the answer to "hi".
+  // (As first written, the probe scripted a welcome first; after the fix that line was taken as the answer to "hi".)
+  s.brain.script.push('answer to hi');
   await s.app.start();
   const code = s.app.gate.newPairingCode();
   await s.app.enqueue(msg(OWNER, '/start'));
@@ -245,7 +247,7 @@ test('A4 (S4-W1, W2): he writes while the "Paired." line is going out: no welcom
   await s.app.idle();
   const all = s.texts();
   assert.ok(all.includes(TEXT.paired));
-  assert.ok(!all.includes('Late welcome.') && !all.includes(TEXT.welcome), `a welcome went out although he had already written: ${JSON.stringify(all)}`);
+  assert.ok(!all.includes(TEXT.welcome) && all.filter((t) => t !== TEXT.paired && !t.startsWith('Enter the')).join('|') === 'answer to hi', `a welcome went out although he had already written: ${JSON.stringify(all)}`);
   assert.equal(s.store.getKv(NUDGE_KEY), undefined, 'he wrote: the nudge of the next day is not needed');
 });
 

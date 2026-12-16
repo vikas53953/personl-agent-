@@ -704,6 +704,8 @@ export class Friend {
         this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
         // Cleaned and delivered, never acted on.
         line = nudgeText(reply.text);
+        // As every line sent on its own: no link, handle, command, app-like line or secret. Otherwise the fixed line goes.
+        if (line.includes('[') || notPlain(line)) line = '';
       } catch (e) {
         this.store.audit('error', `welcome nudge: not written (${errName(e)}), fixed line sent`);
       }
