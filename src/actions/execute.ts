@@ -21,8 +21,8 @@ import {
  * through `GoogleAuth.write`, which itself checks the address and the proposal's status.
  */
 export type ExecResult =
-  /** It went out. `at` is when, for the done text. */
-  | { ok: true; at: Date }
+  /** It went out. `at` is when, for the done text. `line`: the app's own line the whole card becomes (a watcher's "Watching: ..."). */
+  | { ok: true; at: Date; line?: string }
   /** Refused or failed; nothing went out. `google` gives the failure text, `not-connected` the reconnect text. */
   | { ok: false; why: 'google' | 'not-connected' | 'cap' | 'unknown' };
 

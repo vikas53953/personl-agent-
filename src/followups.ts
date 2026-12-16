@@ -153,7 +153,7 @@ const BLANK = /[\u3164\u115F\u1160\uFFA0\u2800\u034F]/g;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
 
 /** One line as it may be sent or quoted: nothing invisible, no control characters, single spaces. */
-function plain(raw: string): string {
+export function plain(raw: string): string {
   return raw.replace(INVISIBLE, '').replace(BLANK, ' ').replace(CONTROL, ' ').replace(/\s+/g, ' ').trim();
 }
 
@@ -175,7 +175,7 @@ const APP_LINE =
 const SENSITIVE = /\b(pins?|otps?|passwords?|passcodes?|cvv|upi|account\s+number|aadhaa?r|pan\s+card)\b/i;
 
 /** True when a line may not go out on the agent's own: it holds a link or a handle, reads like an app line, or asks about a secret. */
-function notPlain(text: string): boolean {
+export function notPlain(text: string): boolean {
   if (LINK.test(text) || HANDLE.test(text) || COMMAND.test(text)) return true;
   if ((text.match(DOTTED) ?? []).some((token) => !NUMBER.test(token))) return true;
   return APP_LINE.test(text) || SENSITIVE.test(text);
@@ -299,7 +299,8 @@ export class Friend {
    * closes none of his own threads: a forwarded message alone never leads to a line sent on Jigri's own.
    */
   cardShown(p: Proposal): void {
-    if (!this.noting()) return;
+    // A watcher's card is not one of the three kinds of S5-F1.
+    if (!this.noting() || p.kind === 'watch') return;
     if (p.tainted || this.outsideTextInChat()) return this.store.audit('job', `open thread (${p.kind}): not noted, outside text in view`);
     const words = cardWords(p, this.tz);
     const thread: Thread = {

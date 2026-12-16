@@ -20,6 +20,7 @@ import { baileysBackend } from './channels/whatsapp/baileys-socket.js';
 import { sweepVoiceTemp, voiceFromSettings, voiceSettings, voiceTmpDir } from './voice/voice.js';
 import { imessageRoute } from './channels/imessage/backend.js';
 import { Friend } from './followups.js';
+import { Watchers } from './watchers.js';
 import { sweepTemp } from './temp-sweep.js';
 import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
@@ -96,6 +97,10 @@ async function main(): Promise<void> {
   // With one reaction per message (FEEL_ON.oneReaction) there is no second model to ask, so none is started.
   const reactor = config.brain === 'plan' && !FEEL_ON.oneReaction ? new ClaudeCodeReactor(process.env.AGENT_REACT_MODEL?.trim() || 'haiku', undefined, true) : undefined;
   const friend = new Friend(store, config.timeZone, () => new Date(), writer);
+  // Sprint 5, milestone 2 (CR-9): watchers and calendar clash flags. Only with the plan brain, like web search and
+  // Google: its checks read the web and his mail, and the judge of what came back is the brain with its tools off.
+  // The app and the scheduler share the one object. AGENT_WATCHERS=0 in .env leaves them out.
+  const watchers = config.brain === 'plan' && process.env.AGENT_WATCHERS?.trim() !== '0' ? new Watchers(store, config.timeZone, () => new Date(), writer, { reader, google }) : undefined;
   // Working folders left in the temp folder by earlier starts are cleared, a little after start so it never slows the first message.
   setTimeout(() => {
     const n = sweepTemp();
@@ -130,6 +135,8 @@ async function main(): Promise<void> {
     welcome: true,
     // Sprint 5, milestone 1: one line the next day about a question or card he left open, and his thumbs on such lines.
     leftOpen: true,
+    // Sprint 5, milestone 2: "tell me when ..." watchers, checked every few hours, and a heads-up when two events overlap.
+    watchers,
   });
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,
@@ -137,7 +144,7 @@ async function main(): Promise<void> {
   });
   const deadman = new DeadMan(config.deadmanUrl);
   // Through the app's own way out, so a reminder that comes due while a job runs is known to sit below that job's status line.
-  const scheduler = new Scheduler(store, app.outbound, config.timeZone, () => new Date(), google, brief, { buttons: true }, friend);
+  const scheduler = new Scheduler(store, app.outbound, config.timeZone, () => new Date(), google, brief, { buttons: true }, friend, watchers);
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();
@@ -166,6 +173,7 @@ async function main(): Promise<void> {
     channels.stop(); // take no new messages, on Telegram or WhatsApp
     scheduler.stop();
     friend.stop(); // a check-in being written is not sent
+    watchers?.stop(); // a watcher's check being made is given up; it runs again after the next start
     watch?.stop();
     deadman.stop();
     // A message already taken from Telegram will not be sent again, so it is answered before leaving, within reason.

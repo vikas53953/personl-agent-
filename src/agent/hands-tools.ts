@@ -112,6 +112,27 @@ export function handTools(reactions: readonly string[]): HandTool[] {
       inputSchema: { type: 'object', properties: { time: str('"HH:MM" from 07:00 to 11:59, or "off".'), city: str('A city name, or "off".') } },
     },
     {
+      name: 'watch',
+      description:
+        'Keep checking something for him and text him only when it happens: a reply he is waiting for in his mail ("tell me when Sharma ji replies"), or something on the web ("tell me if the price drops below 50k"). The app runs your search words again every few hours, read only, tells him once when it happened and then stops; it also stops when the days run out. It is not live and not every minute, so never say so. The app confirms with its own "Watching" line under your reply: that line is the confirmation, so do not repeat its details.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['mail', 'web'], description: '"mail" to watch his mail (needs Google connected), "web" to watch the open web.' },
+          look: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 2, description: 'What the app searches at each check. mail: one Gmail search, for example from:sharma invoice. web: one or two web searches. Nothing private about him in a web search.' },
+          tell_if: str('The thing he wants to hear about, as one plain sentence of at most 200 characters with no link or address in it: "Sharma ji replies about the invoice".'),
+          every_hours: { type: 'number', description: 'How often to check, a whole number from 1 to 24. Default 3.' },
+          days: { type: 'number', description: 'For how many days, a whole number from 1 to 60. Default 14.' },
+        },
+        required: ['kind', 'look', 'tell_if'],
+      },
+    },
+    {
+      name: 'stop_watch',
+      description: 'Stop one of his watchers when he asks, by its number in the list in <context>. The app shows its own "Stopped watching" line under your reply.',
+      inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'Number of the watcher in the list in <context>.' } }, required: ['n'] },
+    },
+    {
       name: 'follow_up',
       description: 'Plan one message you will send him first, later, about something real he left open. Or cancel a planned one by its number.',
       inputSchema: { type: 'object', properties: { at: str('Local time, YYYY-MM-DDTHH:MM'), text: str('The line you will send.'), cancel: { type: 'number', description: 'Number of a planned follow-up to cancel.' } } },

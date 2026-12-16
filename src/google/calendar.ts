@@ -15,6 +15,10 @@ export interface CalEvent {
   end: Date;
   allDay: boolean;
   location: string;
+  /** Google's own id of the event, when it gives one (Sprint 5: a clash is flagged once per pair of events). */
+  id?: string;
+  /** He said no to this invite. Present only when true. */
+  declined?: boolean;
 }
 
 /** "2026-12-10" to a day, or undefined when it is not a real date. */
@@ -58,9 +62,17 @@ export async function listEvents(auth: GoogleAuth, from: Day, to: Day, tz: strin
       end: end.at,
       allDay: start.allDay,
       location: oneLine(item.location, 120),
+      ...(typeof item.id === 'string' && item.id ? { id: item.id.slice(0, 200) } : {}),
+      ...(declinedByHim(item.attendees) ? { declined: true } : {}),
     });
   }
   return events.sort((a, b) => a.start.getTime() - b.start.getTime());
+}
+
+/** The guest entry marked as himself says he declined. */
+function declinedByHim(attendees: unknown): boolean {
+  if (!Array.isArray(attendees)) return false;
+  return attendees.some((a) => typeof a === 'object' && a !== null && (a as { self?: unknown }).self === true && (a as { responseStatus?: unknown }).responseStatus === 'declined');
 }
 
 function when(v: unknown, tz: string): { at: Date; allDay: boolean } | undefined {

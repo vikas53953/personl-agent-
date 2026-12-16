@@ -8,6 +8,7 @@ import type { Brief, BriefWriter } from './brief.js';
 import { deliveryChannel } from './channels/whatsapp/service.js';
 import { ONE_MESSAGE, dropFired, expireFired, expireUndo, firedButtons, newToken, noteFired, noteFiredMessage } from './reminder-taps.js';
 import type { Friend } from './followups.js';
+import type { Watchers } from './watchers.js';
 
 const TICK_MS = 20_000;
 const LATE_MS = 120_000;
@@ -50,6 +51,8 @@ export class Scheduler {
     private opts: SchedulerOptions = {},
     /** M5: follow-ups and the daily check-in. Without one, nothing here changes. */
     private friend?: Friend,
+    /** Sprint 5 (CR-9): watchers and calendar clash flags. Without one, nothing here changes. */
+    private watchers?: Watchers,
   ) {}
 
   start(): void {
@@ -105,6 +108,11 @@ export class Scheduler {
       await this.friend?.tick(now, async (text) => {
         const went = await this.send(owner, text);
         return went.channel === 'telegram' ? went.id : undefined;
+      });
+      // S5-W9: the checks themselves run off to the side and are never waited for here; this only starts them
+      // and sends the lines that are ready. An alert is kept in the chat marked as written from outside text.
+      await this.watchers?.tick(now, async (text, how) => {
+        await this.send(owner, text, how?.kept ?? text, undefined, how);
       });
       await this.maybeBrief(owner, now, quiet);
     } catch (e) {
@@ -227,8 +235,16 @@ export class Scheduler {
    * falls back to the main channel, so a reminder never waits on WhatsApp.
    * `rows` are buttons for Telegram only: on any other channel the message goes out without them.
    * Returns where it went, the id of the message there, and whether it carried the buttons.
+   * `how` (Sprint 5, a watcher's lines): `outside` keeps it in the chat marked as written from text he did not
+   * write (law 4), `sources` says the text is the app's own Sources block, `unkept` leaves it out of the chat.
    */
-  private async send(owner: string, text: string, kept = text, rows?: Button[][]): Promise<{ channel: Channel; id: string | undefined; buttons: boolean }> {
+  private async send(
+    owner: string,
+    text: string,
+    kept = text,
+    rows?: Button[][],
+    how: { outside?: boolean; sources?: boolean; unkept?: boolean } = {},
+  ): Promise<{ channel: Channel; id: string | undefined; buttons: boolean }> {
     let channel = this.channel.channel;
     let to = owner;
     const here = deliveryChannel(this.store);
@@ -237,7 +253,7 @@ export class Scheduler {
     let id: string | undefined;
     if (hereOwner) {
       try {
-        id = await this.channel.send({ channel: here, to: hereOwner, text });
+        id = await this.channel.send({ channel: here, to: hereOwner, text, ...(how.sources ? { sources: true } : {}) });
         channel = here;
         to = hereOwner;
         sent = true;
@@ -246,9 +262,9 @@ export class Scheduler {
       }
     }
     const buttons = !sent && channel === 'telegram' && rows !== undefined;
-    if (!sent) id = await this.channel.send({ channel, to, text, ...(buttons ? { buttonRows: rows } : {}) });
+    if (!sent) id = await this.channel.send({ channel, to, text, ...(buttons ? { buttonRows: rows } : {}), ...(how.sources ? { sources: true } : {}) });
     try {
-      this.store.addMessage(channel, { role: 'assistant', text: kept }, this.now());
+      if (!how.unkept) this.store.addMessage(channel, { role: 'assistant', text: kept, ...(how.outside ? { tainted: true } : {}) }, this.now());
     } catch {
       // It went out. A store that is busy must not make it go out a second time.
     }

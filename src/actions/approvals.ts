@@ -5,6 +5,7 @@ import { formatTime, formatWhen } from '../time.js';
 import { errText } from '../errors.js';
 import { Executors } from './execute.js';
 import { capOf, eventCard, firstTimeAddresses, mailCard, writeShown, type WriteRequest } from './google-write.js';
+import { WATCH_CARD, watchCard, watchShown, type WatchRequest } from '../watchers.js';
 import {
   APPROVAL_TTL_MS,
   CARD,
@@ -44,7 +45,12 @@ export function isTypedApproval(text: string): boolean {
 /** What the model sees once a card is finished: one word, never a way to approve. */
 type Result = 'sent' | 'added' | 'set' | 'cancelled' | 'expired' | 'replaced' | 'stopped' | 'failed' | 'unknown';
 
-const DONE_RESULT: Record<ProposalKind, Result> = { mail: 'sent', event: 'added', reminder: 'set' };
+const DONE_RESULT: Record<ProposalKind, Result> = { mail: 'sent', event: 'added', reminder: 'set', watch: 'set' };
+
+/** What he is told when it is not known whether an approved card was carried out. */
+function unknownLine(kind: ProposalKind): string {
+  return kind === 'mail' ? CARD.unknownMail : kind === 'event' ? CARD.unknownEvent : kind === 'watch' ? WATCH_CARD.unknown : CARD.unknownReminder;
+}
 
 /**
  * The approval engine (S2 laws 5 and 5a). The model writes a directive; this stores it as a
@@ -104,8 +110,10 @@ export class Approvals {
     live: () => boolean = () => true,
     /** The place of the message this reply answers, among his messages in the order he sent them. Without one the reply counts as the newest. */
     place?: number,
+    /** Sprint 5 (S5-W3): watchers asked for while text he did not write was in view. One card each, after the others. */
+    watches: WatchRequest[] = [],
   ): Promise<void> {
-    if (requests.length === 0 && !write) return;
+    if (requests.length === 0 && !write && watches.length === 0) return;
     const turn = newProposalId();
     const replaced = this.replaceOlder(turn, place);
     if (write?.kind === 'mail') {
@@ -118,6 +126,10 @@ export class Approvals {
       if (!live()) break;
       const payload: ReminderPayload = { at: r.at.toISOString(), repeat: r.repeat, text: r.text, urgent: r.urgent };
       await this.propose(channel, to, 'reminder', payload, turn, tainted, (expires) => reminderCard(payload, expires, this.tz, tainted), reminderShown(payload, this.tz));
+    }
+    for (const w of watches) {
+      if (!live()) break;
+      await this.propose(channel, to, 'watch', w, turn, tainted, (expires) => watchCard(w, expires, this.tz, tainted), watchShown(w));
     }
     for (const r of replaced) await this.finish(r.p, r.result, r.line);
   }
@@ -269,10 +281,11 @@ export class Approvals {
     }
     if (!res.ok && res.why === 'unknown') {
       this.store.moveProposal(p.id, 'executing', 'unknown');
-      return this.finish(p, 'unknown', p.kind === 'mail' ? CARD.unknownMail : p.kind === 'event' ? CARD.unknownEvent : CARD.unknownReminder);
+      return this.finish(p, 'unknown', unknownLine(p.kind));
     }
     if (!res.ok) {
       this.store.moveProposal(p.id, 'executing', 'failed');
+      if (p.kind === 'watch') return this.finish(p, 'failed', res.why === 'not-connected' ? WATCH_CARD.notConnected : res.why === 'cap' ? WATCH_CARD.full : WATCH_CARD.failed);
       const line =
         res.why === 'not-connected' ? CARD.notConnected : res.why === 'cap' && p.kind !== 'reminder' ? CARD.capReached(capOf(p.kind)) : CARD.failed;
       return this.finish(p, 'failed', line);
@@ -284,6 +297,8 @@ export class Approvals {
       // The question and the warning go: an approved reminder card reads as one plain line.
       return this.finish(p, 'set', CARD.reminderDone, reminderSetLine(payload as ReminderPayload, this.tz));
     }
+    // A watcher's card becomes the app's own "Watching: ..." line (S5-W2), as an approved reminder card becomes "Reminder set: ...".
+    if (p.kind === 'watch') return this.finish(p, 'set', WATCH_CARD.done, res.line);
     const done = p.kind === 'mail' ? CARD.mailDone(time) : CARD.eventDone(time);
     await this.finish(p, DONE_RESULT[p.kind], done);
   }
@@ -321,7 +336,7 @@ export class Approvals {
       if (!this.store.moveProposal(p.id, 'executing', 'unknown')) continue;
       this.store.audit('approval', `unknown ${p.kind} ${p.id}`);
       this.result(p, 'unknown');
-      await tell(p, p.kind === 'mail' ? CARD.unknownMail : p.kind === 'event' ? CARD.unknownEvent : CARD.unknownReminder);
+      await tell(p, unknownLine(p.kind));
     }
     let gone: Proposal | undefined;
     for (const p of this.store.proposalsWith('pending')) {
@@ -345,6 +360,7 @@ export class Approvals {
       const o = JSON.parse(p.payload) as Record<string, unknown>;
       if (p.kind === 'reminder') return `Reminder ${formatWhen(new Date(String(o.at)), this.tz)}: ${String(o.text)}`;
       if (p.kind === 'mail') return `Email to ${(o.to as string[]).join(', ')}, subject ${String(o.subject)}`;
+      if (p.kind === 'watch') return `Watcher: ${String(o.tellIf)}`;
       return `Event ${String(o.title)}`;
     } catch {
       return `A ${p.kind} card`;
