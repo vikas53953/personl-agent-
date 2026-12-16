@@ -324,12 +324,33 @@ export function browserRenderer(bin: string | undefined = findBrowser()): Render
     if (fit === undefined) return first;
     if (fit >= tall.height && long) return long;
     try {
-      return await at({ width: size.width, height: fit });
+      // Now and then the browser takes the picture with the lower part of the page not drawn yet (seen 1 in 9 on the
+      // owner's PC). The long sheet shows what belongs there: a fitted picture that does not match it is drawn again.
+      let best: Uint8Array | undefined;
+      let bestShare = -1;
+      for (let i = 0; i < 3; i++) {
+        const png = await at({ width: size.width, height: fit });
+        const share = long ? sameShare(png, long) : 1;
+        if (share > bestShare) [best, bestShare] = [png, share];
+        if (share >= 0.8) break;
+      }
+      return best ?? first;
     } catch (e) {
       if (signal?.aborted) throw e;
       return first;
     }
   };
+}
+
+/** The share of the rows of `a` that are the same in `b`, from the top. 1 when it cannot be told. */
+export function sameShare(a: Uint8Array, b: Uint8Array): number {
+  const x = rowMarks(a);
+  const y = rowMarks(b);
+  if (!x || !y || x.width !== y.width) return 1;
+  const n = Math.min(x.height, y.height);
+  let same = 0;
+  for (let i = 0; i < n; i++) if (x.marks[i] === y.marks[i]) same++;
+  return n ? same / n : 1;
 }
 
 /** Room left under the last thing on a page that was made taller to fit. */
