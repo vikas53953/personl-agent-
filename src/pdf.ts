@@ -82,7 +82,10 @@ const PRINT_CSS = '@page{size:A4;margin:14mm}html{-webkit-print-color-adjust:exa
  * that fits squeezes its short columns and prints "Featu / re" (measured).
  */
 const FIT_CSS =
-  ':where(html,body,div,main,section,article,header,footer,aside,nav,figure,table,pre,img,svg,canvas,video,ul,ol,dl,p,blockquote,h1,h2,h3,h4,h5,h6){max-width:100%}:where(html){overflow-wrap:break-word}:where(pre){white-space:pre-wrap}';
+  ':where(html,body,div,main,section,article,header,footer,aside,nav,figure,table,pre,img,svg,canvas,video,ul,ol,dl,p,blockquote,h1,h2,h3,h4,h5,h6){max-width:100%}:where(html){overflow-wrap:break-word}:where(pre){white-space:pre-wrap}' +
+  // Fourth PC run: a day's heading bar was split over two sheets. A heading, a table row, a list item and a figure stay whole
+  // and a heading stays with what follows it. :where() has no weight, so the page's own rules still win.
+  ':where(h1,h2,h3,h4,h5,h6,header,tr,li,figure,img,svg){break-inside:avoid}:where(h1,h2,h3,h4,h5,h6,header){break-after:avoid}';
 
 const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 

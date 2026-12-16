@@ -227,3 +227,9 @@ Milestone 1:
 - Hiding answers for 40 messages after outside text covers a retelling of it; a retelling of a retelling further on is not caught by a mark. Nothing in a self-sent line can act, so at worst it is said to him.
 - A card made from an unmarked retelling after the outside text has left the 20 messages a run reads is noted like any card of his.
 - Reminder cards come almost only with outside text in view, so under choice 16 a reminder thread is rare (his own words with an own-words check that did not match).
+
+## Open after the real-AI runs (for him)
+
+- Beside a picture or PDF Jigri sometimes sends three chat lines (a remark, what was checked, a question) where the contract allows two. The tool's answer says "a line or two"; the app does not cut. His choice: leave it to the brain, or have the app hold it to two lines.
+- A watcher asked for right after a web answer is kept as written beside outside text: Jigri cannot see its words afterwards and only `/watchers cancel` stops it. Safer, but less natural than "stop the phone one".
+- Not yet seen with his own accounts and phone: a real bounced mail, his thumbs-down arriving from Telegram, Hindi text in a PDF printed on Windows.
