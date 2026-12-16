@@ -1019,7 +1019,7 @@ export class App {
         // M5: a question left open by buttons is an open loop too (no outside text here: checked above).
         if (this.friend && !m.forwarded) this.friend.afterReply(m.text, reply.text, own.set.length);
         // Bubbles: the lines before the question go out first, the question carries the buttons.
-        const parts = this.feel.bubbles ? bubbles(own.text, [], this.maxBubbles) : [unblock(own.text)];
+        const parts = this.feel.bubbles ? bubbles(own.text, [], this.maxBubbles, this.feel.poke === true) : [unblock(own.text)];
         if (parts.length < 2) return this.choices!.ask(m, parts[0] ?? unblock(own.text), options);
         this.store.addMessage(m.channel, { role: 'assistant', text: parts.slice(0, -1).join('\n') }, this.now());
         const heard = this.ownerSeq;
@@ -1311,9 +1311,9 @@ export class App {
     // Bubbles: a chat reply written from his own words goes out line by line; the history keeps it as one reply.
     // Splitting a web answer into several messages changes nothing in what it may do: it is still marked as outside text.
     const parts = web
-      ? bubbles(text, webBlock ? [webBlock] : [], this.maxBubbles)
+      ? bubbles(text, webBlock ? [webBlock] : [], this.maxBubbles, this.feel.poke === true)
       : this.feel.bubbles && undo && !tainted && !t.status?.showing
-        ? bubbles(text, undo.lines, this.maxBubbles)
+        ? bubbles(text, undo.lines, this.maxBubbles, this.feel.poke === true)
         : [unblock(text)];
     text = web ? unblock(text) : parts.join('\n');
     t.speech?.said.push(text);

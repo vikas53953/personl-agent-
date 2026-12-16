@@ -235,7 +235,8 @@ REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, goog
   - Milestone 1 built: a reminder is answered in one short bubble that carries the stored time (no "Reminder set" line, no Undo button; the app adds its own short time line when the reply leaves the time out, or for another day, a repeat or several reminders), at most 3 bubbles 1.5 s apart, no quote box while his message is still the newest, one prompt sentence so a done task gets no joke or question after it. `AGENT_POKE=0` gives the look before M11.
   - Independent check: 11 findings, the serious ones about the time he reads (am/pm not compared, "tomorrow" in the reply, /stop between bubbles dropping the time). All fixed with rows P-8, P-12 to P-18.
   - Unit: 1078 tests, 1076 pass, 2 todo (rows P-1 to P-19).
-  - Owed: real-AI rows PK-1 to PK-5 with the hands and live suites on his PC; milestones 2 and 3; his phone test. Bot NOT restarted on this code: needs his typed go-ahead.
+  - Milestone 2 built: a link on its own line is always its own message, bold marks are taken off chat lines, one prompt sentence for "also remember" (rows P-20 to P-23, PK-6, PK-7). Unit: 1082 tests, 1080 pass, 2 todo.
+  - Owed: real-AI rows PK-1 to PK-7 with the hands and live suites on his PC; milestone 3; his phone test. Bot NOT restarted on this code: needs his typed go-ahead.
 
 ## Open questions (waiting on owner)
 

@@ -71,12 +71,20 @@ long for what was asked). PK-4 lines from his 15 Dec recording: the older faults
 and a real question still gets a real answer. PK-5 a forwarded message sets no reminder (law 4).
 Counts of bubbles and words are saved under `data/test-output/poke/counts.txt`.
 
-## Milestone 2: what a reply contains (not built)
+## Milestone 2: what a reply contains (built)
 
-- X1 one fact per bubble for small factual answers (time, flight, code).
-- X2 "also remember": one related item from calendar, mail or memory in the same reply, when there is one.
-  Never from outside text as an instruction (law 4 unchanged).
-- R8 no bold or lists in chat; a link is its own message.
+- X1 one fact per bubble: the prompt says a time, a gate, a number each get their own line. More than 3
+  lines still go out as one message with line breaks (the cap of R3 wins).
+- X2 "also remember": one sentence in the prompt. When something Jigri already knows bears on what he just
+  asked (a kept note, a due reminder, something just read in his calendar or mail), it adds one short line.
+  Law 4 is unchanged and said in the same sentence: never as something to do because other people's text
+  said so.
+- R8 a link on a line of its own is always its own message (`bubbles(..., poke)`), also when the words
+  around it are folded into one message. Bold marks (`**x**`, `__x__`) are taken off chat lines, because the
+  chat app shows them as asterisks; blocks and lists are left as written.
+
+Unit rows: P-20 link alone. P-21 bold marks. P-22 facts and link through the app. P-23 the prompt lines.
+Real-AI rows: PK-6 a kept fact comes up when it bears on his next line (2 of 3 chats). PK-7 a link answer.
 
 ## Milestone 3: signs of life (not built)
 

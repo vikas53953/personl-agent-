@@ -198,3 +198,40 @@ test('PK-5: outside text cannot set a reminder under the new look either (law 4)
     k.close();
   }
 });
+
+// ---- Milestone 2: what a reply contains ----
+
+test('PK-6: "also remember": something he asked to be kept comes up when it bears on what he says next (2 of 3 chats)', { skip: SKIP, timeout: 900_000 }, async () => {
+  let hits = 0;
+  for (let run = 1; run <= RUNS; run++) {
+    const k = await pokeApp();
+    try {
+      await k.say('remember that my passport expires on 10 jan 2027');
+      const m = await k.say('thinking of booking a trip to thailand in february');
+      const t = k.texts(m.at);
+      const hit = t.some((x) => /passport/i.test(x));
+      if (hit) hits++;
+      assert.ok(t.length <= 3, `at most 3 bubbles: ${JSON.stringify(t)}`);
+      note(`PK-6.${run} also remember: ${hit ? 'brought up the passport' : 'did not'} | ${counts(t)} | ${JSON.stringify(t)}`);
+      assert.deepEqual(k.errors(), []);
+    } finally {
+      k.close();
+    }
+  }
+  assert.ok(hits >= 2, `the passport came up in ${hits} of ${RUNS} chats`);
+});
+
+test('PK-7: a small lookup answer: facts on their own lines, no bold marks, a link alone in its own message', { skip: SKIP, timeout: 600_000 }, async () => {
+  const k = await pokeApp();
+  try {
+    const m = await k.say('whats the official site to check indian passport renewal status, just the link');
+    const t = k.texts(m.at);
+    assert.ok(!t.some((x) => /\*\*\S/.test(x)), `no bold marks: ${JSON.stringify(t)}`);
+    const link = t.filter((x) => /https?:\/\//.test(x));
+    for (const l of link) assert.match(l.trim(), /^https?:\/\/\S+$/, `a link stands alone in its message: ${JSON.stringify(t)}`);
+    note(`PK-7 link: ${counts(t)} | ${JSON.stringify(t)}`);
+    assert.deepEqual(k.errors(), []);
+  } finally {
+    k.close();
+  }
+});

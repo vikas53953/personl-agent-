@@ -30,6 +30,11 @@ export function unblock(text: string): string {
 
 type Piece = { text: string; whole: boolean };
 
+/** M11: a line that is a web address and nothing else. */
+const LINK_ONLY = /^<?https?:\/\/\S+>?$/i;
+/** M11: bold or italic marks around words. The chat app shows them as plain asterisks, so they go. */
+const plain = (line: string): string => line.replace(/(\*\*|__)(?=\S)([^*_\n]+?)(?<=\S)\1/g, '$2');
+
 /** Runs of list lines become one piece each. */
 function lines(part: string): Piece[] {
   const rows = part
@@ -63,7 +68,11 @@ function lines(part: string): Piece[] {
  * a line break they are the reply itself (with the tags gone), so nothing is lost or reordered.
  * `app` are the app's own lines the text ends with.
  */
-export function bubbles(text: string, app: string[] = [], max: number = MAX_BUBBLES): string[] {
+/**
+ * `poke` (M11, texting like Poke): a link on a line of its own is always its own message and never folded into
+ * the words around it, and bold marks are taken off chat lines.
+ */
+export function bubbles(text: string, app: string[] = [], max: number = MAX_BUBBLES, poke = false): string[] {
   const tail = app.filter(Boolean).join('\n');
   if (tail && text.endsWith(tail)) text = text.slice(0, text.length - tail.length);
   // A block he never closed runs to the end.
@@ -82,6 +91,7 @@ export function bubbles(text: string, app: string[] = [], max: number = MAX_BUBB
     at = m.index + m[0].length;
   }
   pieces.push(...lines(text.slice(at)));
+  if (poke) pieces = pieces.map((p) => (p.whole ? p : LINK_ONLY.test(p.text) ? { text: p.text.replace(/^<|>$/g, ''), whole: true } : { text: plain(p.text), whole: false }));
 
   const loose = pieces.filter((p) => !p.whole);
   const long = !tagged && loose.reduce((n, p) => n + p.text.length, 0) > MAX_CHAT_CHARS;
