@@ -168,4 +168,4 @@ export interface WebReader {
   search(query: string, signal?: AbortSignal): Promise<WebResult>;
 }
 
-export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'job' | 'command' | 'memory' | 'web' | 'mail' | 'approval' | 'voice';
+export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'job' | 'command' | 'memory' | 'web' | 'mail' | 'approval' | 'voice' | 'errand';

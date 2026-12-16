@@ -6,6 +6,7 @@ import { errText } from '../errors.js';
 import { Executors } from './execute.js';
 import { capOf, eventCard, eventShort, firstTimeAddresses, mailCard, writeShown, type EventPayload, type MailPayload, type WriteRequest } from './google-write.js';
 import { WATCH_CARD, watchCard, watchShown, type WatchRequest } from '../watchers.js';
+import { ERRAND_CARD, errandCard, errandShown, type ErrandRequest } from '../errand/texts.js';
 import {
   APPROVAL_TTL_MS,
   CARD,
@@ -43,13 +44,13 @@ export function isTypedApproval(text: string): boolean {
 }
 
 /** What the model sees once a card is finished: one word, never a way to approve. */
-type Result = 'sent' | 'added' | 'set' | 'cancelled' | 'expired' | 'replaced' | 'stopped' | 'failed' | 'unknown';
+type Result = 'sent' | 'added' | 'set' | 'started' | 'cancelled' | 'expired' | 'replaced' | 'stopped' | 'failed' | 'unknown';
 
-const DONE_RESULT: Record<ProposalKind, Result> = { mail: 'sent', event: 'added', reminder: 'set', watch: 'set' };
+const DONE_RESULT: Record<ProposalKind, Result> = { mail: 'sent', event: 'added', reminder: 'set', watch: 'set', errand: 'started' };
 
 /** What he is told when it is not known whether an approved card was carried out. */
 function unknownLine(kind: ProposalKind): string {
-  return kind === 'mail' ? CARD.unknownMail : kind === 'event' ? CARD.unknownEvent : kind === 'watch' ? WATCH_CARD.unknown : CARD.unknownReminder;
+  return kind === 'mail' ? CARD.unknownMail : kind === 'event' ? CARD.unknownEvent : kind === 'watch' ? WATCH_CARD.unknown : kind === 'errand' ? ERRAND_CARD.unknown : CARD.unknownReminder;
 }
 
 /**
@@ -112,8 +113,10 @@ export class Approvals {
     place?: number,
     /** Sprint 5 (S5-W3): watchers asked for while text he did not write was in view. One card each, after the others. */
     watches: WatchRequest[] = [],
+    /** Sprint 6 (S6-E2): an errand asked for while text he did not write was in view, with no clear yes from his own words. */
+    errands: ErrandRequest[] = [],
   ): Promise<void> {
-    if (requests.length === 0 && !write && watches.length === 0) return;
+    if (requests.length === 0 && !write && watches.length === 0 && errands.length === 0) return;
     const turn = newProposalId();
     const replaced = this.replaceOlder(turn, place);
     if (write?.kind === 'mail') {
@@ -130,6 +133,10 @@ export class Approvals {
     for (const w of watches) {
       if (!live()) break;
       await this.propose(channel, to, 'watch', w, turn, tainted, (expires) => watchCard(w, expires, this.tz, tainted), watchShown(w));
+    }
+    for (const e of errands) {
+      if (!live()) break;
+      await this.propose(channel, to, 'errand', e, turn, tainted, (expires) => errandCard(e, expires, this.tz, tainted), errandShown(e));
     }
     for (const r of replaced) await this.finish(r.p, r.result, r.line);
   }
@@ -286,6 +293,7 @@ export class Approvals {
     if (!res.ok) {
       this.store.moveProposal(p.id, 'executing', 'failed');
       if (p.kind === 'watch') return this.finish(p, 'failed', res.why === 'not-connected' ? WATCH_CARD.notConnected : res.why === 'cap' ? WATCH_CARD.full : WATCH_CARD.failed);
+      if (p.kind === 'errand') return this.finish(p, 'failed', res.why === 'cap' ? ERRAND_CARD.busy : ERRAND_CARD.failed);
       const line =
         res.why === 'not-connected' ? CARD.notConnected : res.why === 'cap' && p.kind !== 'reminder' ? CARD.capReached(capOf(p.kind)) : CARD.failed;
       return this.finish(p, 'failed', line);
@@ -299,6 +307,8 @@ export class Approvals {
     }
     // A watcher's card becomes the app's own "Watching: ..." line (S5-W2), as an approved reminder card becomes "Reminder set: ...".
     if (p.kind === 'watch') return this.finish(p, 'set', WATCH_CARD.done, res.line);
+    // S6-E3: an errand's card becomes the app's own "On it: ..." line.
+    if (p.kind === 'errand') return this.finish(p, 'started', ERRAND_CARD.done, res.line);
     // S5-R1: the receipt says what is known and no more: a mail names its addresses and that its arrival is not known.
     let done: string;
     try {
@@ -367,6 +377,7 @@ export class Approvals {
       if (p.kind === 'reminder') return `Reminder ${formatWhen(new Date(String(o.at)), this.tz)}: ${String(o.text)}`;
       if (p.kind === 'mail') return `Email to ${(o.to as string[]).join(', ')}, subject ${String(o.subject)}`;
       if (p.kind === 'watch') return `Watcher: ${String(o.tellIf)}`;
+      if (p.kind === 'errand') return `Errand: ${String(o.task).slice(0, 120)}`;
       return `Event ${String(o.title)}`;
     } catch {
       return `A ${p.kind} card`;

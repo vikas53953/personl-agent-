@@ -26,6 +26,9 @@ import { sweepTemp } from './temp-sweep.js';
 import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
 import { browserPrinter } from './pdf.js';
+import { join } from 'node:path';
+import { errandBrowser } from './errand/errand.js';
+import { ErrandRunner } from './errand/runner.js';
 
 async function main(): Promise<void> {
   const upSince = new Date();
@@ -116,6 +119,15 @@ async function main(): Promise<void> {
   }, 30_000).unref();
   const browser = findBrowser();
   if (hands && !browser) console.error('No Edge or Chrome found: pictures and PDFs are off. Set AGENT_BROWSER in .env to the browser program to turn them on.');
+  // Sprint 6, milestone 2 (CR-12): errands. A site opened and operated by a second Claude process (the runner) in a locked
+  // browser of the app's own, a new profile under the data folder for every errand. Only with the brain with tools and a
+  // browser on the PC. AGENT_ERRANDS=0 in .env leaves them out. The runner runs at the brain's normal effort.
+  const errandsSwitch = process.env.AGENT_ERRANDS?.trim() !== '0';
+  const errands =
+    hands && browser && errandsSwitch
+      ? { browser: errandBrowser({ profileDir: join(config.dataDir, 'errand-profile'), bin: browser }), runner: new ErrandRunner(config.model, config.effort), writer }
+      : undefined;
+  const errandsOff = errands ? undefined : !errandsSwitch ? 'errands are switched off in this setup' : !browser ? 'no browser was found on the PC' : 'errands need the brain with tools';
   const app = new App(store, brain, channels, () => new Date(), {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.
@@ -149,6 +161,9 @@ async function main(): Promise<void> {
     watchers,
     // Sprint 5, milestone 3: a mail that comes back undelivered gets one correction, by itself.
     receipts,
+    // Sprint 6, milestone 2: errands, or why there are none.
+    errands,
+    errandsOff,
   });
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,
@@ -189,6 +204,8 @@ async function main(): Promise<void> {
     receipts?.stop(); // an inbox check being made is given up; it runs again after the next start
     watch?.stop();
     deadman.stop();
+    // S6-E8: an errand's runner and browser end now; after the restart one line says it was cut off.
+    void app.stopErrand();
     // A message already taken from Telegram will not be sent again, so it is answered before leaving, within reason.
     const wait = new Promise((r) => setTimeout(r, 20_000));
     void Promise.race([app.idle(), wait]).finally(() => {

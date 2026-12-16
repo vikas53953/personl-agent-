@@ -1419,6 +1419,18 @@ export class ErrandBrowser {
     return this.pageHost();
   }
 
+  /**
+   * The browser's own address of the page in view, for the app's line of fact (S6-E7): secrets hidden, on one
+   * line, cut at 500 characters. Empty when there is none or the browser is gone.
+   */
+  async currentAddress(): Promise<string> {
+    const tab = this.current;
+    if (!tab || this.overWhy) return '';
+    const r = await this.driver.send<{ frameTree: { frame: { url: string } } }>('Page.getFrameTree', {}, tab.sessionId, PAGE_MS).catch(() => undefined);
+    const url = r?.frameTree.frame.url ?? '';
+    return cut(oneLine(this.hide(url)), 500);
+  }
+
   /** How many tabs are open (for tests and the status line). */
   get tabCount(): number {
     return this.tabs.size;

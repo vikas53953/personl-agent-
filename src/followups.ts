@@ -314,8 +314,8 @@ export class Friend {
    * closes none of his own threads: a forwarded message alone never leads to a line sent on Jigri's own.
    */
   cardShown(p: Proposal): void {
-    // A watcher's card is not one of the three kinds of S5-F1.
-    if (!this.noting() || p.kind === 'watch') return;
+    // A watcher's or an errand's card is not one of the three kinds of S5-F1.
+    if (!this.noting() || p.kind === 'watch' || p.kind === 'errand') return;
     if (p.tainted || this.outsideTextInChat()) return this.store.audit('job', `open thread (${p.kind}): not noted, outside text in view`);
     const words = cardWords(p, this.tz);
     const thread: Thread = {

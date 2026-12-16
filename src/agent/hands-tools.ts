@@ -138,6 +138,19 @@ export function handTools(reactions: readonly string[]): HandTool[] {
       },
     },
     {
+      name: 'run_errand',
+      description:
+        'Get something done on a website for him: open a site and operate it (fill a form, book, sign up, find a price that needs clicks). A helper does it in a locked browser of the app\'s own and stops before anything is submitted: he approves each submit on a card. It takes minutes and goes on after your reply, so he can keep chatting. One errand at a time. The app confirms with its own "On it" line under your reply and sends the result itself, so do not repeat it.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          task: str('What to get done, in plain words, with every detail the site will need: names, dates, numbers, the address to use. At most 1,500 characters. Never a password, PIN or card number.'),
+          site: str('Optional: the web address to start at.'),
+        },
+        required: ['task'],
+      },
+    },
+    {
       name: 'stop_watch',
       description: 'Stop one of his watchers when he asks, by its number in the list in <context>. The app shows its own "Stopped watching" line under your reply.',
       inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'Number of the watcher in the list in <context>.' } }, required: ['n'] },

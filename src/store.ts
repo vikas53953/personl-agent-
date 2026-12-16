@@ -9,7 +9,7 @@ const PROPOSAL_COLUMNS = 'id, kind, payload, hash, tainted, created, expires, st
 /** Sprint 5: a card can also be for a watcher. SQLite cannot change a CHECK, so an older file gets the table rebuilt (see migrate). */
 const PROPOSALS_TABLE = `CREATE TABLE IF NOT EXISTS proposals (
   id         TEXT PRIMARY KEY,
-  kind       TEXT NOT NULL CHECK (kind IN ('mail','event','reminder','watch')),
+  kind       TEXT NOT NULL CHECK (kind IN ('mail','event','reminder','watch','errand')),
   payload    TEXT NOT NULL,
   hash       TEXT NOT NULL,
   tainted    INTEGER NOT NULL DEFAULT 0,
@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS watchers (
 );
 `;
 
-export type ProposalKind = 'mail' | 'event' | 'reminder' | 'watch';
+export type ProposalKind = 'mail' | 'event' | 'reminder' | 'watch' | 'errand';
 export type ProposalStatus = 'pending' | 'executing' | 'sent' | 'cancelled' | 'expired' | 'replaced' | 'failed' | 'unknown';
 
 export interface Proposal {
@@ -340,7 +340,8 @@ export class Store {
    */
   private allowWatchCards(): void {
     const made = this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'proposals'").get() as { sql: string } | undefined;
-    if (!made || made.sql.includes("'watch'")) return;
+    // Sprint 6: and errand cards. A table from Sprint 5 takes watchers but not errands: it is made again the same way.
+    if (!made || made.sql.includes("'errand'")) return;
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.db.exec('ALTER TABLE proposals RENAME TO proposals_before_watch');

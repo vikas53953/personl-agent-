@@ -190,3 +190,16 @@ Milestone 1 (the locked browser):
 - The bytes read are what the browser reports per page, frame and worker; the working time is checked at the start of each action.
 - Service workers are held and switched off by the same auto-attach as workers; no row proves it.
 - On Windows, ending the tree after the browser has closed by itself finds no children to end (taskkill follows the tree from the browser's own process); a helper that outlives it ends when its pipe closes. A profile folder still held at the close is removed by retries in the background; one left after those stays in the profile folder's parent until it is cleared.
+
+Milestone 2 (the errand):
+- The press card is two messages: the screenshot as a photo, then the text card with Approve and Cancel under it. The chat app puts no buttons under a photo with a long caption.
+- The press card's buttons belong to the errand, not to the card store: they are not kept across a restart (no errand is resumed, so nothing could be pressed by them anyway). The start card (kind "errand") is a normal card and lives 15 minutes like the others.
+- `stop_job` cannot end an errand while outside text is in view, as for every job (the errand's own lines are outside text). `/stop` always ends it.
+- The code he hands over is hidden from the runner like a password: the runner reads "[hidden]" where a page shows it, and `see` is refused while it shows as typed. A site that shows the code back cannot be checked by a picture.
+- A captcha that is a tick box or a picture grid is not attempted; the runner finishes and says so.
+- Jigri's line falls back to fixed words when it holds a link, a "[", a directive or starts like one of the app's lines; then he gets only the fixed words and the line of fact.
+- The runner's working time is the session's (12 minutes, waiting for him not counted). Its own clock as a process is that plus the longest the cards and hand-overs can wait plus 5 minutes; it is ended past that. At most 150 tool calls and 160 turns.
+- One tool call of the runner may take up to 11 minutes inside the app (a card waiting for him). That needs Claude Code to wait that long for a tool; the app sets `MCP_TOOL_TIMEOUT` for the runner to 12 minutes. That Claude Code honours it is assumed, not measured here.
+- The runner gets the same model and effort as the brain.
+- The status line names the host of the page in view as the page reports it; a page in another tab does not show until it is the one in view.
+- The real-AI rows S6R-1 to S6R-8 are written and compile, and their kit is run by unit rows with fake processes; they have not been run with his subscription (there is no sign-in in the build container). Nothing of this milestone has run on Windows.
