@@ -92,6 +92,18 @@ export class LiveChannel extends FakeChannel {
     this.reactions.push({ at, messageId, emoji });
   }
 
+  /** M11: the app took its own reaction off a message. Kept as a reaction with no emoji. */
+  async unreact(_to: string, messageId: string): Promise<void> {
+    const at = this.note({ kind: 'react', id: messageId, emoji: '' });
+    this.reactions.push({ at, messageId, emoji: '' });
+  }
+
+  /** M11: every preview of an answer still being written, as it was shown. */
+  drafts: { at: number; id: number; text: string }[] = [];
+  async draft(_to: string, id: number, text: string): Promise<void> {
+    this.drafts.push({ at: this.clock(), id, text });
+  }
+
   async sendPhoto(_to: string, image: Uint8Array, caption?: string): Promise<string | undefined> {
     const id = `p${this.photos.length + 1}`;
     const at = this.note({ kind: 'photo', id, ...(caption ? { text: caption } : {}) });

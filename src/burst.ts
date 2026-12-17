@@ -39,7 +39,8 @@ export function mergeLines(lines: InboundMessage[]): InboundMessage {
   if (lines.length === 1) return last;
   // Law 4: one forwarded line makes the whole turn someone else's words.
   const forwarded = lines.some((l) => l.forwarded) ? { forwarded: true } : {};
-  return { ...last, ...forwarded, text: lines.map((l) => l.text.trim()).join('\n') };
+  const joinedIds = lines.slice(0, -1).flatMap((l) => [...(l.joinedIds ?? []), ...(l.messageId ? [l.messageId] : [])]);
+  return { ...last, ...forwarded, ...(joinedIds.length > 0 ? { joinedIds } : {}), text: lines.map((l) => l.text.trim()).join('\n') };
 }
 
 interface Held {

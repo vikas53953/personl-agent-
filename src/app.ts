@@ -3,7 +3,7 @@ import type { Store } from './store.js';
 import { Gate } from './gate.js';
 import { SEEN, TYPING_EVERY_MS, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
-import { bubbles, unblock } from './bubbles.js';
+import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
 import { Burst } from './burst.js';
 import { StatusLine, type StepOptions } from './status-line.js';
 import { STOP_SAYS_NO_TEXT, stopSays } from './stop-says.js';
@@ -16,7 +16,7 @@ import { asksToKeep, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS 
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { DEFAULT_BRIEF } from './scheduler.js';
-import { formatWhen, localIso } from './time.js';
+import { dayKey, formatWhen, localIso, namesDay, saysTime, shortWhen } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
 import { daysIn, eventsText, listEvents, parseDay, MAX_RANGE_DAYS, type Day } from './google/calendar.js';
@@ -303,6 +303,26 @@ function ago(ms: number): string {
 
 /** Hands: how many runs go on side by side. A message over that waits, and the line behind it waits with it. */
 export const HANDS_AT_ONCE = LANES;
+/** M11, live writing: an answer shorter than this just arrives; a longer one is shown while it is written. */
+export const DRAFT_MIN_CHARS = 80;
+/** M11, live writing: at least this long between two updates of the preview. */
+export const DRAFT_EVERY_MS = 1000;
+/** M11, live writing: the words so far as he may see them: no control lines of the app, no block tags, no bold marks, no half-written tag at the end. */
+export function draftText(soFar: string): string {
+  return soFar
+    .replace(/\[\[[^\n]*/g, '') // a control line runs to the end of its line
+    .replace(/\[$/, '')
+    .replace(/<\/?block>/gi, '\n')
+    .replace(/<\/?[a-z]*$/i, '')
+    .split('\n')
+    .map(plain)
+    .join('\n')
+    .replace(/(^|\s)\*\*(?=\S)/g, '$1') // bold that is opened and not yet closed
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, 4000);
+}
+
 /** Live status: no line for a run younger than this. */
 const STATUS_HOLD_MS = 2000;
 /** Live status: how often the words of a step that is still going are looked at again. */
@@ -597,7 +617,7 @@ export class App {
     this.picture = opts.picture;
     this.earlyCheck = opts.earlyCheck ?? true;
     this.liveStatus = {
-      holdMs: opts.liveStatus?.holdMs ?? STATUS_HOLD_MS,
+      holdMs: opts.liveStatus?.holdMs ?? this.feel.statusHoldMs ?? STATUS_HOLD_MS,
       steps: { ...(opts.liveStatus?.gapMs !== undefined ? { gapMs: opts.liveStatus.gapMs } : {}), ...(opts.liveStatus?.replaceMaxMs !== undefined ? { replaceMaxMs: opts.liveStatus.replaceMaxMs } : {}) },
     };
     this.feelSetup();
@@ -667,6 +687,7 @@ export class App {
       this.react(m, '🫡');
       // M2: lines still waiting to be read are dropped, a "Searching..." line says Stopped, and the reply names what was halted.
       const waiting = this.burst?.drop();
+      this.eyesOff(m, true); // M11: nothing is being read any more
       for (const t of turns) t.status?.stop();
       this.waited.clear();
       for (const p of this.pickers) p.abort(); // an emoji pick still running ends its model process
@@ -762,9 +783,27 @@ export class App {
     }
   }
 
+  /** M11: the id of the owner's newest Telegram message. */
+  private newest: string | undefined;
+  /** M11: the message the last thing sent since then was for ('' = something of the app's own, a tap's result). Undefined: nothing was sent since. */
+  private lastOutFor: string | undefined;
+
+  /** M11: an answer to `m` would land right under it: he has not written since, and nothing for another message stands between. */
+  private under(m: InboundMessage): boolean {
+    return m.messageId !== undefined && this.newest === m.messageId && (this.lastOutFor === undefined || this.lastOutFor === m.messageId);
+  }
+
   /** M2-9: the id to quote, once, when this message had to wait. */
   private quoteFor(m: InboundMessage): string | undefined {
-    return m.messageId && this.waited.delete(m.messageId) ? m.messageId : undefined;
+    const waited = m.messageId !== undefined && this.waited.delete(m.messageId);
+    // M11: like a person, quote only when he has written again since. An answer that lands right under its own message needs no quote.
+    if (waited && this.feel.poke && this.under(m)) return undefined;
+    return waited ? m.messageId : undefined;
+  }
+
+  /** M11: the cap on bubbles for one reply. */
+  private get maxBubbles(): number {
+    return this.feel.poke ? MAX_BUBBLES_POKE : MAX_BUBBLES;
   }
 
   /**
@@ -779,6 +818,14 @@ export class App {
 
   /** M2-9: a typed line from the owner that arrives while another turn runs will get a quoted answer. */
   private markWaited(m: InboundMessage): void {
+    // M11: his newest message in this chat app, for quoteFor. Only ever the paired owner's.
+    if (m.channel === 'telegram' && this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) {
+      if (m.tap) this.lastOutFor = ''; // what a tap brings stands in the chat after his newest line
+      else if (m.messageId) {
+        this.newest = m.messageId;
+        this.lastOutFor = undefined;
+      }
+    }
     if (!this.feel.replyTo || this.open.size === 0 || m.tap || !m.messageId || m.channel !== 'telegram' || m.text.trim().startsWith('/')) return;
     if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) this.waited.add(m.messageId);
   }
@@ -993,7 +1040,7 @@ export class App {
         // M5: a question left open by buttons is an open loop too (no outside text here: checked above).
         if (this.friend && !m.forwarded) this.friend.afterReply(m.text, reply.text, own.set.length);
         // Bubbles: the lines before the question go out first, the question carries the buttons.
-        const parts = this.feel.bubbles ? bubbles(own.text) : [unblock(own.text)];
+        const parts = this.feel.bubbles ? bubbles(own.text, [], this.maxBubbles, this.feel.poke === true) : [unblock(own.text)];
         if (parts.length < 2) return this.choices!.ask(m, parts[0] ?? unblock(own.text), options);
         this.store.addMessage(m.channel, { role: 'assistant', text: parts.slice(0, -1).join('\n') }, this.now());
         const heard = this.ownerSeq;
@@ -1274,27 +1321,33 @@ export class App {
     m: InboundMessage,
     text: string,
     tainted = false,
-    undo?: { set: ReminderRequest[]; ids: number[]; lines?: string[] },
+    undo?: { set: ReminderRequest[]; ids: number[]; lines?: string[]; full?: string[] },
     /** A web answer: its Sources block ('' when it has none). With feel.webBubbles it goes out in bubbles too, the block last. */
     webBlock?: string,
+    /** M11: what the chat the model reads keeps for this reply, when it is more than what is sent (the app's full "Reminder set: ..." lines). */
+    stored?: string,
   ): Promise<void> {
     const t = this.of(m);
     const web = this.feel.bubbles === true && this.feel.webBubbles === true && webBlock !== undefined;
     // Bubbles: a chat reply written from his own words goes out line by line; the history keeps it as one reply.
     // Splitting a web answer into several messages changes nothing in what it may do: it is still marked as outside text.
     const parts = web
-      ? bubbles(text, webBlock ? [webBlock] : [])
+      ? bubbles(text, webBlock ? [webBlock] : [], this.maxBubbles, this.feel.poke === true)
       : this.feel.bubbles && undo && !tainted && !t.status?.showing
-        ? bubbles(text, undo.lines)
-        : [unblock(text)];
+        ? bubbles(text, undo.lines, this.maxBubbles, this.feel.poke === true)
+        : [this.feel.poke ? unblock(text).split('\n').map(plain).join('\n') : unblock(text)];
     text = web ? unblock(text) : parts.join('\n');
     t.speech?.said.push(text);
+    const sent = text;
+    if (stored !== undefined) text = stored;
     // An answer that takes the place of a "Searching..." line has not reached him until that line is rewritten.
     t.answered = t.status?.showing !== true;
     this.store.addMessage(m.channel, { role: 'assistant', text, ...(tainted ? { tainted: true } : {}) }, this.now());
+    text = sent;
     // The app's own lines ("Reminder set: ...", "Saved: ..."): what they say is done, so he is told whatever happens to the rest.
     // Under a web answer they are the lines of the reply that asked for the lookup.
-    const own = (undo?.lines ?? (web ? t.ownDone : [])).filter(Boolean).join('\n');
+    // M11: `full` are those lines when fewer are shown under the reply: if the reply is cut short, he still gets all of them.
+    const own = (undo?.full ?? undo?.lines ?? (web ? t.ownDone : [])).filter(Boolean).join('\n');
     t.sourcesNow = web && webBlock ? webBlock : undefined;
     try {
       let first = true;
@@ -1607,6 +1660,7 @@ export class App {
       // The run is over, however it ended. An own-words check nothing asked for is ended here and leaves nothing behind.
       job.check.abort();
       this.jobs.delete(job);
+      this.eyesOff(m);
       job.flight = undefined;
       clearInterval(job.beat);
       t.job = undefined;
@@ -1754,6 +1808,16 @@ export class App {
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       if (done) {
         acted = true;
+        if (!outside && this.feel.poke && done.length > 0) {
+          // M11: the model is told which of the two will happen, so the time is said once: by its own words, or by the app's short line.
+          const r = own.set.length === 1 ? own.set[0]! : undefined;
+          const plainOne = r !== undefined && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(this.now(), this.tz);
+          if (kind === 'REMIND' && done.every((l) => l.startsWith('Reminder set')))
+            return plainOne
+              ? `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry that time and nothing else about the day, the way a friend texts back ("done, 10am"). Nothing more is needed.`
+              : `Done. The app shows him this under your reply: ${this.pokeTail('', own).join(' | ')}. So a word or two from you is enough ("done"): no time and no day from you, and nothing after it.`;
+          return `Done. The app shows him this line under your reply, so do not repeat it: ${done.join(' | ')}. A word or two from you is enough, with no question or comment after it.`;
+        }
         if (!outside) return done.length > 0 ? `Done. The app shows him this line under your reply, so do not repeat it: ${done.join(' | ')}` : 'Done, quietly or already. Say nothing about it.';
         return `Text he did not write is in view, so the app went by his own words alone and did this: ${done.join(' | ') || 'what he asked, already done or kept quietly'}. Nothing else was changed. The app shows him those lines; do not repeat them.`;
       }
@@ -1792,7 +1856,8 @@ export class App {
       job.step = step;
       // The line quotes his message when he has written again since, so he can tell which work it is about.
       // The quote is not used up: the answer itself may still carry it.
-      const quote = m.messageId && this.waited.has(m.messageId) ? m.messageId : undefined;
+      const quote = m.messageId && this.waited.has(m.messageId) && !(this.feel.poke && this.under(m)) ? m.messageId : undefined;
+      if (m.channel === 'telegram') this.lastOutFor = m.messageId ?? '';
       t.status?.step(m, words, quote, Math.max(0, this.liveStatus.holdMs - (Date.now() - started)));
     };
     /**
@@ -1816,7 +1881,17 @@ export class App {
           reacted = emoji;
           this.answerPicked(latest);
           // Not waited for: a slow chat app must not hold the run. Whether it landed is checked when the reaction is the whole answer.
-          reactSent = latest.messageId && this.channel.react ? this.putReaction(latest, emoji).then(() => true, () => false) : Promise.resolve(false);
+          reactSent =
+            latest.messageId && this.channel.react
+              ? this.putReaction(latest, emoji).then(
+                  () => true,
+                  () => {
+                    // M11: the emoji did not land, so the eyes put on arrival would stay for good. They come off.
+                    if (this.feel.eyes && latest.messageId) void this.channel.unreact?.(latest.senderId, latest.messageId, latest.channel).catch(() => undefined);
+                    return false;
+                  },
+                )
+              : Promise.resolve(false);
           return 'Reacted.';
         }
         case 'send_picture': {
@@ -2070,6 +2145,40 @@ export class App {
     // Problem 8: his own words may ask for a reminder or a memory change, so the check of them is asked for now, beside the run.
     if (this.earlyCheck && checkable) void askOwn();
 
+    // M11, live writing: a longer answer shows in the chat while it is written. Only words written from his own lines:
+    // never once text he did not type is in view, and never the app's control lines. It is a preview; the answer is sent as always.
+    // One preview bubble per message of his. A block of text that a tool call follows was not the answer: the bubble then shows
+    // "..." until the answer is written into it or sent. Telegram takes a preview away by itself after 30 seconds or when a message is sent.
+    const draftId = (Date.now() % 2_000_000_000) + 1;
+    let drafted = 0;
+    let draftAt = 0;
+    let shown = false;
+    /** The preview calls, one after the other, so an older one cannot land on a newer one or on the answer. */
+    let drafting: Promise<void> = Promise.resolve();
+    const preview = (text: string): void => {
+      drafting = drafting.then(() => this.channel.draft!(m.senderId, draftId, text, m.channel)).catch(() => undefined);
+    };
+    const onText =
+      this.feel.liveWriting && this.channel.draft && m.channel === 'telegram' && !fwd && media === undefined
+        ? (soFar: string): void => {
+            if (soFar === '') {
+              // A new block begins: the count starts over, and words already shown give way.
+              drafted = 0;
+              if (shown && open && !stopped()) preview('...');
+              shown = false;
+              return;
+            }
+            if (!open || stopped() || outside || fromUntrusted) return;
+            const text = draftText(soFar);
+            if (text.length < DRAFT_MIN_CHARS || text.length <= drafted || Date.now() - draftAt < DRAFT_EVERY_MS) return;
+            if (this.historyTainted()) return;
+            drafted = text.length;
+            draftAt = Date.now();
+            shown = true;
+            preview(text);
+          }
+        : undefined;
+
     let reply: BrainReply | undefined;
     for (let attempt = 1; attempt <= 2 && !reply; attempt++) {
       const ctl = new AbortController();
@@ -2077,10 +2186,11 @@ export class App {
       asked = undefined;
       spoken = undefined;
       tries++;
+      drafted = 0;
       // A run started again for more thinking time is told so: it does not ask for it, or react, a second time.
       const noteNow = deep ? [note, `${DEEP_NOTE}${reacted ? ` ${DEEP_REACTED_NOTE}` : ''}`].join('\n\n') : note;
       try {
-        reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), call, onStep });
+        reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), call, onStep, ...(onText ? { onText } : {}) });
       } catch (e) {
         if (stopped()) return; // halted by /stop
         if (restart) {
@@ -2106,6 +2216,8 @@ export class App {
     if (job.cancelled) return;
     // The run is over. From here a tool call of it that is still on its way is refused, and no further step is shown.
     open = false;
+    // M11: a preview still on its way lands before the answer, never after it. Not waited for long.
+    if (onText) await Promise.race([drafting, new Promise<void>((r) => setTimeout(r, 1500).unref())]);
     // Its own-words check, if nothing asked for it, is ended now and not when the answer has gone out.
     job.check.abort();
     t.status?.settle();
@@ -2153,6 +2265,12 @@ export class App {
       } else await this.say(m, TEXT.noAnswer, fromUntrusted);
     } else if (fromUntrusted) {
       await this.say(m, [text, ...tail].filter(Boolean).join('\n'), true);
+    } else if (this.feel.poke) {
+      // M11: the reply's own words tell a reminder set. The chat the model reads keeps the app's full lines.
+      const shown = this.pokeTail(text, own);
+      const full = [text, ...tail].filter(Boolean).join('\n');
+      const out = [text, ...shown].filter(Boolean).join('\n');
+      await this.say(m, out, false, { set: [], ids: [], lines: shown, full: own.lines }, undefined, out === full ? undefined : unblock(full));
     } else {
       await this.say(m, [text, ...tail].filter(Boolean).join('\n'), false, own);
     }
@@ -2168,6 +2286,34 @@ export class App {
     if (cards.length === 0 && !write) return;
     if (epoch !== this.epoch) return void this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_CARD_NOTE }, this.now());
     await this.propose(m, cards, write, outside || this.historyTainted(), () => epoch === this.epoch);
+  }
+
+  /**
+   * M11: the app's own lines that are still shown under a reply when texting like Poke.
+   * A reminder's "Reminder set: ..." line is left out when it is the only reminder, for today, with no repeat and not
+   * urgent, and the reply's own words carry its clock time. Any other reminder is shown the short way
+   * ("tomorrow 9:00 am: pay rent"), with the time as the app stored it, so a wrong day or time is always seen.
+   * Every other line ("Saved: ...", "Stopped: ...") is shown as it is.
+   */
+  private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[] }): string[] {
+    const now = this.now();
+    const byLine = new Map(own.set.map((r) => [confirmation(r, this.tz), r] as const));
+    const alone = own.set.length === 1;
+    const out: string[] = [];
+    for (const line of own.lines.filter(Boolean)) {
+      const r = byLine.get(line);
+      if (!r) {
+        out.push(line);
+        continue;
+      }
+      const plain = alone && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(now, this.tz);
+      if (plain && saysTime(text, r.at, this.tz) && !namesDay(text)) continue;
+      const rest = line.slice(line.indexOf(formatWhen(r.at, this.tz)) + formatWhen(r.at, this.tz).length);
+      // The reply named a day beside the right time ("9am this morning, thursday"): the app's line says the day too, so it reads as an answer and not a stray time.
+      const when = plain && saysTime(text, r.at, this.tz) ? `today, ${shortWhen(r.at, now, this.tz)}` : shortWhen(r.at, now, this.tz);
+      out.push(plain && text.trim() !== '' ? when : `${shortWhen(r.at, now, this.tz)}${rest}`);
+    }
+    return out;
   }
 
   /**
@@ -2479,6 +2625,7 @@ export class App {
     } finally {
       clearInterval(ticker);
       this.open.delete(t);
+      this.eyesOff(m); // M11: also for a message no model run answered (a list, a pasted code, a refused file)
       if (m.messageId) this.waited.delete(m.messageId);
       if (t.status) await t.status.end(epoch !== this.epoch); // M2-3: a line still showing is closed
     }
@@ -2558,7 +2705,14 @@ export class App {
     try {
       if (!m.messageId || !this.channel.react) return;
       // Hands: the one reaction on his message is the one the brain itself taps, with the whole chat in view.
-      if (this.hands) return;
+      // M11: until then "seen" eyes show at once that the message landed. They say nothing about its words, so no model is asked.
+      if (this.hands) {
+        if (this.feel.eyes && m.channel === 'telegram' && !m.tap) {
+          this.eyed.add(m.messageId);
+          this.react(m, SEEN);
+        }
+        return;
+      }
       const text = m.text.trim();
       // A photo, file or voice note has nothing to read yet; with no picker at all there is nobody to ask. "Seen" goes on at once.
       // Law 4: a forwarded message is not his words, so the picker is not asked about it.
@@ -2607,10 +2761,31 @@ export class App {
     }
   }
 
+  /** M11: his messages that carry the "seen" eyes put on arrival, until an answer's emoji takes their place or they are taken off. */
+  private eyed = new Set<string>();
+
+  /**
+   * M11: the answer for `m` is there. The eyes come off his message unless the answer put its own emoji.
+   * `all`: /stop, every message that still has them.
+   */
+  private eyesOff(m: InboundMessage, all = false): void {
+    if (this.eyed.size === 0) return;
+    // Only this message's eyes, and those of the lines read with it as one turn. A line still waiting for its turn keeps its own.
+    const ids = all ? [...this.eyed] : [m.messageId, ...(m.joinedIds ?? [])].filter((id): id is string => id !== undefined && this.eyed.has(id));
+    for (const id of ids) {
+      this.eyed.delete(id);
+      if (this.answerReacted.has(id) || !this.channel.unreact) continue;
+      // After a reaction still on its way for this message, so the eyes cannot land on top of the clean-up.
+      const off = (this.reacting.get(id) ?? Promise.resolve()).then(() => this.channel.unreact!(m.senderId, id, m.channel)).catch(() => undefined);
+      void off;
+    }
+  }
+
   /** The answer has put, or is putting, its own emoji on this message: an instant pick still on its way must not overwrite it. */
   private answerPicked(m: InboundMessage): void {
     if (!m.messageId) return;
     this.answerReacted.add(m.messageId);
+    this.eyed.delete(m.messageId);
     if (this.answerReacted.size > 200) this.answerReacted.delete(this.answerReacted.values().next().value!);
   }
 
@@ -2827,6 +3002,7 @@ export class App {
     const t = this.of(m);
     const quote = t.quoting ? { replyTo: t.quoting } : {};
     t.quoting = undefined;
+    if (m.channel === 'telegram') this.lastOutFor = m.messageId ?? '';
     const sources = t.sourcesNow !== undefined && text === t.sourcesNow ? { sources: true } : {};
     await this.channel.send({ channel: m.channel, to: m.senderId, text, ...quote, ...sources });
     this.store.audit('send', `${m.channel} ${text.length} chars`);

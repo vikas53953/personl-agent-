@@ -8,6 +8,8 @@
  */
 
 export const MAX_BUBBLES = 4;
+/** M11: the cap when texting like Poke. */
+export const MAX_BUBBLES_POKE = 3;
 /** Chat lines together longer than this, written without the tags, are an answer, not banter: one message. */
 const MAX_CHAT_CHARS = 600;
 
@@ -27,6 +29,20 @@ export function unblock(text: string): string {
 }
 
 type Piece = { text: string; whole: boolean };
+
+/** M11: a line that is a web address and nothing else. */
+const LINK_ONLY = /^<?https?:\/\/\S+>?$/i;
+/** M11: a chat line without bold marks around words. The chat app shows them as plain asterisks, so they go. */
+export function plain(line: string): string {
+  // Only `**` that stands around words like bold does: not `2**10`, `**kwargs`, or anything inside a web address.
+  // `__x__` is left alone: it cannot be told from a name such as `__init__`.
+  return line.replace(/(?<![\w*/.:])(\*\*)(?=[^\s*])([^\n]*?[^\s*])\1(?![\w*/])/g, (all: string, _m: string, inner: string, at: number, whole: string) => {
+    // Inside a web address nothing is touched.
+    const from = whole.lastIndexOf(' ', at) + 1;
+    const to = whole.indexOf(' ', at);
+    return whole.slice(from, to < 0 ? undefined : to).includes('://') ? all : inner;
+  });
+}
 
 /** Runs of list lines become one piece each. */
 function lines(part: string): Piece[] {
@@ -61,7 +77,11 @@ function lines(part: string): Piece[] {
  * a line break they are the reply itself (with the tags gone), so nothing is lost or reordered.
  * `app` are the app's own lines the text ends with.
  */
-export function bubbles(text: string, app: string[] = []): string[] {
+/**
+ * `poke` (M11, texting like Poke): a link on a line of its own is always its own message and never folded into
+ * the words around it, and bold marks are taken off chat lines.
+ */
+export function bubbles(text: string, app: string[] = [], max: number = MAX_BUBBLES, poke = false): string[] {
   const tail = app.filter(Boolean).join('\n');
   if (tail && text.endsWith(tail)) text = text.slice(0, text.length - tail.length);
   // A block he never closed runs to the end.
@@ -80,12 +100,15 @@ export function bubbles(text: string, app: string[] = []): string[] {
     at = m.index + m[0].length;
   }
   pieces.push(...lines(text.slice(at)));
+  if (poke) pieces = pieces.map((p) => (p.whole ? p : LINK_ONLY.test(p.text) ? { text: p.text.replace(/^<|>$/g, ''), whole: true } : { text: plain(p.text), whole: false }));
 
   const loose = pieces.filter((p) => !p.whole);
   const long = !tagged && loose.reduce((n, p) => n + p.text.length, 0) > MAX_CHAT_CHARS;
-  if (long || (pieces.length > MAX_BUBBLES && !pieces.some((p) => p.whole))) {
+  // M11: a link that stands alone is never folded in, also when the words around it are (so it can be one message more than `max`).
+  const links = poke && pieces.some((p) => p.whole && LINK_ONLY.test(p.text));
+  if (!links && (long || (pieces.length > max && !pieces.some((p) => p.whole)))) {
     pieces = [{ text: pieces.map((p) => p.text).join('\n'), whole: true }];
-  } else if (pieces.length > MAX_BUBBLES) {
+  } else if (pieces.length > max || (links && long)) {
     // Too many pieces around a block: the chat lines on each side of it go together, the block stays alone.
     const merged: Piece[] = [];
     for (const p of pieces) {
@@ -94,6 +117,9 @@ export function bubbles(text: string, app: string[] = []): string[] {
       else merged.push({ ...p });
     }
     pieces = merged;
+    // M11: still more than the cap (words, a block, words, a block): it is one answer, so it goes as one message. A lone link stays its own.
+    const isLink = (p: Piece): boolean => p.whole && LINK_ONLY.test(p.text);
+    if (poke && pieces.filter((p) => !isLink(p)).length > max) pieces = [{ text: pieces.filter((p) => !isLink(p)).map((p) => p.text).join('\n\n'), whole: true }, ...pieces.filter(isLink)];
   }
   const out = pieces.map((p) => p.text);
   if (tail) out.push(tail);

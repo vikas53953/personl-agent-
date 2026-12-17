@@ -7,10 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { findClaude } from './find-claude.js';
 import { ClaudeProc, STREAM_ARGS, resultOf, type Spawn } from './claude-proc.js';
 import { escapeTags, mediaBlocks } from './claude-code-brain.js';
-import { AGENT_PROMPT } from './agent-prompt.js';
+import { agentPrompt } from './agent-prompt.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
 import { HANDS_SERVER, allowedToolNames, handTools } from './hands-tools.js';
-import { stepOf, type Step } from './steps.js';
+import { stepOf, type Step, textOf } from './steps.js';
 import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
 import type { Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
 
@@ -41,7 +41,7 @@ export interface HandsRunner {
    * `onStep`: called for each step the run takes while it works (a tool it starts, text it writes).
    * Several runs may be going at the same time; each one's tool calls reach its own `call` only.
    */
-  run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; onStep?: (s: Step) => void }): Promise<BrainReply>;
+  run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; onStep?: (s: Step) => void; onText?: (soFar: string) => void }): Promise<BrainReply>;
 }
 
 /**
@@ -108,6 +108,9 @@ export class AgentBrain implements HandsRunner, Brain {
     this.textProc = new ClaudeProc(this.bin, () => [...this.pre, ...this.textArgs()], this.cwd, 'Claude Code');
   }
 
+  /** M11: the prompt and the tool words for texting like Poke. Set before the first message; a process started earlier keeps what it had. */
+  poke = false;
+
   /** The first lane's tool folder. */
   get host(): HandsHost {
     return this.lanes[0]!.host;
@@ -137,7 +140,7 @@ export class AgentBrain implements HandsRunner, Brain {
   private settings(lane: number, token: string): string {
     const host = (this.lanes[lane] ?? this.lanes[0]!).host;
     const config = join(this.cwd, `hands-${lane}-${++this.spawned}.json`);
-    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token } };
+    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.poke ? { HANDS_POKE: '1' } : {}) } };
     writeFileSync(config, JSON.stringify({ mcpServers: { [HANDS_SERVER]: server } }), { mode: 0o600 });
     return config;
   }
@@ -158,14 +161,14 @@ export class AgentBrain implements HandsRunner, Brain {
       '--tools', '',
       '--mcp-config', config,
       '--strict-mcp-config',
-      '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS])),
+      '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS], this.poke)),
       '--setting-sources', 'project',
       '--disable-slash-commands',
       '--no-session-persistence',
       '--permission-prompts', 'none',
       '--max-turns', String(MAX_STEPS),
       '--effort', effort,
-      '--system-prompt', AGENT_PROMPT,
+      '--system-prompt', agentPrompt(this.poke),
       ...STREAM_ARGS,
       // Live status: the output also says when the model starts a tool call, not only when the call is written out in full.
       // A long picture page then shows its step while it is still being written.
@@ -188,7 +191,7 @@ export class AgentBrain implements HandsRunner, Brain {
       '--permission-prompts', 'none',
       '--max-turns', '1',
       '--effort', this.effort,
-      '--system-prompt', AGENT_PROMPT,
+      '--system-prompt', agentPrompt(this.poke),
       ...STREAM_ARGS,
     ];
     if (this.model) a.push('--model', this.model);
@@ -257,22 +260,36 @@ export class AgentBrain implements HandsRunner, Brain {
     this.waiting.shift()?.();
   }
 
-  async run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; onStep?: (s: Step) => void }): Promise<BrainReply> {
+  async run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; onStep?: (s: Step) => void; onText?: (soFar: string) => void }): Promise<BrainReply> {
     await this.start();
     const lane = await this.take(opts.deep === true, opts.signal);
     try {
       const onStep = opts.onStep;
-      const onLine = onStep
-        ? (line: string) => {
-            const step = stepOf(line);
-            if (!step) return;
-            try {
-              onStep(step);
-            } catch {
-              // showing a step is a nicety: it must never break the run
+      const onText = opts.onText;
+      // M11, live writing: the text block being written, so far. A tool call or a new block starts it over.
+      let soFar = '';
+      const onLine =
+        onStep || onText
+          ? (line: string) => {
+              // Showing a step or the words so far is a nicety: neither may break the run, or the other.
+              try {
+                const step = onStep ? stepOf(line) : undefined;
+                if (step) onStep!(step);
+              } catch {
+                // nothing
+              }
+              try {
+                if (!onText) return;
+                const t = textOf(line);
+                if (t && 'start' in t) {
+                  soFar = '';
+                  onText(''); // a new block: what was written before it is not the answer's end
+                } else if (t && soFar.length < 8192) onText((soFar += t.add));
+              } catch {
+                // nothing
+              }
             }
-          }
-        : undefined;
+          : undefined;
       // From the moment the process is taken to end(), its tool calls, and no other process's, reach this run's `call`.
       const bind = (token: string | undefined) => lane.host.begin(opts.call, token);
       const out = await (opts.deep ? lane.deepProc : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind);

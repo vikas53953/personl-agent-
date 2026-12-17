@@ -246,7 +246,7 @@ test('M2-1i: the merged message keeps the last line\'s message id and time, and 
   const a: InboundMessage = { channel: 'telegram', senderId: OWNER, text: ' hii ', at: new Date('2026-12-13T11:40:00Z'), messageId: '11', chatId: OWNER };
   const b: InboundMessage = { channel: 'telegram', senderId: OWNER, text: 'hi', at: new Date('2026-12-13T11:40:01Z'), messageId: '12', chatId: OWNER };
   const c: InboundMessage = { channel: 'telegram', senderId: OWNER, text: 'kya haal\n', at: new Date('2026-12-13T11:40:02Z'), messageId: '13', chatId: OWNER };
-  assert.deepEqual(mergeLines([a, b, c]), { channel: 'telegram', senderId: OWNER, text: 'hii\nhi\nkya haal', at: c.at, messageId: '13', chatId: OWNER });
+  assert.deepEqual(mergeLines([a, b, c]), { channel: 'telegram', senderId: OWNER, text: 'hii\nhi\nkya haal', at: c.at, messageId: '13', chatId: OWNER, joinedIds: ['11', '12'] });
   assert.equal(mergeLines([a]), a, 'one line alone goes through untouched');
 });
 

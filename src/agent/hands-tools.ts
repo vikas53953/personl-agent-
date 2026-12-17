@@ -16,7 +16,7 @@ export const HANDS_SERVER = 'hands';
 
 const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: 'string', description, ...extra });
 
-export function handTools(reactions: readonly string[]): HandTool[] {
+export function handTools(reactions: readonly string[], poke = false): HandTool[] {
   return [
     {
       name: 'react',
@@ -79,7 +79,9 @@ export function handTools(reactions: readonly string[]): HandTool[] {
     },
     {
       name: 'set_reminder',
-      description: 'Set a reminder he asked for. The app confirms it to him with its own "Reminder set" line under your reply. That line is the confirmation, so your words need not say it is set or repeat the details.',
+      description: poke
+        ? 'Set a reminder he asked for. The answer gives you the time it is stored for. Tell him in a few words of your own that carry that time, the way a friend texts back "done, 10am".'
+        : 'Set a reminder he asked for. The app confirms it to him with its own "Reminder set" line under your reply. That line is the confirmation, so your words need not say it is set or repeat the details.',
       inputSchema: {
         type: 'object',
         properties: {
