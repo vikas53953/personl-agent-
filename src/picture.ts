@@ -330,9 +330,13 @@ export function browserRenderer(bin: string | undefined = findBrowser()): Render
       let bestShare = -1;
       for (let i = 0; i < 3; i++) {
         const png = await at({ width: size.width, height: fit });
-        const share = long ? sameShare(png, long) : 1;
+        // The whole picture must look much the same as the long sheet, and its last part nearly the same: the part
+        // that goes missing is a strip at the very bottom, a few rows in a hundred of the whole.
+        const whole = long ? sameShare(png, long) : 1;
+        const tail = long ? sameShare(png, long, TAIL_ROWS) : 1;
+        const share = Math.min(whole, tail);
         if (share > bestShare) [best, bestShare] = [png, share];
-        if (share >= 0.8) break;
+        if (whole >= 0.8 && tail >= 0.9) break;
       }
       return best ?? first;
     } catch (e) {
@@ -342,15 +346,22 @@ export function browserRenderer(bin: string | undefined = findBrowser()): Render
   };
 }
 
-/** The share of the rows of `a` that are the same in `b`, from the top. 1 when it cannot be told. */
-export function sameShare(a: Uint8Array, b: Uint8Array): number {
+/** How many of a fitted picture's last rows are looked at on their own. */
+const TAIL_ROWS = 600;
+
+/**
+ * The share of the rows of `a` that are the same in `b` at the same place, counted from the top.
+ * With `last`, only that many rows at the end of `a` are looked at. 1 when it cannot be told.
+ */
+export function sameShare(a: Uint8Array, b: Uint8Array, last?: number): number {
   const x = rowMarks(a);
   const y = rowMarks(b);
   if (!x || !y || x.width !== y.width) return 1;
   const n = Math.min(x.height, y.height);
+  const from = last === undefined ? 0 : Math.max(0, n - last);
   let same = 0;
-  for (let i = 0; i < n; i++) if (x.marks[i] === y.marks[i]) same++;
-  return n ? same / n : 1;
+  for (let i = from; i < n; i++) if (x.marks[i] === y.marks[i]) same++;
+  return n > from ? same / (n - from) : 1;
 }
 
 /** Room left under the last thing on a page that was made taller to fit. */

@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync, inflateSync } from 'node:zlib';
-import { BLANK_INK, BlankPicture, UNPAINTED_RGB, browserRenderer, drawBest, findBrowser, fitHeight, inkShare, look, pageKind, rowMarks, wrapHtml, type Motion } from '../../src/picture.js';
+import { sameShare, BLANK_INK, BlankPicture, UNPAINTED_RGB, browserRenderer, drawBest, findBrowser, fitHeight, inkShare, look, pageKind, rowMarks, wrapHtml, type Motion } from '../../src/picture.js';
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -324,4 +324,13 @@ spawn(process.execPath, ['-e', late, ${JSON.stringify(pic)}, shot], { detached: 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('M10-pic-17: a picture that lost a strip at its bottom scores high as a whole and low on its last rows', () => {
+  const stripes = (cut: number) => png(40, 1000, (_x, y) => (y < cut && y % 8 < 4 ? [20, 30, 60] : [255, 255, 255]));
+  const good = stripes(990);
+  const lost = stripes(940);
+  assert.equal(sameShare(good, good), 1);
+  assert.ok(sameShare(lost, good) > 0.95, 'nearly the same as a whole');
+  assert.ok(sameShare(lost, good, 200) < 0.9, 'but not at the bottom');
 });
