@@ -25,6 +25,7 @@ import { Friend } from './followups.js';
 import { sweepTemp } from './temp-sweep.js';
 import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
+import { WarmBrowser } from './warm-browser.js';
 
 async function main(): Promise<void> {
   const upSince = new Date();
@@ -109,6 +110,8 @@ async function main(): Promise<void> {
   }, 30_000).unref();
   const browser = findBrowser();
   if (hands && !browser) console.error('No Edge or Chrome found: pictures are off. Set AGENT_BROWSER in .env to the browser program to turn them on.');
+  // 18 Dec (page v10, G5): one browser is kept running for pictures. AGENT_WARM_BROWSER=0 starts one per drawing, as before.
+  const warmBrowser = hands && browser && process.env.AGENT_WARM_BROWSER?.trim() !== '0' ? new WarmBrowser(browser) : undefined;
   const app = new App(store, brain, channels, () => new Date(), {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.
@@ -128,7 +131,7 @@ async function main(): Promise<void> {
     reactor,
     friend,
     hands,
-    picture: browser ? browserRenderer(browser) : undefined,
+    picture: browser ? browserRenderer(browser, warmBrowser) : undefined,
     // The check of his own words is asked for beside every message of his, so a reminder does not wait for it (one more small model call per message).
     // AGENT_EARLY_CHECK=0 asks for it only when a reminder or memory change is on its way: fewer calls on his plan, a few seconds slower then.
     earlyCheck: process.env.AGENT_EARLY_CHECK?.trim() !== '0',
@@ -171,6 +174,7 @@ async function main(): Promise<void> {
   if (brain instanceof ClaudeCodeBrain) brain.warmUp();
   reactor?.warmUp();
   hands?.warmUp();
+  warmBrowser?.warmUp();
   reader.warmUp();
 
   let stopping = false;
@@ -188,6 +192,7 @@ async function main(): Promise<void> {
       if (brain instanceof ClaudeCodeBrain) brain.close();
       reactor?.close();
       hands?.close();
+      warmBrowser?.close();
       reader.close();
       store.close();
       process.exit(0);

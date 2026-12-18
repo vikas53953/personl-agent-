@@ -1,3 +1,4 @@
+import { WarmBrowser } from './warm-browser.js';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -299,13 +300,17 @@ function scanPng(png: Uint8Array, onRow: (y: number, row: Uint8Array, up: Uint8A
  * Draws the page and returns the PNG bytes. Everything it wrote to disk is removed again.
  * Animations are shown finished; see drawBest for what happens when the picture comes out empty.
  */
-export function browserRenderer(bin: string | undefined = findBrowser()): Renderer {
+/**
+ * `warm`: a browser kept running (src/warm-browser.ts). Each drawing is then a picture taken by it, in well under a
+ * second, in place of a browser started for that one drawing. A drawing it cannot make is made the old way.
+ */
+export function browserRenderer(bin: string | undefined = findBrowser(), warm?: WarmBrowser): Renderer {
   return async (html, width, height, signal) => {
     if (!bin) throw new NoBrowser();
     if (html.length > HTML_MAX) throw new Error('the page is too long to draw');
     const size = clampSize(width, height);
     const kind = pageKind(html);
-    const at = (s: { width: number; height: number }) => drawBest((motion) => drawOnce(bin, wrapHtml(html, s, motion), s, signal), kind);
+    const at = (s: { width: number; height: number }) => drawBest((motion) => drawOnce(bin, wrapHtml(html, s, motion), s, signal, warm), kind);
     const first = await at(size);
     if (size.height >= PICTURE_MAX.height) return first;
     // The brain guesses the height of its page. A page longer than the guess was cut off at the bottom:
@@ -315,7 +320,7 @@ export function browserRenderer(bin: string | undefined = findBrowser()): Render
     let long: Uint8Array | undefined;
     try {
       // Taken again while the browser had not drawn the frame yet: an empty tall sheet would pass a cut-off page as fitting.
-      [long] = await drawPainted(() => drawOnce(bin, wrapHtml(html, tall, 'end'), tall, signal), PAINT_TRIES);
+      [long] = await drawPainted(() => drawOnce(bin, wrapHtml(html, tall, 'end'), tall, signal, warm), PAINT_TRIES);
       fit = fitHeight(first, long, size.height);
     } catch (e) {
       if (signal?.aborted) throw e;
@@ -484,12 +489,32 @@ async function drawTurn(signal: AbortSignal | undefined): Promise<() => void> {
 }
 
 /** One start of the browser: the wrapped page in, the PNG out. */
-async function drawOnce(bin: string, page: string, size: { width: number; height: number }, signal?: AbortSignal): Promise<Uint8Array> {
+async function drawOnce(bin: string, page: string, size: { width: number; height: number }, signal?: AbortSignal, warm?: WarmBrowser): Promise<Uint8Array> {
   const done = await drawTurn(signal);
   try {
+    if (warm && !warm.broken) {
+      try {
+        return await drawWarm(warm, page, size, signal);
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        // The kept browser could not: this drawing is made by a browser started for it, as before.
+      }
+    }
     return await drawNow(bin, page, size, signal);
   } finally {
     done();
+  }
+}
+
+/** One drawing by the kept browser: the wrapped page is written to a folder of its own and opened from there. */
+async function drawWarm(warm: WarmBrowser, page: string, size: { width: number; height: number }, signal?: AbortSignal): Promise<Uint8Array> {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-picture-'));
+  try {
+    const htmlPath = join(dir, 'page.html');
+    writeFileSync(htmlPath, page);
+    return await warm.shot(pathToFileURL(htmlPath).href, size, signal);
+  } finally {
+    removeDir(dir);
   }
 }
 
