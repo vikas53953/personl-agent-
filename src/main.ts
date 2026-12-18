@@ -153,13 +153,10 @@ async function main(): Promise<void> {
   // Only under the golden-chat player (tests/golden/play.ts): a small file in the trial's own data folder says whether
   // work is going on, so the player knows when a chat has come to rest. The live bot never writes it.
   if (process.env.AGENT_TELEGRAM_API?.trim()) {
-    let last: boolean | undefined;
+    // Written again every few hundred ms with the time, so a bot too busy to write is never read as a bot at rest.
     setInterval(() => {
-      const now = app.working;
-      if (now === last) return;
-      last = now;
       try {
-        writeFileSync(join(config.dataDir, 'trial-busy'), now ? '1' : '0');
+        writeFileSync(join(config.dataDir, 'trial-busy'), `${app.working ? 1 : 0} ${Date.now()}`);
       } catch {
         // the player then falls back to waiting for quiet
       }

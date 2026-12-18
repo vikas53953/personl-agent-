@@ -66,9 +66,10 @@ function stopBot(bot: ChildProcess): Promise<void> {
 }
 
 /** What the trial bot itself says: is a message of his being worked on? Undefined when it has not said yet. */
-function busy(data: string): boolean | undefined {
+function busy(data: string): { working: boolean; at: number } | undefined {
   try {
-    return readFileSync(join(data, 'trial-busy'), 'utf8').trim() === '1';
+    const [w, at] = readFileSync(join(data, 'trial-busy'), 'utf8').trim().split(' ');
+    return w !== undefined && at !== undefined && Number(at) > 0 ? { working: w === '1', at: Number(at) } : undefined;
   } catch {
     return undefined;
   }
@@ -81,12 +82,17 @@ function busy(data: string): boolean | undefined {
  */
 async function rest(tg: Standin, data: string): Promise<'rested' | 'gave up'> {
   const start = Date.now();
+  let calm = 0;
   for (;;) {
-    await sleep(300);
+    await sleep(500);
     const now = Date.now();
     const quiet = now - tg.lastCall;
     const b = busy(data);
-    if (b === false && now - tg.lastSaid >= SETTLE_MS && quiet >= QUIET_MS) return 'rested';
+    // The bot's word counts only when it is fresh and was written well after his last line: a bot whose
+    // process is too busy to write (a loaded PC) is still working, whatever its last note said.
+    const atRest = b !== undefined && !b.working && now - b.at < 1500 && b.at - tg.lastSaid >= SETTLE_MS && quiet >= QUIET_MS;
+    calm = atRest ? calm + 1 : 0;
+    if (calm >= 4) return 'rested';
     if (b === undefined && tg.answered() && quiet >= REST_MS) return 'rested';
     if (now - start > ANSWER_MAX_MS) return 'gave up';
   }
@@ -102,7 +108,11 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
   });
   let printed = '';
   bot.stdout!.on('data', (d: Buffer) => (printed += d.toString()));
-  bot.stderr!.on('data', (d: Buffer) => process.stderr.write(`  bot: ${d.toString()}`));
+  let errors = '';
+  bot.stderr!.on('data', (d: Buffer) => {
+    errors += d.toString();
+    process.stderr.write(`  bot: ${d.toString()}`);
+  });
   try {
     // Pairing, the way he did it once: /start, then the code from the bot's own console.
     const until = Date.now() + 60_000;
@@ -154,7 +164,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     // What the bot wrote in its own log for this chat (kinds and counts, never his words): why a line got no answer is read here.
     const audit = store.auditRows().map((r) => `${r.at} ${r.kind} ${r.detail}`);
     store.close();
-    writeFileSync(join(dir, `jigri-${String(c.n).padStart(2, '0')}.log.txt`), [`ended: ${end}`, ...audit].join('\n'));
+    writeFileSync(join(dir, `jigri-${String(c.n).padStart(2, '0')}.log.txt`), [`ended: ${end}`, ...audit, '--- what the bot printed ---', printed.replace(/^\s{4}\d{6}\s*$/m, '    <code>'), errors].join('\n'));
     if (checks.includes('reminders')) {
       const tz = process.env.AGENT_TZ?.trim() || undefined;
       const list = jobs.map((j) => `"${j.text}" at ${j.dueAt.toLocaleString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}${j.repeat === 'none' ? '' : ` (${j.repeat})`}`);
