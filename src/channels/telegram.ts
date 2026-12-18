@@ -9,6 +9,9 @@ const TELEGRAM_API = 'https://api.telegram.org';
  * the whole real bot against a recorder on this same computer. Only a loopback address is ever taken, so no setting
  * can send the bot token to another machine.
  */
+/** The wait before the one second try of an upload whose connection dropped. */
+const UPLOAD_RETRY_MS = 700;
+
 export function telegramApi(raw: string | undefined): string {
   const v = raw?.trim();
   if (!v) return TELEGRAM_API;
@@ -474,21 +477,26 @@ export class TelegramAdapter implements ChannelAdapter {
 
   /** One multipart upload. Errors carry Telegram's text only, never the address with the token. */
   private async upload(method: string, field: string, to: string, blob: Blob, name: string, caption?: string): Promise<string | undefined> {
-    const form = new FormData();
-    form.append('chat_id', to);
-    if (caption) form.append('caption', caption.slice(0, 1000));
-    form.append(field, blob, name);
-    let json: TgReply;
-    try {
-      const res = await fetch(`${this.api}/bot${this.token}/${method}`, {
-        method: 'POST',
-        body: form,
-        signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(DOWNLOAD_MS)]),
-      });
-      json = (await res.json()) as TgReply;
-    } catch {
-      throw new Error(`telegram ${method} failed`);
+    let json: TgReply | undefined;
+    // A connection that dropped is tried once more: a picture that took a minute to make is not lost to one failed send.
+    for (let attempt = 0; attempt < 2 && !json; attempt++) {
+      const form = new FormData();
+      form.append('chat_id', to);
+      if (caption) form.append('caption', caption.slice(0, 1000));
+      form.append(field, blob, name);
+      try {
+        const res = await fetch(`${this.api}/bot${this.token}/${method}`, {
+          method: 'POST',
+          body: form,
+          signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(DOWNLOAD_MS)]),
+        });
+        json = (await res.json()) as TgReply;
+      } catch {
+        if (attempt === 1 || this.abort.signal.aborted) throw new Error(`telegram ${method} failed`);
+        await new Promise((r) => setTimeout(r, UPLOAD_RETRY_MS));
+      }
     }
+    if (!json) throw new Error(`telegram ${method} failed`);
     if (!json.ok) throw new TelegramError(`telegram ${method}: ${json.description ?? 'failed'}`, json.error_code);
     const id = (json.result as { message_id?: unknown } | undefined)?.message_id;
     return typeof id === 'number' ? String(id) : undefined;

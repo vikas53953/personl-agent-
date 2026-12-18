@@ -22,7 +22,7 @@ import { listMail, mailText } from './google/gmail.js';
 import { daysIn, eventsText, listEvents, parseDay, MAX_RANGE_DAYS, type Day } from './google/calendar.js';
 import { googleBrief } from './google/brief.js';
 import { briefCity, validBriefTime, validCity, type BriefWriter } from './brief.js';
-import { errText } from './errors.js';
+import { errAt, errText } from './errors.js';
 import { Approvals, isTypedApproval } from './actions/approvals.js';
 import { EventExecutor, Executors, MailExecutor, ReminderExecutor } from './actions/execute.js';
 import { capOf, capReached, parseEvent, parseMail, type WriteRequest } from './actions/google-write.js';
@@ -773,7 +773,7 @@ export class App {
         return t.front;
       })
       .catch((e) => {
-        this.store.audit('error', `handler: ${errText(e)}`);
+        this.store.audit('error', `handler: ${errText(e)}${errAt(e)}`);
       });
     this.queue = link;
     return link.then(() => whole);
@@ -1974,7 +1974,13 @@ export class App {
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
           sending = true;
           // Every status line now sits above the picture: the channel notes that itself, as for every message out.
-          await this.channel.sendPhoto(m.senderId, png, caption || undefined, m.channel);
+          try {
+            await this.channel.sendPhoto(m.senderId, png, caption || undefined, m.channel);
+          } catch (e) {
+            // The picture was drawn and the chat app did not take it: said in the log, so a lost picture is never silent.
+            this.store.audit('error', `picture: drawn (${png.length} bytes) but not sent: ${e instanceof Error && /^telegram \w+ failed$/.test(e.message) ? 'no connection to the chat app' : errText(e)}`);
+            throw e;
+          }
           delivered++;
           t.answered = true;
           this.store.audit('send', `${m.channel} picture ${png.length} bytes`);
@@ -2721,7 +2727,7 @@ export class App {
     }
     this.turns.set(m, t);
     const whole = this.wholeTurn(t).catch((e) => {
-      this.store.audit('error', `handler: ${errText(e)}`);
+      this.store.audit('error', `handler: ${errText(e)}${errAt(e)}`);
     });
     this.wholes.add(whole);
     void whole.then(() => this.wholes.delete(whole));

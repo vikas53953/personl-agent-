@@ -304,13 +304,13 @@ function scanPng(png: Uint8Array, onRow: (y: number, row: Uint8Array, up: Uint8A
  * `warm`: a browser kept running (src/warm-browser.ts). Each drawing is then a picture taken by it, in well under a
  * second, in place of a browser started for that one drawing. A drawing it cannot make is made the old way.
  */
-export function browserRenderer(bin: string | undefined = findBrowser(), warm?: WarmBrowser): Renderer {
+export function browserRenderer(bin: string | undefined = findBrowser(), warm?: WarmBrowser, note?: (line: string) => void): Renderer {
   return async (html, width, height, signal) => {
     if (!bin) throw new NoBrowser();
     if (html.length > HTML_MAX) throw new Error('the page is too long to draw');
     const size = clampSize(width, height);
     const kind = pageKind(html);
-    const at = (s: { width: number; height: number }) => drawBest((motion) => drawOnce(bin, wrapHtml(html, s, motion), s, signal, warm), kind);
+    const at = (s: { width: number; height: number }) => drawBest((motion) => drawOnce(bin, wrapHtml(html, s, motion), s, signal, warm, note), kind);
     const first = await at(size);
     if (size.height >= PICTURE_MAX.height) return first;
     // The brain guesses the height of its page. A page longer than the guess was cut off at the bottom:
@@ -489,18 +489,25 @@ async function drawTurn(signal: AbortSignal | undefined): Promise<() => void> {
 }
 
 /** One start of the browser: the wrapped page in, the PNG out. */
-async function drawOnce(bin: string, page: string, size: { width: number; height: number }, signal?: AbortSignal, warm?: WarmBrowser): Promise<Uint8Array> {
+async function drawOnce(bin: string, page: string, size: { width: number; height: number }, signal?: AbortSignal, warm?: WarmBrowser, note?: (line: string) => void): Promise<Uint8Array> {
   const done = await drawTurn(signal);
   try {
     if (warm && !warm.broken) {
+      const began = Date.now();
       try {
-        return await drawWarm(warm, page, size, signal);
+        const png = await drawWarm(warm, page, size, signal);
+        note?.(`drawing by the kept browser in ${Date.now() - began} ms`);
+        return png;
       } catch (e) {
         if (signal?.aborted) throw e;
+        note?.(`the kept browser could not draw after ${Date.now() - began} ms${warm.broken ? ' and is given up for this run' : ''}: a browser is started for this drawing`);
         // The kept browser could not: this drawing is made by a browser started for it, as before.
       }
     }
-    return await drawNow(bin, page, size, signal);
+    const began = Date.now();
+    const png = await drawNow(bin, page, size, signal);
+    note?.(`drawing by a browser started for it in ${Date.now() - began} ms`);
+    return png;
   } finally {
     done();
   }
