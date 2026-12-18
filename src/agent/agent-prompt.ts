@@ -96,7 +96,33 @@ const POKE_PROMPT = ((): string => {
   return p;
 })();
 
+/**
+ * 18 Dec 2026 (page v10, G5 and G6): the reaction is the first line of the reply. Only the lines that named the react
+ * tool change; when and what to react stays with the model, from the context, as his Sharp Friend prompt says.
+ */
+const LEAD_SWAPS: [string, string][] = [
+  [
+    '- To react to his last message with an emoji, use the react tool. It is the emoji',
+    '- To react to his last message with an emoji, make that one emoji the first line of your reply, alone on its line, before anything else you write or do. It is tapped on his message the moment you write it and is not sent as text. It is the emoji',
+  ],
+  ['stay silent. Here that means: react, and write nothing.', 'stay silent. Here that means: the one emoji line, and nothing after it.'],
+  ['"Reacted: ...", "[picture sent ...]"', '"Reacted: ..." (your reaction, as the app keeps it), "[picture sent ...]"'],
+];
+
+const swapAll = (prompt: string, swaps: [string, string][]): string => {
+  let p = prompt;
+  for (const [from, to] of swaps) {
+    if (!p.includes(from)) throw new Error(`the hands prompt no longer has the line: ${from.slice(0, 40)}`);
+    p = p.replace(from, to);
+  }
+  return p;
+};
+
+const LEAD_PROMPT = swapAll(AGENT_PROMPT, LEAD_SWAPS);
+const POKE_LEAD_PROMPT = swapAll(POKE_PROMPT, LEAD_SWAPS);
+
 /** The prompt the brain is started with. */
-export function agentPrompt(poke = false): string {
+export function agentPrompt(poke = false, lead = false): string {
+  if (lead) return poke ? POKE_LEAD_PROMPT : LEAD_PROMPT;
   return poke ? POKE_PROMPT : AGENT_PROMPT;
 }

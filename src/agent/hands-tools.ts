@@ -16,8 +16,9 @@ export const HANDS_SERVER = 'hands';
 
 const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: 'string', description, ...extra });
 
-export function handTools(reactions: readonly string[], poke = false): HandTool[] {
-  return [
+/** `lead`: the reaction is the first line of the reply (src/feel.ts), so there is no react tool to spend a step on. */
+export function handTools(reactions: readonly string[], poke = false, lead = false): HandTool[] {
+  const all: HandTool[] = [
     {
       name: 'react',
       description: 'Put one emoji reaction on his latest message, the one a close friend would tap. Call it first, before anything slow. A reaction with no text after it is a complete answer when words would add nothing.',
@@ -129,6 +130,7 @@ export function handTools(reactions: readonly string[], poke = false): HandTool[
       inputSchema: { type: 'object', properties: { title: str('Title'), start: str('YYYY-MM-DDTHH:MM'), end: str('YYYY-MM-DDTHH:MM'), where: str('Optional place') }, required: ['title', 'start', 'end'] },
     },
   ];
+  return lead ? all.filter((t) => t.name !== 'react') : all;
 }
 
 /** The names as Claude Code shows them to the model. */

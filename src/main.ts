@@ -1,7 +1,7 @@
 import { dataPaths, loadConfig, loadEnv } from './config.js';
 import { Store } from './store.js';
 import { App } from './app.js';
-import { FEEL_ON, POKE_ON } from './feel.js';
+import { ALIVE_ON, FEEL_ON, POKE_ON } from './feel.js';
 import { ClaudeBrain } from './agent/brain.js';
 import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
 import { ClaudeCodeReader } from './agent/reader.js';
@@ -81,8 +81,10 @@ async function main(): Promise<void> {
   const deepEffort = process.env.AGENT_EFFORT_DEEP?.trim() || 'high';
   const hands = config.brain === 'plan' && process.env.AGENT_HANDS?.trim() !== '0' ? new AgentBrain(config.model, config.effort, undefined, true, undefined, deepEffort) : undefined;
   // M11: texting like Poke. AGENT_POKE=0 goes back to the look before it.
-  const feel = process.env.AGENT_POKE?.trim() === '0' ? FEEL_ON : POKE_ON;
+  // 18 Dec (page v10): no eyes on every message, the brain's own reaction tapped as it starts to write. AGENT_ALIVE=0 goes back to M11 as it was.
+  const feel = process.env.AGENT_POKE?.trim() === '0' ? FEEL_ON : process.env.AGENT_ALIVE?.trim() === '0' ? POKE_ON : ALIVE_ON;
   if (hands) hands.poke = feel.poke === true;
+  if (hands) hands.lead = feel.lead === true;
   if (hands) await hands.start();
   // M9 (his choice, 15 Dec): what Jigri writes on its own (the check-in, the morning brief) comes from the same brain, with its tools off.
   const writer = hands ?? brain;

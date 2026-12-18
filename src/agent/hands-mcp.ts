@@ -36,7 +36,7 @@ export async function answer(msg: Rpc, forward: Forward): Promise<object | undef
     case 'ping':
       return ok({});
     case 'tools/list':
-      return ok({ tools: handTools([...TELEGRAM_REACTIONS], process.env.HANDS_POKE === '1') });
+      return ok({ tools: handTools([...TELEGRAM_REACTIONS], process.env.HANDS_POKE === '1', process.env.HANDS_LEAD === '1') });
     case 'tools/call': {
       const name = typeof msg.params?.name === 'string' ? msg.params.name : '';
       const raw = msg.params?.arguments;

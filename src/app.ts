@@ -1,7 +1,7 @@
 import type { Attachment, Brain, BrainReply, Channel, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, OutboundMessage, WebReader } from './types.js';
 import type { Store } from './store.js';
 import { Gate } from './gate.js';
-import { SEEN, TYPING_EVERY_MS, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
+import { SEEN, TYPING_EVERY_MS, leadReaction, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
 import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
 import { Burst } from './burst.js';
@@ -1868,6 +1868,25 @@ export class App {
       if (!job.step) showStep({ kind: 'tool', name: tool });
     };
 
+    /** The brain's one reaction goes on his message: asked for with the react tool, or (feel.lead) as the first line of its reply. */
+    const tap = (emoji: string): void => {
+      reactedIn = tries;
+      reacted = emoji;
+      this.answerPicked(latest);
+      // Not waited for: a slow chat app must not hold the run. Whether it landed is checked when the reaction is the whole answer.
+      reactSent =
+        latest.messageId && this.channel.react
+          ? this.putReaction(latest, emoji).then(
+              () => true,
+              () => {
+                // M11: the emoji did not land, so the eyes put on arrival would stay for good. They come off.
+                if (this.feel.eyes && latest.messageId) void this.channel.unreact?.(latest.senderId, latest.messageId, latest.channel).catch(() => undefined);
+                return false;
+              },
+            )
+          : Promise.resolve(false);
+    };
+
     const call = async (name: string, a: Record<string, unknown>): Promise<string> => {
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       switch (name) {
@@ -1877,21 +1896,7 @@ export class App {
           if (!emoji) throw new ToolRefused('No emoji given.');
           // One reaction per message: a run started again (more thinking time, or after a failure) does not put a second one over the first.
           if (reacted && reactedIn !== tries) return 'Your reaction is already on his message. Go on.';
-          reactedIn = tries;
-          reacted = emoji;
-          this.answerPicked(latest);
-          // Not waited for: a slow chat app must not hold the run. Whether it landed is checked when the reaction is the whole answer.
-          reactSent =
-            latest.messageId && this.channel.react
-              ? this.putReaction(latest, emoji).then(
-                  () => true,
-                  () => {
-                    // M11: the emoji did not land, so the eyes put on arrival would stay for good. They come off.
-                    if (this.feel.eyes && latest.messageId) void this.channel.unreact?.(latest.senderId, latest.messageId, latest.channel).catch(() => undefined);
-                    return false;
-                  },
-                )
-              : Promise.resolve(false);
+          tap(emoji);
           return 'Reacted.';
         }
         case 'send_picture': {
@@ -2158,7 +2163,7 @@ export class App {
     const preview = (text: string): void => {
       drafting = drafting.then(() => this.channel.draft!(m.senderId, draftId, text, m.channel)).catch(() => undefined);
     };
-    const onText =
+    const onDraft =
       this.feel.liveWriting && this.channel.draft && m.channel === 'telegram' && !fwd && media === undefined
         ? (soFar: string): void => {
             if (soFar === '') {
@@ -2176,6 +2181,17 @@ export class App {
             draftAt = Date.now();
             shown = true;
             preview(text);
+          }
+        : undefined;
+    // 18 Dec (page v10, G5/G6): a reply that opens with one emoji alone on its line has reacted. It is tapped the moment that line
+    // is written, in whichever block of the run it comes first, and is never shown as words. One reaction per message, as with the tool.
+    const lead = this.feel.lead === true;
+    const onText =
+      lead || onDraft
+        ? (soFar: string): void => {
+            const first = lead && soFar !== '' ? leadReaction(soFar, false) : undefined;
+            if (first && !reacted && open && !stopped() && m.channel === 'telegram' && TELEGRAM_REACTIONS.has(first.emoji)) tap(first.emoji);
+            onDraft?.(first ? first.rest : soFar);
           }
         : undefined;
 
@@ -2236,7 +2252,10 @@ export class App {
     const question = asked;
     const buttons = question !== undefined && !outside && !fromUntrusted;
 
-    let text = clean(withoutReact(reply.text.slice(0, MAX_REPLY))).trim();
+    // feel.lead: the emoji line the answer opens with is its reaction, not words. Tapped here when the stream did not show it.
+    const opened = lead ? leadReaction(reply.text, true) : undefined;
+    if (opened && !reacted && (m.channel !== 'telegram' || TELEGRAM_REACTIONS.has(opened.emoji))) tap(opened.emoji);
+    let text = clean(withoutReact((opened ? opened.rest : reply.text).slice(0, MAX_REPLY))).trim();
     const tail = own.lines.filter(Boolean);
     if (webText !== undefined) {
       // A web answer: the app, not the model, decides which links are shown (src/links.ts).
