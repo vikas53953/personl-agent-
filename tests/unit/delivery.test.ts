@@ -6,7 +6,7 @@ import { FEEL_ON, type Feel } from '../../src/feel.js';
 import { Friend } from '../../src/followups.js';
 import { MAX_SOURCES, pickSources, readerLinks, sourcesBlock } from '../../src/links.js';
 import { sentRow, sentSays, span, waitNote } from '../../src/job-notes.js';
-import { AGENT_PROMPT, persona } from '../../src/agent/agent-prompt.js';
+import { AGENT_PROMPT, OTHER_PEOPLE, agentPrompt, persona } from '../../src/agent/agent-prompt.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
@@ -313,7 +313,12 @@ test('D-10: the workings part says how words and deliveries reach him, stays sho
   assert.match(workings, /It is delivered once/);
   assert.match(workings, /That line is the confirmation/);
   // Before this change the whole prompt was 12,040 characters. It may grow by about 600, no more.
-  assert.ok(AGENT_PROMPT.length <= 12_040 + 650, `the prompt is now ${AGENT_PROMPT.length} characters`);
+  // His own "Communicating with others" words (18 Dec) are his, not ours: they do not count against our limit.
+  const ours = AGENT_PROMPT.length - OTHER_PEOPLE.length - 2;
+  assert.ok(ours <= 12_040 + 650, `the prompt is now ${ours} characters without his own words`);
+  // His words are in the prompt the brain starts with, word for word, with or without the Poke look.
+  const his = 'Whenever communicating with another person or agent, model their perspective. What do they already know? What do they need to know? What should they not know? What will they infer?\n\nDistinguish information that helps you craft the communication from information that belongs in it. Treat private context, motives, constraints, and internal deliberations as private by default.\n\nOptimize for clarity per character. When drafting to another party, have a fresh agent with no prior context review the message. Repeat the loop/iterate until a fresh agent (each round!) understands every detail, implication, and intended action without clarification. Then keep shortening and retesting until further compression would sacrifice clarity, completeness, or naturalness.';
+  for (const poke of [false, true]) assert.ok(agentPrompt(poke).includes(his), 'his words on writing to others are in the prompt as he wrote them');
   // Nothing from the recording is wired in as a phrase to avoid.
   assert.ok(!/take your time|page is up|broken on your end|one word|stll/i.test(workings));
   // No "never say" list of its own: the only one is in his part.
