@@ -1,0 +1,166 @@
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { CHATS, chat as golden, type GoldenChat } from './chats.js';
+import { Standin } from './standin.js';
+import { timing, type Transcript } from './transcript.js';
+import { Store } from '../../src/store.js';
+
+// node dist/tests/golden/play.js <out folder> [--chats 1,2,8] [--runs 3] [--warm 45]
+//
+// Plays golden chats on the WHOLE real bot: it starts dist/src/main.js (the same program the live bot is), with the
+// real AI through the owner's Claude sign-in, and only Telegram's servers replaced by the recorder in standin.ts.
+// Every chat starts a fresh bot with empty data, so runs can be compared. One transcript per chat and run is written
+// to <out folder>/run<k>/, ready for `node dist/tests/golden/run.js <out folder>/run<k>`.
+//
+// The live bot is not touched: own data folder, own lock, a made-up bot token that never leaves this computer.
+// Run it from the folder that holds .env, so the trial bot gets the same model and settings as the live one.
+// This is the gate BEFORE the live bot. Page v10 (D1, D5) is only ever met on the live bot and by the owner's own test.
+
+const args = process.argv.slice(2);
+const out = args.find((a) => !a.startsWith('--') && args[args.indexOf(a) - 1]?.startsWith('--') !== true) ?? '';
+const opt = (name: string, dflt: string): string => {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 && args[i + 1] ? args[i + 1]! : dflt;
+};
+if (!out) {
+  console.error('usage: node dist/tests/golden/play.js <out folder> [--chats 1,2,8] [--runs 3] [--warm 45]');
+  process.exit(2);
+}
+const runs = Math.max(1, Number(opt('runs', '1')));
+const warmS = Math.max(0, Number(opt('warm', '45')));
+
+/** Chats the player can send today: typed lines only, and nothing that needs a source that is not connected. */
+const playable = (c: GoldenChat): boolean => !c.needs && c.send.every((s) => !/^@(photo|voice|script)/.test(s));
+const wanted = opt('chats', '');
+const chats = wanted ? wanted.split(',').map((n) => golden(Number(n))) : CHATS.filter(playable);
+for (const c of chats) if (!playable(c)) throw new Error(`golden chat ${c.n} cannot be played by this player yet (${c.needs ?? 'photo, voice or script'})`);
+
+/** His lines that come one after another without waiting for an answer, and the pause between them. */
+const BURST_MS: Record<number, number> = { 7: 2500, 12: 2000 };
+/** No call from the bot for this long after an answer: the chat has come to rest. */
+const REST_MS = 12_000;
+const ANSWER_MAX_MS = 300_000;
+const DURING_MS = 8000;
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const main = fileURLToPath(new URL('../../src/main.js', import.meta.url));
+
+function stopBot(bot: ChildProcess): Promise<void> {
+  return new Promise((done) => {
+    if (bot.exitCode !== null) return done();
+    bot.once('exit', () => done());
+    // Windows has no gentle signal for a child: the whole tree is ended, so no model process is left behind.
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(bot.pid), '/T', '/F'], { stdio: 'ignore' });
+    else bot.kill('SIGINT');
+    setTimeout(() => {
+      bot.kill('SIGKILL');
+      done();
+    }, 25_000).unref();
+  });
+}
+
+async function rest(tg: Standin, needAnswer: boolean): Promise<void> {
+  const start = Date.now();
+  for (;;) {
+    await sleep(500);
+    const quiet = Date.now() - tg.lastCall;
+    if ((!needAnswer || tg.answered()) && quiet >= REST_MS) return;
+    if (Date.now() - start > ANSWER_MAX_MS) return;
+  }
+}
+
+async function play(c: GoldenChat, dir: string): Promise<Transcript> {
+  const data = mkdtempSync(join(tmpdir(), 'golden-data-'));
+  const tg = new Standin(dir);
+  const api = await tg.start();
+  const bot = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', main], {
+    env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: data, AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let printed = '';
+  bot.stdout!.on('data', (d: Buffer) => (printed += d.toString()));
+  bot.stderr!.on('data', (d: Buffer) => process.stderr.write(`  bot: ${d.toString()}`));
+  try {
+    // Pairing, the way he did it once: /start, then the code from the bot's own console.
+    const until = Date.now() + 60_000;
+    let code: string | undefined;
+    while (!(code = /^\s{4}(\d{6})\s*$/m.exec(printed)?.[1])) {
+      if (bot.exitCode !== null) throw new Error(`the trial bot ended at start:\n${printed}`);
+      if (Date.now() > until) throw new Error('the trial bot printed no pairing code');
+      await sleep(200);
+    }
+    while (!/Agent is running/.test(printed)) {
+      if (Date.now() > until) throw new Error('the trial bot did not start');
+      await sleep(200);
+    }
+    tg.say('/start');
+    await sleep(1500);
+    tg.say(code);
+    await sleep(3000);
+    // The live bot always has its model processes started and waiting. The trial bot gets the same.
+    await sleep(warmS * 1000);
+    await rest(tg, false);
+    tg.reset();
+
+    const checks: string[] = [];
+    let sent = 0;
+    for (const [i, line] of c.send.entries()) {
+      const wait = /^@wait:(\d+)$/.exec(line);
+      if (wait) {
+        await sleep(Number(wait[1]) * 1000);
+        continue;
+      }
+      if (line === '@during') continue;
+      if (line.startsWith('@check:')) {
+        checks.push(line.slice(7));
+        continue;
+      }
+      if (sent > 0) {
+        if (c.send[i - 1] === '@during') await sleep(DURING_MS);
+        else if (BURST_MS[c.n]) await sleep(BURST_MS[c.n]!);
+        else await rest(tg, true);
+      }
+      tg.say(line);
+      sent++;
+    }
+    await rest(tg, true);
+    await stopBot(bot);
+    if (checks.includes('reminders')) {
+      const store = new Store(join(data, 'agent.sqlite'));
+      const jobs = store.pendingJobs();
+      store.close();
+      const tz = process.env.AGENT_TZ?.trim() || undefined;
+      const list = jobs.map((j) => `"${j.text}" at ${j.dueAt.toLocaleString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}${j.repeat === 'none' ? '' : ` (${j.repeat})`}`);
+      tg.state(`Reminders that exist now: ${list.length ? list.join('; ') : 'none'}.`);
+    }
+    if (tg.unknown.size) console.error(`  calls the recorder does not know: ${[...tg.unknown].join(', ')}`);
+    return { app: 'jigri', chat: c.n, recordedAt: new Date().toISOString(), via: 'trial', events: tg.events };
+  } finally {
+    await stopBot(bot);
+    tg.stop();
+    rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  }
+}
+
+const s = (ms?: number): string => (ms === undefined ? 'none' : `${(ms / 1000).toFixed(1)} s`);
+
+for (let k = 1; k <= runs; k++) {
+  const dir = resolve(out, `run${k}`);
+  mkdirSync(dir, { recursive: true });
+  for (const c of chats) {
+    console.error(`run ${k}, chat ${c.n} (${c.title})`);
+    try {
+      const t = await play(c, dir);
+      writeFileSync(join(dir, `jigri-${String(c.n).padStart(2, '0')}.json`), JSON.stringify(t, null, 2));
+      const owners = t.events.filter((e) => e.who === 'owner').length;
+      const last = timing(t, owners - 1);
+      const reactions = t.events.filter((e) => e.kind === 'reaction').map((e) => `${e.text}${e.removed ? ' (removed)' : ''}`);
+      console.log(`run ${k} chat ${c.n}: first sign ${s(timing(t).firstSignMs)}, first answer ${s(timing(t).firstAnswerMs)}, last line answered in ${s(last.doneMs)}, reactions: ${reactions.join(' ') || 'none'}`);
+    } catch (e) {
+      console.log(`run ${k} chat ${c.n}: NOT PLAYED (${e instanceof Error ? e.message.split('\n')[0] : String(e)})`);
+    }
+  }
+}

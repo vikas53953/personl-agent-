@@ -7,7 +7,8 @@ import { join } from 'node:path';
 // Jigri bot on Telegram, and the reference apps). Nothing here builds or fakes a transcript.
 
 export type Who = 'owner' | 'agent';
-export type Kind = 'text' | 'reaction' | 'picture' | 'file' | 'voice' | 'status' | 'typing';
+/** `state`: something checked in the app's own records after the chat (which reminders exist), never shown in the chat. */
+export type Kind = 'text' | 'reaction' | 'picture' | 'file' | 'voice' | 'status' | 'typing' | 'state';
 
 export interface Event {
   /** Milliseconds since the owner's first message of this chat. */
@@ -27,7 +28,7 @@ export interface Transcript {
   app: string;
   /** Golden chat number, see chats.ts. */
   chat: number;
-  /** When it was recorded (ISO), and how: "telegram-web", "browser", "by-owner". */
+  /** When it was recorded (ISO), and how: "telegram-web", "browser", "by-owner", or "trial" (the real bot and real AI against the recorder on his PC, see standin.ts; never counts as the live bot). */
   recordedAt: string;
   via: string;
   events: Event[];
@@ -77,7 +78,7 @@ export function timing(t: Transcript, from = 0): Timing {
   const start = owners[from];
   if (!start) return {};
   const next = owners[from + 1]?.t ?? Infinity;
-  const mine = t.events.filter((e) => e.who === 'agent' && e.t >= start.t && e.t < next);
+  const mine = t.events.filter((e) => e.who === 'agent' && e.kind !== 'state' && e.t >= start.t && e.t < next);
   const content = mine.filter((e) => e.kind === 'text' || e.kind === 'picture' || e.kind === 'file' || e.kind === 'voice');
   const out: Timing = {};
   if (mine[0]) out.firstSignMs = mine[0].t - start.t;
@@ -98,6 +99,7 @@ export function lines(t: Transcript): string[] {
         return `${at} owner: ${e.kind === 'text' ? e.text : `(${e.kind}) ${e.text}`}`;
       }
       if (e.kind === 'reaction') return `${at} friend put the reaction ${e.text} on owner message ${(e.on ?? n) + 1}${e.removed ? ' (later removed)' : ' (it stayed)'}`;
+      if (e.kind === 'state') return `${at} (checked in the app's own records after the chat, not shown to him) ${e.text}`;
       if (e.kind === 'status') return `${at} friend status line: ${e.text}`;
       return `${at} friend: ${e.kind === 'text' ? e.text : `(${e.kind}) ${e.text}`}`;
     });

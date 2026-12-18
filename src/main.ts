@@ -7,7 +7,7 @@ import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
 import { ClaudeCodeReader } from './agent/reader.js';
 import { ClaudeCodeReactor } from './agent/reactor.js';
 import { Scheduler } from './scheduler.js';
-import { TelegramAdapter } from './channels/telegram.js';
+import { TelegramAdapter, telegramApi } from './channels/telegram.js';
 import { GoogleAuth } from './google/oauth.js';
 import { BriefWriter } from './brief.js';
 import { takeLock } from './lock.js';
@@ -47,6 +47,7 @@ async function main(): Promise<void> {
       watch?.onTelegramLog(line);
     },
     (detail) => store.audit('drop', detail),
+    telegramApi(process.env.AGENT_TELEGRAM_API),
   );
   const brain =
     config.brain === 'api'
