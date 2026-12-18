@@ -120,12 +120,12 @@ export function handTools(reactions: readonly string[], poke = false): HandTool[
     },
     {
       name: 'propose_mail',
-      description: 'Draft a mail for him to approve. Nothing is sent until he taps Approve on the card the app shows.',
+      description: 'Draft a mail for him to approve. Nothing is sent until he taps Approve on the card the app shows. Before the card, a fresh reader who knows nothing but the draft may read it and tell you what it understood: the answer says whether the card is shown yet.',
       inputSchema: { type: 'object', properties: { to: { type: 'array', items: { type: 'string' } }, subject: str('Subject'), body: str('Body') }, required: ['to', 'subject', 'body'] },
     },
     {
       name: 'propose_event',
-      description: 'Draft a calendar event for him to approve. Nothing is added until he taps Approve on the card the app shows.',
+      description: 'Draft a calendar event for him to approve. Nothing is added until he taps Approve on the card the app shows. Before the card, a fresh reader who knows nothing but the draft may read it and tell you what it understood: the answer says whether the card is shown yet.',
       inputSchema: { type: 'object', properties: { title: str('Title'), start: str('YYYY-MM-DDTHH:MM'), end: str('YYYY-MM-DDTHH:MM'), where: str('Optional place') }, required: ['title', 'start', 'end'] },
     },
   ];

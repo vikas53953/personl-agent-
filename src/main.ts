@@ -5,6 +5,7 @@ import { FEEL_ON, POKE_ON } from './feel.js';
 import { ClaudeBrain } from './agent/brain.js';
 import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
 import { ClaudeCodeReader } from './agent/reader.js';
+import { ClaudeCodeFresh } from './agent/fresh-reader.js';
 import { ClaudeCodeReactor } from './agent/reactor.js';
 import { Scheduler } from './scheduler.js';
 import { TelegramAdapter } from './channels/telegram.js';
@@ -86,6 +87,9 @@ async function main(): Promise<void> {
   // M9 (his choice, 15 Dec): what Jigri writes on its own (the check-in, the morning brief) comes from the same brain, with its tools off.
   const writer = hands ?? brain;
   const reader = new ClaudeCodeReader(config.model, undefined, config.brain === 'plan', config.timeZone);
+  // His choice, 18 Dec: a fresh reader with no context reads each mail or event draft before its card. AGENT_FRESH=0 turns it off.
+  // No spare is started ahead for it: drafts are rare, so the first reading starts its own process and the next ones find one ready.
+  const fresh = hands && process.env.AGENT_FRESH?.trim() !== '0' ? new ClaudeCodeFresh(process.env.AGENT_FRESH_MODEL?.trim() || config.model, undefined, true) : undefined;
   // The model-written brief reads mail, calendar and the web, so it is on only with the plan
   // brain too. With the API brain the brief stays plain code: reminders and counts.
   const brief =
@@ -108,6 +112,7 @@ async function main(): Promise<void> {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.
     reader: config.brain === 'plan' ? reader : undefined,
+    fresh,
     google,
     brief,
     host: {
@@ -172,6 +177,7 @@ async function main(): Promise<void> {
       reactor?.close();
       hands?.close();
       reader.close();
+      fresh?.close();
       store.close();
       process.exit(0);
     });

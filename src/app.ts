@@ -1,4 +1,4 @@
-import type { Attachment, Brain, BrainReply, Channel, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, OutboundMessage, WebReader } from './types.js';
+import type { Attachment, Brain, BrainReply, Channel, ChannelAdapter, ChatTurn, FreshReader, InboundFile, InboundMessage, OutboundMessage, WebReader } from './types.js';
 import type { Store } from './store.js';
 import { Gate } from './gate.js';
 import { SEEN, TYPING_EVERY_MS, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
@@ -133,12 +133,39 @@ export const TEXT = {
   ].join('\n'),
 } as const;
 
+/** How many fresh readers one mail or event draft may get before its card is shown (his choice, 18 Dec: 3). */
+export const FRESH_ROUNDS = 3;
+
+/** A draft as its receiver would see it: what the fresh reader is given, and nothing else. */
+export function draftPage(w: WriteRequest): string {
+  if (w.kind === 'mail') return `Mail\nTo: ${w.payload.to.join(', ')}\nSubject: ${w.payload.subject}\n\n${w.payload.body}`;
+  const e = w.payload;
+  const when = e.date !== undefined ? `Day: ${e.date} (all day)` : `Starts: ${e.start ?? ''}\nEnds: ${e.end ?? ''}`;
+  return `Calendar entry\nTitle: ${e.title}\n${when} (${e.tz})${e.where ? `\nWhere: ${e.where}` : ''}`;
+}
+
+/** What the brain is told after a reading: no card yet, what the reader made of the draft, and what happens next. */
+export function freshSays(said: string, round: number): string {
+  const left = FRESH_ROUNDS - round;
+  return [
+    'No card is shown yet. A fresh reader who knows nothing but your draft read it and reports:',
+    `<reader>\n${escapeTags(said).replace(/<(\s*\/?\s*reader\b)/gi, '‹$1')}\n</reader>`,
+    'Compare that with what you meant. If the reader missed or misread anything, would have to ask anything, or inferred something it should not, fix the draft. If it understood everything, cut what can go without losing clarity, completeness or a natural tone.',
+    left > 0
+      ? `Then call this tool again with the draft: a changed draft gets a new fresh reader (${left} more at most), and the draft exactly as this reader read it gets the card.`
+      : 'Then call this tool again with your best draft: it gets the card. No more readers for this one.',
+    'Say nothing to him about the reader.',
+  ].join('\n');
+}
+
 export interface AppOptions {
   timeZone?: string;
   /** After this long without an answer the owner is told. */
   slowMs?: number;
   /** Without one, the agent says it cannot look things up. */
   reader?: WebReader;
+  /** Reads each mail or event draft as its receiver would, before the card is shown. Without one, a draft goes straight to its card. */
+  fresh?: FreshReader;
   /** Without one, /connect google says Google is not set up. */
   google?: GoogleAuth;
   /** Writes /brief with the model. Without one, /brief is plain code. */
@@ -502,6 +529,7 @@ export class App {
   private tz: string;
   private slowMs: number;
   private reader: WebReader | undefined;
+  private fresh: FreshReader | undefined;
   private google: GoogleAuth | undefined;
   private briefWriter: BriefWriter | undefined;
   private carryTaint: boolean;
@@ -601,6 +629,7 @@ export class App {
     this.tz = opts.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     this.slowMs = opts.slowMs ?? SLOW_MS;
     this.reader = opts.reader;
+    this.fresh = opts.fresh;
     this.google = opts.google;
     this.briefWriter = opts.brief;
     this.carryTaint = opts.carryTaint ?? true;
@@ -1685,6 +1714,8 @@ export class App {
     /** The reply is written from outside text itself, so it is stored marked. */
     let fromUntrusted = fwd || media !== undefined;
     let lookedUp = false;
+    /** Drafts a fresh reader has read for this message, as they were given to it. At most FRESH_ROUNDS readings. */
+    const freshRead = new Set<string>();
     let webText: string | undefined;
     /** Every search result of this run, each on its own: the Sources block is picked from all of them. */
     const webTexts: string[] = [];
@@ -1843,7 +1874,7 @@ export class App {
     };
 
     /** More thinking time is only for a run that has done nothing yet: one that sent, set or looked up something is not started again. */
-    const tooLate = (): boolean => sending || delivered > 0 || acted || lookedUp || wanted || cards.length > 0 || write !== undefined || asked !== undefined;
+    const tooLate = (): boolean => sending || delivered > 0 || acted || lookedUp || freshRead.size > 0 || wanted || cards.length > 0 || write !== undefined || asked !== undefined;
     /** "typing" again after something of this run went out while it still works: the chat app takes the sign away with every message that arrives. */
     const stillTyping = (): void => void this.channel.typing?.(m.senderId, m.channel).catch(() => undefined);
 
@@ -2093,6 +2124,24 @@ export class App {
           const json = name === 'propose_mail' ? { to: a.to, subject: a.subject, body: a.body } : { title: a.title, start: a.start, ...(a.end !== undefined ? { end: a.end } : {}), ...(a.where !== undefined ? { where: a.where } : {}) };
           const w = this.prepareWrite(`[[${name === 'propose_mail' ? 'SEND_MAIL' : 'ADD_EVENT'} ${JSON.stringify(json)}]]`);
           if (!w.write) throw new ToolRefused(w.lines.join(' ') || TEXT.writeRejected);
+          // His choice, 18 Dec: before the card, a fresh reader that knows nothing reads the draft, a new one each round.
+          // The card is shown for a draft a reader has read, after FRESH_ROUNDS readings, or when no reader can be had.
+          const draft = draftPage(w.write);
+          if (this.fresh && !freshRead.has(draft) && freshRead.size < FRESH_ROUNDS) {
+            let said: string | undefined;
+            try {
+              said = await this.fresh.read(draft, job.flight?.signal);
+            } catch {
+              this.store.audit('error', 'fresh reader: no reading; the draft goes to its card unread');
+            }
+            if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
+            if (said !== undefined) {
+              freshRead.add(draft);
+              this.store.audit('model', `fresh reader: reading ${freshRead.size} of ${FRESH_ROUNDS}`);
+              stillTyping();
+              return freshSays(said, freshRead.size);
+            }
+          }
           write = w.write;
           return 'The app shows him a card with Approve and Cancel under your reply. Nothing is sent or added until he taps Approve, so say that it waits for his tap.';
         }

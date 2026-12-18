@@ -161,4 +161,12 @@ export interface WebReader {
   search(query: string, signal?: AbortSignal): Promise<WebResult>;
 }
 
+/**
+ * Reads a draft meant for another party as its receiver would, knowing nothing else.
+ * It is given the draft only. Each reading is by a reader that has seen no earlier one.
+ */
+export interface FreshReader {
+  read(draft: string, signal?: AbortSignal): Promise<string>;
+}
+
 export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'job' | 'command' | 'memory' | 'web' | 'mail' | 'approval' | 'voice';
