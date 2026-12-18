@@ -33,9 +33,13 @@ export class Standin {
   private reactionOn = new Map<number, Event>();
   private typingSince = -1;
   private pictures = 0;
+  /** Lines that stand where another line stood before (a status line that changed, or the answer written into it). */
+  private edited = new Set<Event>();
   events: Event[] = [];
   /** When the bot last made any call other than asking for new messages. */
   lastCall = Date.now();
+  /** When the owner last sent a line. */
+  lastSaid = 0;
   /** Calls the bot made that the recorder has no answer for (answered with a plain true). */
   unknown = new Set<string>();
 
@@ -82,9 +86,11 @@ export class Standin {
   /** The owner sends a line. */
   say(text: string): void {
     const id = this.messageId++;
-    if (this.t0 === undefined) this.t0 = Date.now();
+    const at = Date.now();
+    if (this.t0 === undefined) this.t0 = at;
     this.ownerIndex.set(id, this.events.filter((e) => e.who === 'owner').length);
-    this.events.push({ t: this.now(), who: 'owner', kind: 'text', text });
+    this.events.push({ t: at - this.t0, who: 'owner', kind: 'text', text });
+    this.lastSaid = at;
     this.typingSince = -1;
     this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor(Date.now() / 1000), text, chat: { id: OWNER_ID, type: 'private' }, from: { id: OWNER_ID } } });
     for (const w of this.waiting.splice(0)) w();
@@ -93,6 +99,11 @@ export class Standin {
   /** Something the player checked in the bot's own records after the chat (never shown in the chat). */
   state(text: string): void {
     this.events.push({ t: this.now(), who: 'agent', kind: 'state', text });
+  }
+
+  /** The player gave up waiting: a line that stands where a status line stood is still a status line, the job never delivered. */
+  undelivered(): void {
+    for (const e of this.edited) if (!e.removed) e.kind = 'status';
   }
 
   /** Has the bot sent words, a picture, a file or a voice note since his last line? */
@@ -160,10 +171,12 @@ export class Standin {
         if (old) {
           old.event.kind = 'status';
           old.event.removed = true;
+          old.event.goneAt = this.now();
         }
         const event: Event = { t: this.now(), who: 'agent', kind: 'text', text: String(b.text ?? '') };
         this.events.push(event);
         this.sent.set(Number(b.message_id), { id: Number(b.message_id), event });
+        this.edited.add(event);
         return { message_id: Number(b.message_id) };
       }
       case 'deleteMessage': {
@@ -171,13 +184,17 @@ export class Standin {
         if (old) {
           old.event.kind = 'status';
           old.event.removed = true;
+          old.event.goneAt = this.now();
         }
         return true;
       }
       case 'setMessageReaction': {
         const id = Number(b.message_id);
         const before = this.reactionOn.get(id);
-        if (before) before.removed = true;
+        if (before) {
+          before.removed = true;
+          before.goneAt = this.now();
+        }
         this.reactionOn.delete(id);
         const emoji = (b.reaction as { emoji?: string }[] | undefined)?.[0]?.emoji;
         const on = this.ownerIndex.get(id);

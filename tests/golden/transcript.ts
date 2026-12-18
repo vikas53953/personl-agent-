@@ -21,6 +21,8 @@ export interface Event {
   on?: number;
   /** A "status" or placeholder that was later removed or replaced. */
   removed?: boolean;
+  /** When it was removed or replaced, in the same milliseconds as `t` (the player records it; a hand recording may not). */
+  goneAt?: number;
 }
 
 export interface Transcript {

@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { dataPaths, loadConfig, loadEnv } from './config.js';
 import { Store } from './store.js';
 import { App } from './app.js';
@@ -148,6 +150,21 @@ async function main(): Promise<void> {
   }
 
   await app.start();
+  // Only under the golden-chat player (tests/golden/play.ts): a small file in the trial's own data folder says whether
+  // work is going on, so the player knows when a chat has come to rest. The live bot never writes it.
+  if (process.env.AGENT_TELEGRAM_API?.trim()) {
+    let last: boolean | undefined;
+    setInterval(() => {
+      const now = app.working;
+      if (now === last) return;
+      last = now;
+      try {
+        writeFileSync(join(config.dataDir, 'trial-busy'), now ? '1' : '0');
+      } catch {
+        // the player then falls back to waiting for quiet
+      }
+    }, 300).unref();
+  }
   scheduler.start();
   watch.start();
   deadman.start();

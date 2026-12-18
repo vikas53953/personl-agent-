@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,7 +42,10 @@ for (const c of chats) if (!playable(c)) throw new Error(`golden chat ${c.n} can
 const BURST_MS: Record<number, number> = { 7: 2500, 12: 2000 };
 /** No call from the bot for this long after an answer: the chat has come to rest. */
 const REST_MS = 12_000;
-const ANSWER_MAX_MS = 300_000;
+const ANSWER_MAX_MS = 420_000;
+/** Quick lines are read as one for about 2 s (feel.burstMs); a line is not called unanswered before that has passed. */
+const SETTLE_MS = 4000;
+const QUIET_MS = 2500;
 const DURING_MS = 8000;
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -62,13 +65,30 @@ function stopBot(bot: ChildProcess): Promise<void> {
   });
 }
 
-async function rest(tg: Standin, needAnswer: boolean): Promise<void> {
+/** What the trial bot itself says: is a message of his being worked on? Undefined when it has not said yet. */
+function busy(data: string): boolean | undefined {
+  try {
+    return readFileSync(join(data, 'trial-busy'), 'utf8').trim() === '1';
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Waits until the chat has come to rest: the bot says no work is going on, his last line is older than the few
+ * seconds in which quick lines are still read as one, and nothing has been sent for a moment. A bot that does not
+ * say (an older build) is given the long quiet wait instead. Never longer than ANSWER_MAX_MS.
+ */
+async function rest(tg: Standin, data: string): Promise<'rested' | 'gave up'> {
   const start = Date.now();
   for (;;) {
-    await sleep(500);
-    const quiet = Date.now() - tg.lastCall;
-    if ((!needAnswer || tg.answered()) && quiet >= REST_MS) return;
-    if (Date.now() - start > ANSWER_MAX_MS) return;
+    await sleep(300);
+    const now = Date.now();
+    const quiet = now - tg.lastCall;
+    const b = busy(data);
+    if (b === false && now - tg.lastSaid >= SETTLE_MS && quiet >= QUIET_MS) return 'rested';
+    if (b === undefined && tg.answered() && quiet >= REST_MS) return 'rested';
+    if (now - start > ANSWER_MAX_MS) return 'gave up';
   }
 }
 
@@ -102,7 +122,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     await sleep(3000);
     // The live bot always has its model processes started and waiting. The trial bot gets the same.
     await sleep(warmS * 1000);
-    await rest(tg, false);
+    await rest(tg, data);
     tg.reset();
 
     const checks: string[] = [];
@@ -121,17 +141,21 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
       if (sent > 0) {
         if (c.send[i - 1] === '@during') await sleep(DURING_MS);
         else if (BURST_MS[c.n]) await sleep(BURST_MS[c.n]!);
-        else await rest(tg, true);
+        else await rest(tg, data);
       }
       tg.say(line);
       sent++;
     }
-    await rest(tg, true);
+    const end = await rest(tg, data);
+    if (end === 'gave up') tg.undelivered();
     await stopBot(bot);
+    const store = new Store(join(data, 'agent.sqlite'));
+    const jobs = store.pendingJobs();
+    // What the bot wrote in its own log for this chat (kinds and counts, never his words): why a line got no answer is read here.
+    const audit = store.auditRows().map((r) => `${r.at} ${r.kind} ${r.detail}`);
+    store.close();
+    writeFileSync(join(dir, `jigri-${String(c.n).padStart(2, '0')}.log.txt`), [`ended: ${end}`, ...audit].join('\n'));
     if (checks.includes('reminders')) {
-      const store = new Store(join(data, 'agent.sqlite'));
-      const jobs = store.pendingJobs();
-      store.close();
       const tz = process.env.AGENT_TZ?.trim() || undefined;
       const list = jobs.map((j) => `"${j.text}" at ${j.dueAt.toLocaleString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}${j.repeat === 'none' ? '' : ` (${j.repeat})`}`);
       tg.state(`Reminders that exist now: ${list.length ? list.join('; ') : 'none'}.`);

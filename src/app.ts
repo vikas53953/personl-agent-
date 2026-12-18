@@ -638,6 +638,11 @@ export class App {
     await this.channel.start((m) => this.enqueue(m));
   }
 
+  /** True while a message of his is being worked on or waits in line. Only looked at; it changes nothing. */
+  get working(): boolean {
+    return this.wholes.size > 0 || this.lined.size > 0;
+  }
+
   /** Resolves when every message taken so far has been handled. For shutdown. */
   async idle(): Promise<void> {
     this.burst?.flush(); // M2-1: lines still waiting are read now
