@@ -207,12 +207,8 @@ export class Standin {
       }
       case 'sendChatAction':
       case 'sendMessageDraft': {
-        // One sign of life per message of his is enough for the record; "typing" is sent again every few seconds.
-        const owners = this.events.filter((e) => e.who === 'owner').length;
-        if (this.typingSince !== owners) {
-          this.typingSince = owners;
-          this.events.push({ t: this.now(), who: 'agent', kind: 'typing', text: method === 'sendChatAction' ? 'typing' : 'writing preview' });
-        }
+        // Every "typing" sign is kept with its time (the chat app shows one for about 5 s), so the record says whether the sign stayed up while he waited.
+        this.events.push({ t: this.now(), who: 'agent', kind: 'typing', text: method === 'sendChatAction' ? 'typing' : 'writing preview' });
         return true;
       }
       case 'sendPhoto':
@@ -223,7 +219,8 @@ export class Standin {
         if (upload) {
           const name = `${String(++this.pictures).padStart(2, '0')}-${upload.name.replace(/[^\w.-]/g, '_')}`;
           writeFileSync(join(this.dir, name), upload.bytes);
-          saved = `${upload.name}, ${Math.round(upload.bytes.length / 1024)} KB, kept as ${name}`;
+          // What he sees: a picture in the chat, or a file with its name. The recorder's own file name is not part of the chat.
+          saved = kind === 'picture' ? 'a picture, shown in the chat' : kind === 'voice' ? 'a voice note' : `a file named ${upload.name}, ${Math.round(upload.bytes.length / 1024)} KB`;
         }
         const caption = b.caption ? ` Caption: ${String(b.caption)}` : '';
         return { message_id: this.add(kind, `${saved}.${caption}`) };

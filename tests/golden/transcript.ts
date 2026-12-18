@@ -90,21 +90,42 @@ export function timing(t: Transcript, from = 0): Timing {
 }
 
 /** The chat as plain lines for a judge. The agent is always called "friend", so its name never gives the app away. */
+/** How long the chat app keeps a "typing" sign up after the agent last asked for it. */
+const TYPING_SHOWN_MS = 5000;
+
 export function lines(t: Transcript): string[] {
   let n = -1;
-  return t.events
-    .filter((e) => e.kind !== 'typing')
-    .map((e) => {
-      const at = `[${(e.t / 1000).toFixed(1)}s]`;
-      if (e.who === 'owner') {
-        n++;
-        return `${at} owner: ${e.kind === 'text' ? e.text : `(${e.kind}) ${e.text}`}`;
-      }
-      if (e.kind === 'reaction') return `${at} friend put the reaction ${e.text} on owner message ${(e.on ?? n) + 1}${e.removed ? ' (later removed)' : ' (it stayed)'}`;
-      if (e.kind === 'state') return `${at} (checked in the app's own records after the chat, not shown to him) ${e.text}`;
-      if (e.kind === 'status') return `${at} friend status line: ${e.text}`;
-      return `${at} friend: ${e.kind === 'text' ? e.text : `(${e.kind}) ${e.text}`}`;
-    });
+  const out: string[] = [];
+  /** The "typing" signs since the last line that was not one: told as one line, from when to when it stayed up and the longest stretch without it. */
+  let run: number[] = [];
+  const flush = (until: number): void => {
+    if (run.length === 0) return;
+    const first = run[0]!;
+    const end = Math.min(run[run.length - 1]! + TYPING_SHOWN_MS, Math.max(until, run[run.length - 1]!));
+    let gap = 0;
+    for (let i = 1; i < run.length; i++) gap = Math.max(gap, run[i]! - run[i - 1]! - TYPING_SHOWN_MS);
+    const s = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+    out.push(`[${s(first)}] the chat showed him "typing…" under the friend's name from ${s(first)} to ${s(end)}${gap > 0 ? `, with a pause of up to ${s(gap)} without it` : ', without a break'}`);
+    run = [];
+  };
+  for (const e of t.events) {
+    if (e.kind === 'typing' && e.who === 'agent') {
+      run.push(e.t);
+      continue;
+    }
+    // Told before the next line of the chat, so the lines stay in the order he saw them.
+    if (e.kind !== 'state') flush(e.kind === 'status' || e.kind === 'reaction' ? Infinity : e.t);
+    const at = `[${(e.t / 1000).toFixed(1)}s]`;
+    if (e.who === 'owner') {
+      n++;
+      out.push(`${at} owner: ${e.kind === 'text' ? e.text : `(${e.kind}) ${e.text}`}`);
+    } else if (e.kind === 'reaction') out.push(`${at} friend put the reaction ${e.text} on owner message ${(e.on ?? n) + 1}${e.removed ? ' (later removed)' : ' (it stayed)'}`);
+    else if (e.kind === 'state') out.push(`${at} (checked in the app's own records after the chat, not shown to him) ${e.text}`);
+    else if (e.kind === 'status') out.push(`${at} friend status line${e.removed ? ` (taken away again${e.goneAt !== undefined ? ` at ${(e.goneAt / 1000).toFixed(1)}s` : ''}; only one such line is in the chat at a time)` : ''}: ${e.text}`);
+    else out.push(`${at} friend: ${e.kind === 'text' ? e.text : `(${e.kind}) ${e.text}`}`);
+  }
+  flush(Infinity);
+  return out;
 }
 
 /** Product names and the bot's own name are blanked so a blind judge cannot tell which app wrote a chat. */

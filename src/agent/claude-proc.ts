@@ -116,7 +116,8 @@ function feed(r: Running): void {
  * request and holds no chat, so nothing carries over between turns.
  */
 export class ClaudeProc {
-  private spare: Running | undefined;
+  /** Started processes waiting for a request, oldest first. */
+  private spares: Running[] = [];
   private recycle: NodeJS.Timeout | undefined;
   private closed = false;
   private live = new Set<ChildProcessWithoutNullStreams>();
@@ -128,24 +129,32 @@ export class ClaudeProc {
     private cwd: string,
     private label: string,
     private warm = false,
+    /** How many started processes wait at once. Two serve two requests that come within a start time of each other. */
+    private keep = 1,
   ) {}
 
   /** Start the spare now, so even the first message is fast. A spare that went stale (a sleep of the PC) is replaced. */
   warmUp(): void {
-    if (!this.warm || this.closed || (this.spare && this.fresh(this.spare))) return;
-    if (this.spare) this.kill(this.spare.child);
-    try {
-      this.spare = this.start();
-    } catch {
-      // Its settings could not be written (a full disk): no spare now, the next request starts its own.
-      this.spare = undefined;
-      return;
+    if (!this.warm || this.closed) return;
+    // One left over from before a sleep of the PC, or one that ended, is not counted and not kept.
+    for (const old of this.spares.filter((r) => r.ended || !this.fresh(r))) if (!old.ended) this.kill(old.child);
+    this.spares = this.spares.filter((r) => !r.ended && this.fresh(r));
+    let started = false;
+    while (this.spares.length < this.keep) {
+      try {
+        this.spares.push(this.start());
+        started = true;
+      } catch {
+        // Its settings could not be written (a full disk): no spare now, the next request starts its own.
+        break;
+      }
     }
+    if (!started) return;
     clearTimeout(this.recycle);
     // A process that has waited too long is replaced, in case its sign-in or connection went stale.
     this.recycle = setTimeout(() => {
-      if (this.spare) this.kill(this.spare.child);
-      this.spare = undefined;
+      for (const r of this.spares) this.kill(r.child);
+      this.spares = [];
       this.warmUp();
     }, MAX_WARM_MS);
     this.recycle.unref();
@@ -156,7 +165,7 @@ export class ClaudeProc {
    * not one left over from before a sleep of the PC. Without `warm` there is never one.
    */
   hasSpare(): boolean {
-    return this.spare !== undefined && !this.spare.ended && this.fresh(this.spare);
+    return this.spares.some((r) => !r.ended && this.fresh(r));
   }
 
   /**
@@ -164,7 +173,8 @@ export class ClaudeProc {
    * The longer it has waited, the surer it is past its slow start and answers at once.
    */
   spareAge(): number | undefined {
-    return this.spare !== undefined && this.hasSpare() ? Date.now() - this.spare.startedAt : undefined;
+    const r = this.spares.find((x) => !x.ended && this.fresh(x));
+    return r ? Date.now() - r.startedAt : undefined;
   }
 
   /** A spare that has waited longer than this may hold a dead connection (the PC slept: timers did not run). */
@@ -175,7 +185,7 @@ export class ClaudeProc {
   close(): void {
     this.closed = true;
     clearTimeout(this.recycle);
-    this.spare = undefined;
+    this.spares = [];
     // Every process this started, the one answering a request too, so none is left behind on exit.
     for (const child of this.live) this.kill(child);
   }
@@ -205,8 +215,8 @@ export class ClaudeProc {
   run(input: string, signal: AbortSignal | undefined, timeoutMs: number, blocks: object[] = [], onLine?: (line: string) => void, onTake?: (tag: string | undefined) => void, endOf?: (line: string) => string | undefined): Promise<string> {
     if (this.closed) return Promise.reject(new Error('stopped'));
     if (signal?.aborted) return Promise.reject(new Error('stopped')); // no process is spent on a cancelled request
-    let r = this.spare;
-    this.spare = undefined;
+    // The one that has waited longest: it is the surest to be past its slow start.
+    let r = this.spares.shift();
     // A spare that waited through a sleep of the PC may hold a dead connection.
     if (r && !r.ended && !this.fresh(r)) {
       this.kill(r.child);
@@ -267,7 +277,7 @@ export class ClaudeProc {
       } catch {
         // cleaning up after a process must not break the request
       }
-      if (this.spare === r) this.spare = undefined;
+      this.spares = this.spares.filter((x) => x !== r);
       r.onEnd?.();
     };
     // Decoded as a stream, so a character split across two chunks is put back together.

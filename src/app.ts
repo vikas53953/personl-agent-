@@ -1518,8 +1518,9 @@ export class App {
     if (run?.aborted) ctl.abort();
     else run?.addEventListener('abort', onStop, { once: true });
     try {
+      const began = Date.now();
       const r = await this.reader!.search(query, ctl.signal);
-      this.store.audit('web', `search done, ${r.text.length} chars back`);
+      this.store.audit('web', `search done in ${Date.now() - began} ms, ${r.text.length} chars back${r.trace ? ` (${r.trace})` : ''}`);
       return r.text;
     } catch (e) {
       if (epoch === this.epoch && !run?.aborted) this.store.audit('error', `web: ${errText(e)}`);
