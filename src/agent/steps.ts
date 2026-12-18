@@ -101,3 +101,53 @@ export function stepOf(line: string): Step | undefined {
     return undefined;
   }
 }
+
+/**
+ * 18 Dec (page v10, G5): the end of the answer, seen in the stream. Claude Code prints its closing result line
+ * 2 to 4 seconds after the model wrote its last word (measured on the owner's PC); the answer itself is complete
+ * the moment the model's message ends with nothing left to do ("end_turn"). `see` is given every output line and
+ * returns, at that moment, a result line of the same shape as Claude Code's own, made from the words of that last
+ * message. Undefined for every other line. Never throws. Needs `--include-partial-messages`.
+ */
+export class EndWatch {
+  private blocks: string[] = [];
+  private model: string | undefined;
+  private input = 0;
+
+  see(line: string): string | undefined {
+    try {
+      if (typeof line !== 'string' || line.length > MAX_LINE) return undefined;
+      const t = line.trim();
+      if (!t.includes('"stream_event"')) return undefined;
+      const o: unknown = JSON.parse(t);
+      if (!isObj(o) || o.type !== 'stream_event') return undefined;
+      // A helper the brain started writes messages of its own: they are not the answer.
+      if (typeof o.parent_tool_use_id === 'string' && o.parent_tool_use_id !== '') return undefined;
+      const ev = o.event;
+      if (!isObj(ev)) return undefined;
+      if (ev.type === 'message_start') {
+        this.blocks = [];
+        const m = ev.message;
+        if (isObj(m)) {
+          if (typeof m.model === 'string') this.model = m.model;
+          if (isObj(m.usage) && typeof m.usage.input_tokens === 'number') this.input = m.usage.input_tokens;
+        }
+        return undefined;
+      }
+      if (ev.type === 'content_block_start') {
+        if (isObj(ev.content_block) && ev.content_block.type === 'text') this.blocks.push('');
+        return undefined;
+      }
+      if (ev.type === 'content_block_delta') {
+        if (isObj(ev.delta) && ev.delta.type === 'text_delta' && typeof ev.delta.text === 'string' && this.blocks.length > 0) this.blocks[this.blocks.length - 1] += ev.delta.text;
+        return undefined;
+      }
+      if (ev.type !== 'message_delta' || !isObj(ev.delta) || ev.delta.stop_reason !== 'end_turn') return undefined;
+      const text = this.blocks.filter((b) => b.trim() !== '').join('\n\n');
+      const output = isObj(ev.usage) && typeof ev.usage.output_tokens === 'number' ? ev.usage.output_tokens : 0;
+      return JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text, usage: { input_tokens: this.input, output_tokens: output }, ...(this.model ? { modelUsage: { [this.model]: {} } } : {}) });
+    } catch {
+      return undefined;
+    }
+  }
+}

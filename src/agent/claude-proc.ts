@@ -73,6 +73,10 @@ interface Running {
   onEnd: (() => void) | undefined;
   /** Gets each complete output line while a request is in flight. */
   onLine: ((line: string) => void) | undefined;
+  /** Asked for each line: a result line when the answer is complete at that line. */
+  endOf?: (line: string) => string | undefined;
+  /** A result line made by the listener: the answer is complete before Claude Code says so itself. */
+  early?: string;
   /** Where the next line not yet given to onLine starts in stdout. */
   fed: number;
 }
@@ -87,6 +91,17 @@ function feed(r: Running): void {
     if (line.trim() === '') continue;
     try {
       r.onLine(line);
+      const early = r.endOf?.(line);
+      if (typeof early === 'string' && !r.hasResult) {
+        // The listener saw the end of the answer: its result line closes the output, nothing after it is read.
+        r.stdout = `${r.stdout.slice(0, r.fed)}${early}\n`;
+        r.fed = r.stdout.length;
+        r.early = early;
+        r.hasResult = true;
+        r.onLine = undefined;
+        r.onEnd?.();
+        return;
+      }
     } catch {
       // A listener that throws must not break the run.
     }
@@ -187,7 +202,7 @@ export class ClaudeProc {
    * output line as it arrives (lines a spare printed while it waited come first), never a part of one.
    * `onTake`, when given, is told the tag of the process that serves this request, before it gets its input.
    */
-  run(input: string, signal: AbortSignal | undefined, timeoutMs: number, blocks: object[] = [], onLine?: (line: string) => void, onTake?: (tag: string | undefined) => void): Promise<string> {
+  run(input: string, signal: AbortSignal | undefined, timeoutMs: number, blocks: object[] = [], onLine?: (line: string) => void, onTake?: (tag: string | undefined) => void, endOf?: (line: string) => string | undefined): Promise<string> {
     if (this.closed) return Promise.reject(new Error('stopped'));
     if (signal?.aborted) return Promise.reject(new Error('stopped')); // no process is spent on a cancelled request
     let r = this.spare;
@@ -227,6 +242,7 @@ export class ClaudeProc {
       signal?.addEventListener('abort', onAbort, { once: true });
       if (onLine) {
         running.onLine = onLine;
+        running.endOf = endOf;
         feed(running);
       }
       if (running.ended) return settle();
@@ -257,6 +273,7 @@ export class ClaudeProc {
     // Decoded as a stream, so a character split across two chunks is put back together.
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (d: string) => {
+      if (r.early !== undefined) return; // the answer was closed early: what the process still prints is not kept
       const tail = r.stdout.slice(-RESULT_MARK.length);
       r.stdout += d;
       feed(r);
