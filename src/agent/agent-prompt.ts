@@ -109,7 +109,12 @@ const LEAD_SWAPS: [string, string][] = [
       '. It is the emoji',
   ],
   ['stay silent. Here that means: react, and write nothing.', 'stay silent. Here that means: the one emoji line, and nothing after it.'],
-  ['"Reacted: ...", "[picture sent ...]"', '"Reacted: ..." (your reaction, as the app keeps it), "[picture sent ...]"'],
+  ['"Reacted: ...", "[picture sent ...]"', '"Reacted: ..." (your reaction, as the app keeps it), "[picture sent ...]"'],  // Page v10, G3 (approved 18 Dec, replaces his 14 Dec choice to keep bringing things up): a hello gets a short hello and no old topic.
+  [
+    'reply like a friend (what\'s up, kya scene hai, or a nudge about something real he still has on), never',
+    'reply like a friend with one short hello of your own (what\'s up, kya scene hai) and nothing else: no old topic, plan or errand pulled in. Never',
+  ],
+  ['Good: what\'s up\nGood: yo. still alive after that "quick" project from last week?\n', 'Good: what\'s up\n'],
 ];
 
 const swapAll = (prompt: string, swaps: [string, string][]): string => {
