@@ -27,8 +27,22 @@ import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
 import { WarmBrowser } from './warm-browser.js';
 
+/** How far the trial's clock stands from the real one, so that it reads `hour`:00 today (local time) right now. 0 when no hour is named. */
+function trialShift(hour: string | undefined): number {
+  const h = Number(hour);
+  if (!hour?.trim() || !Number.isInteger(h) || h < 0 || h > 23) return 0;
+  const now = new Date();
+  const want = new Date(now);
+  want.setHours(h, 0, 0, 0);
+  return want.getTime() - now.getTime();
+}
+
 async function main(): Promise<void> {
   const upSince = new Date();
+  // Only under the golden-chat player: the day starts at the hour the player names, so "remind me at 7pm" means
+  // the same thing at whatever time of day the chats are played. The live bot always uses the real clock.
+  const shift = process.env.AGENT_TELEGRAM_API?.trim() ? trialShift(process.env.AGENT_TRIAL_HOUR) : 0;
+  const clock = (): Date => new Date(Date.now() + shift);
   loadEnv(); // AGENT_DATA_DIR may be set in .env
   const lock = takeLock(dataPaths().lockPath);
   if (!lock.ok) {
@@ -96,13 +110,13 @@ async function main(): Promise<void> {
   // brain too. With the API brain the brief stays plain code: reminders and counts.
   const brief =
     config.brain === 'plan'
-      ? new BriefWriter(store, writer, config.timeZone, () => new Date(), { reader, google })
+      ? new BriefWriter(store, writer, config.timeZone, clock, { reader, google })
       : undefined;
   // M5: follow-ups, the daily check-in and open loops. The app and the scheduler share the one object.
   // The emoji on his message at arrival is picked by a small fast model on his own Claude Code. With the API brain it is a plain "seen".
   // With one reaction per message (feel.oneReaction) there is no second model to ask, so none is started.
   const reactor = config.brain === 'plan' && !feel.oneReaction ? new ClaudeCodeReactor(process.env.AGENT_REACT_MODEL?.trim() || 'haiku', undefined, true) : undefined;
-  const friend = new Friend(store, config.timeZone, () => new Date(), writer);
+  const friend = new Friend(store, config.timeZone, clock, writer);
   // Working folders left in the temp folder by earlier starts are cleared, a little after start so it never slows the first message.
   setTimeout(() => {
     const n = sweepTemp();
@@ -112,7 +126,7 @@ async function main(): Promise<void> {
   if (hands && !browser) console.error('No Edge or Chrome found: pictures are off. Set AGENT_BROWSER in .env to the browser program to turn them on.');
   // 18 Dec (page v10, G5): one browser is kept running for pictures. AGENT_WARM_BROWSER=0 starts one per drawing, as before.
   const warmBrowser = hands && browser && process.env.AGENT_WARM_BROWSER?.trim() !== '0' ? new WarmBrowser(browser) : undefined;
-  const app = new App(store, brain, channels, () => new Date(), {
+  const app = new App(store, brain, channels, clock, {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.
     reader: config.brain === 'plan' ? reader : undefined,
@@ -142,7 +156,7 @@ async function main(): Promise<void> {
   });
   const deadman = new DeadMan(config.deadmanUrl);
   // Through the app's own way out, so a reminder that comes due while a job runs is known to sit below that job's status line.
-  const scheduler = new Scheduler(store, app.outbound, config.timeZone, () => new Date(), google, brief, { buttons: true }, friend);
+  const scheduler = new Scheduler(store, app.outbound, config.timeZone, clock, google, brief, { buttons: true }, friend);
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();

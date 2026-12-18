@@ -104,7 +104,7 @@ const POKE_PROMPT = ((): string => {
 const LEAD_SWAPS: [string, string][] = [
   [
     '- To react to his last message with an emoji, use the react tool. It is the emoji',
-    '- To react to his last message with an emoji, make that one emoji the first line of your reply, alone on its line, before anything else you write or do. It is tapped on his message the moment you write it and is not sent as text. The chat app takes only these as a reaction: ' +
+    '- To react to his last message with an emoji, make that one emoji the first line of your reply, alone on its line, before anything else you write or do. It is tapped on his message the moment you write it and is not sent as text. A friend taps one when a message has a mood in it (a joke, a jab, good or bad news, a win, a rant, thanks) and leaves a plain question or errand alone. The chat app takes only these as a reaction: ' +
       [...TELEGRAM_REACTIONS].join(' ') +
       '. It is the emoji',
   ],

@@ -2211,7 +2211,11 @@ export class App {
             waitNote(others.map((j) => j.startedAt), this.now()),
           ].join('\n');
     const note = [`${timeNote(this.now(), this.tz)}${memory}`, lookups, friendNote, seen, busy, voiceLine, t.note ?? ''].filter(Boolean).join('\n\n');
+    /** For the log: when this run was started, and when its first step or word came back. Seconds are what page v10 counts. */
+    let runAt = 0;
+    let firstAt = 0;
     const onStep = (step: Step): void => {
+      if (firstAt === 0) firstAt = Date.now();
       if (stopped()) return;
       // The run has started to write a reminder or memory call: its own-words check is asked for now, not only when the whole call has arrived.
       if (step.kind === 'tool' && OWN_WORDS_TOOLS.has(step.name) && checkable) void askOwn();
@@ -2270,6 +2274,7 @@ export class App {
     const onText =
       lead || onDraft
         ? (soFar: string): void => {
+            if (firstAt === 0 && soFar !== '') firstAt = Date.now();
             const first = lead && soFar !== '' ? leadReaction(soFar, false) : undefined;
             if (first && !reacted && open && !stopped() && m.channel === 'telegram' && TELEGRAM_REACTIONS.has(first.emoji)) tap(first.emoji);
             onDraft?.(first ? first.rest : soFar);
@@ -2286,6 +2291,8 @@ export class App {
       drafted = 0;
       // A run started again for more thinking time is told so: it does not ask for it, or react, a second time.
       const noteNow = deep ? [note, `${DEEP_NOTE}${reacted ? ` ${DEEP_REACTED_NOTE}` : ''}`].join('\n\n') : note;
+      runAt = Date.now();
+      firstAt = 0;
       try {
         reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), call, onStep, ...(onText ? { onText } : {}) });
       } catch (e) {
@@ -2327,6 +2334,7 @@ export class App {
       return;
     }
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
+    this.store.audit('job', `hands timing: waited ${runAt - started} ms for its turn and earlier tries, first step after ${firstAt ? firstAt - runAt : -1} ms, done after ${Date.now() - runAt} ms, ${tries} start(s)${deep ? ', thinking harder' : ''}`);
     // Its own spoken words (his choice, 15 Dec), never from an answer written out of other people's text.
     if (t.speech) t.speech.say = fromUntrusted ? undefined : spoken;
     // Buttons only under a question that saw his own words only; otherwise it goes out as plain words.

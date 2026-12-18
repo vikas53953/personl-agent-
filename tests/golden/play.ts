@@ -103,7 +103,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
   const tg = new Standin(dir);
   const api = await tg.start();
   const bot = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', main], {
-    env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: data, AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0' },
+    env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: data, AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let printed = '';
@@ -167,6 +167,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     writeFileSync(join(dir, `jigri-${String(c.n).padStart(2, '0')}.log.txt`), [`ended: ${end}`, ...audit, '--- what the bot printed ---', printed.replace(/^\s{4}\d{6}\s*$/m, '    <code>'), errors].join('\n'));
     if (checks.includes('reminders')) {
       const tz = process.env.AGENT_TZ?.trim() || undefined;
+      // The trial bot's day starts at 10:00 (AGENT_TRIAL_HOUR), so the times read against that clock, not the real one.
       const list = jobs.map((j) => `"${j.text}" at ${j.dueAt.toLocaleString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}${j.repeat === 'none' ? '' : ` (${j.repeat})`}`);
       tg.state(`Reminders that exist now: ${list.length ? list.join('; ') : 'none'}.`);
     }
