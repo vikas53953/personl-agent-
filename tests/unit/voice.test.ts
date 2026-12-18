@@ -784,6 +784,20 @@ test('S3-T2: /voice on and off, exact texts, kept in the store; with it on a voi
   assert.equal(again.channel.voices.length, 1);
 });
 
+test('G19: his own voice note gets a voice note back with no setting and no trigger word; a typed line does not; /voice off stops it', async () => {
+  const store = new Store(':memory:');
+  const s = await paired({ out: true, store });
+  s.brain.script = ['Voice answer.', 'Typed answer.', 'Off now.'];
+  await s.hear(voiceFile(oggOpus()));
+  assert.equal(s.channel.voices.length, 1, 'a voice note in gives a voice note out');
+  await s.say('kal kya hai');
+  assert.equal(s.channel.voices.length, 1, 'a typed line stays text');
+  assert.equal(await s.say('/voice off'), 'Voice replies are off.');
+  assert.equal(store.getKv(VOICE_REPLIES_KEY), 'off');
+  await s.hear(voiceFile(oggOpus()));
+  assert.equal(s.channel.voices.length, 1, 'off is kept');
+});
+
 test('S3-T3: cards, codes, links, addresses, the Heard and Careful lines are never spoken; 600 characters are spoken, 601 are not', async () => {
   assert.equal(
     speakable('Mail ready for sharma@example.com, see https://example.com/x and www.example.com.\nCareful: I wrote this after reading a mail\nHeard: "x"\nReply ok 4821 to approve.'),

@@ -2865,7 +2865,7 @@ export class App {
       return VOICE_TEXT.repliesOn;
     }
     if (args[0] === 'off') {
-      this.store.deleteKv(VOICE_REPLIES_KEY);
+      this.store.setKv(VOICE_REPLIES_KEY, 'off');
       return VOICE_TEXT.repliesOff;
     }
     return VOICE_TEXT.usage;
@@ -2930,7 +2930,8 @@ export class App {
     if (epoch !== this.epoch) return;
     if (forwarded) return this.forwardedVoiceTurn(m, epoch, heard.text);
     const t = this.of(m);
-    if (t.speech) t.speech.wanted ||= this.store.getKv(VOICE_REPLIES_KEY) === 'on' || asksForVoice(heard.text);
+    // G19 (goal page v10) and his 11 Dec choice "voice when I send voice": his own voice note gets a voice note back, unless he sent /voice off.
+    if (t.speech) t.speech.wanted ||= this.store.getKv(VOICE_REPLIES_KEY) !== 'off' || asksForVoice(heard.text);
     // His own voice note is his words: the normal turn, with the transcript as his message.
     // The prefix starts with "[", so a transcript is never read as a command, a code or a typed approval.
     const own: InboundMessage = { channel: m.channel, senderId: m.senderId, text: `${VOICE_PREFIX} ${heard.text.trim()}`, at: m.at };
