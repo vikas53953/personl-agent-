@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { answerTo, clunky, readRecall } from '../golden/memory-judge.js';
-import { FILLER, FIXES, REMARKS, fixScript, weekScript } from '../golden/memory-script.js';
+import { FILLER, FIXES, MATTERS, REMARKS, fixScript, mattersScript, weekScript } from '../golden/memory-script.js';
 import type { Transcript } from '../golden/transcript.js';
 
 // The plain parts of the memory scorecard: the scripts' shape, reading a recording, reading the judge's
@@ -83,4 +83,16 @@ test('MJ-7: the judge lines are read; a missing verdict throws; judged twice, WR
   const got = readRecall('R01: RIGHT - says Whitefield\n**R02**: WRONG - no date\nR01: WRONG - on second thought', ['R01', 'R02']);
   assert.deepEqual(got.map((g) => g.right), [false, false]);
   assert.throws(() => readRecall('R01: RIGHT - ok', ['R01', 'R02']), /no verdict for R02/);
+});
+
+test('MJ-8: the "any matter" script tells 40 things, restarts, asks each once, and no question is used twice anywhere', () => {
+  const s = mattersScript();
+  assert.equal(s.filter((x) => x.part === 'tell').length, 40);
+  assert.equal(new Set(s.filter((x) => x.part === 'ask').map((x) => x.id)).size, 40);
+  const restart = s.findIndex((x) => x.do === 'restart');
+  assert.ok(s.slice(0, restart).every((x) => x.part !== 'ask'));
+  assert.ok((restart - s.map((x) => x.part).lastIndexOf('tell') - 1) * 2 > 20);
+  assert.equal(new Set([...REMARKS, ...MATTERS].map((r) => r.ask)).size, 60);
+  assert.equal(new Set(MATTERS.map((r) => r.id)).size, 40);
+  for (const r of MATTERS) assert.doesNotMatch(r.say, /remember|yaad|don'?t forget/i, r.id);
 });

@@ -94,6 +94,14 @@ export function asksToKeep(ownerText: string): boolean {
 /** M5: a fact with one of these in it is never saved without the owner seeing it. */
 const SECRET = /\b(pins?|otps?|passwords?|passcodes?|cvv|aadhaa?r|pan|card\s+number|account\s+number)\b|\d{6,}/i;
 
+/** A line about a fact that holds a secret (a PIN, an OTP, a card or account number). Such a save is never left unseen. */
+export function holdsSecret(line: string): boolean {
+  return SECRET.test(line);
+}
+
+/** The app's own line for a memory change: "Saved: ..." or "Forgot: ...". */
+export const MEMORY_LINE = /^(Saved|Forgot): /;
+
 /** M5: what `quietSaves` settles for one reply. */
 export interface QuietSaves {
   /** The facts to save, each once. */

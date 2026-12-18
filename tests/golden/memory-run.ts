@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { memoryReport, scoreFix, scoreWeek, type MemoryScore } from './memory-judge.js';
-import { FIX_CHAT, WEEK_CHAT } from './memory-script.js';
+import { FIX_CHAT, MATTERS_CHAT, WEEK_CHAT } from './memory-script.js';
 import { loadDir } from './transcript.js';
 
 // node dist/tests/golden/memory-run.js <folder of recorded transcripts>
@@ -17,8 +17,9 @@ if (!dir) {
 const mine = loadDir(dir).filter((t) => t.app === 'jigri');
 const week = mine.filter((t) => t.chat === WEEK_CHAT).at(-1);
 const fix = mine.filter((t) => t.chat === FIX_CHAT).at(-1);
-if (!week && !fix) {
-  console.error(`no transcript of chat ${WEEK_CHAT} or ${FIX_CHAT} of app "jigri" in that folder`);
+const matters = mine.filter((t) => t.chat === MATTERS_CHAT).at(-1);
+if (!week && !fix && !matters) {
+  console.error(`no transcript of chat ${WEEK_CHAT}, ${MATTERS_CHAT} or ${FIX_CHAT} of app "jigri" in that folder`);
   process.exit(2);
 }
 const scores: MemoryScore[] = [];
@@ -27,6 +28,11 @@ if (week) {
   const r = await scoreWeek(week);
   scores.push(r.score);
   detail.week = r.verdicts;
+}
+if (matters) {
+  const r = await scoreWeek(matters);
+  scores.push(r.score);
+  detail.matters = r.verdicts;
 }
 if (fix) {
   const r = await scoreFix(fix);

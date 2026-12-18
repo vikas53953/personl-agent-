@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import { App } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { Friend } from '../../src/followups.js';
-import { FEEL_ON } from '../../src/feel.js';
+import { POKE_ON } from '../../src/feel.js';
 import { ClaudeCodeBrain } from '../../src/agent/claude-code-brain.js';
 import { AgentBrain } from '../../src/agent/agent-brain.js';
 import type { ChannelAdapter, OutboundMessage } from '../../src/types.js';
-import { memoryReport, scoreFix, scoreWeek, FIX_BAR, WEEK_BAR } from '../golden/memory-judge.js';
-import { FIX_CHAT, WEEK_CHAT, fixScript, weekScript, type Step } from '../golden/memory-script.js';
+import { barFor, memoryReport, scoreFix, scoreWeek, FIX_BAR, WEEK_BAR } from '../golden/memory-judge.js';
+import { FIX_CHAT, MATTERS, MATTERS_CHAT, WEEK_CHAT, fixScript, mattersScript, weekScript, type Step } from '../golden/memory-script.js';
 import type { Event, Transcript } from '../golden/transcript.js';
 
 // Real Claude through the owner's sign-in, on the bot's own brain and database file (goal page v10: G11, G17).
@@ -84,9 +84,11 @@ async function play(name: string, chat: number, steps: Step[]): Promise<Transcri
     const store = new Store(db);
     const brain = new ClaudeCodeBrain(model);
     const hands = new AgentBrain(model);
+    // As src/main.ts sets the live bot up: the Poke look, and the brain told so.
+    hands.poke = true;
     await hands.start();
     const clock = () => new Date(now);
-    const app = new App(store, brain, rec, clock, { timeZone: TZ, feel: { ...FEEL_ON, burstMs: 0, bubbleMs: 0 }, friend: new Friend(store, TZ, clock, hands), hands });
+    const app = new App(store, brain, rec, clock, { timeZone: TZ, feel: { ...POKE_ON, burstMs: 0, bubbleMs: 0 }, friend: new Friend(store, TZ, clock, hands), hands });
     const say = async (text: string) => {
       await app.enqueue({ channel: 'telegram', senderId: 'owner', text, at: new Date(now), messageId: String(++id) });
       await app.idle();
@@ -141,4 +143,12 @@ test('MEM-G17: 10 things corrected or forgotten in plain words, then the view an
   console.log(memoryReport([r.score], t.recordedAt));
   writeFileSync(join(OUT, 'fix-verdicts.json'), JSON.stringify(r, null, 2));
   assert.ok(r.score.pass, `${r.score.summary}. Bar ${FIX_BAR} of 10.\n${r.score.misses.join('\n')}`);
+});
+
+test('MEM-G11b: 40 things on any matter (not facts about him) said in passing, asked after a restart', { skip: SKIP, timeout: 4 * 3600_000 }, async () => {
+  const t = await play('matters', MATTERS_CHAT, mattersScript());
+  const r = await scoreWeek(t);
+  console.log(memoryReport([r.score], t.recordedAt));
+  writeFileSync(join(OUT, 'matters-verdicts.json'), JSON.stringify(r, null, 2));
+  assert.ok(r.score.pass, `${r.score.summary}. Bar ${barFor(MATTERS.length)} of ${MATTERS.length}.\n${r.score.misses.join('\n')}`);
 });

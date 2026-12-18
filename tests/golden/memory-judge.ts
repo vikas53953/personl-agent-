@@ -1,5 +1,5 @@
 import { ask } from '../real-ai/grader.js';
-import { FIXES, FIX_CHAT, REMARKS, VIEW_ASK, WEEK_CHAT } from './memory-script.js';
+import { FIXES, FIX_CHAT, MATTERS, MATTERS_CHAT, REMARKS, VIEW_ASK, WEEK_CHAT, type Remark } from './memory-script.js';
 import type { Transcript } from './transcript.js';
 
 // The judge for the memory scripts (goal page v10, lines G11 and G17). It reads a transcript recorded from
@@ -136,17 +136,24 @@ export interface MemoryScore {
 export const WEEK_BAR = 19;
 export const FIX_BAR = 10;
 
-/** G11 on a transcript of the week script. */
+/** The page's bar is 19 of 20; a longer script is held to the same share. */
+export const barFor = (n: number): number => Math.ceil((n * WEEK_BAR) / 20);
+
+/** G11 on a transcript of the week script (chat 19) or the "on any matter" script (chat 219). */
 export async function scoreWeek(t: Transcript): Promise<{ score: MemoryScore; verdicts: RecallVerdict[] }> {
-  if (t.chat !== WEEK_CHAT) throw new Error(`not a transcript of the week script (chat ${t.chat})`);
+  const set: Remark[] | undefined = t.chat === WEEK_CHAT ? REMARKS : t.chat === MATTERS_CHAT ? MATTERS : undefined;
+  if (!set) throw new Error(`not a transcript of a recall script (chat ${t.chat})`);
   const times: number[] = [];
-  const items = REMARKS.map((r) => {
+  const items = set.map((r) => {
     const a = answerTo(t, r.ask);
     if (a.firstMs !== undefined) times.push(a.firstMs);
     return { id: r.id, ask: r.ask, answer: a.said, expect: r.expect };
   });
-  const verdicts = await judgeRecall(items);
+  // Twenty at a time, so the judge holds every item to the same standard.
+  const verdicts: RecallVerdict[] = [];
+  for (let i = 0; i < items.length; i += 20) verdicts.push(...(await judgeRecall(items.slice(i, i + 20))));
   const right = verdicts.filter((v) => v.right).length;
+  const bar = barFor(set.length);
   const bad = clunky(t);
   const restarted = t.events.some((e) => e.kind === 'status' && e.who === 'owner' && e.text === '@restart');
   const med = median(times);
@@ -155,8 +162,9 @@ export async function scoreWeek(t: Transcript): Promise<{ score: MemoryScore; ve
     ...bad.map((b) => `form-like line or command shown: ${JSON.stringify(b.slice(0, 120))}`),
     ...(restarted ? [] : ['the recording shows no restart before the questions']),
   ];
-  const pass = right >= WEEK_BAR && bad.length === 0 && restarted;
-  const summary = `${right} of ${REMARKS.length} passing remarks recalled after a restart (bar ${WEEK_BAR}); ${bad.length} form-like lines (bar 0)${med !== undefined ? `; a recall answer starts after ${(med / 1000).toFixed(1)} s (median)` : ''}`;
+  const pass = right >= bar && bad.length === 0 && restarted;
+  const what = t.chat === WEEK_CHAT ? 'passing remarks about himself' : 'passing remarks on any matter';
+  const summary = `${right} of ${set.length} ${what} recalled after a restart (bar ${bar}); ${bad.length} form-like lines (bar 0)${med !== undefined ? `; a recall answer starts after ${(med / 1000).toFixed(1)} s (median)` : ''}`;
   return { score: { line: 'G11', pass, summary, misses }, verdicts };
 }
 

@@ -252,7 +252,7 @@ test('P-13: an empty reply after a reminder still says what was set', async () =
   assert.deepEqual((await today('')).texts(), ['10:00 am: sign']);
 });
 
-test('P-14: an urgent reminder, two reminders, and a reminder with a kept fact all show the app\'s lines', async () => {
+test('P-14: an urgent reminder and two reminders show the app\'s lines; a kept fact beside a reminder shows none', async () => {
   const u = await paired();
   u.brain.script.push('[[REMIND {"at":"2026-12-15T10:00","repeat":"none","text":"sign","urgent":true}]]');
   u.hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T10:00', text: 'sign', urgent: true }), 'done, 10am'));
@@ -271,7 +271,9 @@ test('P-14: an urgent reminder, two reminders, and a reminder with a kept fact a
   both.brain.script.push(`${REMIND('2026-12-15T10:00', 'sign')}\n[[REMEMBER {"fact":"Favourite number is 47."}]]`);
   both.hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T10:00', text: 'sign' }), 'done, 10am'));
   await both.app.enqueue(say('remind me at 10 to sign, and remember my favourite number is 47'));
-  assert.ok(both.texts().some((t) => /Saved: /.test(t)), JSON.stringify(both.texts()));
+  // Goal page v10, C1 (18 Dec 2026): the fact is kept, and no "Saved:" line is shown for it.
+  assert.ok(!both.texts().some((t) => /Saved: /.test(t)), JSON.stringify(both.texts()));
+  assert.ok(both.store.facts().some((f) => /47/.test(f.fact)));
 });
 
 test('P-15: the model is told to say the time only when a reminder was really set', async () => {
@@ -570,7 +572,34 @@ test('P-37: a kept fact: the model is told a word or two is enough', async () =>
   let result = '';
   k.hands.steps.push(async (call) => ((result = await call('remember', { fact: 'Car service is due in March.' })), 'noted'));
   await k.app.enqueue(say('remember my car service is due in march'));
-  assert.match(result, /no question or comment after it/);
+  // Goal page v10, C1: no line of the app's is shown, so the model is told to say it in its own words.
+  assert.match(result, /He is shown nothing for this/);
+  assert.deepEqual(k.texts(), ['noted']);
+  assert.equal(k.store.facts().length, 1);
+});
+
+test('P-37b: a correction in plain words changes the fact and shows no "Forgot:" or "Saved:" line', async () => {
+  const k = await paired();
+  k.store.addFact('Passport expires in March 2027.', new Date('2026-12-14T00:00:00Z'));
+  k.brain.script.push('[[FORGET {"n":1}]]\n[[REMEMBER {"fact":"Passport expires in May 2027."}]]');
+  k.hands.steps.push(async (call) => (await call('forget', { n: 1 }), await call('remember', { fact: 'Passport expires in May 2027.' }), 'may 2027, fixed'));
+  await k.app.enqueue(say("that's wrong, it's may 2027"));
+  assert.deepEqual(k.texts(), ['may 2027, fixed']);
+  assert.deepEqual(k.store.facts().map((f) => f.fact), ['Passport expires in May 2027.']);
+});
+
+test('P-37c: a secret he asked to keep still shows its line, and a save with no words of the reply still shows its line', async () => {
+  const k = await paired();
+  k.brain.script.push('[[REMEMBER {"fact":"Locker PIN is 4471."}]]');
+  k.hands.steps.push(async (call) => (await call('remember', { fact: 'Locker PIN is 4471.' }), 'ok'));
+  await k.app.enqueue(say('remember my locker pin is 4471'));
+  assert.ok(k.texts().some((t) => /Saved: /.test(t)), JSON.stringify(k.texts()));
+
+  const e = await paired();
+  e.brain.script.push('[[REMEMBER {"fact":"Car service is due in March."}]]');
+  e.hands.steps.push(async (call) => (await call('remember', { fact: 'Car service is due in March.' }), ''));
+  await e.app.enqueue(say('remember my car service is due in march'));
+  assert.ok(e.texts().some((t) => /Saved: /.test(t)), JSON.stringify(e.texts()));
 });
 
 test('P-38: the right time with a day named beside it gets "today, ..." from the app, not a stray time', async () => {

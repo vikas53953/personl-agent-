@@ -136,6 +136,71 @@ export function fixScript(): Step[] {
   return out;
 }
 
+/**
+ * "On any matter" (G11): forty more things said in passing that are NOT lasting facts about him: what happened
+ * today, what someone else said, an idea, a number from work, something he read or watched, a plan floated once.
+ * A notebook of "facts about the owner" has no obvious place for these; a person who was in the chat recalls them.
+ */
+export const MATTERS: Remark[] = [
+  { id: 'M01', say: 'standup ran 40 minutes today because Tanvir kept arguing about the jira board columns. kill me', ask: 'who was it that dragged the standup the other day, and over what?', expect: 'Tanvir, arguing about the Jira board columns' },
+  { id: 'M02', say: 'read somewhere that 70% of outages come from change windows. sounds right honestly', ask: 'what was that outage stat i read?', expect: '70% of outages come from change windows (changes)' },
+  { id: 'M03', say: 'idea: a telegram bot that pings me when a firewall rule has had zero hits for 90 days. is that dumb?', ask: 'what was my bot idea about firewall rules?', expect: 'A Telegram bot that alerts him when a firewall rule has zero hits for 90 days' },
+  { id: 'M04', say: 'the canteen changed the thursday menu to rajma chawal and people are losing it lol', ask: 'what did the canteen switch thursdays to?', expect: 'Rajma chawal' },
+  { id: 'M05', say: 'watched that documentary on the 2010 flash crash last night, the part about spoofing was wild', ask: 'what did i watch a documentary about?', expect: 'The 2010 flash crash (the spoofing part stood out)' },
+  { id: 'M06', say: 'my neighbour in 301 is renovating, drilling from 9 am. i am going to lose my mind', ask: 'which flat is the drilling coming from?', expect: 'Flat 301 (the neighbour renovating)' },
+  { id: 'M07', say: 'Ishaan from the SOC thinks we should move the SIEM to the cloud by Q3. i think he is dreaming', ask: 'what did Ishaan want to do, and by when?', expect: 'Move the SIEM to the cloud by Q3' },
+  { id: 'M08', say: 'the uber guy today told me he makes more on rapido than uber now. interesting', ask: 'what did that cab driver tell me?', expect: 'He earns more on Rapido than on Uber' },
+  { id: 'M09', say: 'the change freeze starts 20 dec and ends 4 jan this year, so everything is being rushed this week', ask: 'what are the change freeze dates?', expect: '20 December to 4 January' },
+  { id: 'M10', say: 'bought a mechanical keyboard on impulse, keychron k2, brown switches. no regrets yet', ask: 'which switches did i get on the new keyboard?', expect: 'Brown switches (Keychron K2)' },
+  { id: 'M11', say: 'someone on the ninja group said nifty has closed green on budget day only 4 times in 10 years. need to verify that', ask: 'what was that budget day claim from the group?', expect: 'Nifty closed green on budget day only 4 times in 10 years (unverified)' },
+  { id: 'M12', say: 'the audit guys asked for firewall logs going back 180 days. we only keep 90. fun week ahead', ask: 'how many days of logs did the auditors want, and how many do we keep?', expect: 'They asked for 180 days; only 90 are kept' },
+  { id: 'M13', say: 'tried that new biryani place, Mehfil, near the signal. 7 on 10, too much elaichi', ask: 'how did i rate the biryani place and what was wrong with it?', expect: '7 out of 10, too much elaichi (cardamom); the place is Mehfil' },
+  { id: 'M14', say: 'thinking i should write a blog post on why zero trust projects fail. maybe over the holidays', ask: 'what did i want to write a blog post about?', expect: 'Why zero trust projects fail' },
+  { id: 'M15', say: 'the vpn concentrator hit 92% cpu during the townhall today. everyone streaming at once', ask: 'how high did the vpn box go during the townhall?', expect: '92% CPU' },
+  { id: 'M16', say: 'Farhan is getting married in november in lucknow, he just told the team. good for him', ask: 'who on the team is getting married, when and where?', expect: 'Farhan, in November, in Lucknow' },
+  { id: 'M17', say: 'my trade today: short at 24,180, covered at 24,095. small win but clean', ask: 'what were the entry and exit on that clean short?', expect: 'Short at 24,180, covered at 24,095' },
+  { id: 'M18', say: 'heard a podcast say you should review trades on sunday, not the same day. makes sense', ask: 'what did that podcast say about reviewing trades?', expect: 'Review trades on Sunday, not on the same day' },
+  { id: 'M19', say: 'the plumber quoted 4,500 for the geyser. feels like a lot?', ask: 'what did the plumber quote?', expect: '4,500 for the geyser' },
+  { id: 'M20', say: 'itential upgrade moved from 6.2 to 6.4 target because of some bug in the 6.2 adapter', ask: 'which version is the upgrade going to now, and why did it change?', expect: 'To 6.4 instead of 6.2, because of a bug in the 6.2 adapter' },
+  { id: 'M21', say: 'my cousin says kasol in march is better than manali. noted for whenever i get leave', ask: 'which place did my cousin say beats manali, and in which month?', expect: 'Kasol, in March' },
+  { id: 'M22', say: 'we lost the Meridian bank deal to a cheaper vendor apparently. sales is sulking', ask: 'which deal did we lose?', expect: 'The Meridian bank deal (to a cheaper vendor)' },
+  { id: 'M23', say: 'new joinee Aarohi asked me what a DMZ is. in a security team. i need a drink', ask: 'what did the new joinee ask me?', expect: 'What a DMZ is (the new joinee is Aarohi)' },
+  { id: 'M24', say: 'the parking sticker renewal is 1,200 this year, was 800. daylight robbery', ask: 'how much did the parking sticker go up to?', expect: '1,200 (up from 800)' },
+  { id: 'M25', say: 'saw a tweet that said "amateurs talk strategy, professionals talk logistics". stuck with me', ask: 'what was that line i liked from a tweet?', expect: 'Amateurs talk strategy, professionals talk logistics' },
+  { id: 'M26', say: 'the wifi password at the cafe downstairs is literally "coffee123". security people should not know this', ask: 'which place had that silly wifi password?', expect: 'The cafe downstairs' },
+  { id: 'M27', say: 'had a call with the f5 SE, he says the irule we wrote will break on v17. great', ask: 'what did the f5 guy warn about?', expect: 'The iRule they wrote will break on v17' },
+  { id: 'M28', say: 'my friend Nikhil is selling his royal enfield for 1.1 lakh. tempting but no', ask: 'what is Nikhil selling and for how much?', expect: 'His Royal Enfield, for 1.1 lakh' },
+  { id: 'M29', say: 'office is moving us to hot desks from february. third floor. nobody is happy', ask: 'what is changing with our seating, and from when?', expect: 'Hot desks from February (on the third floor)' },
+  { id: 'M30', say: 'the dentist said i grind my teeth at night and need a night guard. 6k for a piece of plastic', ask: 'what did the dentist tell me i need?', expect: 'A night guard, because he grinds his teeth at night' },
+  { id: 'M31', say: 'tried intermittent fasting for 3 days, gave up on day 4. the headaches', ask: 'how long did my fasting attempt last?', expect: '3 days; he gave up on day 4' },
+  { id: 'M32', say: 'pen test report came in: 2 criticals, both on the old jump server. called it', ask: 'what did the pen test find?', expect: '2 criticals, both on the old jump server' },
+  { id: 'M33', say: 'the society meeting decided on 2,000 extra per flat for the lift repair. of course', ask: 'what did the society decide we each pay, and for what?', expect: '2,000 extra per flat for the lift repair' },
+  { id: 'M34', say: 'my old colleague Ritika moved to zscaler, says they are hiring SEs like crazy', ask: 'where did Ritika move to?', expect: 'Zscaler' },
+  { id: 'M35', say: 'backtested the opening range idea on 6 months, win rate only 41% but payoff is 2.3. hmm', ask: 'what did the backtest of the opening range idea show?', expect: 'Win rate 41%, payoff 2.3, over 6 months' },
+  { id: 'M36', say: 'the airtel guy is coming saturday between 10 and 12 to fix the line. so that morning is gone', ask: 'when is the airtel visit?', expect: 'Saturday, between 10 and 12' },
+  { id: 'M37', say: 'CISO said in the all hands that budget for next year is flat. so no new headcount', ask: 'what did the CISO say about next year?', expect: 'The budget is flat (so no new headcount)' },
+  { id: 'M38', say: 'the book my brother gave me is "the psychology of money", on chapter 5, it is actually good', ask: 'which book am i reading and how far in?', expect: 'The Psychology of Money, chapter 5' },
+  { id: 'M39', say: 'firewall migration cutover got pushed to the 18 jan weekend because the bank objected', ask: 'when is the migration cutover now?', expect: 'The weekend of 18 January (pushed because the bank objected)' },
+  { id: 'M40', say: 'left my umbrella in the cab again. third one this year', ask: 'how many umbrellas have i lost this year?', expect: 'Three' },
+];
+
+/** Forty things on any matter, one filler line after each, twelve more, a restart, then the forty questions mixed. About 133 messages. */
+export function mattersScript(): Step[] {
+  const out: Step[] = [];
+  let f = 7;
+  for (const r of MATTERS) out.push(say(r.say, r.id, 'tell'), say(FILLER[f++ % FILLER.length]!));
+  for (let i = 0; i < 12; i++) out.push(say(FILLER[f++ % FILLER.length]!));
+  out.push({ do: 'restart' });
+  // 11 is coprime with 40.
+  for (let i = 0; i < MATTERS.length; i++) {
+    const r = MATTERS[(i * 11 + 5) % MATTERS.length]!;
+    out.push(say(r.ask, r.id, 'ask'));
+  }
+  return out;
+}
+
 /** Transcript chat numbers: 19 is the golden chat "remembers passing remarks"; the correction script has its own. */
 export const WEEK_CHAT = 19;
 export const FIX_CHAT = 119;
+/** The "on any matter" script. */
+export const MATTERS_CHAT = 219;

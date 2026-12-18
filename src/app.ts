@@ -40,7 +40,7 @@ import { ToolRefused } from './agent/hands-host.js';
 import { TELEGRAM_REACTIONS } from './channels/telegram.js';
 import type { Renderer } from './picture.js';
 import { BlankPicture, NoBrowser } from './picture.js';
-import { quietSaves, saidFor, withoutQuiet } from './memory.js';
+import { holdsSecret, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
   OWN_VOICE_NOTE,
@@ -1816,6 +1816,9 @@ export class App {
             return plainOne
               ? `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry that time and nothing else about the day, the way a friend texts back ("done, 10am"). Nothing more is needed.`
               : `Done. The app shows him this under your reply: ${this.pokeTail('', own).join(' | ')}. So a word or two from you is enough ("done"): no time and no day from you, and nothing after it.`;
+          // Goal page v10, C1: a memory change shows no line of the app's, so the reply's own words carry it when he asked for it.
+          if (kind !== 'REMIND' && done.every((l) => MEMORY_LINE.test(l) && !holdsSecret(l)))
+            return `Done: ${done.join(' | ')}. He is shown nothing for this. If he asked you to keep, correct or forget it, tell him in a few words of your own, the way a friend would (for a correction, with the new value). If you only noticed it in passing, say nothing about it.`;
           return `Done. The app shows him this line under your reply, so do not repeat it: ${done.join(' | ')}. A word or two from you is enough, with no question or comment after it.`;
         }
         if (!outside) return done.length > 0 ? `Done. The app shows him this line under your reply, so do not repeat it: ${done.join(' | ')}` : 'Done, quietly or already. Say nothing about it.';
@@ -2293,7 +2296,7 @@ export class App {
    * A reminder's "Reminder set: ..." line is left out when it is the only reminder, for today, with no repeat and not
    * urgent, and the reply's own words carry its clock time. Any other reminder is shown the short way
    * ("tomorrow 9:00 am: pay rent"), with the time as the app stored it, so a wrong day or time is always seen.
-   * Every other line ("Saved: ...", "Stopped: ...") is shown as it is.
+   * A memory line ("Saved: ...", "Forgot: ...") is left out beside a reply that has words. Every other line ("Stopped: ...") is shown as it is.
    */
   private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[] }): string[] {
     const now = this.now();
@@ -2303,6 +2306,10 @@ export class App {
     for (const line of own.lines.filter(Boolean)) {
       const r = byLine.get(line);
       if (!r) {
+        // Goal page v10, C1 (18 Dec 2026): no "Saved:" or "Forgot:" line. His memory changes silently and the reply's own
+        // words say so when he asked for it. Still shown: a line about a secret (never kept unseen), and any line when the
+        // reply has no words at all, so he is never left with nothing.
+        if (MEMORY_LINE.test(line) && text.trim() !== '' && !holdsSecret(line)) continue;
         out.push(line);
         continue;
       }
