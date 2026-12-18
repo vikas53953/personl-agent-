@@ -1928,6 +1928,16 @@ export class App {
           : Promise.resolve(false);
     };
 
+    /** For the log: when each tool call of the run arrived and how long the app took to answer it. Tool names are the app's own; numbers only beside them. */
+    const timed = async (name: string, a: Record<string, unknown>): Promise<string> => {
+      const at = Date.now();
+      const safe = /^[a-z_]{1,40}$/.test(name) ? name : 'unknown';
+      try {
+        return await call(name, a);
+      } finally {
+        this.store.audit('job', `hands tool ${safe}: asked ${runAt ? at - runAt : -1} ms into the run, answered after ${Date.now() - at} ms`);
+      }
+    };
     const call = async (name: string, a: Record<string, unknown>): Promise<string> => {
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       switch (name) {
@@ -2300,7 +2310,7 @@ export class App {
       runAt = Date.now();
       firstAt = 0;
       try {
-        reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), call, onStep, ...(onText ? { onText } : {}) });
+        reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), call: timed, onStep, ...(onText ? { onText } : {}) });
       } catch (e) {
         if (stopped()) return; // halted by /stop
         if (restart) {
