@@ -2143,6 +2143,7 @@ export class App {
           const line = `Cancelled: ${job.text}`;
           own.lines.push(line);
           this.store.audit('job', 'hands: a reminder cancelled on his ask');
+          if (this.feel.poke) return `Cancelled: ${job.text}. Tell him in a few words of your own ("done, 7pm one is gone"). When he was moving it to another time, set the new one and say only the new time ("8pm it is").`;
           return `Cancelled. The app shows him this line under your reply, so do not repeat it: ${line}`;
         }
         case 'set_brief': {
@@ -2402,6 +2403,9 @@ export class App {
     for (const line of own.lines.filter(Boolean)) {
       const r = byLine.get(line);
       if (!r) {
+        // 18 Dec (page v10, C1 and G8): a reminder cancelled on his ask is told in the reply's own few words, not by a form line under it.
+        // The chat the model reads keeps the line. With no words in the reply the line is shown, so a cancel is never silent.
+        if (line.startsWith('Cancelled: ') && text.trim() !== '') continue;
         out.push(line);
         continue;
       }
