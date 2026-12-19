@@ -97,7 +97,8 @@ async function main(): Promise<void> {
   // Hands (M8): his messages are answered by a brain with real tools (pictures, files, reactions, reminders, memory, lookups).
   // Only with his own Claude Code. AGENT_HANDS=0 in .env goes back to the text-only brain.
   // Normal chat runs at AGENT_EFFORT; when the brain asks for more thinking time (a picture, research, a plan) that message runs at AGENT_EFFORT_DEEP.
-  const deepEffort = process.env.AGENT_EFFORT_DEEP?.trim() || 'high';
+  // 19 Dec (page v10, G5; his pick, relayed): medium by default. A picture came in 53 to 55 s at medium and 104 to 123 s at high on his PC, complete at both. AGENT_EFFORT_DEEP=high = as before.
+  const deepEffort = process.env.AGENT_EFFORT_DEEP?.trim() || 'medium';
   const hands = config.brain === 'plan' && process.env.AGENT_HANDS?.trim() !== '0' ? new AgentBrain(config.model, config.effort, undefined, true, undefined, deepEffort) : undefined;
   // M11: texting like Poke. AGENT_POKE=0 goes back to the look before it.
   // 18 Dec (page v10): no eyes on every message, the brain's own reaction tapped as it starts to write. AGENT_ALIVE=0 goes back to M11 as it was.
