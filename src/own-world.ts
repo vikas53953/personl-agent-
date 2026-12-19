@@ -150,7 +150,14 @@ export function filterFromArgs(a: Record<string, unknown>): TradeFilter {
 
 export function pick(trades: Trade[], f: TradeFilter): Trade[] {
   const want = f.instrument?.toLowerCase();
-  return trades.filter((t) => (!f.from || t.day >= f.from) && (!f.to || t.day <= f.to) && (!want || t.instrument.toLowerCase().includes(want)) && (!f.openOnly || !closed(t)));
+  // The letters must begin a word of the instrument: "nifty fut" finds NIFTY FUT and not BANKNIFTY FUT.
+  const named = (t: Trade): boolean => {
+    if (!want) return true;
+    const name = t.instrument.toLowerCase();
+    for (let i = name.indexOf(want); i >= 0; i = name.indexOf(want, i + 1)) if (i === 0 || !/[a-z0-9]/.test(name[i - 1]!)) return true;
+    return false;
+  };
+  return trades.filter((t) => (!f.from || t.day >= f.from) && (!f.to || t.day <= f.to) && named(t) && (!f.openOnly || !closed(t)));
 }
 
 /** A trade's result for counting: his own profit figure when he gave one, else the points. Undefined while open or unknown. */

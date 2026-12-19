@@ -28,13 +28,16 @@ import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
 import { WarmBrowser } from './warm-browser.js';
 
-/** How far the trial's clock stands from the real one, so that it reads `hour`:00 today (local time) right now. 0 when no hour is named. */
+/** How far the trial's clock stands from the real one, so that it reads `hour` ("10" or "7:20") today (local time) right now. 0 when no hour is named. */
 function trialShift(hour: string | undefined): number {
-  const h = Number(hour);
-  if (!hour?.trim() || !Number.isInteger(h) || h < 0 || h > 23) return 0;
+  // "10" or "7:20": a chat about the morning (a date told before the brief time) starts at its own minute.
+  const [hh = '', mm = '0'] = (hour ?? '').trim().split(':');
+  const h = Number(hh);
+  const mi = Number(mm);
+  if (!hh || !Number.isInteger(h) || h < 0 || h > 23 || !Number.isInteger(mi) || mi < 0 || mi > 59) return 0;
   const now = new Date();
   const want = new Date(now);
-  want.setHours(h, 0, 0, 0);
+  want.setHours(h, mi, 0, 0);
   return want.getTime() - now.getTime();
 }
 

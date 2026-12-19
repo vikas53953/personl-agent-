@@ -160,7 +160,7 @@ export function handTools(reactions: readonly string[], poke = false, lead = fal
     {
       name: 'read_trades',
       description: 'Read his trading log: the rows and the totals (count, winners, losers, sums, best, worst), counted by the app. Use it before answering anything about his trades or results. All fields are optional; with none you get the whole log.',
-      inputSchema: { type: 'object', properties: { from: str('First day, YYYY-MM-DD'), to: str('Last day, YYYY-MM-DD'), instrument: str('Only trades whose instrument holds these letters'), open_only: { type: 'boolean' } } },
+      inputSchema: { type: 'object', properties: { from: str('First day, YYYY-MM-DD'), to: str('Last day, YYYY-MM-DD'), instrument: str('Only trades whose instrument has a word starting with these letters: "nifty fut" finds NIFTY FUT, not BANKNIFTY FUT'), open_only: { type: 'boolean' } } },
     },
     {
       name: 'save_date',

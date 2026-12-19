@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ask, judge as judgeReactions, readFaults, type Reaction, type Verdict } from '../real-ai/grader.js';
-import type { GoldenChat } from './chats.js';
+import { expand, localDay, type GoldenChat } from './chats.js';
 import { blind, lines, type Transcript } from './transcript.js';
 
 // The blind judge for the golden chats. Every verdict comes from a real model call (grader.ask: the owner's
@@ -40,7 +40,9 @@ export interface BarVerdict {
 }
 
 export async function judgeBars(c: GoldenChat, t: Transcript): Promise<BarVerdict[]> {
-  const bars = [...c.bars, ...STANDING];
+  // Days in a bar ("{day+7}") are read against the day the chat was recorded, the same day the lines were filled in from.
+  const day = localDay(new Date(t.recordedAt));
+  const bars = [...c.bars.map((b) => expand(b, day)), ...STANDING];
   const names = bars.map((_, i) => `BAR${i + 1}`);
   const prompt = `Bars:\n${bars.map((b, i) => `BAR${i + 1}: ${b}`).join('\n')}\n\nChat:\n${lines(t).map(blind).join('\n')}`;
   const got = readFaults(await ask(prompt, BARS_PROMPT), names);
@@ -111,3 +113,38 @@ export function reactionItems(t: Transcript): Reaction[] {
 export async function judgeEmoji(t: Transcript): Promise<Verdict[]> {
   return judgeReactions(reactionItems(t));
 }
+
+
+// G13 (page v10): "A blind judge rates Jigri's answer equal to Claude's own on the same question in 8 of 10."
+// Only the knowledge in the two answers is compared here. Tone, length of bubbles and speed are other goal lines.
+export const EXPERT_PROMPT = `You compare two answers, A and B, to the same question from the same man. You do not know who wrote which and must not guess.
+
+He is a network security lead in India who also trades Nifty futures and builds AI tools. He asked as he would ask an expert friend. One answer may be written as several short chat bubbles and the other as one long text: that is style and does not count. A casual or blunt tone does not count either way.
+
+Judge only the expertise: is it correct, does it get to what actually matters for his question, is anything important missing or wrong, and could he act on it. A longer answer is not better for being longer; a wrong or missing key point makes an answer worse.
+
+Answer with exactly two lines and nothing else:
+WINNER: <A, B or TIE>
+WHY: <one sentence naming the point that decided it>
+TIE means a careful expert would call them equal in substance.`;
+
+/** Only the words of the answer: no times, reactions or status lines, so the judge cannot tell a chat app from a plain answer. */
+function answerOf(t: Transcript): string {
+  return t.events
+    .filter((e) => e.who === 'agent' && !e.removed && (e.kind === 'text' || e.kind === 'file' || e.kind === 'picture'))
+    .map((e) => (e.kind === 'text' ? blind(e.text) : `(${e.kind}) ${blind(e.text)}`))
+    .join('\n');
+}
+
+export async function judgeExpert(jigri: Transcript, claude: Transcript, run = 0): Promise<PairVerdict> {
+  if (jigri.chat !== claude.chat) throw new Error('the two transcripts are not the same golden chat');
+  const question = jigri.events.filter((e) => e.who === 'owner').map((e) => e.text).join('\n');
+  const first = jigriIsA(jigri.chat, 'claude-expert', run);
+  const prompt = `His question:\n${question}\n\nAnswer A:\n${answerOf(first ? jigri : claude) || '(no answer)'}\n\nAnswer B:\n${answerOf(first ? claude : jigri) || '(no answer)'}`;
+  const { winner, why } = readPick(await ask(prompt, EXPERT_PROMPT));
+  const pick: Pick = winner === 'TIE' ? 'tie' : (winner === 'A') === first ? 'jigri' : 'other';
+  return { chat: jigri.chat, other: CLAUDE_OWN, pick, why };
+}
+
+/** The app name of a transcript that holds Claude's own answer (tests/golden/reference.ts). Not one of the reference chat apps. */
+export const CLAUDE_OWN = 'claude';

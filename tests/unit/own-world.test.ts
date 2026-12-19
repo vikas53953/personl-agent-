@@ -115,6 +115,11 @@ test('OW-3 the totals are counted by the app: sums, winners, losers, best and wo
   assert.match(nov, /Sum of the profit and loss he gave: -7500 over 1 trade/);
   assert.match(tradesReport(store.trades(), { from: '2026-10-01', to: '2026-10-31' }), /has no trade for/);
   assert.match(tradesNote(store.trades()), /6 trade\(s\).*\nOpen now:\n#5 /s);
+  store.addTrade({ day: '2026-12-18', instrument: 'BANKNIFTY FUT', side: 'short', pnl: -4500 }, T0);
+  const nifty = tradesReport(store.trades(), { instrument: 'nifty fut', from: '2026-12-14' });
+  assert.match(nifty, /Trades: 5 /);
+  assert.doesNotMatch(nifty, /BANKNIFTY/);
+  assert.match(tradesReport(store.trades(), { instrument: 'banknifty' }), /Trades: 1 /);
 });
 
 test('OW-4 nothing is guessed or bent: a missing side, a future day, a bad number are refused and nothing is stored', () => {

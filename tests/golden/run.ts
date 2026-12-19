@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chat as golden } from './chats.js';
-import { judgeBars, judgeEmoji, judgePair, reactionItems, type BarVerdict, type PairVerdict } from './judge.js';
+import { CLAUDE_OWN, judgeBars, judgeEmoji, judgeExpert, judgePair, reactionItems, type BarVerdict, type PairVerdict } from './judge.js';
 import { report, scorecard } from './score.js';
 import { loadDir, type Transcript } from './transcript.js';
 import type { Verdict } from '../real-ai/grader.js';
@@ -41,7 +41,8 @@ for (const t of latest.values()) {
   reacted += new Set(t.events.filter((e) => e.who === 'agent' && e.kind === 'reaction' && !e.removed).map((e) => e.on ?? -1)).size;
   emojiSeen.push(...items.map((i) => i.emoji));
   emoji.push(...(await judgeEmoji(t)));
-  for (const r of refs.filter((x) => x.chat === t.chat)) pairs.push(await judgePair(t, r));
+  // Claude's own answer is compared on expertise alone (G13); the reference chat apps on the whole chat (G7).
+  for (const r of refs.filter((x) => x.chat === t.chat)) pairs.push(r.app === CLAUDE_OWN ? await judgeExpert(t, r) : await judgePair(t, r));
 }
 
 const card = scorecard({ jigri: [...latest.values()], refs, bars, pairs, emoji, messages, reacted, emojiSeen });

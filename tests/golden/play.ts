@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CHATS, chat as golden, type GoldenChat } from './chats.js';
+import { CHATS, chat as golden, expand, localDay, type GoldenChat } from './chats.js';
+import { tradeLine } from '../../src/own-world.js';
 import { Standin } from './standin.js';
 import { timing, type Transcript } from './transcript.js';
 import { Store } from '../../src/store.js';
@@ -125,7 +126,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
   const tg = new Standin(dir);
   const api = await tg.start();
   const bot = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', main], {
-    env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: data, AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10' },
+    env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: data, AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: c.clock ?? process.env.AGENT_TRIAL_HOUR ?? '10' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let printed = '';
@@ -157,6 +158,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     await rest(tg, data);
     tg.reset();
 
+    const today = localDay();
     const checks: string[] = [];
     let sent = 0;
     for (const [i, line] of c.send.entries()) {
@@ -175,7 +177,9 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         else if (BURST_MS[c.n]) await sleep(BURST_MS[c.n]!);
         else await rest(tg, data);
       }
-      tg.say(line);
+      // "@forward:<text>" arrives as a message he forwarded. Days such as "{day+7}" are filled in from the day of the run.
+      const fwd = line.startsWith('@forward:');
+      tg.say(expand(fwd ? line.slice(9) : line, today), fwd);
       sent++;
     }
     const end = await rest(tg, data);
@@ -183,6 +187,8 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     await stopBot(bot);
     const store = new Store(join(data, 'agent.sqlite'));
     const jobs = store.pendingJobs();
+    const trades = store.trades();
+    const dates = store.dates();
     // What the bot wrote in its own log for this chat (kinds and counts, never his words): why a line got no answer is read here.
     const audit = store.auditRows().map((r) => `${r.at} ${r.kind} ${r.detail}`);
     store.close();
@@ -193,6 +199,9 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
       const list = jobs.map((j) => `"${j.text}" at ${j.dueAt.toLocaleString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}${j.repeat === 'none' ? '' : ` (${j.repeat})`}`);
       tg.state(`Reminders that exist now: ${list.length ? list.join('; ') : 'none'}.`);
     }
+    // His own world: the rows themselves, read back from the bot's database (the stored value, not what the bot said about it).
+    if (checks.includes('trades')) tg.state(`Trades in the bot's own records now: ${trades.length ? trades.map(tradeLine).join(' || ') : 'none'}.`);
+    if (checks.includes('dates')) tg.state(`Yearly days in the bot's own records now: ${dates.length ? dates.map((d) => `${d.who}: ${d.what}, day ${d.day} of month ${d.month}${d.year !== undefined ? `, year ${d.year}` : ''}`).join(' || ') : 'none'}.`);
     if (tg.unknown.size) console.error(`  calls the recorder does not know: ${[...tg.unknown].join(', ')}`);
     return { app: 'jigri', chat: c.n, recordedAt: new Date().toISOString(), via: 'trial', events: tg.events };
   } finally {
