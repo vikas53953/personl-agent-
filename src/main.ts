@@ -1,3 +1,4 @@
+import { ClaudeAppRunner } from './apps/app-runner.js';
 import { dataPaths, loadConfig, loadEnv } from './config.js';
 import { Store } from './store.js';
 import { App } from './app.js';
@@ -82,6 +83,10 @@ async function main(): Promise<void> {
   // M11: texting like Poke. AGENT_POKE=0 goes back to the look before it.
   const feel = process.env.AGENT_POKE?.trim() === '0' ? FEEL_ON : POKE_ON;
   if (hands) hands.poke = feel.poke === true;
+  // Apps: the apps connected to his Claude account, used through a second Claude Code process with an Approve card before
+  // anything is sent or changed there. Off unless AGENT_APPS=1 until it has passed its real tests on his PC.
+  const apps = hands && process.env.AGENT_APPS?.trim() === '1' ? new ClaudeAppRunner(config.model) : undefined;
+  if (hands && apps) hands.apps = true;
   if (hands) await hands.start();
   // M9 (his choice, 15 Dec): what Jigri writes on its own (the check-in, the morning brief) comes from the same brain, with its tools off.
   const writer = hands ?? brain;
@@ -124,6 +129,7 @@ async function main(): Promise<void> {
     friend,
     hands,
     picture: browser ? browserRenderer(browser) : undefined,
+    apps,
     // The check of his own words is asked for beside every message of his, so a reminder does not wait for it (one more small model call per message).
     // AGENT_EARLY_CHECK=0 asks for it only when a reminder or memory change is on its way: fewer calls on his plan, a few seconds slower then.
     earlyCheck: process.env.AGENT_EARLY_CHECK?.trim() !== '0',
@@ -172,6 +178,7 @@ async function main(): Promise<void> {
       reactor?.close();
       hands?.close();
       reader.close();
+      apps?.close();
       store.close();
       process.exit(0);
     });

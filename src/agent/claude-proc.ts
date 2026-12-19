@@ -113,6 +113,8 @@ export class ClaudeProc {
     private cwd: string,
     private label: string,
     private warm = false,
+    /** More environment for its processes, on top of claudeEnv(). */
+    private env: NodeJS.ProcessEnv = {},
   ) {}
 
   /** Start the spare now, so even the first message is fast. A spare that went stale (a sleep of the PC) is replaced. */
@@ -239,7 +241,7 @@ export class ClaudeProc {
     const how = this.args();
     const [argv, tag, gone] = Array.isArray(how) ? [how, undefined, undefined] : [how.args, how.tag, how.ended];
     // No shell: arguments are passed as-is, so chat text can never become a command.
-    const child = spawn(this.bin, argv, { cwd: this.cwd, shell: false, windowsHide: true, env: claudeEnv() });
+    const child = spawn(this.bin, argv, { cwd: this.cwd, shell: false, windowsHide: true, env: { ...claudeEnv(), ...this.env } });
     const r: Running = { child, tag, stdout: '', startedAt: Date.now(), marked: false, hasResult: false, ended: undefined, onEnd: undefined, onLine: undefined, fed: 0 };
     this.live.add(child);
     const end = (how: Error | 'closed') => {

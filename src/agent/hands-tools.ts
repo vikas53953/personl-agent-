@@ -16,7 +16,33 @@ export const HANDS_SERVER = 'hands';
 
 const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: 'string', description, ...extra });
 
-export function handTools(reactions: readonly string[], poke = false): HandTool[] {
+/** Apps: the tools for his connected apps. Served only when the app runner is on. */
+export function appTools(): HandTool[] {
+  return [
+    {
+      name: 'use_app',
+      description:
+        'Use one of his connected apps (Gmail, Google Drive, Notion, a calendar, Slack and so on; the ones you have are listed in <context>) to look something up or to do something there. Give the app by its name and the task in plain words with every detail it needs: the worker that does it sees only your task, not this chat. One app per call; call again for another app. Looking things up runs at once. Anything that sends, posts, creates, changes or deletes shows him a card first and happens only when he taps Approve, so never say it is done before the answer says it was.',
+      inputSchema: { type: 'object', properties: { app: str('The app, by name, for example Gmail'), task: str('What to find or do there, with every detail needed.') }, required: ['app', 'task'] },
+    },
+    {
+      name: 'my_apps',
+      description: 'The apps connected to you right now, and the ones that need him to sign in again. Call it when he asks what you are connected to, and after he says he has connected one.',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'connect_app',
+      description: 'He wants to connect an app you do not have yet, or one that needs him to sign in again. The app sends him a button that opens the page where he connects it with a few taps. Give the app name.',
+      inputSchema: { type: 'object', properties: { app: str('The app to connect, by name, for example Slack') }, required: ['app'] },
+    },
+  ];
+}
+
+export function handTools(reactions: readonly string[], poke = false, apps = false): HandTool[] {
+  return [...baseTools(reactions, poke), ...(apps ? appTools() : [])];
+}
+
+function baseTools(reactions: readonly string[], poke: boolean): HandTool[] {
   return [
     {
       name: 'react',

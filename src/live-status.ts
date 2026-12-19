@@ -20,6 +20,8 @@ const WORDS: Record<string, string> = {
   set_reminder: 'setting the reminder',
   propose_mail: 'drafting the mail',
   propose_event: 'drafting the event',
+  use_app: 'working in your app',
+  my_apps: 'checking your apps',
 };
 
 /**

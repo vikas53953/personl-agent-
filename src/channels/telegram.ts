@@ -103,7 +103,7 @@ export function tapOf(data: string | undefined): Tap {
   return tap;
 }
 
-const keyboard = (rows: Button[][]) => rows.filter((r) => r.length > 0).map((r) => r.map((b) => ({ text: b.label, callback_data: b.data })));
+const keyboard = (rows: Button[][]) => rows.filter((r) => r.length > 0).map((r) => r.map((b) => (b.url ? { text: b.label, url: b.url } : { text: b.label, callback_data: b.data })));
 
 /**
  * The reactions this agent uses, all from Telegram's allowed list
