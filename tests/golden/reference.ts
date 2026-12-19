@@ -13,7 +13,7 @@ import type { Transcript } from './transcript.js';
 // the Jigri transcripts, so `run.js` compares the two blind (judge.ts, judgeExpert).
 //
 // Limits, said plainly: Claude here answers without a web search, so only questions that do not hang on today's
-// numbers are compared (chats 17 and 18 are not). It is Claude through Claude Code, not the claude.ai app.
+// numbers are compared: the ten expert questions, chats 35 to 43 and 45. It is Claude through Claude Code, not the claude.ai app.
 // Only chats marked `reference` are ever sent: nothing of the owner's private world leaves in a question.
 
 const args = process.argv.slice(2);
@@ -24,7 +24,7 @@ if (!out) {
 }
 const i = args.indexOf('--chats');
 /** The expert questions that stand on knowledge, not on today's market numbers. */
-const DEFAULT = CHATS.filter((c) => c.goals.includes('G13') && c.reference && c.send.length === 1 && ![17, 18].includes(c.n)).map((c) => c.n);
+const DEFAULT = CHATS.filter((c) => c.n >= 30 && c.n <= 49 && c.goals.includes('G13') && c.reference && c.send.length === 1).map((c) => c.n);
 const wanted = i >= 0 && args[i + 1] ? args[i + 1]!.split(',').map(Number) : DEFAULT;
 
 const SYSTEM = 'You are Claude, an AI assistant made by Anthropic. Answer the question the way you would for a capable professional who asked you directly.';

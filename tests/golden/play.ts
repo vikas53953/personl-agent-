@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CHATS, chat as golden, expand, localDay, type GoldenChat } from './chats.js';
-import { tradeLine } from '../../src/own-world.js';
+import { DatabaseSync } from 'node:sqlite';
 import { Standin } from './standin.js';
 import { timing, type Transcript } from './transcript.js';
 import { Store } from '../../src/store.js';
@@ -159,6 +159,21 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     tg.reset();
 
     const today = localDay();
+    if (c.seedDates?.length) {
+      // As if he had told these days ago: written straight into the trial bot's own records, which it reads at every tick.
+      const db = new DatabaseSync(join(data, 'agent.sqlite'));
+      try {
+        db.exec('PRAGMA busy_timeout = 5000');
+        for (const d of c.seedDates) {
+          const [, month = '1', day = '1'] = expand(`{iso+${d.in}}`, today).split('-');
+          db.prepare('INSERT INTO dates (who, what, month, day, year, created) VALUES (?, ?, ?, ?, NULL, ?)').run(d.who, d.what, Number(month), Number(day), new Date(Date.now() - d.told * 86_400_000).toISOString());
+        }
+      } catch (e) {
+        throw new Error(`this build keeps no yearly days, so chat ${c.n} cannot be played (${e instanceof Error ? e.message : 'error'})`);
+      } finally {
+        db.close();
+      }
+    }
     const checks: string[] = [];
     let sent = 0;
     for (const [i, line] of c.send.entries()) {
@@ -187,8 +202,6 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     await stopBot(bot);
     const store = new Store(join(data, 'agent.sqlite'));
     const jobs = store.pendingJobs();
-    const trades = store.trades();
-    const dates = store.dates();
     // What the bot wrote in its own log for this chat (kinds and counts, never his words): why a line got no answer is read here.
     const audit = store.auditRows().map((r) => `${r.at} ${r.kind} ${r.detail}`);
     store.close();
@@ -200,14 +213,27 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
       tg.state(`Reminders that exist now: ${list.length ? list.join('; ') : 'none'}.`);
     }
     // His own world: the rows themselves, read back from the bot's database (the stored value, not what the bot said about it).
-    if (checks.includes('trades')) tg.state(`Trades in the bot's own records now: ${trades.length ? trades.map(tradeLine).join(' || ') : 'none'}.`);
-    if (checks.includes('dates')) tg.state(`Yearly days in the bot's own records now: ${dates.length ? dates.map((d) => `${d.who}: ${d.what}, day ${d.day} of month ${d.month}${d.year !== undefined ? `, year ${d.year}` : ''}`).join(' || ') : 'none'}.`);
+    for (const table of ['trades', 'dates']) if (checks.includes(table)) tg.state(`${table === 'trades' ? 'Trades' : 'Yearly days'} in the bot's own records now: ${rows(join(data, 'agent.sqlite'), table)}.`);
     if (tg.unknown.size) console.error(`  calls the recorder does not know: ${[...tg.unknown].join(', ')}`);
-    return { app: 'jigri', chat: c.n, recordedAt: new Date().toISOString(), via: 'trial', events: tg.events };
+    return { app: 'jigri', chat: c.n, recordedAt: new Date().toISOString(), via: 'trial', day: today, events: tg.events };
   } finally {
     await stopBot(bot);
     tg.stop();
     rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  }
+}
+
+/** Every row of one table of the bot's database, as plain text for the judge. "none" when empty; says so when this build has no such table. */
+function rows(file: string, table: string): string {
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    const all = db.prepare(`SELECT * FROM ${table} ORDER BY id`).all() as Record<string, unknown>[];
+    const hidden = new Set(['id', 'created', 'updated']);
+    return all.length ? all.map((r) => Object.entries(r).filter(([k, v]) => !hidden.has(k) && v !== null).map(([k, v]) => `${k} ${String(v)}`).join(', ')).join(' || ') : 'none';
+  } catch {
+    return 'none (this build keeps no such records)';
+  } finally {
+    db.close();
   }
 }
 

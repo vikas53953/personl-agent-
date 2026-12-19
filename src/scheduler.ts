@@ -67,6 +67,7 @@ export class Scheduler {
 
   /** Resolves when no brief is being written or sent. For tests and shutdown. */
   async briefDone(): Promise<void> {
+    await this.datePings?.done();
     await this.briefing;
   }
 
@@ -105,7 +106,8 @@ export class Scheduler {
 
       if (this.opts.buttons) await this.expireButtons(owner, now);
       await this.friend?.tick(now, async (text) => void (await this.send(owner, text)));
-      await this.datePings?.tick(now, async (text) => void (await this.send(owner, text)));
+      // Not awaited: its line is written by the model, and reminders must not wait for that.
+      void this.datePings?.tick(now, async (text) => void (await this.send(owner, text)));
       await this.maybeBrief(owner, now, quiet);
     } catch (e) {
       this.store.audit('error', `scheduler: ${e instanceof Error ? e.name : 'error'}`);

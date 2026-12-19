@@ -55,7 +55,6 @@ CREATE TABLE IF NOT EXISTS trades (
   exit       REAL,
   pnl        REAL,
   note       TEXT,
-  said       TEXT,
   created    TEXT NOT NULL,
   updated    TEXT NOT NULL
 );
@@ -204,8 +203,6 @@ export interface Trade {
   /** Profit or loss as he said it, in his own currency. */
   pnl?: number;
   note?: string;
-  /** His own message the trade was told in, when the app kept it. */
-  said?: string;
   created: Date;
   updated: Date;
 }
@@ -403,8 +400,8 @@ export class Store {
 
   addTrade(t: TradeFields, at: Date): number {
     const r = this.db
-      .prepare('INSERT INTO trades (day, instrument, side, qty, entry, stop, target, exit, pnl, note, said, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(t.day, noNul(t.instrument), t.side, t.qty ?? null, t.entry ?? null, t.stop ?? null, t.target ?? null, t.exit ?? null, t.pnl ?? null, t.note ? noNul(t.note) : null, t.said ? noNul(t.said) : null, at.toISOString(), at.toISOString());
+      .prepare('INSERT INTO trades (day, instrument, side, qty, entry, stop, target, exit, pnl, note, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(t.day, noNul(t.instrument), t.side, t.qty ?? null, t.entry ?? null, t.stop ?? null, t.target ?? null, t.exit ?? null, t.pnl ?? null, t.note ? noNul(t.note) : null, at.toISOString(), at.toISOString());
     return Number(r.lastInsertRowid);
   }
 
@@ -419,7 +416,6 @@ export class Store {
         if (v !== undefined) t[k] = v;
       }
       if (r.note) t.note = String(r.note);
-      if (r.said) t.said = String(r.said);
       return t;
     });
   }

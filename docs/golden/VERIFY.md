@@ -30,7 +30,7 @@ variables of the bot (`AGENT_MODEL`, `AGENT_EFFORT_DEEP`, `AGENT_ALIVE=0`, `AGEN
 
 Chats live in `tests/golden/chats.ts`: his lines, the bars the chat must meet and the goal lines it checks. A lane adds
 its chats there. Lines the player understands besides plain text: `@wait:<seconds>`, `@during` (sent while the answer
-before it is still being made), `@check:reminders` (reads the bot's own records after the chat). Chats that need a photo,
+before it is still being made), `@check:reminders`, `@check:trades`, `@check:dates` (read the bot's own records after the chat: the stored rows, not what the bot said), `@forward:<text>` (the line arrives as a message he forwarded). Days are filled in from the day of the run: `{day+7}` reads "26 December", `{iso-3}` "2026-12-16", `{weekday+7}` "Saturday", `{tday-1}` / `{tiso-1}` the market day before the last one. A chat may set `clock` ("07:26": the trial bot's time of day at its start), `need` (how many of its own bars must be met, for the page's "9 of 10" lines) and `seedDates` (yearly days put into the trial bot's records as if told days ago). Chats that need a photo,
 a voice note or a connected source are listed as not playable yet: add the directive to `play.ts` and the recorder
 (`standin.ts`) once, for everyone, instead of a private script.
 
@@ -46,6 +46,15 @@ a voice note or a connected source are listed as not playable yet: add the direc
 
 A number is reported with its run count and range, on a PC that was not shared, both sides built and run the same way.
 The verdict is one of: faster, slower, no measurable difference, inconclusive. One run is inconclusive.
+
+### Expert answers against Claude's own (G13)
+
+    node --disable-warning=ExperimentalWarning dist/tests/golden/reference.js <out>/run<k>
+
+records Claude's own answer to the ten expert questions (chats 35 to 43 and 45) as `claude-NN.json` beside the Jigri
+transcripts: the same real model, asked plainly, no persona, no tools. `run.js` then compares the two blind on
+expertise alone and the scorecard shows "Equal to Claude's own answer" (8 of 10 needed, fewer than 10 compared is
+"not measured"). Only chats marked `reference` are ever sent this way.
 
 ## Cleanup
 

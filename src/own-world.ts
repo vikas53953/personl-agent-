@@ -41,15 +41,16 @@ function side(v: unknown): 'long' | 'short' | undefined {
 }
 
 function number(v: unknown, name: string): number | undefined {
-  if (v === undefined || v === null || v === '') return undefined;
+  if (v === undefined || v === null || (typeof v === 'string' && v.trim() === '')) return undefined;
   const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v.replace(/,/g, '')) : NaN;
   if (!Number.isFinite(n) || Math.abs(n) > 1e12) throw new OwnWorldRefused(`"${name}" is not a number. Nothing was logged. Give plain numbers, or leave out what he did not say.`);
   if (name !== 'pnl' && n < 0) throw new OwnWorldRefused(`"${name}" cannot be below zero. Nothing was logged.`);
+  if (name === 'qty' && n === 0) throw new OwnWorldRefused('"qty" cannot be zero. Leave it out if he did not say the size. Nothing was logged.');
   return n;
 }
 
 /** One trade as the model handed it over, checked. `today` is his local day, the default when he named none. */
-export function tradeFromArgs(a: Record<string, unknown>, today: string, said?: string): TradeFields {
+export function tradeFromArgs(a: Record<string, unknown>, today: string): TradeFields {
   const instrument = text(a.instrument, INSTRUMENT_MAX);
   if (!instrument) throw new OwnWorldRefused('A trade needs its instrument (what he traded). Nothing was logged. Ask him if he did not say.');
   const s = side(a.side);
@@ -64,7 +65,6 @@ export function tradeFromArgs(a: Record<string, unknown>, today: string, said?: 
   }
   const note = text(a.note, NOTE_MAX);
   if (note) t.note = note;
-  if (said) t.said = said.slice(0, 1000);
   return t;
 }
 
@@ -127,6 +127,14 @@ export function tradeLine(t: Trade): string {
     .join(', ');
 }
 
+/** Two identical calls this close together are one trade told once (a run that was started again). */
+export const SAME_TRADE_MS = 3 * 60_000;
+
+/** A trade not yet stored, in words for the own-words check. */
+export function tradeWords(t: TradeFields): string {
+  return [`${t.instrument} ${t.side} on ${t.day}`, ...(['qty', 'entry', 'stop', 'target', 'exit', 'pnl'] as const).flatMap((k) => (t[k] !== undefined ? [`${k} ${t[k]}`] : [])), t.note ? `note: ${t.note}` : ''].filter(Boolean).join(', ');
+}
+
 export interface TradeFilter {
   from?: string;
   to?: string;
@@ -176,13 +184,15 @@ export function tradesReport(all: Trade[], f: TradeFilter): string {
   const losses = done.filter((t) => (result(t) ?? 0) < 0);
   const withPnl = done.filter((t) => t.pnl !== undefined);
   const withPoints = done.filter((t) => points(t) !== undefined);
-  const best = [...done].filter((t) => result(t) !== undefined).sort((x, y) => result(y)! - result(x)!);
+  // Best and worst are named only when every closed trade can be ranked in one unit: his money figure, or else points.
+  const unit = done.length > 1 && withPnl.length === done.length ? (t: Trade) => t.pnl! : done.length > 1 && withPoints.length === done.length ? (t: Trade) => points(t)! : undefined;
+  const best = unit ? [...done].sort((x, y) => unit(y) - unit(x)) : [];
   const totals = [
     `Trades: ${rows.length} (${done.length} closed, ${rows.length - done.length} open).`,
     done.length > 0 ? `Winners: ${wins.length}. Losers: ${losses.length}. Flat or no result given: ${done.length - wins.length - losses.length}.` : '',
     withPnl.length > 0 ? `Sum of the profit and loss he gave: ${signed(withPnl.reduce((s, t) => s + t.pnl!, 0))} over ${withPnl.length} trade(s).` : 'He gave no profit or loss figure for these.',
     withPoints.length > 0 ? `Sum of points (exit against entry, per unit): ${signed(withPoints.reduce((s, t) => s + points(t)!, 0))} over ${withPoints.length} trade(s).` : '',
-    best.length > 1 ? `Best: #${best[0]!.id}. Worst: #${best[best.length - 1]!.id}.` : '',
+    best.length > 1 ? `Best: #${best[0]!.id}. Worst: #${best[best.length - 1]!.id}.` : done.length > 1 ? 'Best and worst are not named: some results are in money and some only in points. Compare the rows yourself and say which unit you mean.' : '',
   ].filter(Boolean);
   const shown = rows.slice(-ROWS_MAX);
   return [
@@ -248,6 +258,15 @@ export function nextOn(d: Pick<YearlyDate, 'month' | 'day'>, today: string): { o
   throw new Error('unreachable');
 }
 
+/** Whole days from one local day to another (both YYYY-MM-DD). */
+export function daysBetween(from: string, to: string): number {
+  const at = (d: string): number => {
+    const [y = 0, m = 1, dd = 1] = d.split('-').map(Number);
+    return utcDay(y, m, dd);
+  };
+  return at(to) - at(from);
+}
+
 const weekday = (on: string): string => new Date(`${on}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
 
 export function dateLine(d: YearlyDate, today: string): string {
@@ -263,39 +282,52 @@ export function datesNote(dates: YearlyDate[], today: string): string {
   return `Days that come round every year, kept with save_date (he is told a week before and that morning, by the app):\n${dates.map((d, i) => `${i + 1}. ${dateLine(d, today)}`).join('\n')}`;
 }
 
-export const sameDate = (x: Pick<YearlyDate, 'who' | 'what' | 'month' | 'day'>, y: Pick<YearlyDate, 'who' | 'what' | 'month' | 'day'>): boolean =>
-  x.who.toLowerCase() === y.who.toLowerCase() && x.what.toLowerCase() === y.what.toLowerCase() && x.month === y.month && x.day === y.day;
+/** The same person and the same kind of day ("Mom", "birthday"), whatever the date. */
+export const sameDay = (x: Pick<YearlyDate, 'who' | 'what'>, y: Pick<YearlyDate, 'who' | 'what'>): boolean => x.who.toLowerCase() === y.who.toLowerCase() && x.what.toLowerCase() === y.what.toLowerCase();
+
+/** Nothing new in `told` against what is `kept`: the same day, and no year that is not already there. */
+export const nothingNew = (kept: YearlyDate, told: Omit<YearlyDate, 'id' | 'created'>): boolean => sameDay(kept, told) && kept.month === told.month && kept.day === told.day && (told.year === undefined || told.year === kept.year);
 
 export interface Ping {
   date: YearlyDate;
-  /** 7 or 0: how many days ahead this ping is. */
+  /** How many days ahead the day is: 0 for that morning, 7 for the week before (1 to 6 when that one was missed). */
   ahead: number;
   on: string;
   key: string;
 }
 
-/** The plain line that goes out when the model cannot write one. A sentence a friend could send, with no label in front. */
+const dayMonth = (on: string): string => `${weekday(on)} ${Number(on.slice(8))} ${MONTHS[Number(on.slice(5, 7)) - 1]}`;
+
+/** The plain line that goes out when the model cannot write one. Short, with no label in front, and right for any name ("Mom", "Us"). */
 export function plainPing(p: Ping): string {
-  const what = `${p.date.who}'s ${p.date.what}`;
-  return p.ahead === 0 ? `${what} is today.` : `${what} is in a week, on ${weekday(p.on)} ${Number(p.on.slice(8))} ${MONTHS[Number(p.on.slice(5, 7)) - 1]}.`;
+  const what = `${p.date.who}: ${p.date.what}`;
+  return p.ahead === 0 ? `${what} today.` : p.ahead === 7 ? `${what} in a week, ${dayMonth(p.on)}.` : `${what} in ${p.ahead} day${p.ahead === 1 ? '' : 's'}, ${dayMonth(p.on)}.`;
 }
 
 export const DEFAULT_PING_TIME = '07:30';
 const KV_PREFIX = 'dateping:';
 const PING_MODEL_MS = 45_000;
 const PING_MAX = 220;
+const WEEK = 7;
 
 const PING_ASK = (p: Ping, today: string): string =>
-  `[From the app, not from him] Write the one short line you send him now, first, on your own: ${p.ahead === 0 ? 'today is' : 'a week from today is'} a day he asked to be told about. ${dateLine(p.date, today)}. One line, the way you text him, with the name in it${p.ahead === 0 ? '' : ' and the weekday or date'}. No greeting, no label, no question, nothing else.`;
+  `[From the app, not from him] Write the one short line you send him now, first, on your own: ${p.ahead === 0 ? 'today is' : p.ahead === WEEK ? 'a week from today is' : `${p.ahead} day(s) from today is`} a day he asked to be told about. ${dateLine(p.date, today)}. One line, the way you text him, with the name in it${p.ahead === 0 ? '' : ' and the weekday or date'}. No greeting, no label, no question, nothing else.`;
 
 /**
- * Sends the two pings per date: a week before and that morning, at the time of his morning brief.
+ * Sends the two pings per date: a week before and that morning, from the time of his morning brief on.
  * The line is written by the model in the agent's own voice; when the model is down or writes something
- * unusable, a plain sentence goes out instead, so a date is never missed because of the model.
- * A date he tells on the very morning it would have pinged is not pinged back at him that day.
+ * unusable, a plain line goes out instead, so a date is never missed because of the model.
+ * - A date is never pinged on the day he told it: he knows it that day.
+ * - A week-before ping that was missed (the PC was off that day) goes out on the next morning it can, with the
+ *   right number of days. A date he told less than a week ahead gets no such line: only that morning's.
+ * - Nothing goes out at night, or while a message of his is being answered.
  */
 export class DatePings {
-  private writing = false;
+  /** Set by the program: true while a message of the owner's is being answered. */
+  busy: (() => boolean) | undefined;
+  private running: Promise<void> | undefined;
+  /** A line already written for a ping whose send failed, so the retry does not pay for the model again. */
+  private written = new Map<string, string>();
 
   constructor(
     private store: Store,
@@ -308,39 +340,56 @@ export class DatePings {
   due(now: Date): Ping[] {
     if (inQuietHours(now, this.tz)) return [];
     const at = this.store.getKv('brief_time');
-    const [h = 7, mi = 30] = (at && at !== 'off' ? at : DEFAULT_PING_TIME).split(':').map(Number);
+    const [h = 7, mi = 30] = (at && /^\d{1,2}:\d{2}$/.test(at) ? at : DEFAULT_PING_TIME).split(':').map(Number);
     const w = wall(now, this.tz);
     if (w.h * 60 + w.mi < h * 60 + mi) return [];
     const today = dayKey(now, this.tz);
-    // The moment this morning's pings fell due, on the real clock.
-    const dueAt = now.getTime() - ((w.h * 60 + w.mi) - (h * 60 + mi)) * 60_000;
     const out: Ping[] = [];
     for (const date of this.store.dates()) {
-      if (date.created.getTime() >= dueAt) continue;
+      const told = dayKey(date.created, this.tz);
+      if (told >= today) continue;
       const n = nextOn(date, today);
-      if (!(PING_DAYS as readonly number[]).includes(n.inDays)) continue;
-      const key = `${KV_PREFIX}${date.id}:${n.on}:${n.inDays}`;
-      if (this.store.getKv(key) === undefined) out.push({ date, ahead: n.inDays, on: n.on, key });
+      if (n.inDays === 0) {
+        const key = `${KV_PREFIX}${date.id}:${n.on}:0`;
+        if (this.store.getKv(key) === undefined) out.push({ date, ahead: 0, on: n.on, key });
+      } else if (n.inDays <= WEEK) {
+        // Only for a date he told before the week began: one told inside the week is fresh in his mind.
+        const weekStart = daysBetween(told, n.on) > WEEK;
+        const key = `${KV_PREFIX}${date.id}:${n.on}:${WEEK}`;
+        if (weekStart && this.store.getKv(key) === undefined) out.push({ date, ahead: n.inDays, on: n.on, key });
+      }
     }
     return out;
   }
 
-  /** One ping a tick at most, so two dates on one day do not land in the same second. */
-  async tick(now: Date, send: (text: string) => Promise<void>): Promise<void> {
-    if (this.writing) return;
+  /**
+   * One ping a tick at most, so two dates on one day do not land in the same second. The caller need not wait:
+   * while one ping is being written, further ticks do nothing. `done()` resolves when none is in flight.
+   */
+  tick(now: Date, send: (text: string) => Promise<void>): Promise<void> {
+    if (this.running || this.busy?.()) return this.running ?? Promise.resolve();
     const p = this.due(now)[0];
-    if (!p) return;
-    this.writing = true;
+    if (!p) return Promise.resolve();
+    this.running = this.one(p, now, send).finally(() => (this.running = undefined));
+    return this.running;
+  }
+
+  async done(): Promise<void> {
+    await this.running;
+  }
+
+  private async one(p: Ping, now: Date, send: (text: string) => Promise<void>): Promise<void> {
     try {
-      const line = await this.write(p, dayKey(now, this.tz));
+      const today = dayKey(now, this.tz);
+      const line = this.written.get(p.key) ?? (await this.write(p, today));
+      this.written.set(p.key, line);
       await send(line);
       this.store.setKv(p.key, now.toISOString()); // only after it really went out
-      this.store.audit('job', `date ping sent (${p.ahead === 0 ? 'that morning' : 'a week before'})`);
-      this.prune(dayKey(now, this.tz));
+      this.written.delete(p.key);
+      this.store.audit('job', `date ping sent (${p.ahead === 0 ? 'that morning' : p.ahead === WEEK ? 'a week before' : 'days before, the week-before one was missed'})`);
+      this.prune(today);
     } catch (e) {
       this.store.audit('error', `date ping not sent (${e instanceof Error ? e.name : 'error'}), trying again next tick`);
-    } finally {
-      this.writing = false;
     }
   }
 
@@ -351,8 +400,9 @@ export class DatePings {
     const timer = setTimeout(() => ctl.abort(), this.modelMs);
     try {
       const reply = await this.brain.reply([{ role: 'user', text: PING_ASK(p, today) }], { signal: ctl.signal });
+      this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
       const line = reply.text.split('\n').map((l) => l.trim()).filter(Boolean).join(' ');
-      // Used only when it is one plain line that names whose day it is. Anything else: the plain sentence.
+      // Used only when it is one plain line that names whose day it is. Anything else: the plain line.
       const ok = line.length > 0 && line.length <= PING_MAX && !/[[\]<>{}]/.test(line) && line.toLowerCase().includes(p.date.who.toLowerCase().split(' ')[0]!);
       if (!ok) this.store.audit('job', 'date ping: the model line was not usable, plain line sent');
       return ok ? line : plain;

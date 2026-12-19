@@ -166,7 +166,9 @@ async function main(): Promise<void> {
   });
   const deadman = new DeadMan(config.deadmanUrl);
   // Through the app's own way out, so a reminder that comes due while a job runs is known to sit below that job's status line.
-  const scheduler = new Scheduler(store, app.outbound, config.timeZone, clock, google, brief, { buttons: true }, friend, new DatePings(store, config.timeZone, writer));
+  const datePings = new DatePings(store, config.timeZone, writer);
+  datePings.busy = () => app.working;
+  const scheduler = new Scheduler(store, app.outbound, config.timeZone, clock, google, brief, { buttons: true }, friend, datePings);
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();
