@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
 import { ClaudeProc, STREAM_ARGS, resultOf } from './claude-proc.js';
+import { EndWatch, stepOf } from './steps.js';
 import type { WebReader, WebResult } from '../types.js';
 
 const TIMEOUT_MS = 120_000;
@@ -58,6 +59,8 @@ export class ClaudeCodeReader implements WebReader {
   private cwd = mkdtempSync(join(tmpdir(), 'agent-reader-'));
 
   private proc: ClaudeProc;
+  /** The answer is taken when the reader's last message ends, not at Claude Code's closing line about 2 s later. Set before the first process starts. */
+  earlyEnd = false;
 
   constructor(
     private model: string | undefined,
@@ -66,7 +69,7 @@ export class ClaudeCodeReader implements WebReader {
     /** The owner's zone, so the reader's "today" is his. Not private: the search words name the place anyway. */
     private timeZone?: string,
   ) {
-    this.proc = new ClaudeProc(this.bin, () => this.args(), this.cwd, 'the web reader', warm);
+    this.proc = new ClaudeProc(this.bin, () => this.args(), this.cwd, 'the web reader', warm, 2);
   }
 
   args(): string[] {
@@ -85,18 +88,32 @@ export class ClaudeCodeReader implements WebReader {
       '--system-prompt', READER_PROMPT,
       ...STREAM_ARGS,
     ];
+    if (this.earlyEnd) a.push('--include-partial-messages');
     if (this.model) a.push('--model', this.model);
     return a;
   }
 
   async search(query: string, signal?: AbortSignal): Promise<WebResult> {
     // The date and time are not private, and the reader has no other way to know how old a figure is.
-    const out = await this.proc.run(`Now: ${readerClock(new Date(), this.timeZone)}. Lookup: ${query}`, signal, TIMEOUT_MS);
+    // For the log: which step began when. A step is a tool of Claude Code's own (its name) or the writing of words.
+    const began = Date.now();
+    const marks: string[] = [];
+    let last = '';
+    const onLine = (line: string): void => {
+      const step = stepOf(line);
+      if (!step || marks.length >= 12) return;
+      const name = step.kind === 'tool' ? (/^(WebSearch|WebFetch)$/.test(step.name) ? step.name : 'tool') : 'words';
+      if (name === last) return;
+      last = name;
+      marks.push(`${name} at ${Date.now() - began}`);
+    };
+    const watch = this.earlyEnd ? new EndWatch() : undefined;
+    const out = await this.proc.run(`Now: ${readerClock(new Date(), this.timeZone)}. Lookup: ${query}`, signal, TIMEOUT_MS, [], onLine, undefined, watch ? (line) => watch.see(line) : undefined);
     const parsed = resultOf(out);
     if (!parsed) throw new Error('web reader returned something that is not JSON');
     const text = (parsed.result ?? '').trim();
     if (parsed.is_error || !text) throw new Error('web reader failed');
-    return { text: text.slice(0, MAX_CHARS), costUsd: parsed.total_cost_usd };
+    return { text: text.slice(0, MAX_CHARS), costUsd: parsed.total_cost_usd, ...(marks.length > 0 ? { trace: marks.join(', ') } : {}) };
   }
 
   warmUp(): void {

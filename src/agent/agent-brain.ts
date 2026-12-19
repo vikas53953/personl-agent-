@@ -10,7 +10,7 @@ import { escapeTags, mediaBlocks } from './claude-code-brain.js';
 import { agentPrompt } from './agent-prompt.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
 import { HANDS_SERVER, allowedToolNames, handTools } from './hands-tools.js';
-import { stepOf, type Step, textOf } from './steps.js';
+import { EndWatch, stepOf, type Step, textOf } from './steps.js';
 import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
 import type { Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
 
@@ -110,6 +110,10 @@ export class AgentBrain implements HandsRunner, Brain {
 
   /** M11: the prompt and the tool words for texting like Poke. Set before the first message; a process started earlier keeps what it had. */
   poke = false;
+  /** 18 Dec 2026: the reaction is the first line of the reply, not a tool. Set before the first message, like `poke`. */
+  lead = false;
+  /** The answer is taken at the end of the model's last message, not at Claude Code's closing line a few seconds later. */
+  earlyEnd = false;
 
   /** The first lane's tool folder. */
   get host(): HandsHost {
@@ -140,7 +144,7 @@ export class AgentBrain implements HandsRunner, Brain {
   private settings(lane: number, token: string): string {
     const host = (this.lanes[lane] ?? this.lanes[0]!).host;
     const config = join(this.cwd, `hands-${lane}-${++this.spawned}.json`);
-    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.poke ? { HANDS_POKE: '1' } : {}) } };
+    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.poke ? { HANDS_POKE: '1' } : {}), ...(this.lead ? { HANDS_LEAD: '1' } : {}) } };
     writeFileSync(config, JSON.stringify({ mcpServers: { [HANDS_SERVER]: server } }), { mode: 0o600 });
     return config;
   }
@@ -161,14 +165,14 @@ export class AgentBrain implements HandsRunner, Brain {
       '--tools', '',
       '--mcp-config', config,
       '--strict-mcp-config',
-      '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS], this.poke)),
+      '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS], this.poke, this.lead)),
       '--setting-sources', 'project',
       '--disable-slash-commands',
       '--no-session-persistence',
       '--permission-prompts', 'none',
       '--max-turns', String(MAX_STEPS),
       '--effort', effort,
-      '--system-prompt', agentPrompt(this.poke),
+      '--system-prompt', agentPrompt(this.poke, this.lead),
       ...STREAM_ARGS,
       // Live status: the output also says when the model starts a tool call, not only when the call is written out in full.
       // A long picture page then shows its step while it is still being written.
@@ -191,7 +195,7 @@ export class AgentBrain implements HandsRunner, Brain {
       '--permission-prompts', 'none',
       '--max-turns', '1',
       '--effort', this.effort,
-      '--system-prompt', agentPrompt(this.poke),
+      '--system-prompt', agentPrompt(this.poke, this.lead),
       ...STREAM_ARGS,
     ];
     if (this.model) a.push('--model', this.model);
@@ -268,8 +272,10 @@ export class AgentBrain implements HandsRunner, Brain {
       const onText = opts.onText;
       // M11, live writing: the text block being written, so far. A tool call or a new block starts it over.
       let soFar = '';
+      // 18 Dec (page v10, G5): the answer ends when the model's last message ends, not 2 to 4 s later at Claude Code's own closing line.
+      const watch = this.earlyEnd ? new EndWatch() : undefined;
       const onLine =
-        onStep || onText
+        onStep || onText || watch
           ? (line: string) => {
               // Showing a step or the words so far is a nicety: neither may break the run, or the other.
               try {
@@ -279,12 +285,11 @@ export class AgentBrain implements HandsRunner, Brain {
                 // nothing
               }
               try {
-                if (!onText) return;
-                const t = textOf(line);
+                const t = onText ? textOf(line) : undefined;
                 if (t && 'start' in t) {
                   soFar = '';
-                  onText(''); // a new block: what was written before it is not the answer's end
-                } else if (t && soFar.length < 8192) onText((soFar += t.add));
+                  onText!(''); // a new block: what was written before it is not the answer's end
+                } else if (t && soFar.length < 8192) onText!((soFar += t.add));
               } catch {
                 // nothing
               }
@@ -292,7 +297,7 @@ export class AgentBrain implements HandsRunner, Brain {
           : undefined;
       // From the moment the process is taken to end(), its tool calls, and no other process's, reach this run's `call`.
       const bind = (token: string | undefined) => lane.host.begin(opts.call, token);
-      const out = await (opts.deep ? lane.deepProc : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind);
+      const out = await (opts.deep ? lane.deepProc : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, watch ? (line) => watch.see(line) : undefined);
       const parsed = resultOf(out);
       if (!parsed) throw new Error('claude -p returned something that is not JSON');
       // A run that used its tools and wrote no closing words is a complete answer (a picture, a reaction).
