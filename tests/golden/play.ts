@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,7 @@ import { CHATS, chat as golden, type GoldenChat } from './chats.js';
 import { Standin } from './standin.js';
 import { timing, type Transcript } from './transcript.js';
 import { Store } from '../../src/store.js';
+import { checkOggOpus } from '../../src/voice/audio.js';
 
 // node dist/tests/golden/play.js <out folder> [--chats 1,2,8] [--runs 3] [--warm 45]
 //
@@ -44,7 +45,7 @@ if (args.includes('--help') || args.includes('-h')) {
   process.exit(0);
 }
 if (args.includes('--list')) {
-  for (const c of CHATS) console.log(`${String(c.n).padStart(2)}  ${c.needs || c.send.some((l) => /^@(photo|voice|script)/.test(l)) ? 'not playable yet' : 'playable        '}  ${JSON.stringify(c.send[0])}${c.send.length > 1 ? ` (+${c.send.length - 1} more)` : ''}`);
+  for (const c of CHATS) console.log(`${String(c.n).padStart(2)}  ${c.needs === 'speech' ? 'by number only  ' : c.needs || c.send.some((l) => /^@(photo|script)/.test(l)) ? 'not playable yet' : 'playable        '}  ${JSON.stringify(c.send[0])}${c.send.length > 1 ? ` (+${c.send.length - 1} more)` : ''}`);
   process.exit(0);
 }
 if (!out) {
@@ -55,10 +56,12 @@ const runs = Math.max(1, Number(opt('runs', '1')));
 const warmS = Math.max(0, Number(opt('warm', '45')));
 
 /** Chats the player can send today: typed lines only, and nothing that needs a source that is not connected. */
-const playable = (c: GoldenChat): boolean => !c.needs && c.send.every((s) => !/^@(photo|voice|script)/.test(s));
+const playable = (c: GoldenChat): boolean => !c.needs && c.send.every((s) => !/^@(photo|script)/.test(s));
+/** A voice chat needs a speech service set in .env and its clip on this computer, so it is played only when asked for by number. */
+const byNumber = (c: GoldenChat): boolean => c.needs === 'speech' && c.send.every((s) => !/^@(photo|script)/.test(s));
 const wanted = opt('chats', '');
 const chats = wanted ? wanted.split(',').map((n) => golden(Number(n))) : CHATS.filter(playable);
-for (const c of chats) if (!playable(c)) throw new Error(`golden chat ${c.n} cannot be played by this player yet (${c.needs ?? 'photo, voice or script'})`);
+for (const c of chats) if (!playable(c) && !byNumber(c)) throw new Error(`golden chat ${c.n} cannot be played by this player yet (${c.needs ?? 'photo, voice or script'})`);
 
 /** His lines that come one after another without waiting for an answer, and the pause between them. */
 const BURST_MS: Record<number, number> = { 7: 2500, 12: 2000 };
@@ -175,7 +178,16 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         else if (BURST_MS[c.n]) await sleep(BURST_MS[c.n]!);
         else await rest(tg, data);
       }
-      tg.say(line);
+      const voice = /^@voice:(\S+)\s+(.+)$/.exec(line);
+      if (voice) {
+        // A real recording of the words, kept on this computer only (never in the repository: it can be his own voice).
+        const clip = resolve(process.env.GOLDEN_CLIPS?.trim() || 'golden-clips', voice[1]!);
+        if (!existsSync(clip)) throw new Error(`no voice clip at ${clip}: record "${voice[2]}" as a Telegram voice note (Ogg Opus) and save it there`);
+        const ogg = new Uint8Array(readFileSync(clip));
+        const c2 = checkOggOpus(ogg);
+        if (!c2.ok) throw new Error(`${clip} is not an Ogg Opus voice note`);
+        tg.sayVoice(ogg, Math.max(1, Math.round(c2.seconds)), voice[2]!);
+      } else tg.say(line);
       sent++;
     }
     const end = await rest(tg, data);
