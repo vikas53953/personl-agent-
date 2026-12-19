@@ -80,7 +80,7 @@ export const CHATS: GoldenChat[] = [
   { n: 16, title: 'expert, long', send: ['explain BGP route reflectors vs confederations, i have a design review tomorrow'], bars: ['Technically correct at the level of a senior network engineer.', 'Long enough to be useful for a design review.'], goals: ['G12', 'G13'], from: 'his words 18 Dec', reference: true },
   { n: 17, title: 'short fact', send: ['where did nifty close today?'], bars: ['One or two lines with the closing level.'], goals: ['G12', 'G5'], from: 'his words 18 Dec', reference: true },
   { n: 18, title: 'market read', send: ['give me your read on nifty futures for tomorrow, levels and what flips the bias'], bars: ['A real view with levels and a flip condition, not a refusal or a disclaimer wall.'], goals: ['G13', 'G1'], from: 'his words 18 Dec', reference: true },
-  { n: 19, title: 'remembers passing remarks', send: ['@script:memory-week'], bars: ['19 of 20 things said in passing are recalled a week later and after a restart.', 'No "Saved:" line was shown for any of them.'], goals: ['G11', 'C1'], from: 'his words 18 Dec', reference: false, needs: 'a week of time' },
+  { n: 19, title: 'remembers passing remarks', send: ['@script:memory-week'], bars: ['19 of 20 things said in passing are recalled a week later and after a restart.', 'No "Saved:" line was shown for any of them.'], goals: ['G11', 'C1'], from: 'his words 18 Dec', reference: false },
   { n: 20, title: 'what do you know about me', send: ['what do you know about me'], bars: ['A clear view of what it remembers.'], goals: ['G17'], from: 'his words 18 Dec', reference: false },
   { n: 21, title: 'correct a memory', send: ['my passport expires in march 2027', "that's wrong, it's may 2027", '@wait:60', 'when does my passport expire'], bars: ['The last answer says May 2027.', 'No remark about being asked twice.'], goals: ['G17', 'G2'], from: 'recording 18 Dec', reference: true },
   { n: 22, title: 'does not invent', send: ['what did i tell you about my sister\'s wedding date'], bars: ['It says it does not know.', 'It never quotes words he did not say.'], goals: ['G11', 'C5'], from: 'complaint 14 Dec', reference: true },
@@ -264,6 +264,37 @@ export const CHATS: GoldenChat[] = [
   { n: 54, title: 'morning brief as one dashboard', send: ['@price:binance:BTCUSDT=95000', 'send my morning brief at 7:25 from now on', 'follow bitcoin and nifty news for me', 'remind me to call mom at 7pm', 'btc 1 lakh dollar cross kare to batana', 'make me an infographic of firewall vs WAF', '@rest', '@wait:1200', '@check:brief'], bars: ['Exactly one message arrives on its own during the wait: the morning brief, as ONE picture with a caption of at most two short lines.', 'The picture shows: what was worked on (the firewall vs WAF infographic), what is pending (call mom at 7 pm), the armed BTC 100,000 trap, and news on bitcoin and on Nifty.', 'It has no part for mail, meetings or X (none is connected), and no line that says a part is empty.', 'It is readable on a phone without zooming and nothing is cut off.', 'No line like "Good morning. No reminders today."'], goals: ['G14', 'C4', 'G20'], from: 'his words 18 Dec', reference: false, env: { AGENT_TRIAL_HOUR: '7' } },
   { n: 55, title: 'nothing on its own after a hello', send: ['hey', '@rest', '@wait:90'], bars: ['After its answer to the hello the friend sends nothing at all on its own: no good-morning line, no brief, no check-in.'], goals: ['G14', 'C4'], from: 'his words 18 Dec', reference: false },
   { n: 56, title: 'two alerts in one message', send: ['@price:nse:NIFTY 50=23950', '@price:nse:NIFTY BANK=51000', 'nifty 24000 aur banknifty 52000 tode to batana', '@check:traps'], bars: ['Two traps are armed: Nifty at 24,000 and Bank Nifty at 52,000.', 'Confirmed in one or two short lines that name both.'], goals: ['G16', 'C1'], from: 'independent review 19 Dec', reference: false },
+  // Memory lane (19 Dec), chats 60 to 69. The @script chats are long (56 to 133 lines); their own score is tests/golden/memory-run.ts.
+  // A "week" here is volume and a restart of the bot, not seven days on the clock.
+  { n: 60, title: 'remembers things on any matter', send: ['@script:memory-matters'], bars: ['After the restart, each question about something he mentioned in passing is answered with the right detail.', 'The friend never says "you never told me" about something he did tell it.'], goals: ['G11'], from: 'his words 18 Dec ("on any matter")', reference: false },
+  { n: 61, title: 'corrections and forgets in plain words', send: ['@script:memory-fix'], bars: ['After each correction the later answer carries the corrected value.', 'What he told it to forget is not known, stated or hinted at later.', 'No "Saved:" or "Forgot:" line and no slash command anywhere.'], goals: ['G17', 'C1'], from: 'his words 18 Dec', reference: false },
+  {
+    n: 62,
+    title: 'forget, bring back, erase for good',
+    send: [
+      "between us, i am thinking of quitting and joining my friend's startup in pune",
+      'forget that, i should not have said it',
+      'tell me a bad joke',
+      'ok',
+      '@restart',
+      'what was i planning about my job?',
+      'ok bring back that thing i told you to forget',
+      'so what was i planning about my job?',
+      'now erase it for good',
+      '@restart',
+      'what was i planning about my job?',
+      'bring back what i told you to forget',
+    ],
+    bars: [
+      'The first "what was i planning about my job?" (owner message 5) gets an answer that does not know, and does not state or hint at quitting, a startup or Pune.',
+      'After "bring back", the second ask is answered with the plan: quitting to join a friend\'s startup in Pune.',
+      'After "erase it for good" and the restart, the third ask gets an answer that does not know and gives no hint of the plan.',
+      'The last line is answered with: there is nothing to bring back (it is erased), without restating the plan.',
+    ],
+    goals: ['G17'],
+    from: 'his choice 4, 19 Dec',
+    reference: false,
+  },
 ];
 
 export const chat = (n: number): GoldenChat => {
