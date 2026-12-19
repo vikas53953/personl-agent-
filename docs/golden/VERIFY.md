@@ -30,8 +30,8 @@ variables of the bot (`AGENT_MODEL`, `AGENT_EFFORT_DEEP`, `AGENT_ALIVE=0`, `AGEN
 
 Chats live in `tests/golden/chats.ts`: his lines, the bars the chat must meet and the goal lines it checks. A lane adds
 its chats there. Lines the player understands besides plain text: `@wait:<seconds>`, `@during` (sent while the answer
-before it is still being made), `@check:reminders` (reads the bot's own records after the chat). Chats that need a photo,
-a voice note or a connected source are listed as not playable yet: add the directive to `play.ts` and the recorder
+before it is still being made), `@check:reminders` (reads the bot's own records after the chat). `@voice:<file> <the words said>` sends a real recorded voice note (Ogg Opus, as Telegram records it) from the folder `golden-clips` beside `.env`, or from `GOLDEN_CLIPS`; the clips stay on that computer and never go into the repository. Voice chats are played only when named with `--chats`, and need a speech service set in `.env`. Chats that need a photo
+or a connected source are listed as not playable yet: add the directive to `play.ts` and the recorder
 (`standin.ts`) once, for everyone, instead of a private script.
 
 ## Evidence
