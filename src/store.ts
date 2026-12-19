@@ -134,6 +134,8 @@ export interface Job {
   repeat: Repeat;
   text: string;
   urgent: boolean;
+  /** Its words came from a card made while text he did not write was in view (law 4). His tap set it; the words are not his. */
+  outside?: boolean;
 }
 
 interface JobRow {
@@ -142,6 +144,7 @@ interface JobRow {
   repeat: Repeat;
   text: string;
   urgent: number;
+  outside?: number;
 }
 
 const toJob = (r: JobRow): Job => ({
@@ -150,6 +153,7 @@ const toJob = (r: JobRow): Job => ({
   repeat: r.repeat,
   text: r.text,
   urgent: r.urgent === 1,
+  ...(r.outside === 1 ? { outside: true } : {}),
 });
 
 export interface Fact {
@@ -207,6 +211,9 @@ export class Store {
     if (!mem.some((c) => c.name === 'away_at')) this.db.exec('ALTER TABLE memory ADD COLUMN away_at TEXT');
     // The fact a chat line belongs to once he had that fact put away: such a line is out of the diary look-up.
     if (!cols.some((c) => c.name === 'away_fact')) this.db.exec('ALTER TABLE messages ADD COLUMN away_fact INTEGER');
+    // Sprint 4: a reminder whose words came from a card made with outside text in view keeps that mark.
+    const jobs = this.db.prepare('PRAGMA table_info(jobs)').all() as unknown as { name: string }[];
+    if (!jobs.some((c) => c.name === 'outside')) this.db.exec('ALTER TABLE jobs ADD COLUMN outside INTEGER NOT NULL DEFAULT 0');
   }
 
   getOwner(channel: Channel): string | undefined {
@@ -280,6 +287,18 @@ export class Store {
       n += Number(r.changes);
     }
     return n;
+  }
+
+  /** One line of his by its id, and the answers up to his next line, marked as belonging to a put-away fact. */
+  hideLine(factId: number, id: number): void {
+    const next = this.db.prepare("SELECT MIN(id) AS id FROM messages WHERE role = 'user' AND id > ?").get(id) as { id: number | null } | undefined;
+    this.db.prepare('UPDATE messages SET away_fact = ? WHERE id >= ? AND id < ? AND away_fact IS NULL').run(factId, id, Number(next?.id ?? Number.MAX_SAFE_INTEGER));
+  }
+
+  /** A fact that starts its life put away: what he said and then withdrew, kept only for "bring that back". Returns its id. */
+  addAwayFact(fact: string, at: Date, said?: string): number {
+    const r = this.db.prepare('INSERT INTO memory (fact, learned_at, said, away_at) VALUES (?, ?, ?, ?)').run(noNul(fact), at.toISOString(), said ? noNul(said) : null, at.toISOString());
+    return Number(r.lastInsertRowid);
   }
 
   /** "Bring that back": its lines are in the diary again. */
@@ -359,10 +378,10 @@ export class Store {
   }
 
   /** Returns the new job's id. Ids are never used twice, so a button can name a job safely. */
-  addJob(dueAt: Date, repeat: Repeat, text: string, urgent: boolean): number {
+  addJob(dueAt: Date, repeat: Repeat, text: string, urgent: boolean, outside = false): number {
     const r = this.db
-      .prepare('INSERT INTO jobs (due_at, repeat, text, urgent) VALUES (?, ?, ?, ?)')
-      .run(dueAt.toISOString(), repeat, text, urgent ? 1 : 0);
+      .prepare('INSERT INTO jobs (due_at, repeat, text, urgent, outside) VALUES (?, ?, ?, ?, ?)')
+      .run(dueAt.toISOString(), repeat, text, urgent ? 1 : 0, outside ? 1 : 0);
     return Number(r.lastInsertRowid);
   }
 

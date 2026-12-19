@@ -22,6 +22,8 @@ export interface MemoryChanges {
   restore: Fact[];
   /** Facts he had put away and now wants erased for good. */
   erase: Fact[];
+  /** Words of something he said that is in no note, and that he now wants forgotten: his lines that carry them leave the diary. */
+  hide: string[];
   rejected: number;
   /** M5: how many of `rejected` were REMEMBER lines marked quiet. */
   rejectedQuiet: number;
@@ -42,6 +44,7 @@ export function extractMemory(reply: string, facts: Fact[], away: Fact[] = []): 
   const forget: Fact[] = [];
   const restore: Fact[] = [];
   const erase: Fact[] = [];
+  const hide: string[] = [];
   const loud = new Set<string>();
   let rejected = 0;
   let rejectedQuiet = 0;
@@ -49,6 +52,13 @@ export function extractMemory(reply: string, facts: Fact[], away: Fact[] = []): 
   for (const m of reply.matchAll(FORGET)) {
     const o = parse(m[1]);
     const int = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
+    if (o && typeof o.lines === 'string') {
+      // {"lines":"quitting startup pune"}: nothing in the notes, but he said it and wants it forgotten.
+      const words = o.lines.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200);
+      if (words && hide.length < 3) hide.push(words);
+      else rejected++;
+      continue;
+    }
     if (o && 'away' in o) {
       // A fact he had put away: {"away":2,"back":true} brings it back, {"away":2,"erase":true} erases it for good.
       const fact = int(o.away) ? away[o.away - 1] : undefined;
@@ -58,7 +68,9 @@ export function extractMemory(reply: string, facts: Fact[], away: Fact[] = []): 
       continue;
     }
     const fact = int(o?.n) ? facts[o.n - 1] : undefined;
-    if (fact && !forget.includes(fact)) forget.push(fact);
+    // {"n":3,"erase":true}: a fact still in use that he wants gone for good, in one step.
+    const into = o?.erase === true ? erase : forget;
+    if (fact && !forget.includes(fact) && !erase.includes(fact)) into.push(fact);
     else rejected++;
   }
   for (const m of reply.matchAll(REMEMBER)) {
@@ -77,7 +89,7 @@ export function extractMemory(reply: string, facts: Fact[], away: Fact[] = []): 
     }
   }
   const text = reply.replace(REMEMBER, '').replace(FORGET, '').replace(/\n{3,}/g, '\n\n').trim();
-  return { text, remember, quiet: quiet.filter((f) => !loud.has(f)), forget, restore, erase, rejected, rejectedQuiet };
+  return { text, remember, quiet: quiet.filter((f) => !loud.has(f)), forget, restore, erase, hide, rejected, rejectedQuiet };
 }
 
 /** What usually follows "The owner" when the model writes a fact about him in the third person. */

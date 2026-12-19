@@ -199,8 +199,16 @@ export function mattersScript(): Step[] {
   return out;
 }
 
-/** Transcript chat numbers: 19 is the golden chat "remembers passing remarks"; the correction script has its own. */
+/** Golden chat numbers (tests/golden/chats.ts): 19 passing remarks about himself, 31 on any matter, 32 corrections. */
 export const WEEK_CHAT = 19;
-export const FIX_CHAT = 119;
+export const FIX_CHAT = 32;
 /** The "on any matter" script. */
-export const MATTERS_CHAT = 219;
+export const MATTERS_CHAT = 31;
+
+/** A script as the lines the golden-chat player sends: "@restart" stops the bot and starts it again on the same data. */
+export const asLines = (steps: Step[]): string[] => steps.map((x) => (x.do === 'restart' ? '@restart' : x.text!));
+export const SCRIPTS: Record<string, () => string[]> = {
+  'memory-week': () => asLines(weekScript()),
+  'memory-matters': () => asLines(mattersScript()),
+  'memory-fix': () => asLines(fixScript()),
+};

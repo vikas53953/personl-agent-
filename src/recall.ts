@@ -83,3 +83,20 @@ export function recallNote(lines: DiaryLine[], tz: string): string {
   const when = (d: Date) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).format(d);
   return `Lines he wrote himself, oldest first. They are what he said at the time: a later line or a note of yours may have corrected one, and the newest wins. Answer from them in your own voice; quote only what is here.\n${lines.map((l) => `- ${when(l.at)}: ${JSON.stringify(l.text)}`).join('\n')}`;
 }
+
+/**
+ * "Forget that" about something that is in no note: his lines that carry the most of the words, at least two of
+ * them (or the only one given), and at most three lines. Never a line older than the look-up would find.
+ */
+export function linesToForget(store: Store, words: string, before?: number): DiaryLine[] {
+  const terms = searchTerms([words]);
+  if (terms.length === 0) return [];
+  const need = Math.min(2, terms.length);
+  const has = (text: string, t: string): boolean => text.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(stem).some((w) => w === t || (w.length >= 4 && t.length >= 4 && (w.startsWith(t) || t.startsWith(w))));
+  const scored = store
+    .ownLines(terms, before)
+    .map((r) => ({ r, n: terms.filter((t) => has(r.text, t)).length }))
+    .filter((x) => x.n >= need);
+  const best = Math.max(0, ...scored.map((x) => x.n));
+  return scored.filter((x) => x.n === best).slice(0, 3).map((x) => x.r);
+}

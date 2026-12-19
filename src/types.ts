@@ -154,6 +154,8 @@ export interface Brain {
 export interface WebResult {
   text: string;
   costUsd?: number;
+  /** For the log: the reader's steps and when each began, in ms. Tool names of Claude Code only, never search words or page text. */
+  trace?: string;
 }
 
 /** Looks things up on the open web. It is given the search words and nothing private. */

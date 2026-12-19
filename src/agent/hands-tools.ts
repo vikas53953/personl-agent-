@@ -16,8 +16,9 @@ export const HANDS_SERVER = 'hands';
 
 const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: 'string', description, ...extra });
 
-export function handTools(reactions: readonly string[], poke = false): HandTool[] {
-  return [
+/** `lead`: the reaction is the first line of the reply (src/feel.ts), so there is no react tool to spend a step on. */
+export function handTools(reactions: readonly string[], poke = false, lead = false): HandTool[] {
+  const all: HandTool[] = [
     {
       name: 'react',
       description: 'Put one emoji reaction on his latest message, the one a close friend would tap. Call it first, before anything slow. A reaction with no text after it is a complete answer when words would add nothing.',
@@ -106,8 +107,8 @@ export function handTools(reactions: readonly string[], poke = false): HandTool[
     },
     {
       name: 'forget',
-      description: 'He tells you to forget one thing you know about him: give its number in the list in <context>. It is put away: you no longer know it, and he can ask to have it back. For a correction ("that is wrong, it is May") call this for the old fact and remember for the new one in the same turn.',
-      inputSchema: { type: 'object', properties: { n: { type: 'number' } }, required: ['n'] },
+      description: 'He tells you to forget one thing you know about him: give its number in the list in <context>. It is put away: you no longer know it, and he can ask to have it back. For a correction ("that is wrong, it is May") call this for the old fact and remember for the new one in the same turn. When what he wants forgotten is in no note of yours (he just said it, or recall found it), give about instead of n: the words he used when he said it.',
+      inputSchema: { type: 'object', properties: { n: { type: 'number' }, about: { type: 'string', description: 'Only without n: a few of his own words from the line to forget.' } } },
     },
     {
       name: 'bring_back',
@@ -116,8 +117,18 @@ export function handTools(reactions: readonly string[], poke = false): HandTool[
     },
     {
       name: 'erase',
-      description: 'He asks to have something he told you to forget erased for good ("erase it for good", "delete it permanently"): give its number in the put-away list in <context> (A1 is 1). It cannot be brought back. For a fact still in use, call forget first; it is then in the put-away list on his next message.',
-      inputSchema: { type: 'object', properties: { n: { type: 'number' } }, required: ['n'] },
+      description: 'He asks to have something he told you to forget erased for good ("erase it for good", "delete it permanently"): give its number in the put-away list in <context> (A1 is 1), or, for a fact still in your list of what you know, that number with known:true. It cannot be brought back.',
+      inputSchema: { type: 'object', properties: { n: { type: 'number' }, known: { type: 'boolean', description: 'True when n is a number of the list of what you know, not of the put-away list.' } }, required: ['n'] },
+    },
+    {
+      name: 'cancel_reminder',
+      description: 'Cancel one of his pending reminders when he asks, by its number in the list in <context>. The app shows its own "Cancelled" line under your reply.',
+      inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'Number of the reminder in the list in <context>.' } }, required: ['n'] },
+    },
+    {
+      name: 'set_brief',
+      description: 'Change his morning brief when he asks: the time it comes ("HH:MM" from 07:00 to 11:59, or "off"), the city for its weather (or "off"). Give only what he wants changed. The app shows its own line under your reply.',
+      inputSchema: { type: 'object', properties: { time: str('"HH:MM" from 07:00 to 11:59, or "off".'), city: str('A city name, or "off".') } },
     },
     {
       name: 'follow_up',
@@ -145,6 +156,7 @@ export function handTools(reactions: readonly string[], poke = false): HandTool[
       inputSchema: { type: 'object', properties: { title: str('Title'), start: str('YYYY-MM-DDTHH:MM'), end: str('YYYY-MM-DDTHH:MM'), where: str('Optional place') }, required: ['title', 'start', 'end'] },
     },
   ];
+  return lead ? all.filter((t) => t.name !== 'react') : all;
 }
 
 /** The names as Claude Code shows them to the model. */

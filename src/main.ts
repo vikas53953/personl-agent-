@@ -1,13 +1,15 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { dataPaths, loadConfig, loadEnv } from './config.js';
 import { Store } from './store.js';
 import { App } from './app.js';
-import { FEEL_ON, POKE_ON } from './feel.js';
+import { ALIVE_ON, FEEL_ON, POKE_ON } from './feel.js';
 import { ClaudeBrain } from './agent/brain.js';
 import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
 import { ClaudeCodeReader } from './agent/reader.js';
 import { ClaudeCodeReactor } from './agent/reactor.js';
 import { Scheduler } from './scheduler.js';
-import { TelegramAdapter } from './channels/telegram.js';
+import { TelegramAdapter, telegramApi } from './channels/telegram.js';
 import { GoogleAuth } from './google/oauth.js';
 import { BriefWriter } from './brief.js';
 import { takeLock } from './lock.js';
@@ -23,9 +25,24 @@ import { Friend } from './followups.js';
 import { sweepTemp } from './temp-sweep.js';
 import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
+import { WarmBrowser } from './warm-browser.js';
+
+/** How far the trial's clock stands from the real one, so that it reads `hour`:00 today (local time) right now. 0 when no hour is named. */
+function trialShift(hour: string | undefined): number {
+  const h = Number(hour);
+  if (!hour?.trim() || !Number.isInteger(h) || h < 0 || h > 23) return 0;
+  const now = new Date();
+  const want = new Date(now);
+  want.setHours(h, 0, 0, 0);
+  return want.getTime() - now.getTime();
+}
 
 async function main(): Promise<void> {
   const upSince = new Date();
+  // Only under the golden-chat player: the day starts at the hour the player names, so "remind me at 7pm" means
+  // the same thing at whatever time of day the chats are played. The live bot always uses the real clock.
+  const shift = process.env.AGENT_TELEGRAM_API?.trim() ? trialShift(process.env.AGENT_TRIAL_HOUR) : 0;
+  const clock = (): Date => new Date(Date.now() + shift);
   loadEnv(); // AGENT_DATA_DIR may be set in .env
   const lock = takeLock(dataPaths().lockPath);
   if (!lock.ok) {
@@ -47,11 +64,14 @@ async function main(): Promise<void> {
       watch?.onTelegramLog(line);
     },
     (detail) => store.audit('drop', detail),
+    telegramApi(process.env.AGENT_TELEGRAM_API),
   );
   const brain =
     config.brain === 'api'
       ? new ClaudeBrain(config.model, config.effort)
-      : new ClaudeCodeBrain(config.model, config.effort, undefined, true);
+      : new ClaudeCodeBrain(config.model, config.effort, undefined, true, 2);
+  // 18 Dec (page v10, G5): the checks of his own words answer about 2 s sooner. AGENT_EARLY_END=0 = as before.
+  if (brain instanceof ClaudeCodeBrain) brain.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
   // Mail and calendar are read-only, and on only with the plan brain, like web search:
   // that brain is the one that fences outside text off from the owner's words.
   const google = config.brain === 'plan' ? new GoogleAuth(store, config.googleClientId, config.googleClientSecret) : undefined;
@@ -77,26 +97,32 @@ async function main(): Promise<void> {
   // Hands (M8): his messages are answered by a brain with real tools (pictures, files, reactions, reminders, memory, lookups).
   // Only with his own Claude Code. AGENT_HANDS=0 in .env goes back to the text-only brain.
   // Normal chat runs at AGENT_EFFORT; when the brain asks for more thinking time (a picture, research, a plan) that message runs at AGENT_EFFORT_DEEP.
-  const deepEffort = process.env.AGENT_EFFORT_DEEP?.trim() || 'high';
+  // 19 Dec (page v10, G5; his pick, relayed): medium by default. A picture came in 53 to 55 s at medium and 104 to 123 s at high on his PC, complete at both. AGENT_EFFORT_DEEP=high = as before.
+  const deepEffort = process.env.AGENT_EFFORT_DEEP?.trim() || 'medium';
   const hands = config.brain === 'plan' && process.env.AGENT_HANDS?.trim() !== '0' ? new AgentBrain(config.model, config.effort, undefined, true, undefined, deepEffort) : undefined;
   // M11: texting like Poke. AGENT_POKE=0 goes back to the look before it.
-  const feel = process.env.AGENT_POKE?.trim() === '0' ? FEEL_ON : POKE_ON;
+  // 18 Dec (page v10): no eyes on every message, the brain's own reaction tapped as it starts to write. AGENT_ALIVE=0 goes back to M11 as it was.
+  const feel = process.env.AGENT_POKE?.trim() === '0' ? FEEL_ON : process.env.AGENT_ALIVE?.trim() === '0' ? POKE_ON : ALIVE_ON;
   if (hands) hands.poke = feel.poke === true;
+  if (hands) hands.lead = feel.lead === true;
+  // 18 Dec (page v10, G5): 2 to 4 s sooner per answer. AGENT_EARLY_END=0 waits for Claude Code's own closing line, as before.
+  if (hands) hands.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
   if (hands) await hands.start();
   // M9 (his choice, 15 Dec): what Jigri writes on its own (the check-in, the morning brief) comes from the same brain, with its tools off.
   const writer = hands ?? brain;
   const reader = new ClaudeCodeReader(config.model, undefined, config.brain === 'plan', config.timeZone);
+  reader.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
   // The model-written brief reads mail, calendar and the web, so it is on only with the plan
   // brain too. With the API brain the brief stays plain code: reminders and counts.
   const brief =
     config.brain === 'plan'
-      ? new BriefWriter(store, writer, config.timeZone, () => new Date(), { reader, google })
+      ? new BriefWriter(store, writer, config.timeZone, clock, { reader, google })
       : undefined;
   // M5: follow-ups, the daily check-in and open loops. The app and the scheduler share the one object.
   // The emoji on his message at arrival is picked by a small fast model on his own Claude Code. With the API brain it is a plain "seen".
   // With one reaction per message (feel.oneReaction) there is no second model to ask, so none is started.
   const reactor = config.brain === 'plan' && !feel.oneReaction ? new ClaudeCodeReactor(process.env.AGENT_REACT_MODEL?.trim() || 'haiku', undefined, true) : undefined;
-  const friend = new Friend(store, config.timeZone, () => new Date(), writer);
+  const friend = new Friend(store, config.timeZone, clock, writer);
   // Working folders left in the temp folder by earlier starts are cleared, a little after start so it never slows the first message.
   setTimeout(() => {
     const n = sweepTemp();
@@ -104,7 +130,9 @@ async function main(): Promise<void> {
   }, 30_000).unref();
   const browser = findBrowser();
   if (hands && !browser) console.error('No Edge or Chrome found: pictures are off. Set AGENT_BROWSER in .env to the browser program to turn them on.');
-  const app = new App(store, brain, channels, () => new Date(), {
+  // 18 Dec (page v10, G5): one browser is kept running for pictures. AGENT_WARM_BROWSER=0 starts one per drawing, as before.
+  const warmBrowser = hands && browser && process.env.AGENT_WARM_BROWSER?.trim() !== '0' ? new WarmBrowser(browser) : undefined;
+  const app = new App(store, brain, channels, clock, {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.
     reader: config.brain === 'plan' ? reader : undefined,
@@ -123,7 +151,7 @@ async function main(): Promise<void> {
     reactor,
     friend,
     hands,
-    picture: browser ? browserRenderer(browser) : undefined,
+    picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`)) : undefined,
     // The check of his own words is asked for beside every message of his, so a reminder does not wait for it (one more small model call per message).
     // AGENT_EARLY_CHECK=0 asks for it only when a reminder or memory change is on its way: fewer calls on his plan, a few seconds slower then.
     earlyCheck: process.env.AGENT_EARLY_CHECK?.trim() !== '0',
@@ -134,7 +162,7 @@ async function main(): Promise<void> {
   });
   const deadman = new DeadMan(config.deadmanUrl);
   // Through the app's own way out, so a reminder that comes due while a job runs is known to sit below that job's status line.
-  const scheduler = new Scheduler(store, app.outbound, config.timeZone, () => new Date(), google, brief, { buttons: true }, friend);
+  const scheduler = new Scheduler(store, app.outbound, config.timeZone, clock, google, brief, { buttons: true }, friend);
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();
@@ -145,6 +173,18 @@ async function main(): Promise<void> {
   }
 
   await app.start();
+  // Only under the golden-chat player (tests/golden/play.ts): a small file in the trial's own data folder says whether
+  // work is going on, so the player knows when a chat has come to rest. The live bot never writes it.
+  if (process.env.AGENT_TELEGRAM_API?.trim()) {
+    // Written again every few hundred ms with the time, so a bot too busy to write is never read as a bot at rest.
+    setInterval(() => {
+      try {
+        writeFileSync(join(config.dataDir, 'trial-busy'), `${app.working ? 1 : 0} ${Date.now()}`);
+      } catch {
+        // the player then falls back to waiting for quiet
+      }
+    }, 300).unref();
+  }
   scheduler.start();
   watch.start();
   deadman.start();
@@ -154,6 +194,7 @@ async function main(): Promise<void> {
   if (brain instanceof ClaudeCodeBrain) brain.warmUp();
   reactor?.warmUp();
   hands?.warmUp();
+  warmBrowser?.warmUp();
   reader.warmUp();
 
   let stopping = false;
@@ -171,6 +212,7 @@ async function main(): Promise<void> {
       if (brain instanceof ClaudeCodeBrain) brain.close();
       reactor?.close();
       hands?.close();
+      warmBrowser?.close();
       reader.close();
       store.close();
       process.exit(0);

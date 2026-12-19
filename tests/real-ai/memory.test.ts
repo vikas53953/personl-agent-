@@ -112,7 +112,7 @@ async function play(name: string, chat: number, steps: Step[]): Promise<Transcri
     for (const [i, s] of steps.entries()) {
       if (s.do === 'restart') {
         bot.close();
-        rec.owner('@restart', 'status');
+        rec.events.push({ t: Date.now() - rec.t0, who: 'agent', kind: 'state', text: '@restart' });
         bot = await boot();
         continue;
       }

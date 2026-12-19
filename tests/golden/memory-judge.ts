@@ -139,7 +139,7 @@ export const FIX_BAR = 10;
 /** The page's bar is 19 of 20; a longer script is held to the same share. */
 export const barFor = (n: number): number => Math.ceil((n * WEEK_BAR) / 20);
 
-/** G11 on a transcript of the week script (chat 19) or the "on any matter" script (chat 219). */
+/** G11 on a transcript of the week script (chat 19) or the "on any matter" script (chat 31). */
 export async function scoreWeek(t: Transcript): Promise<{ score: MemoryScore; verdicts: RecallVerdict[] }> {
   const set: Remark[] | undefined = t.chat === WEEK_CHAT ? REMARKS : t.chat === MATTERS_CHAT ? MATTERS : undefined;
   if (!set) throw new Error(`not a transcript of a recall script (chat ${t.chat})`);
@@ -155,7 +155,7 @@ export async function scoreWeek(t: Transcript): Promise<{ score: MemoryScore; ve
   const right = verdicts.filter((v) => v.right).length;
   const bar = barFor(set.length);
   const bad = clunky(t);
-  const restarted = t.events.some((e) => e.kind === 'status' && e.who === 'owner' && e.text === '@restart');
+  const restarted = t.events.some((e) => e.text.startsWith('@restart'));
   const med = median(times);
   const misses = [
     ...verdicts.filter((v) => !v.right).map((v) => `${v.id}: ${v.why}`),

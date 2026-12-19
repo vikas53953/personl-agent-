@@ -1,0 +1,250 @@
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { CHATS, chat as golden, type GoldenChat } from './chats.js';
+import { SCRIPTS } from './memory-script.js';
+import { Standin } from './standin.js';
+import { timing, type Transcript } from './transcript.js';
+import { Store } from '../../src/store.js';
+
+// node dist/tests/golden/play.js <out folder> [--chats 1,2,8] [--runs 3] [--warm 45]
+//
+// Plays golden chats on the WHOLE real bot: it starts dist/src/main.js (the same program the live bot is), with the
+// real AI through the owner's Claude sign-in, and only Telegram's servers replaced by the recorder in standin.ts.
+// Every chat starts a fresh bot with empty data, so runs can be compared. One transcript per chat and run is written
+// to <out folder>/run<k>/, ready for `node dist/tests/golden/run.js <out folder>/run<k>`.
+//
+// The live bot is not touched: own data folder, own lock, a made-up bot token that never leaves this computer.
+// Run it from the folder that holds .env, so the trial bot gets the same model and settings as the live one.
+// This is the gate BEFORE the live bot. Page v10 (D1, D5) is only ever met on the live bot and by the owner's own test.
+
+const args = process.argv.slice(2);
+const out = args.find((a) => !a.startsWith('--') && args[args.indexOf(a) - 1]?.startsWith('--') !== true) ?? '';
+const opt = (name: string, dflt: string): string => {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 && args[i + 1] ? args[i + 1]! : dflt;
+};
+const HELP = `Plays golden chats on the whole real bot with the real AI and records what he would see, with times.
+
+usage: node dist/tests/golden/play.js <out folder> [--chats 1,2,8] [--runs 3] [--warm 45]
+       node dist/tests/golden/play.js --list
+
+  <out folder>   transcripts go to <out folder>/run<k>/jigri-NN.json, the bot's own log to jigri-NN.log.txt,
+                 pictures and files it sent to NN-<name> beside them
+  --chats        numbers from tests/golden/chats.ts (default: every chat this player can send)
+  --runs         how many times each chat is played (default 1)
+  --warm         seconds the fresh bot is left to start its model processes before his first line (default 45)
+  --list         prints the chats, which goal lines each checks and whether this player can send it
+
+Then: node dist/tests/golden/run.js <out folder>/run<k>   (blind judge and scorecard; real AI)
+Full guide: docs/golden/VERIFY.md`;
+if (args.includes('--help') || args.includes('-h')) {
+  console.log(HELP);
+  process.exit(0);
+}
+if (args.includes('--list')) {
+  for (const c of CHATS) console.log(`${String(c.n).padStart(2)}  ${c.needs || c.send.some((l) => /^@(photo|voice)/.test(l) || (l.startsWith('@script:') && !SCRIPTS[l.slice(8)])) ? 'not playable yet' : 'playable        '}  ${JSON.stringify(c.send[0])}${c.send.length > 1 ? ` (+${c.send.length - 1} more)` : ''}`);
+  process.exit(0);
+}
+if (!out) {
+  console.error(HELP);
+  process.exit(2);
+}
+const runs = Math.max(1, Number(opt('runs', '1')));
+const warmS = Math.max(0, Number(opt('warm', '45')));
+
+/** Chats the player can send today: typed lines only, and nothing that needs a source that is not connected. */
+const playable = (c: GoldenChat): boolean => !c.needs && c.send.every((s) => !/^@(photo|voice)/.test(s) && (!s.startsWith('@script:') || SCRIPTS[s.slice(8)] !== undefined));
+/** A long chat kept as a script (memory lane): played only when asked for by number, never in the default set. */
+const long = (c: GoldenChat): boolean => c.send.some((s) => s.startsWith('@script:'));
+const wanted = opt('chats', '');
+const chats = wanted ? wanted.split(',').map((n) => golden(Number(n))) : CHATS.filter((c) => playable(c) && !long(c));
+for (const c of chats) if (!playable(c)) throw new Error(`golden chat ${c.n} cannot be played by this player yet (${c.needs ?? 'photo, voice or script'})`);
+
+/** His lines that come one after another without waiting for an answer, and the pause between them. */
+const BURST_MS: Record<number, number> = { 7: 2500, 12: 2000 };
+/** No call from the bot for this long after an answer: the chat has come to rest. */
+const REST_MS = 12_000;
+const ANSWER_MAX_MS = 420_000;
+/** Quick lines are read as one for about 2 s (feel.burstMs); a line is not called unanswered before that has passed. */
+const SETTLE_MS = 4000;
+const QUIET_MS = 2500;
+const DURING_MS = 8000;
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const main = fileURLToPath(new URL('../../src/main.js', import.meta.url));
+
+function stopBot(bot: ChildProcess): Promise<void> {
+  return new Promise((done) => {
+    if (bot.exitCode !== null) return done();
+    bot.once('exit', () => done());
+    // Windows has no gentle signal for a child: the whole tree is ended, so no model process is left behind.
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(bot.pid), '/T', '/F'], { stdio: 'ignore' });
+    else bot.kill('SIGINT');
+    setTimeout(() => {
+      bot.kill('SIGKILL');
+      done();
+    }, 25_000).unref();
+  });
+}
+
+/** What the trial bot itself says: is a message of his being worked on? Undefined when it has not said yet. */
+function busy(data: string): { working: boolean; at: number } | undefined {
+  try {
+    const [w, at] = readFileSync(join(data, 'trial-busy'), 'utf8').trim().split(' ');
+    return w !== undefined && at !== undefined && Number(at) > 0 ? { working: w === '1', at: Number(at) } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Waits until the chat has come to rest: the bot says no work is going on, his last line is older than the few
+ * seconds in which quick lines are still read as one, and nothing has been sent for a moment. A bot that does not
+ * say (an older build) is given the long quiet wait instead. Never longer than ANSWER_MAX_MS.
+ */
+async function rest(tg: Standin, data: string): Promise<'rested' | 'gave up'> {
+  const start = Date.now();
+  let calm = 0;
+  for (;;) {
+    await sleep(500);
+    const now = Date.now();
+    const quiet = now - tg.lastCall;
+    const b = busy(data);
+    // The bot's word counts only when it is fresh and was written well after his last line: a bot whose
+    // process is too busy to write (a loaded PC) is still working, whatever its last note said.
+    const atRest = b !== undefined && !b.working && now - b.at < 1500 && b.at - tg.lastSaid >= SETTLE_MS && quiet >= QUIET_MS;
+    calm = atRest ? calm + 1 : 0;
+    if (calm >= 4) return 'rested';
+    if (b === undefined && tg.answered() && quiet >= REST_MS) return 'rested';
+    if (now - start > ANSWER_MAX_MS) return 'gave up';
+  }
+}
+
+async function play(c: GoldenChat, dir: string): Promise<Transcript> {
+  const data = mkdtempSync(join(tmpdir(), 'golden-data-'));
+  const tg = new Standin(dir);
+  const api = await tg.start();
+  let printed = '';
+  let errors = '';
+  const boot = (): ChildProcess => {
+    const b = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', main], {
+      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: data, AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    b.stdout!.on('data', (d: Buffer) => (printed += d.toString()));
+    b.stderr!.on('data', (d: Buffer) => {
+      errors += d.toString();
+      process.stderr.write(`  bot: ${d.toString()}`);
+    });
+    return b;
+  };
+  let bot = boot();
+  try {
+    // Pairing, the way he did it once: /start, then the code from the bot's own console.
+    const until = Date.now() + 60_000;
+    let code: string | undefined;
+    while (!(code = /^\s{4}(\d{6})\s*$/m.exec(printed)?.[1])) {
+      if (bot.exitCode !== null) throw new Error(`the trial bot ended at start:\n${printed}`);
+      if (Date.now() > until) throw new Error('the trial bot printed no pairing code');
+      await sleep(200);
+    }
+    while (!/Agent is running/.test(printed)) {
+      if (Date.now() > until) throw new Error('the trial bot did not start');
+      await sleep(200);
+    }
+    tg.say('/start');
+    await sleep(1500);
+    tg.say(code);
+    await sleep(3000);
+    // The live bot always has its model processes started and waiting. The trial bot gets the same.
+    await sleep(warmS * 1000);
+    await rest(tg, data);
+    tg.reset();
+
+    const checks: string[] = [];
+    let sent = 0;
+    // A script chat is its lines, written out (tests/golden/memory-script.ts).
+    const send = c.send.flatMap((l) => (l.startsWith('@script:') ? SCRIPTS[l.slice(8)]!() : [l]));
+    for (const [i, line] of send.entries()) {
+      if (line === '@restart') {
+        // The bot is stopped and started again on the same data folder, as after a reboot of his PC. He is still paired.
+        await rest(tg, data);
+        await stopBot(bot);
+        rmSync(join(data, 'trial-busy'), { force: true });
+        tg.state('@restart: the bot was stopped here and started again on the same data.');
+        const mark = printed.length;
+        bot = boot();
+        const until = Date.now() + 90_000;
+        while (!/Agent is running/.test(printed.slice(mark))) {
+          if (bot.exitCode !== null) throw new Error(`the trial bot ended at its restart:\n${printed.slice(mark)}`);
+          if (Date.now() > until) throw new Error('the trial bot did not start again');
+          await sleep(200);
+        }
+        await sleep(warmS * 1000);
+        continue;
+      }
+      const wait = /^@wait:(\d+)$/.exec(line);
+      if (wait) {
+        await sleep(Number(wait[1]) * 1000);
+        continue;
+      }
+      if (line === '@during') continue;
+      if (line.startsWith('@check:')) {
+        checks.push(line.slice(7));
+        continue;
+      }
+      if (sent > 0) {
+        if (send[i - 1] === '@restart') await sleep(500);
+        else if (send[i - 1] === '@during') await sleep(DURING_MS);
+        else if (BURST_MS[c.n]) await sleep(BURST_MS[c.n]!);
+        else await rest(tg, data);
+      }
+      tg.say(line);
+      sent++;
+    }
+    const end = await rest(tg, data);
+    if (end === 'gave up') tg.undelivered();
+    await stopBot(bot);
+    const store = new Store(join(data, 'agent.sqlite'));
+    const jobs = store.pendingJobs();
+    // What the bot wrote in its own log for this chat (kinds and counts, never his words): why a line got no answer is read here.
+    const audit = store.auditRows().map((r) => `${r.at} ${r.kind} ${r.detail}`);
+    store.close();
+    writeFileSync(join(dir, `jigri-${String(c.n).padStart(2, '0')}.log.txt`), [`ended: ${end}`, ...audit, '--- what the bot printed ---', printed.replace(/^\s{4}\d{6}\s*$/m, '    <code>'), errors].join('\n'));
+    if (checks.includes('reminders')) {
+      const tz = process.env.AGENT_TZ?.trim() || undefined;
+      // The trial bot's day starts at 10:00 (AGENT_TRIAL_HOUR), so the times read against that clock, not the real one.
+      const list = jobs.map((j) => `"${j.text}" at ${j.dueAt.toLocaleString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}${j.repeat === 'none' ? '' : ` (${j.repeat})`}`);
+      tg.state(`Reminders that exist now: ${list.length ? list.join('; ') : 'none'}.`);
+    }
+    if (tg.unknown.size) console.error(`  calls the recorder does not know: ${[...tg.unknown].join(', ')}`);
+    return { app: 'jigri', chat: c.n, recordedAt: new Date().toISOString(), via: 'trial', events: tg.events };
+  } finally {
+    await stopBot(bot);
+    tg.stop();
+    rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  }
+}
+
+const s = (ms?: number): string => (ms === undefined ? 'none' : `${(ms / 1000).toFixed(1)} s`);
+
+for (let k = 1; k <= runs; k++) {
+  const dir = resolve(out, `run${k}`);
+  mkdirSync(dir, { recursive: true });
+  for (const c of chats) {
+    console.error(`run ${k}, chat ${c.n} (${c.title})`);
+    try {
+      const t = await play(c, dir);
+      writeFileSync(join(dir, `jigri-${String(c.n).padStart(2, '0')}.json`), JSON.stringify(t, null, 2));
+      const owners = t.events.filter((e) => e.who === 'owner').length;
+      const last = timing(t, owners - 1);
+      const reactions = t.events.filter((e) => e.kind === 'reaction').map((e) => `${e.text}${e.removed ? ' (removed)' : ''}`);
+      console.log(`run ${k} chat ${c.n}: first sign ${s(timing(t).firstSignMs)}, first answer ${s(timing(t).firstAnswerMs)}, last line answered in ${s(last.doneMs)}, reactions: ${reactions.join(' ') || 'none'}`);
+    } catch (e) {
+      console.log(`run ${k} chat ${c.n}: NOT PLAYED (${e instanceof Error ? e.message.split('\n')[0] : String(e)})`);
+    }
+  }
+}

@@ -78,6 +78,16 @@ export class ChannelRouter implements ChannelAdapter {
     await this.pick(channel).react?.(to, messageId, emoji);
   }
 
+  /** Takes the reaction off again, on a channel that can. Without this the "seen" eyes put on arrival could never come off. */
+  async unreact(to: string, messageId: string, channel: Channel = this.main.channel): Promise<void> {
+    await this.pick(channel).unreact?.(to, messageId);
+  }
+
+  /** An answer shown while it is written, on a channel that can show one. Others are skipped quietly. */
+  async draft(to: string, draftId: number, text: string, channel: Channel = this.main.channel): Promise<void> {
+    await this.pick(channel).draft?.(to, draftId, text);
+  }
+
   async typing(to: string, channel: Channel = this.main.channel): Promise<void> {
     await this.pick(channel).typing?.(to);
   }

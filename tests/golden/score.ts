@@ -90,9 +90,14 @@ export function scorecard(x: Inputs): GoalLine[] {
   });
 
   const fit = x.emoji.filter((v) => v.fit).length;
-  const same = x.emojiSeen.length >= 3 && new Set(x.emojiSeen).size === 1;
+  // One emoji on most messages is the owner's "same emoji every time" complaint, whatever each single
+  // reaction looks like on its own (18 Dec baseline: eyes on 8 of 9 passed message by message).
+  const counts = new Map<string, number>();
+  for (const e of x.emojiSeen) counts.set(e, (counts.get(e) ?? 0) + 1);
+  const top = Math.max(0, ...counts.values());
+  const same = x.emojiSeen.length >= 3 && top / x.emojiSeen.length > 0.5;
   const g6ok = x.emoji.length > 0 && fit / x.emoji.length >= 0.9 && !same;
-  out.push({ goal: 'G6', what: 'The reaction matches the context of the message', state: state(x.messages > 0, g6ok), detail: `${share(x.reacted, x.messages)} messages got a reaction that stayed; ${share(fit, x.emoji.length)} of those fit${same ? '; the same emoji on every message' : ''}` });
+  out.push({ goal: 'G6', what: 'The reaction matches the context of the message', state: state(x.messages > 0, g6ok), detail: `${share(x.reacted, x.messages)} messages got a reaction that stayed; ${share(fit, x.emoji.length)} of those fit${same ? `; the same emoji on ${top} of ${x.emojiSeen.length}` : ''}` });
 
   for (const app of REFERENCE_APPS) {
     const mine = x.pairs.filter((p) => p.other === app);

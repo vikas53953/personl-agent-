@@ -35,9 +35,10 @@ export interface Executor {
 export class ReminderExecutor implements Executor {
   readonly kind = 'reminder' as const;
   constructor(private store: Store) {}
-  async run(_p: Proposal, payload: unknown, now: Date): Promise<ExecResult> {
+  async run(p: Proposal, payload: unknown, now: Date): Promise<ExecResult> {
     const r = payload as ReminderPayload;
-    this.store.addJob(new Date(r.at), r.repeat, r.text, r.urgent);
+    // A card made with outside text in view: his tap sets it, and the mark stays on it (Sprint 4, law 4).
+    this.store.addJob(new Date(r.at), r.repeat, r.text, r.urgent, p.tainted);
     return { ok: true, at: now };
   }
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../../src/store.js';
-import { recall, recallNote, searchTerms, stem } from '../../src/recall.js';
+import { linesToForget, recall, recallNote, searchTerms, stem } from '../../src/recall.js';
 import { extractMemory, memoryNote } from '../../src/memory.js';
 
 const at = (n: number) => new Date(Date.UTC(2026, 11, 1, 10, n));
@@ -93,4 +93,21 @@ test('RC-8: an old database file gets the new columns and keeps its facts', () =
   assert.equal(store.facts().length, 1);
   assert.deepEqual(store.awayFacts(), []);
   assert.equal(store.lastMessageId(), 0);
+});
+
+test('RC-9: "forget that" about something in no note: his line is found by his words, put away, and can come back', () => {
+  const store = diary(['hey', 'between us, i am thinking of quitting and joining a startup in pune', { text: 'bold move', role: 'assistant' }, 'i had pune misal today', 'forget that']);
+  const m = extractMemory('[[FORGET {"lines":"quitting startup pune"}]]', [], []);
+  assert.deepEqual(m.hide, ['quitting startup pune']);
+  const found = linesToForget(store, m.hide[0]!);
+  assert.deepEqual(found.map((l) => l.text), ['between us, i am thinking of quitting and joining a startup in pune']);
+  const id = store.addAwayFact(found[0]!.text, at(9), found[0]!.text);
+  store.hideLine(id, found[0]!.id);
+  assert.deepEqual(recall(store, ['quitting startup']), []);
+  assert.equal(recall(store, ['pune']).length, 1, 'the other line about Pune must stay');
+  assert.equal(store.awayFacts().length, 1);
+  store.restoreFact(id);
+  store.showLinesOf(id);
+  assert.equal(recall(store, ['quitting startup']).length, 1);
+  assert.deepEqual(linesToForget(store, 'the of'), []);
 });

@@ -6,7 +6,7 @@ import { loadDir } from './transcript.js';
 
 // node dist/tests/golden/memory-run.js <folder of recorded transcripts>
 // Scores the memory lines of the goal page (G11, G17) from transcripts of app "jigri": chat 19 is the week
-// script, chat 119 the correction script (tests/golden/memory-script.ts). The last recording of each counts.
+// script, chat 32 the correction script (tests/golden/memory-script.ts). The last recording of each counts.
 // The judge is a real model call through the owner's Claude sign-in. There is no offline mode.
 
 const dir = process.argv[2];
