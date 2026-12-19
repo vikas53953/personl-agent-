@@ -227,12 +227,13 @@ test('whisper JSON: special tokens do not count, garbage throws', () => {
 
 // ---------- S3-V1, V2: own voice is his words ----------
 
-test('S3-V1: his own voice note: Heard line first, then the normal turn; the brain input starts with the voice prefix; REMIND sets one job', async () => {
+test('S3-V1 (C1, 19 Dec): his own voice note: no Heard line, the normal turn; the brain input starts with the voice prefix; REMIND sets one job', async () => {
   const s = await paired({ engine: { default: { text: GYM } } });
   s.brain.script = [`Theek hai, kal subah 7 baje yaad dila dunga.\n${REMIND_GYM}`];
   const f = voiceFile(oggOpus({ seconds: 2 }), { duration: 2 });
   const sent = await s.hear(f);
-  assert.equal(sent[0], `Heard: "${GYM}"`);
+  assert.ok(!sent.some((t) => t.startsWith('Heard')), 'no app line about what was heard (goal page C1)');
+  assert.match(sent[0]!, /^Theek hai/);
   assert.equal(f.downloads, 1);
   assert.equal(s.brain.calls.length, 1);
   const last = s.brain.calls[0]!.at(-1)!;
@@ -244,10 +245,7 @@ test('S3-V1: his own voice note: Heard line first, then the normal turn; the bra
   assert.equal(jobs.length, 1);
   assert.equal(jobs[0]!.dueAt.toISOString(), '2026-12-11T01:30:00.000Z'); // 7:00 am IST
   assert.match(jobs[0]!.text, /gym/);
-  // S3-V2: the Heard message went out before the model was called.
-  const firstBrain = s.order.indexOf('brain');
-  const heardAt = s.order.indexOf(`send:Heard: "${GYM}"`);
-  assert.ok(heardAt >= 0 && heardAt < firstBrain, s.order.join(' | '));
+  assert.ok(!s.order.some((o) => o.startsWith('send:Heard')), s.order.join(' | '));
   assert.ok(!s.store.recentMessages(10).some((t) => t.text.startsWith('Heard')), 'the Heard line is not kept in the chat');
 });
 
@@ -315,7 +313,7 @@ test('S3-V3: a voice note with no forward mark is his own, not tainted', async (
   const s = await paired();
   s.brain.script = ['Theek hai.'];
   const sent = await s.hear(voiceFile(oggOpus(), { forwarded: false }));
-  assert.equal(sent[0], `Heard: "${GYM}"`);
+  assert.deepEqual(sent, ['Theek hai.']);
   assert.ok(!s.store.recentMessages(10).some((t) => t.tainted));
 });
 
@@ -406,7 +404,7 @@ test('S3-V5: a file whose stream says 301 s but Telegram said 60 s, and one that
   const b = await s.hear(voiceFile(oggOpus({ seconds: 60, pcmSecs: 301 }), { duration: 60 }));
   assert.deepEqual(b, [VOICE_TEXT.tooLong]);
   const c = await s.hear(voiceFile(oggOpus({ seconds: 60, pcmSecs: 300 }), { duration: 60 }));
-  assert.equal(c[0], `Heard: "${GYM}"`, 'exactly 300 s decoded must pass');
+  assert.ok(c.length > 0 && c[0] !== VOICE_TEXT.tooLong && !c[0]!.startsWith('Heard'), 'exactly 300 s decoded must pass');
   assert.equal(s.runs('whisper').length, 1, 'the engine ran on audio over 300 s');
   assert.equal(s.brain.calls.length, 1);
 });
@@ -460,16 +458,20 @@ test('S3-V7 and hostile 3: silence and hum: empty, [Music], (music), a music sig
   assert.deepEqual(await s.hear(voiceFile(oggOpus({ mark: 6 }))), [VOICE_TEXT.failed]);
 });
 
-test('S3-V8: mean probability just under VOICE_MIN_P: the not-sure lines and no model call; exactly VOICE_MIN_P: a normal turn; a loop: not sure', async () => {
+test('S3-V8 (C1, 19 Dec): his own note under VOICE_MIN_P or in a loop: no app lines, the brain is told the hearing was unsure and asks itself; at VOICE_MIN_P: a normal turn; a forwarded unsure one keeps the fixed lines', async () => {
   const s = await paired({ engine: { '1': { text: GYM, p: 0.49 }, '2': { text: GYM, p: 0.5 }, '3': { text: 'ok ok ok ok ok ok ok ok', p: 0.95 } } });
-  assert.deepEqual(await s.hear(voiceFile(oggOpus({ mark: 1 }))), [`Heard (not sure): "${GYM}"`, VOICE_TEXT.unsure]);
-  assert.equal(s.brain.calls.length, 0);
-  s.brain.script = ['ok'];
+  s.brain.script = ['kya bola? dobara bol', 'ok', 'samjha nahi, phir se?'];
+  assert.deepEqual(await s.hear(voiceFile(oggOpus({ mark: 1 }))), ['kya bola? dobara bol']);
+  assert.equal(s.brain.calls.length, 1);
+  assert.match(s.brain.notes[0] ?? '', /not sure it heard him right/);
   const normal = await s.hear(voiceFile(oggOpus({ mark: 2 })));
-  assert.equal(normal[0], `Heard: "${GYM}"`);
-  assert.equal(s.brain.calls.length, 1);
-  assert.equal((await s.hear(voiceFile(oggOpus({ mark: 3 }))))[1], VOICE_TEXT.unsure);
-  assert.equal(s.brain.calls.length, 1);
+  assert.deepEqual(normal, ['ok']);
+  assert.doesNotMatch(s.brain.notes[1] ?? '', /not sure it heard him right/);
+  assert.deepEqual(await s.hear(voiceFile(oggOpus({ mark: 3 }))), ['samjha nahi, phir se?']);
+  assert.match(s.brain.notes[2] ?? '', /not sure it heard him right/);
+  assert.equal(s.brain.calls.length, 3);
+  assert.deepEqual(await s.hear(voiceFile(oggOpus({ mark: 1 }), { forwarded: true })), [`Heard (not sure): "${GYM}"`, VOICE_TEXT.unsure]);
+  assert.equal(s.brain.calls.length, 3, 'an unsure forwarded note never reaches the brain');
 });
 
 // ---------- S3-V10: nothing kept ----------
@@ -599,9 +601,11 @@ test('S3-V11 (Linux): the engine runs under unshare -rn when available, so a TCP
   const s = await paired({ engine: { default: { mode: 'tcp' } } });
   s.brain.script = ['ok'];
   const sent = await s.hear(voiceFile(oggOpus()));
-  assert.match(sent[0]!, /^Heard: "tcp E[A-Z]+"$/);
-  assert.notEqual(sent[0], 'Heard: "tcp connected"');
-  assert.notEqual(sent[0], 'Heard: "tcp ECONNREFUSED"', 'the engine could reach the loopback network');
+  assert.deepEqual(sent, ['ok']);
+  const heard = s.brain.calls[0]!.at(-1)!.text.slice(VOICE_PREFIX.length + 1);
+  assert.match(heard, /^tcp E[A-Z]+$/);
+  assert.notEqual(heard, 'tcp connected');
+  assert.notEqual(heard, 'tcp ECONNREFUSED', 'the engine could reach the loopback network');
 });
 
 test('hostile 9 and garbage: an engine that prints .env contents or garbage: the fixed failed text only, nothing of it stored or logged', async () => {

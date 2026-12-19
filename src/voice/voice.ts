@@ -1,4 +1,4 @@
-import { GeminiListener, GeminiSpeaker, OpenAiListener, OpenAiSpeaker, type CloudListener } from './cloud.js';
+import { GeminiListener, GeminiSpeaker, OpenAiListener, OpenAiSpeaker, SarvamListener, SarvamSpeaker, type CloudListener } from './cloud.js';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -52,6 +52,10 @@ export const FORWARDED_LABEL = '[forwarded voice note]';
 export const OWN_VOICE_NOTE =
   "The owner's last message is his own voice note, turned into text by a machine on this computer, so it may have small errors. If the words do not make sense, ask him one short question instead of guessing. Answer in his language, in Roman script, as always.";
 
+/** Added to OWN_VOICE_NOTE when the listener itself was not sure of the words. */
+export const UNSURE_VOICE_NOTE =
+  'This time the machine was not sure it heard him right. Do nothing on these words (no reminder, no memory, no lookup) unless they clearly make sense; otherwise ask him in one short line, in your own voice, what he said.';
+
 /** Spec T4: the model is told it may add one SAY line, only on a turn that will be spoken. */
 export const SAY_NOTE =
   'This answer will also be sent to the owner as a voice note. You may add one last line [[SAY {"lang":"hi","text":"..."}]] with the same answer to be spoken: "hi" with Hindi in Devanagari script, or "en" in English. Keep it short. Never put a link, a mail address or a code in it. Without it the app speaks your answer in English.';
@@ -73,8 +77,8 @@ export interface VoiceSettings {
   tts: string | undefined;
   ttsHi: string | undefined;
   ttsEn: string | undefined;
-  /** VOICE_CLOUD=openai with OPENAI_API_KEY, or google with GEMINI_API_KEY: nothing installed here. */
-  cloud: 'google' | 'openai' | undefined;
+  /** VOICE_CLOUD=sarvam with SARVAM_API_KEY, openai with OPENAI_API_KEY, or google with GEMINI_API_KEY: nothing installed here. */
+  cloud: 'google' | 'openai' | 'sarvam' | undefined;
   cloudKey: string | undefined;
   /** VOICE_CLOUD_MODEL, VOICE_CLOUD_TTS_MODEL, VOICE_CLOUD_VOICE: optional, plain names only. */
   cloudModel: string | undefined;
@@ -83,10 +87,12 @@ export interface VoiceSettings {
 }
 
 const path = (v: string | undefined) => v?.trim() || undefined;
-const cloudOf = (v: string | undefined): 'google' | 'openai' | undefined => {
+const cloudOf = (v: string | undefined): 'google' | 'openai' | 'sarvam' | undefined => {
   const c = v?.trim().toLowerCase();
-  return c === 'google' || c === 'openai' ? c : undefined;
+  return c === 'google' || c === 'openai' || c === 'sarvam' ? c : undefined;
 };
+/** Sarvam model names have a colon (saaras:v4, bulbul:v4-flash). */
+const plainSarvam = (v: string | undefined) => (v && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(v.trim()) ? v.trim() : undefined);
 /** A model or voice name goes into a request body: letters, digits, dot, dash only. */
 const plain = (v: string | undefined) => (v && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(v.trim()) ? v.trim() : undefined);
 
@@ -106,10 +112,10 @@ export function voiceSettings(env: NodeJS.ProcessEnv = process.env): VoiceSettin
     ttsHi: path(env.VOICE_TTS_HI),
     ttsEn: path(env.VOICE_TTS_EN),
     cloud: cloudOf(env.VOICE_CLOUD),
-    cloudKey: path(cloudOf(env.VOICE_CLOUD) === 'openai' ? env.OPENAI_API_KEY : env.GEMINI_API_KEY),
-    cloudModel: plain(env.VOICE_CLOUD_MODEL),
-    cloudTtsModel: plain(env.VOICE_CLOUD_TTS_MODEL),
-    cloudVoice: plain(env.VOICE_CLOUD_VOICE),
+    cloudKey: path(cloudOf(env.VOICE_CLOUD) === 'sarvam' ? env.SARVAM_API_KEY : cloudOf(env.VOICE_CLOUD) === 'openai' ? env.OPENAI_API_KEY : env.GEMINI_API_KEY),
+    cloudModel: (cloudOf(env.VOICE_CLOUD) === 'sarvam' ? plainSarvam : plain)(env.VOICE_CLOUD_MODEL),
+    cloudTtsModel: (cloudOf(env.VOICE_CLOUD) === 'sarvam' ? plainSarvam : plain)(env.VOICE_CLOUD_TTS_MODEL),
+    cloudVoice: (cloudOf(env.VOICE_CLOUD) === 'sarvam' ? plainSarvam : plain)(env.VOICE_CLOUD_VOICE),
   };
 }
 
@@ -379,6 +385,12 @@ export class VoiceOut {
 /** Builds voice in and out from the settings. Nothing is started here. */
 export function voiceFromSettings(s: VoiceSettings, tmpDir: string): { voiceIn: VoiceIn; voiceOut: VoiceOut } {
   const converter = s.ffmpeg ? new FfmpegConverter(s.ffmpeg) : undefined;
+  if (s.cloud === 'sarvam' && s.cloudKey) {
+    const voiceIn = new VoiceIn({ enabled: s.enabled, stt: undefined, converter: undefined, needs: [], tmpDir, minP: s.minP, cloud: new SarvamListener(s.cloudKey, s.cloudModel) });
+    // With the converter here Sarvam is asked for WAV and the converter makes the voice bubble; without it Sarvam is asked for Opus.
+    const tts = s.enabled ? new SarvamSpeaker(s.cloudKey, s.cloudTtsModel, s.cloudVoice, !!converter) : undefined;
+    return { voiceIn, voiceOut: new VoiceOut({ tts, converter, needs: s.ffmpeg ? [s.ffmpeg] : [], plainWav: true }) };
+  }
   if (s.cloud && s.cloudKey) {
     const openai = s.cloud === 'openai';
     const cloud = openai ? new OpenAiListener(s.cloudKey, s.cloudModel) : new GeminiListener(s.cloudKey, s.cloudModel);

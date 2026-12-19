@@ -11,6 +11,10 @@ import {
   OPENAI_SPEAK_URL,
   OpenAiListener,
   OpenAiSpeaker,
+  SARVAM_LISTEN_URL,
+  SARVAM_SPEAK_URL,
+  SarvamListener,
+  SarvamSpeaker,
   audioOf,
   textOf,
   type FetchLike,
@@ -133,4 +137,68 @@ test('cloud settings: VOICE_CLOUD picks the company and its key; without a key o
   assert.equal(voiceFromSettings(voiceSettings({ VOICE_ENABLED: '1', VOICE_CLOUD: 'openai' }), tmp).voiceIn.state(), 'off', 'no key: off');
   assert.equal(voiceFromSettings(voiceSettings({ VOICE_CLOUD: 'openai', OPENAI_API_KEY: KEY }), tmp).voiceIn.state(), 'off', 'VOICE_ENABLED still decides');
   assert.equal(voiceSettings({ VOICE_CLOUD: 'someone-else' }).cloud, undefined);
+});
+
+test('cloud, Sarvam listening: the clip goes as a file in codemix mode with the language left open; the key is in its own header only', async () => {
+  const { f, calls } = fake({ request_id: 'r', transcript: ' Nifty 24,000 तोड़े तो बताना ', language_code: 'hi-IN' });
+  const l = new SarvamListener(KEY, undefined, f);
+  const t = await l.hear(oggOpus({ seconds: 2 }));
+  assert.equal(t.text, 'Nifty 24,000 तोड़े तो बताना');
+  assert.equal(l.name, 'sarvam saaras:v4');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.url, SARVAM_LISTEN_URL);
+  assert.deepEqual(calls[0]!.headers, { 'api-subscription-key': KEY });
+  const form = calls[0]!.body as FormData;
+  assert.equal(form.get('model'), 'saaras:v4');
+  assert.equal(form.get('mode'), 'codemix');
+  assert.equal(form.get('language_code'), 'unknown');
+  assert.ok(form.get('file') instanceof Blob);
+  assert.ok(!JSON.stringify([...form.entries()].filter(([, v]) => typeof v === 'string')).includes(KEY));
+  await assert.rejects(new SarvamListener(KEY, undefined, fake({ text: 'wrong field' }).f).hear(oggOpus({ seconds: 1 })), /speech engine exit/);
+  await assert.rejects(new SarvamListener(KEY, undefined, fake({ error: KEY }, 402).f).hear(oggOpus({ seconds: 1 })), (e: Error) => !e.message.includes(KEY));
+  await assert.rejects(new SarvamListener(KEY, undefined, hang, 30).hear(oggOpus({ seconds: 1 })), (e: Error) => /timeout/.test(e.message) && !e.message.includes(KEY));
+});
+
+test('cloud, Sarvam speaking: Opus at 24 kHz with no converter, WAV with one; the language code follows the say line; bad answers fail', async () => {
+  const ogg = oggOpus({ seconds: 1 });
+  const o = fake({ request_id: 'r', audios: [Buffer.from(ogg).toString('base64')] });
+  const out = new VoiceOut({ tts: new SarvamSpeaker(KEY, undefined, undefined, false, o.f), converter: undefined, needs: [], plainWav: true });
+  assert.equal(out.ready(), true);
+  assert.deepEqual(await out.make('कल 7 बजे gym, done', 'hi'), ogg);
+  assert.equal(o.calls[0]!.url, SARVAM_SPEAK_URL);
+  assert.equal(o.calls[0]!.headers['api-subscription-key'], KEY);
+  const body = JSON.parse(o.calls[0]!.body as string) as Record<string, unknown>;
+  assert.deepEqual(body, { text: 'कल 7 बजे gym, done', language_code: 'hi-IN', model: 'bulbul:v4-flash', speech_sample_rate: 24000, output_audio_codec: 'opus' });
+  assert.ok(!(o.calls[0]!.body as string).includes(KEY));
+
+  const wav = wavOf(new Uint8Array(3200));
+  const w = fake({ audios: [Buffer.from(wav).toString('base64')] });
+  assert.deepEqual(await new SarvamSpeaker(KEY, 'bulbul:v3', 'shubh', true, w.f).speak('Done', 'en'), wav);
+  const wb = JSON.parse(w.calls[0]!.body as string) as Record<string, unknown>;
+  assert.equal(wb['language_code'], 'en-IN');
+  assert.equal(wb['output_audio_codec'], 'wav');
+  assert.equal(wb['speaker'], 'shubh');
+  assert.equal(wb['model'], 'bulbul:v3');
+  await assert.rejects(new SarvamSpeaker(KEY, undefined, undefined, true, o.f).speak('x', 'en'), /speech engine exit/, 'asked for WAV, got something else');
+  await assert.rejects(new SarvamSpeaker(KEY, undefined, undefined, false, fake({ audios: [] }).f).speak('x', 'en'), /speech engine exit/);
+  await assert.rejects(new SarvamSpeaker(KEY, undefined, undefined, false, fake({ audios: ['not base64 !!'] }).f).speak('x', 'en'), /speech engine exit/);
+  const none = fake({ audios: ['AAAA'] });
+  await assert.rejects(new SarvamSpeaker(KEY, undefined, undefined, false, none.f).speak('x'.repeat(2501), 'en'), /speech engine exit/);
+  assert.equal(none.calls.length, 0, 'too long a text is never sent');
+});
+
+test('cloud settings, Sarvam: VOICE_CLOUD=sarvam takes SARVAM_API_KEY only; its model and voice names may hold a colon, nothing else', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cloud-'));
+  const a = voiceSettings({ VOICE_ENABLED: '1', VOICE_CLOUD: 'Sarvam', SARVAM_API_KEY: KEY, OPENAI_API_KEY: 'other', GEMINI_API_KEY: 'other', VOICE_CLOUD_TTS_MODEL: 'bulbul:v3', VOICE_CLOUD_VOICE: 'shubh_enhi_ads', VOICE_CLOUD_MODEL: 'bad name; rm' });
+  assert.equal(a.cloud, 'sarvam');
+  assert.equal(a.cloudKey, KEY);
+  assert.equal(a.cloudTtsModel, 'bulbul:v3');
+  assert.equal(a.cloudVoice, 'shubh_enhi_ads');
+  assert.equal(a.cloudModel, undefined);
+  const v = voiceFromSettings(a, tmp);
+  assert.equal(v.voiceIn.state(), 'ok');
+  assert.equal(v.voiceIn.engineName, 'sarvam saaras:v4');
+  assert.equal(v.voiceOut.ready(), true);
+  assert.equal(voiceFromSettings(voiceSettings({ VOICE_ENABLED: '1', VOICE_CLOUD: 'sarvam', OPENAI_API_KEY: KEY }), tmp).voiceIn.state(), 'off', 'another company key is never used');
+  assert.equal(voiceSettings({ VOICE_CLOUD: 'openai', OPENAI_API_KEY: KEY, VOICE_CLOUD_VOICE: 'a:b' }).cloudVoice, undefined, 'the wider names are for Sarvam only');
 });

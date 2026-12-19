@@ -231,3 +231,86 @@ export class OpenAiSpeaker implements TextToSpeech {
     return bytes;
   }
 }
+
+// ---------- Sarvam (owner's pick taken 19 Dec 2026: made for mixed Hindi and English speech) ----------
+
+export const SARVAM_LISTEN_URL = 'https://api.sarvam.ai/speech-to-text';
+export const SARVAM_SPEAK_URL = 'https://api.sarvam.ai/text-to-speech';
+export const SARVAM_LISTEN_MODEL = 'saaras:v4';
+export const SARVAM_SPEAK_MODEL = 'bulbul:v4-flash';
+/** Opus is only made at 8, 16, 24 or 48 kHz [docs.sarvam.ai/api-reference/text-to-speech/convert, read 19 Dec 2026]. */
+export const SARVAM_SAMPLE_RATE = 24000;
+/** One request takes at most this many characters [same page]. The app's own limit for a spoken answer is far lower. */
+export const SARVAM_MAX_CHARS = 2500;
+
+/**
+ * Saaras: the Ogg Opus clip goes up as a file; the answer is `{ "transcript": ... }`.
+ * Mode `codemix`: English words in English letters, Hindi words in Devanagari, numbers as digits,
+ * so "Nifty 24,000" stays readable. The language is detected, never fixed: he also speaks Punjabi and English.
+ */
+export class SarvamListener implements CloudListener {
+  readonly name: string;
+  constructor(
+    private readonly key: string,
+    private readonly model: string = SARVAM_LISTEN_MODEL,
+    private readonly fetcher: FetchLike = fetch as unknown as FetchLike,
+    private readonly timeoutMs: number = CLOUD_TIMEOUT_MS,
+  ) {
+    this.name = `sarvam ${model}`;
+  }
+
+  async hear(ogg: Uint8Array, signal?: AbortSignal): Promise<Transcript> {
+    const form = new FormData();
+    form.append('model', this.model);
+    form.append('mode', 'codemix');
+    form.append('language_code', 'unknown');
+    form.append('file', new Blob([new Uint8Array(ogg)], { type: 'audio/ogg' }), 'voice.ogg');
+    const reply = await post(SARVAM_LISTEN_URL, { 'api-subscription-key': this.key }, form, this.fetcher, signal, this.timeoutMs);
+    const text = reply && typeof reply === 'object' ? (reply as Record<string, unknown>)['transcript'] : undefined;
+    if (typeof text !== 'string') throw new SpeechChildError('exit');
+    return { text: text.trim(), meanP: undefined };
+  }
+}
+
+/**
+ * Bulbul. With `wav: false` it is asked for Opus, so Telegram can show a voice bubble with nothing
+ * installed here; with `wav: true` it is asked for WAV, for the converter on this machine.
+ * No speaker is sent unless one is set: the model's own default voice is used.
+ */
+export class SarvamSpeaker implements TextToSpeech {
+  constructor(
+    private readonly key: string,
+    private readonly model: string = SARVAM_SPEAK_MODEL,
+    private readonly voice: string | undefined = undefined,
+    private readonly wav: boolean = false,
+    private readonly fetcher: FetchLike = fetch as unknown as FetchLike,
+    private readonly timeoutMs: number = CLOUD_TIMEOUT_MS,
+  ) {}
+
+  async speak(text: string, lang: 'hi' | 'en', signal?: AbortSignal): Promise<Uint8Array> {
+    if (text.length === 0 || text.length > SARVAM_MAX_CHARS) throw new SpeechChildError('exit');
+    const body: Record<string, unknown> = {
+      text,
+      language_code: lang === 'hi' ? 'hi-IN' : 'en-IN',
+      model: this.model,
+      speech_sample_rate: SARVAM_SAMPLE_RATE,
+      output_audio_codec: this.wav ? 'wav' : 'opus',
+    };
+    if (this.voice) body['speaker'] = this.voice;
+    const reply = await post(
+      SARVAM_SPEAK_URL,
+      { 'api-subscription-key': this.key, 'Content-Type': 'application/json' },
+      JSON.stringify(body),
+      this.fetcher,
+      signal,
+      this.timeoutMs,
+    );
+    const audios = reply && typeof reply === 'object' ? (reply as { audios?: unknown }).audios : undefined;
+    const data = Array.isArray(audios) ? audios[0] : undefined;
+    if (typeof data !== 'string' || !/^[A-Za-z0-9+/=]+$/.test(data)) throw new SpeechChildError('exit');
+    const bytes = new Uint8Array(Buffer.from(data, 'base64'));
+    if (bytes.length === 0 || bytes.length > CLOUD_MAX_REPLY) throw new SpeechChildError('exit');
+    if (this.wav && Buffer.from(bytes.subarray(0, 4)).toString('latin1') !== 'RIFF') throw new SpeechChildError('exit');
+    return bytes;
+  }
+}

@@ -44,6 +44,7 @@ import { quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
   OWN_VOICE_NOTE,
+  UNSURE_VOICE_NOTE,
   SAY_NOTE,
   SPEAK_MAX,
   VOICE_MAX_BYTES,
@@ -2920,15 +2921,18 @@ export class App {
       if (heard.failed) this.store.audit('error', 'voice engine failed');
       return this.send(m, heard.text);
     }
-    if (heard.kind === 'unsure') {
+    const forwarded = f.kind === 'audio' || f.forwarded === true;
+    if (heard.kind === 'unsure' && forwarded) {
       await this.send(m, VOICE_TEXT.heardUnsure(heardText(heard.text)));
       return this.send(m, VOICE_TEXT.unsure);
     }
-    const forwarded = f.kind === 'audio' || f.forwarded === true;
-    const line = heardText(heard.text);
-    await this.send(m, forwarded ? VOICE_TEXT.heardForwarded(line) : VOICE_TEXT.heard(line));
-    if (epoch !== this.epoch) return;
-    if (forwarded) return this.forwardedVoiceTurn(m, epoch, heard.text);
+    // Goal page C1 (no app lines; pick taken for him 19 Dec): his own voice note gets no "Heard:" line.
+    // Jigri just answers, and asks in its own words when the hearing was unsure. A forwarded one keeps its line: those are not his words.
+    if (forwarded) {
+      await this.send(m, VOICE_TEXT.heardForwarded(heardText(heard.text)));
+      if (epoch !== this.epoch) return;
+      return this.forwardedVoiceTurn(m, epoch, heard.text);
+    }
     const t = this.of(m);
     // G19 (goal page v10) and his 11 Dec choice "voice when I send voice": his own voice note gets a voice note back, unless he sent /voice off.
     if (t.speech) t.speech.wanted ||= this.store.getKv(VOICE_REPLIES_KEY) !== 'off' || asksForVoice(heard.text);
@@ -2940,7 +2944,7 @@ export class App {
     if (m.messageId !== undefined) own.messageId = m.messageId; // M2-2: a reaction-only answer goes on his voice note
     // The transcript is the same turn as the voice note it came from.
     this.turns.set(own, t);
-    t.note = OWN_VOICE_NOTE;
+    t.note = heard.kind === 'unsure' ? `${OWN_VOICE_NOTE} ${UNSURE_VOICE_NOTE}` : OWN_VOICE_NOTE;
     try {
       await this.handle(own, epoch);
     } finally {
