@@ -21,9 +21,9 @@ export const TRAP_LIMITS = {
   symbol: 40,
   said: 200,
   line: 200,
-  /** A quote older than this says nothing about now (market closed, feed stuck): it cannot fire a trap. */
+  /** A quote older than this comes from a closed market or a page that runs behind: said when a trap is set. */
   freshMs: 3 * 60_000,
-  /** No usable quote for this long while armed: the trap is blind. */
+  /** Reads failing for this long while armed and its market open: the trap is blind. */
   blindMs: 5 * 60_000,
   /** Spent traps are kept this long, for the daily summary. */
   keepMs: 7 * 86_400_000,
@@ -49,6 +49,8 @@ export interface Trap {
   lastAt?: number;
   /** When checking last worked, by the app's clock. */
   lastOkAt?: number;
+  /** Since when every read has failed, by the app's clock. Unset while reads work. */
+  failSince?: number;
   firedAt?: number;
   firedPrice?: number;
 }
@@ -63,6 +65,8 @@ export interface PriceFeed {
   name: string;
   /** Throws when the symbol is unknown or the feed cannot be read. */
   quote(symbol: string, signal?: AbortSignal): Promise<Quote>;
+  /** False while this symbol's market is shut: it is then not asked for at all, and its trap is not called blind. */
+  open?(symbol: string, at: Date): boolean;
 }
 
 export interface TrapAlert {
@@ -70,7 +74,7 @@ export interface TrapAlert {
   text: string;
 }
 
-export type AddResult = { ok: true; trap: Trap } | { ok: false; why: 'full' | 'bad_level' | 'bad_symbol' | 'no_words' };
+export type AddResult = { ok: true; trap: Trap } | { ok: false; why: 'full' | 'bad_level' | 'bad_symbol' | 'no_words' | 'same' };
 
 const KEY = 'traps';
 const SEQ = 'traps_seq';
@@ -114,10 +118,13 @@ export class Traps {
     return this.read().filter((t) => t.state === 'fired' && (t.firedAt ?? 0) >= since.getTime());
   }
 
-  /** Armed traps with no usable quote for too long. With no feed at all, every armed trap is blind. */
+  /**
+   * Armed traps whose reads have been failing for too long. Counted from the first failed read, so a PC that
+   * was asleep does not make a trap blind by waking up. With no feed at all, every armed trap is blind.
+   */
   blind(): Trap[] {
     const t = this.now().getTime();
-    return this.armed().filter((x) => !this.feed || t - (x.lastOkAt ?? x.created) > TRAP_LIMITS.blindMs);
+    return this.armed().filter((x) => !this.feed || (x.failSince !== undefined && t - x.failSince > TRAP_LIMITS.blindMs));
   }
 
   add(input: { symbol: string; level: number; side?: TrapSide; said: string; line: string }): AddResult {
@@ -128,6 +135,7 @@ export class Traps {
     if (!Number.isFinite(input.level) || input.level <= 0) return { ok: false, why: 'bad_level' };
     if (!said || !line) return { ok: false, why: 'no_words' };
     const all = this.read();
+    if (all.some((t) => t.state === 'armed' && t.symbol === symbol && t.level === input.level && (t.side ?? input.side) === input.side)) return { ok: false, why: 'same' };
     if (all.filter((t) => t.state === 'armed').length >= TRAP_LIMITS.armed) return { ok: false, why: 'full' };
     const id = Number(this.store.getKv(SEQ) ?? '0') + 1;
     this.store.setKv(SEQ, String(id));
@@ -158,33 +166,47 @@ export class Traps {
   }
 
   /**
-   * One round of checks. Each symbol is read once, however many traps sit on it. A feed that fails
-   * or gives a stale quote fires nothing. Returns the alerts for traps that fired in this round;
-   * those traps are already marked spent, so a failed send must be retried by the caller, not by a new check.
+   * One round of checks. Each symbol is read once, however many traps sit on it, all at the same time, and a
+   * symbol whose market is shut is not read at all. A read that fails fires nothing. A trap fires on the
+   * newest price the feed has: a page that runs some minutes behind fires that much later, which he is told
+   * when he sets the trap. Returns the alerts for traps that fired in this round; those traps are already
+   * marked spent, so a failed send must be retried by the caller, not by a new check.
    */
   async tick(signal?: AbortSignal): Promise<TrapAlert[]> {
     const feed = this.feed;
     const before = this.armed();
     if (!feed || before.length === 0) return [];
-    const now = this.now().getTime();
+    const at = this.now();
+    const now = at.getTime();
+    const symbols = [...new Set(before.map((t) => t.symbol))].filter((s) => feed.open?.(s, at) !== false);
     const quotes = new Map<string, Quote | undefined>();
-    for (const symbol of new Set(before.map((t) => t.symbol))) {
-      try {
-        const q = await feed.quote(symbol, signal);
-        quotes.set(symbol, Number.isFinite(q.price) && q.price > 0 ? q : undefined);
-      } catch {
-        quotes.set(symbol, undefined);
-      }
-    }
+    await Promise.all(
+      symbols.map(async (symbol) => {
+        try {
+          const q = await feed.quote(symbol, signal);
+          quotes.set(symbol, Number.isFinite(q.price) && q.price > 0 ? q : undefined);
+        } catch {
+          quotes.set(symbol, undefined);
+        }
+      }),
+    );
     // Read again: he may have set or cancelled one while the feed was being read.
     const all = this.read();
     const alerts: TrapAlert[] = [];
     for (const t of all) {
       if (t.state !== 'armed') continue;
+      if (!quotes.has(t.symbol)) {
+        // Market shut: nothing was asked, so nothing failed.
+        delete t.failSince;
+        continue;
+      }
       const q = quotes.get(t.symbol);
-      if (!q) continue;
+      if (!q) {
+        t.failSince ??= now;
+        continue;
+      }
+      delete t.failSince;
       t.lastOkAt = now;
-      const fresh = now - q.at.getTime() <= TRAP_LIMITS.freshMs;
       if (!t.side) {
         // "Breaks 24,000": the way is the one the price has to travel from where it stands now.
         if (q.price === t.level) continue;
@@ -195,7 +217,6 @@ export class Traps {
       }
       t.lastPrice = q.price;
       t.lastAt = q.at.getTime();
-      if (!fresh) continue;
       const hit = t.side === 'above' ? q.price >= t.level : q.price <= t.level;
       if (!hit) continue;
       t.state = 'fired';

@@ -372,7 +372,11 @@ const OWN_CONFIRM =
  * set right after a web answer too and still holds only his words.
  */
 const TRAP_CHECK =
-  'This is a check by the app, not a chat turn. Your earlier answers are hidden in this view; only the owner\'s own lines are shown. Write no directive line. If his own last lines ask to be told when a price (an index, a share, a coin, gold, a currency) reaches, crosses or breaks a level, answer with exactly one line and nothing else:\nTRAP {"what":"<the name as a trader writes it: NIFTY, BANKNIFTY, SENSEX, RELIANCE, BTC, ETH, GOLD, USDINR>","level":<the number, digits only>,"side":"above" | "below" | "any","line":"<the one short line he gets from you the moment it happens, in his language and script and in your voice, without the live price>"}\n"side" is "above" when he means it rising to the level, "below" when falling to it, "any" when he only says break, cross, touch or reach. 24k means 24000, 1 lakh means 100000. When his lines ask for no such alert, or the name or the level is not clear from them, answer with the one word NO.';
+  'This is a check by the app, not a chat turn. Your earlier answers are hidden in this view; only the owner\'s own lines are shown. Write no directive line. Look at his LAST message only (his earlier lines are there just to tell what "it" or "that" means). For each price alert that last message asks for (to be told when an index, a share, a coin or a currency reaches, crosses or breaks a level), write one line, and nothing else:\nTRAP {"what":"<the name as a trader writes it: NIFTY, BANKNIFTY, SENSEX, RELIANCE, BTC, ETH, USDINR>","level":<the number, digits only>,"side":"above" | "below" | "any","line":"<the one short line he gets from you the moment it happens, in his language and script and in your voice, without the live price>"}\n"side" is "above" when he means it rising to the level, "below" when falling to it, "any" when he only says break, cross, touch or reach. 24k means 24000, 1 lakh means 100000. When his last message asks for no such alert, or a name or level is not clear from his lines, answer with the one word NO.';
+
+/** The same for the news he follows (law 4): the list is written from his own lines and the list he has now, never from what a run passed in. */
+const NEWS_CHECK = (now: string[]): string =>
+  `This is a check by the app, not a chat turn. Your earlier answers are hidden in this view; only the owner's own lines are shown. Write no directive line. The news topics he follows in his morning brief now: ${now.length ? now.join(', ') : '(none)'}. If his LAST message asks to follow, add, drop or replace news topics, answer with exactly one line and nothing else: NEWS followed by the whole list as it should be now as a JSON array of short topics in plain words, for example NEWS ["bitcoin","Nifty"] (NEWS [] for no news). When his last message asks for no such change, answer with the one word NO.`;
 
 const HIDDEN_NOTE =
   'Some of your earlier answers are hidden in this view. If the owner\'s last message needs one of them (a date, a name or a number from it), write no REMIND, REMEMBER or FORGET line and say in a few words what you need. Otherwise answer as usual.';
@@ -1757,8 +1761,10 @@ export class App {
     const shownJobs = this.store.pendingJobs();
     // And for his price traps: cancel_trap's number means the list this run was shown.
     const shownTraps = this.traps?.armed() ?? [];
-    /** The answer of this message's one set_trap, so a second call in the same run arms nothing twice. */
-    let trapAsked: string | undefined;
+    /** What his own words of this message ask to be trapped: worked out once, however many set_trap calls the run makes. */
+    let trapCheck: Promise<ReturnType<typeof readTraps>> | undefined;
+    /** The ones of those a call of this run has already dealt with. */
+    const trapsDone = new Set<object>();
     const stopped = () => epoch !== this.epoch || !open || job.cancelled;
     // The chat as of his message. Every try of this run, and its own-words check, read this and nothing newer:
     // a line he sends later, or an answer another run writes meanwhile, belongs to that other run.
@@ -2229,36 +2235,64 @@ export class App {
           const feed = this.feed;
           if (!traps || !feed) throw new ToolRefused('Price traps are not switched on in this setup. Tell him so in a few words.');
           if (!checkable) throw new ToolRefused('Nothing was armed: this message holds no words of his own. If he wants the alert he can ask in a plain message.');
-          if (trapAsked) return trapAsked;
           wanted = true;
-          // Law 4: the trap is written from his own typed lines alone. What this run passed in is not used.
-          const r = await this.ask(m, epoch, TRAP_CHECK, false, undefined, hisLines, true, job.check.signal).catch(() => undefined);
+          // Law 4: every trap is written from his own typed lines alone, once per message. What this run passes in only
+          // picks which of those traps this call is about; nothing of it is stored.
+          trapCheck ??= this.ask(m, epoch, TRAP_CHECK, false, undefined, hisLines, true, job.check.signal)
+            .then((r) => {
+              if (r && epoch === this.epoch) this.store.audit('model', `${r.model} in=${r.inputTokens} out=${r.outputTokens}`);
+              return r ? readTraps(r.text) : [];
+            })
+            .catch(() => []);
+          const asked = await trapCheck;
           if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
-          if (r && epoch === this.epoch) this.store.audit('model', `${r.model} in=${r.inputTokens} out=${r.outputTokens}`);
-          const found = r ? readTrap(r.text) : undefined;
-          if (!found) {
+          if (asked.length === 0) {
             this.store.audit('approval', 'hands: a price trap was not found in his own words; nothing armed');
-            throw new ToolRefused('Nothing was armed: the app did not find him asking for a price alert, with a name and a level, in his own words. If he did ask, ask him in a few words for what is missing (which price, which level). If he did not, say nothing about it.');
+            throw new ToolRefused('Nothing was armed: the app did not find him asking for a price alert, with a name and a level, in his own words in this message. If he did ask, ask him in a few words for what is missing (which price, which level). If he did not, say nothing about it.');
           }
-          const sym = resolveSymbol(found.what);
+          const named = asked.map((f) => ({ f, sym: resolveSymbol(f.what) }));
+          const wantSym = resolveSymbol(s(a.what, 40))?.symbol;
+          const wantLevel = typeof a.level === 'number' ? a.level : NaN;
+          const left = named.filter((x) => !trapsDone.has(x.f));
+          const pick = left.find((x) => x.sym?.symbol === wantSym && x.f.level === wantLevel) ?? (left.length === 1 && named.length === 1 ? left[0] : undefined);
+          if (!pick) {
+            if (left.length === 0) return 'Already handled in this message: nothing more to arm.';
+            throw new ToolRefused(`Nothing was armed by this call: his own words ask for ${left.map((x) => `${x.sym?.shown ?? x.f.what} at ${showPrice(x.f.level)}`).join(' and ')}. Call set_trap once for each of those, with that name and level.`);
+          }
+          trapsDone.add(pick.f);
+          const found = pick.f;
+          const sym = pick.sym;
           if (!sym) throw new ToolRefused(`Nothing was armed: the app does not know a price called "${found.what.slice(0, 40)}". Ask him which index, share or coin he means.`);
-          let price: number;
+          let first: { price: number; at: Date };
           try {
-            price = (await feed.quote(sym.symbol, job.check.signal)).price;
+            first = await feed.quote(sym.symbol, job.check.signal);
           } catch {
             this.store.audit('error', 'trap: no first price, nothing armed');
             throw new ToolRefused(`Nothing was armed: the app cannot read a live price for ${sym.shown} right now (the name may be wrong, or the price page is not answering). Tell him that plainly in one line.`);
           }
           if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
+          const price = first.price;
+          // A level several times away from the price is a mix-up of names or units ("gold 75,000" against a dollar price), not a trap.
+          if (found.level > price * 3 || found.level < price / 3) return `Nothing was armed: ${sym.shown} is at ${showPrice(price)} right now, very far from ${showPrice(found.level)}. He may mean another price or unit. Ask him in one line.`;
           const side: TrapSide = found.side ?? (price < found.level ? 'above' : 'below');
           if (price === found.level || (side === 'above' ? price > found.level : price < found.level)) {
-            return (trapAsked = `Nothing was armed: ${sym.shown} is at ${showPrice(price)} right now, already ${side === 'above' ? 'above' : 'below'} ${showPrice(found.level)}. Tell him that in one line and ask which level he wants instead.`);
+            return `Nothing was armed: ${sym.shown} is at ${showPrice(price)} right now, already ${side === 'above' ? 'above' : 'below'} ${showPrice(found.level)}. Tell him that in one line and ask which level he wants instead.`;
           }
           const added = traps.add({ symbol: sym.symbol, level: found.level, side, said: ownerText || found.line, line: found.line });
-          if (!added.ok) throw new ToolRefused(added.why === 'full' ? `Nothing was armed: ${TRAP_LIMITS.armed} traps are armed already, which is the most. Tell him, and that cancelling one makes room.` : 'Nothing was armed: the level or the name could not be used. Ask him for it again in a few words.');
+          if (!added.ok) {
+            if (added.why === 'same') return `That one is armed already: ${sym.shown} ${side} ${showPrice(found.level)}. Nothing new was set. Tell him it is already on, in a few words.`;
+            throw new ToolRefused(added.why === 'full' ? `Nothing was armed: ${TRAP_LIMITS.armed} traps are armed already, which is the most. Tell him, and that cancelling one makes room.` : 'Nothing was armed: the level or the name could not be used. Ask him for it again in a few words.');
+          }
           acted = true;
           this.store.audit('job', 'hands: a price trap armed on his ask');
-          return (trapAsked = `Armed. ${sym.shown} is at ${showPrice(price)} now; the app checks it every 20 seconds and texts him once, the moment it goes ${side} ${showPrice(found.level)}. Confirm it to him in ONE short line of your own, in his language, that carries the name and the level. The app shows him nothing else, and you say nothing more about it.`);
+          const ageMin = Math.round((this.now().getTime() - first.at.getTime()) / 60_000);
+          const shut = feed.open?.(sym.symbol, this.now()) === false;
+          const late = shut
+            ? ' Its market is shut now, so the watch starts when it opens.'
+            : ageMin * 60_000 > TRAP_LIMITS.freshMs
+              ? ` This price page runs about ${ageMin} minutes behind, so the text can come that much after the move: say that in a few words too.`
+              : '';
+          return `Armed. ${sym.shown} is at ${showPrice(price)} now; the app checks it every 20 seconds and texts him once, the moment it goes ${side} ${showPrice(found.level)}.${late} Confirm it to him in ONE short line of your own, in his language, that carries the name and the level. The app shows him nothing else, and you say nothing more about it.`;
         }
         case 'cancel_trap': {
           const traps = this.traps;
@@ -2273,10 +2307,17 @@ export class App {
           return `Gone: the ${shownSymbol(shown.symbol)} ${showPrice(shown.level)} trap is off. Tell him in a few words of your own.`;
         }
         case 'set_news': {
-          const given = Array.isArray(a.topics) ? a.topics : [];
-          const topics = [...new Set(given.map(validTopic).filter((t): t is string => t !== undefined))];
-          if (given.length > NEWS_MAX || topics.length !== given.length) throw new ToolRefused(`Nothing was changed: give the whole list, at most ${NEWS_MAX} topics, each a few plain words (no links or addresses).`);
-          await ownYes(topics.length ? `have the news he follows in his morning brief be exactly this list: ${topics.join(', ')}.` : 'have no news in his morning brief.');
+          if (fwd || !ownerText || !checkable) throw new ToolRefused('Nothing was changed: this message holds no words of his own. If he wants this he can ask in a plain message.');
+          wanted = true;
+          // Law 4: the list is written from his own typed lines and the list he has now. What this run passed in is not used.
+          const r = await this.ask(m, epoch, NEWS_CHECK(newsTopics(this.store)), false, undefined, hisLines, true, job.check.signal).catch(() => undefined);
+          if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
+          if (r && epoch === this.epoch) this.store.audit('model', `${r.model} in=${r.inputTokens} out=${r.outputTokens}`);
+          const topics = r ? readNews(r.text) : undefined;
+          if (!topics) {
+            this.store.audit('approval', 'hands: a change to his news topics was not found in his own words; nothing changed');
+            throw new ToolRefused('Nothing was changed: the app did not find him asking to change the news he follows in his own words, or a topic was not plain words. If he did ask, ask him to name the topics once more in a plain message. If he did not, say nothing about it.');
+          }
           setNewsTopics(this.store, topics);
           acted = true;
           this.store.audit('job', 'hands: news topics changed on his ask');
@@ -3255,13 +3296,13 @@ export class App {
   }
 }
 
-/** The one TRAP line of the own-words check. Undefined for NO, or for anything out of shape. */
-export function readTrap(text: string): { what: string; level: number; side?: TrapSide; line: string } | undefined {
-  const m = /^\s*TRAP\s*(\{.*\})\s*$/m.exec(text);
-  if (!m) return undefined;
+type AskedTrap = { what: string; level: number; side?: TrapSide; line: string };
+
+/** One TRAP line of the own-words check. Undefined for anything out of shape. */
+function oneTrap(json: string): AskedTrap | undefined {
   let v: { what?: unknown; level?: unknown; side?: unknown; line?: unknown };
   try {
-    v = JSON.parse(m[1]!) as typeof v;
+    v = JSON.parse(json) as typeof v;
   } catch {
     return undefined;
   }
@@ -3272,4 +3313,35 @@ export function readTrap(text: string): { what: string; level: number; side?: Tr
   if (!what || !Number.isFinite(level) || level <= 0 || !line) return undefined;
   const side = v.side === 'above' || v.side === 'below' ? v.side : undefined;
   return { what, level, ...(side ? { side } : {}), line };
+}
+
+/** Every TRAP line of the own-words check, at most 5. Empty for NO, or when nothing is in shape. */
+export function readTraps(text: string): AskedTrap[] {
+  const out: AskedTrap[] = [];
+  for (const m of text.matchAll(/^\s*TRAP\s*(\{.*\})\s*$/gm)) {
+    const t = oneTrap(m[1]!);
+    if (t && !out.some((o) => o.what.toLowerCase() === t.what.toLowerCase() && o.level === t.level)) out.push(t);
+  }
+  return out.slice(0, 5);
+}
+
+/** The first of them, for a caller that wants one. */
+export function readTrap(text: string): AskedTrap | undefined {
+  return readTraps(text)[0];
+}
+
+/** The NEWS line of the own-words check: the whole list, every topic plain words. Undefined for NO, or when any topic is not. */
+export function readNews(text: string): string[] | undefined {
+  const m = /^\s*NEWS\s*(\[.*\])\s*$/m.exec(text);
+  if (!m) return undefined;
+  let v: unknown;
+  try {
+    v = JSON.parse(m[1]!);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(v) || v.length > NEWS_MAX) return undefined;
+  const topics = v.map(validTopic);
+  if (topics.some((t) => t === undefined)) return undefined;
+  return [...new Set(topics as string[])];
 }

@@ -10,12 +10,12 @@ import { inQuietHours } from './time.js';
  * he asked for it (page v10, C4).
  *
  * A trap that cannot see its price is told to him once (his pick of 19 Dec 2026: "Jigri is about to stop
- * working" is the one emergency sent without a trap), not at night, and again only after it has seen a
- * price in between.
+ * working" is the one emergency sent without a trap), not at night, and at most once in twelve hours.
  */
 
 const QUEUE = 'trap_alerts';
-const TOLD = 'trap_blind_told';
+const TOLD = 'trap_blind_told2';
+const AGAIN_MS = 12 * 3_600_000;
 
 export class TrapWatch {
   private running = false;
@@ -66,12 +66,14 @@ export class TrapWatch {
 
   private async blind(send: (text: string) => Promise<void>): Promise<void> {
     const blind = this.traps.blind();
-    const told = this.list<number>(TOLD).filter((id) => blind.some((t) => t.id === id));
-    const fresh = blind.filter((t) => !told.includes(t.id));
+    const t = this.now().getTime();
+    // Once per trap in twelve hours, however often its price page comes and goes.
+    const told = this.list<{ id: number; at: number }>(TOLD).filter((x) => typeof x?.id === 'number' && t - x.at < AGAIN_MS);
+    const fresh = blind.filter((b) => !told.some((x) => x.id === b.id));
     if (fresh.length > 0 && !inQuietHours(this.now(), this.tz)) {
-      const names = [...new Set(fresh.map((t) => `${this.shown(t.symbol)} ${showPrice(t.level)}`))];
+      const names = [...new Set(fresh.map((b) => `${this.shown(b.symbol)} ${showPrice(b.level)}`))];
       await send(names.length === 1 ? `can't read live prices right now, so your ${names[0]} trap is blind. still trying` : `can't read live prices right now, so these traps are blind: ${names.join(', ')}. still trying`);
-      told.push(...fresh.map((t) => t.id));
+      told.push(...fresh.map((b) => ({ id: b.id, at: t })));
       this.store.audit('job', `traps: ${fresh.length} blind, he was told`);
     }
     this.store.setKv(TOLD, JSON.stringify(told));

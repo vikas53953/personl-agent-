@@ -1,11 +1,11 @@
 // Reads the real free price pages from this computer and prints what came back: the proof that the
 // live price source of the traps works from the owner's PC (it cannot be checked from a cloud machine:
-// NSE turns data-centre addresses away). No AI is used. Run: node dist/tests/golden/feed-probe.js [rounds] [seconds apart]
+// NSE turns data-centre addresses away). No AI is used. Run: node dist/tests/traps/feed-probe.js [rounds] [seconds apart]
 import { FreeFeed, resolveSymbol } from '../../src/price-feed.js';
 
 const rounds = Number(process.argv[2] ?? 3);
 const gapS = Number(process.argv[3] ?? 20);
-const names = ['NIFTY', 'BANKNIFTY', 'SENSEX', 'RELIANCE', 'BTC', 'ETH', 'GOLD', 'USDINR'];
+const names = ['NIFTY', 'BANKNIFTY', 'SENSEX', 'RELIANCE', 'BTC', 'ETH', 'USDINR'];
 const feed = new FreeFeed();
 let bad = 0;
 for (let k = 1; k <= rounds; k++) {
@@ -31,3 +31,4 @@ try {
   console.log(`NSE's own page did NOT answer for NIFTY 50 (${e instanceof Error ? e.message : String(e)}): the index prices above came from the Yahoo fallback`);
 }
 console.log(bad === 0 ? 'ALL READ' : `${bad} of ${rounds * names.length} reads failed`);
+process.exitCode = bad === 0 ? 0 : 1;

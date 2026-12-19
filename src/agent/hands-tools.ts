@@ -117,7 +117,7 @@ export function handTools(reactions: readonly string[], poke = false, lead = fal
     {
       name: 'set_trap',
       description:
-        'He asks to be told when a price reaches, crosses or breaks a level ("Nifty 24,000 tode to batana", "ping me if BTC drops under 90k"): an index, a share, a coin, gold, a currency. The app then watches the live price every 20 seconds and texts him once, the moment it happens. The answer tells you what was armed and the price now; confirm in one short line of your own.',
+        'He asks to be told when a price reaches, crosses or breaks a level ("Nifty 24,000 tode to batana", "ping me if BTC drops under 90k"): an index, a share, a coin, gold, a currency. The app then watches the live price every 20 seconds and texts him once, the moment it happens. Two alerts in one message are two calls. The answer tells you what was armed and the price now; confirm in one short line of your own.',
       inputSchema: { type: 'object', properties: { what: str('The name: NIFTY, BANKNIFTY, SENSEX, RELIANCE, BTC, ETH, GOLD, USDINR.'), level: { type: 'number', description: 'The level, as a plain number.' } }, required: ['what', 'level'] },
     },
     {
@@ -127,8 +127,8 @@ export function handTools(reactions: readonly string[], poke = false, lead = fal
     },
     {
       name: 'set_news',
-      description: 'He names what news he follows, or changes it ("follow bitcoin and Nifty", "drop the AI news"): give the WHOLE list as it should be now, the list in <context> with his change made. His morning brief carries news on these. An empty list means no news.',
-      inputSchema: { type: 'object', properties: { topics: { type: 'array', items: { type: 'string' }, maxItems: 6, description: 'Each topic a few plain words.' } }, required: ['topics'] },
+      description: 'He names what news he follows, or changes it ("follow bitcoin and Nifty", "drop the AI news"). The app works the new list out from his own words and the list in <context>; the answer tells you what it is now. His morning brief carries news on these.',
+      inputSchema: { type: 'object', properties: {} },
     },
     {
       name: 'follow_up',

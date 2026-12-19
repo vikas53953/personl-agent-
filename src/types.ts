@@ -144,6 +144,8 @@ export interface BrainOptions {
   signal?: AbortSignal;
   /** Photos and files sent with the owner's last message. In memory for this turn only (S2 law 12). */
   attachments?: Attachment[];
+  /** A text-only call that needs longer than usual (the morning dashboard writes a whole page). A brain may ignore it. */
+  timeoutMs?: number;
 }
 
 /** The model behind the agent. The real one calls Claude. */

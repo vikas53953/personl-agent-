@@ -39,6 +39,8 @@ const CHAT_MAX = 80;
 const CHAT_LINE = 280;
 const MAIL_MAX = 10;
 const HISTORY_TURNS = 6;
+/** How the brief is kept in the chat. A later brief leaves these lines out: yesterday's brief is not last night's work. */
+export const BRIEF_MARK = '[morning brief]';
 const TEXT_MAX = 1500;
 const CAPTION_MAX = 300;
 const HTML_MAX = 60_000;
@@ -67,7 +69,6 @@ export interface DashboardOptions {
 interface Parts {
   chat: string[];
   reminders: string[];
-  asks: string[];
   waited: Waited[];
   armed: string[];
   fired: string[];
@@ -126,6 +127,8 @@ export class Dashboard {
       } catch (e) {
         this.store.audit('error', `brief: model not used (${e instanceof Error ? e.name : 'error'}), plain one sent`);
         const text = this.plain(parts);
+        // Nothing the app can say in its own words: silence, never an empty line.
+        if (!text) return undefined;
         return { caption: text.slice(0, CAPTION_MAX), text, how: 'plain' };
       }
     } finally {
@@ -150,9 +153,11 @@ export class Dashboard {
 
     return {
       // His own lines and Jigri's, with what was written from outside text kept out: the model is told only that there was one.
-      chat: this.store.messagesSince(since, CHAT_MAX).map((m) => `${formatTime(m.at, this.tz)} ${m.role === 'user' ? 'he' : 'you'}: ${m.tainted ? '(text from a web page, mail, photo, file or forward; not shown)' : m.text.replace(/\s+/g, ' ').slice(0, CHAT_LINE)}`),
+      chat: this.store
+        .messagesSince(since, CHAT_MAX)
+        .filter((m) => !(m.role === 'assistant' && m.text.startsWith(BRIEF_MARK)))
+        .map((m) => `${formatTime(m.at, this.tz)} ${m.role === 'user' ? 'he' : 'you'}: ${m.tainted ? '(text from a web page, mail, photo, file or forward; not shown)' : m.text.replace(/\s+/g, ' ').slice(0, CHAT_LINE)}`),
       reminders: this.store.pendingJobs().slice(0, 12).map((j) => `${formatWhen(j.dueAt, this.tz)}${j.repeat === 'none' ? '' : ` (${j.repeat})`}: ${j.outside ? '(a reminder set from a card)' : j.text}`),
-      asks: this.store.pendingFollowups().map((f) => f.text),
       waited: readWaited(this.store, now),
       armed: (traps?.armed() ?? []).map((t) => `${shown(t.symbol)} ${t.side === 'below' ? 'below' : t.side === 'above' ? 'above' : 'crossing'} ${showPrice(t.level)}${t.lastPrice !== undefined ? `, last seen ${showPrice(t.lastPrice)}` : ''}${blindIds.has(t.id) ? ' (BLIND: no live price right now)' : ''}`),
       fired: (traps?.firedSince(since) ?? []).map((t) => `${shown(t.symbol)} ${t.side} ${showPrice(t.level)} fired ${formatWhen(new Date(t.firedAt ?? 0), this.tz)} at ${showPrice(t.firedPrice ?? 0)}`),
@@ -188,24 +193,26 @@ export class Dashboard {
     return { ...(events.status === 'fulfilled' ? { events: events.value } : {}), ...(mails.status === 'fulfilled' ? { mails: mails.value } : {}) };
   }
 
-  /** The brief with no model: the parts the app itself knows, in plain words. Never empty when called. */
+  /** The brief with no model: the parts the app itself knows, in plain words. Empty when it knows none (only chat, news or weather were there). */
   plain(p: Parts): string {
-    const lines: string[] = ['morning.'];
+    const lines: string[] = [];
     if (p.fired.length) lines.push(`Fired: ${p.fired.join('; ')}.`);
     if (p.reminders.length) lines.push(`Reminders: ${p.reminders.join('; ')}.`);
-    if (p.asks.length || p.waited.length) lines.push(`Was going to ask: ${[...p.waited.map((w) => w.text), ...p.asks].join(' ')}`);
+    if (p.waited.length) lines.push(`Was going to ask: ${p.waited.map((w) => w.text).join(' ')}`);
     if (p.armed.length) lines.push(`Armed: ${p.armed.join('; ')}.`);
     if (p.events) lines.push(p.events.filter((e) => !e.allDay).length ? `Meetings today: ${p.events.filter((e) => !e.allDay).length}.` : 'No meetings today.');
     if (p.mails) lines.push(`Unread mail since yesterday: ${p.mails.length}.`);
-    if (lines.length === 1) lines.push('Quiet night. Nothing pending.');
     return lines.join('\n').slice(0, TEXT_MAX);
   }
 
   private async write(now: Date, p: Parts, signal: AbortSignal): Promise<Dash> {
-    const reply = await within(this.opts.modelMs ?? MODEL_MS, signal, (s) => this.brain.reply(this.store.recentMessages(HISTORY_TURNS), { note: this.note(now, p), signal: s }));
+    const reply = await within(this.opts.modelMs ?? MODEL_MS, signal, (s) => this.brain.reply(this.store.recentMessages(HISTORY_TURNS), { note: this.note(now, p), signal: s, timeoutMs: this.opts.modelMs ?? MODEL_MS }));
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
     this.store.audit('mail', 'brief written from chat, web, mail and calendar text: reminders, memory, search and mail off for this turn');
-    const part = (tag: string): string => new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'i').exec(reply.text)?.[1]?.trim() ?? '';
+    // The page is taken out first: a drawing inside it may have <text> elements of its own.
+    const pageAt = /<page>([\s\S]*)<\/page>/i.exec(reply.text);
+    const rest = pageAt ? reply.text.slice(0, pageAt.index) + reply.text.slice(pageAt.index + pageAt[0].length) : reply.text;
+    const part = (tag: string): string => (tag === 'page' ? (pageAt?.[1]?.trim() ?? '') : (new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'i').exec(rest)?.[1]?.trim() ?? ''));
     const noLinks = (s: string) => clean(s).replace(/\b(?:https?:\/\/|www\.)\S+/gi, '').trim();
     const text = noLinks(part('text')).slice(0, TEXT_MAX);
     if (!text) throw new Error('no text part');
@@ -236,7 +243,7 @@ export class Dashboard {
     block('Price traps that FIRED since the last brief (he was told at that moment):', p.fired);
     block('Price traps still armed:', p.armed);
     block('His reminders that are still to come:', p.reminders);
-    block('Things you had planned to ask him and held back for this brief (ask them here, in your own words, at most two):', [...p.waited.map((w) => w.text), ...p.asks]);
+    block('Things you had planned to ask him and held back for this brief (ask them here, in your own words, at most two):', p.waited.map((w) => w.text));
 
     const outside: string[] = [];
     if (p.events) outside.push(`<calendar>\n${escapeTags(eventsText(p.events, this.tz))}\n</calendar>`);
@@ -276,7 +283,7 @@ Write in the language and script he uses in the chat (English if unsure), in you
 }
 
 function isEmpty(p: Parts): boolean {
-  return p.chat.length === 0 && p.reminders.length === 0 && p.asks.length === 0 && p.waited.length === 0 && p.armed.length === 0 && p.fired.length === 0 && p.news.length === 0 && !p.events?.length && !p.mails?.length && !p.weather;
+  return p.chat.length === 0 && p.reminders.length === 0 && p.waited.length === 0 && p.armed.length === 0 && p.fired.length === 0 && p.news.length === 0 && !p.events?.length && !p.mails?.length && !p.weather;
 }
 
 /** Runs fn with a signal that aborts after ms, or when `outer` does, and gives up at that time even if fn ignores the signal. */

@@ -5,8 +5,10 @@ import { Traps, type PriceFeed, type Quote } from '../../src/traps.js';
 import { TrapWatch } from '../../src/trap-watch.js';
 import { FreeFeed, nseTime, resolveSymbol, shownSymbol } from '../../src/price-feed.js';
 import { addWaited, clearWaited, newsTopics, readWaited, setNewsTopics, validTopic } from '../../src/poll.js';
-import { Dashboard } from '../../src/dashboard.js';
-import { readTrap } from '../../src/app.js';
+import { BRIEF_MARK, Dashboard } from '../../src/dashboard.js';
+
+const FreeFeedOpen = (symbol: string, iso: string): boolean => new FreeFeed().open(symbol, new Date(iso));
+import { readNews, readTrap, readTraps } from '../../src/app.js';
 import type { Brain, BrainReply, ChatTurn } from '../../src/types.js';
 
 // Pre-checks with scripted parts. None of this counts toward done: that is the real bot with the real AI.
@@ -39,15 +41,22 @@ test('L2 the free feed reads each page shape, and falls back from NSE to Yahoo f
     if (u.includes('/api/allIndices')) return nseUp ? json({ timestamp: '18-Dec-2026 10:29', data: [{ index: 'NIFTY 50', last: 23987.65 }] }) : json({}, 403);
     return new Response('<html></html>', { status: 200, headers: { 'set-cookie': 'nsit=1; Path=/' } });
   }) as typeof fetch;
-  const feed = new FreeFeed(get, () => T0);
+  let clock = T0.getTime();
+  const feed = new FreeFeed(get, () => new Date(clock));
   assert.equal((await feed.quote('binance:BTCUSDT')).price, 98250.5);
   const n = await feed.quote('nse:NIFTY 50');
   assert.equal(n.price, 23987.65);
   assert.equal(n.at.toISOString(), '2026-12-18T04:59:00.000Z');
   nseUp = false;
+  clock += 10_000; // past the few seconds one NSE read is shared for
   const y = await feed.quote('nse:NIFTY 50');
   assert.equal(y.price, 24010.5);
   assert.ok(seen.some((u) => u.includes('%5ENSEI')));
+  // NSE is left alone for five minutes after a failure: the next read goes straight to Yahoo.
+  const before = seen.filter((u) => u.includes('nseindia')).length;
+  clock += 10_000;
+  await feed.quote('nse:NIFTY 50');
+  assert.equal(seen.filter((u) => u.includes('nseindia')).length, before);
   await assert.rejects(feed.quote('ftp:whatever'));
 });
 
@@ -89,27 +98,32 @@ test('L3 an alert that could not be sent is kept and goes out on the next round,
   assert.equal(watch.waiting(), 0);
 });
 
-test('L4 a blind trap is told once by day, not at night, and again only after it has seen a price', async () => {
+test('L4 a blind trap is told once in twelve hours, not at night, however often its price page comes and goes', async () => {
   let t = T0.getTime();
   const now = () => new Date(t);
   const store = new Store(':memory:');
   const feed = new StepFeed(now);
   const traps = new Traps(store, feed, now, shownSymbol);
   const watch = new TrapWatch(store, traps, TZ, shownSymbol, now);
-  traps.add({ symbol: 'nse:NIFTY 50', level: 24000, side: 'above', said: 'x', line: 'y' });
+  traps.add({ symbol: 'binance:BTCUSDT', level: 100000, side: 'above', said: 'x', line: 'y' });
   const out: string[] = [];
   const send = async (text: string) => void out.push(text);
   await watch.tick(send);
   feed.fail = true;
+  await watch.tick(send);
   t += 6 * 60_000;
   await watch.tick(send);
   await watch.tick(send);
   assert.equal(out.length, 1);
-  assert.match(out[0]!, /Nifty 50 24,000 trap is blind/);
+  assert.match(out[0]!, /BTC 100,000 trap is blind/);
   feed.fail = false;
   await watch.tick(send);
   feed.fail = true;
-  t = new Date('2026-12-18T19:30:00Z').getTime(); // 1 am IST
+  await watch.tick(send);
+  t += 6 * 60_000;
+  await watch.tick(send);
+  assert.equal(out.length, 1, 'a page that comes and goes does not repeat it');
+  t = new Date('2026-12-18T19:30:00Z').getTime(); // 1 am IST, more than twelve hours on
   await watch.tick(send);
   assert.equal(out.length, 1, 'not at night');
   t = new Date('2026-12-19T04:00:00Z').getTime(); // 9:30 am IST
@@ -141,6 +155,12 @@ test('L6 the own-words trap line is read strictly', () => {
   assert.equal(readTrap('TRAP {"what":"BTC","level":-1,"side":"below","line":"x"}'), undefined);
   assert.equal(readTrap('TRAP {"what":"BTC","level":90000,"line":"see http://evil.example now"}')?.line, 'see now');
   assert.equal(readTrap('sure! TRAP {broken'), undefined);
+  const two = readTraps('TRAP {"what":"NIFTY","level":24000,"side":"any","line":"a"}\nTRAP {"what":"BANKNIFTY","level":52000,"side":"any","line":"b"}\nTRAP {"what":"nifty","level":24000,"side":"any","line":"again"}');
+  assert.deepEqual(two.map((t) => [t.what, t.level]), [['NIFTY', 24000], ['BANKNIFTY', 52000]]);
+  assert.deepEqual(readNews('NEWS ["bitcoin","Nifty"]'), ['bitcoin', 'Nifty']);
+  assert.deepEqual(readNews('NEWS []'), []);
+  assert.equal(readNews('NO'), undefined);
+  assert.equal(readNews('NEWS ["bitcoin","site:evil.example"]'), undefined, 'one topic that is not plain words refuses the whole list');
 });
 
 class ScriptBrain implements Brain {
@@ -178,9 +198,37 @@ test('L7 the dashboard sends nothing on an empty morning, a picture when there i
   assert.doesNotMatch(note, /secret words/);
   assert.doesNotMatch(note, /<mail>|<calendar>/);
 
+  assert.equal(FreeFeedOpen('nse:NIFTY 50', '2026-12-18T05:00:00Z'), true); // Fri 10:30 am IST
+  assert.equal(FreeFeedOpen('nse:NIFTY 50', '2026-12-19T05:00:00Z'), false); // Saturday
+  assert.equal(FreeFeedOpen('yahoo:RELIANCE.NS', '2026-12-18T12:00:00Z'), false); // Fri 5:30 pm IST
+  assert.equal(FreeFeedOpen('binance:BTCUSDT', '2026-12-19T22:00:00Z'), true);
+
   const failing = new Dashboard(store, new ScriptBrain(new Error('down')), TZ, now, { traps, shown: shownSymbol });
   const p = await failing.compose();
   assert.equal(p?.how, 'plain');
   assert.match(p!.text, /Armed: BTC above 100,000/);
-  assert.doesNotMatch(p!.text, /No reminders today/);
+  assert.doesNotMatch(p!.text, /No reminders today|Quiet night|^morning/);
+
+  // Only chat to go by and no model: the app has nothing of its own to say, so it stays silent.
+  const chatOnly = new Store(':memory:');
+  chatOnly.addMessage('telegram', { role: 'user', text: 'hey' }, new Date(T0.getTime() - 60_000));
+  assert.equal(await new Dashboard(chatOnly, new ScriptBrain(new Error('down')), TZ, now).compose(), undefined);
+});
+
+test('L8 the second morning: yesterday\'s brief in the chat is not "last night", and a follow-up planned for later is not asked early', async () => {
+  let t = T0.getTime();
+  const now = () => new Date(t);
+  const store = new Store(':memory:');
+  store.addMessage('telegram', { role: 'user', text: 'hey' }, new Date(t - 60_000));
+  store.addFollowup(new Date(t + 3 * 86_400_000), 'Drive kaisi rahi?', now());
+  const brain = new ScriptBrain('<caption>c</caption><text>t</text>');
+  const board = new Dashboard(store, brain, TZ, now);
+  const first = await board.compose();
+  assert.equal(first?.how, 'text');
+  assert.doesNotMatch(brain.notes[0]!, /Drive kaisi rahi/);
+  // As the scheduler does once it went out.
+  store.addMessage('telegram', { role: 'assistant', text: `${BRIEF_MARK}\nt`, tainted: true }, new Date(t + 6 * 60_000));
+  board.sent(now());
+  t += 86_400_000;
+  assert.equal(await board.compose(), undefined, 'a quiet day after a brief sends nothing');
 });

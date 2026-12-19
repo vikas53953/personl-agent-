@@ -55,19 +55,40 @@ test('T2 "breaks" with the price above the level means a fall through it', async
   assert.equal((await traps.tick()).length, 1);
 });
 
-test('T3 a stale quote or a failing feed fires nothing, and the trap turns blind', async () => {
+test('T3 a failing feed fires nothing and turns the trap blind only after five minutes of failed reads; an old quote still fires', async () => {
   const { feed, traps, pass } = setup();
   traps.add({ ...NIFTY, side: 'above' });
-  feed.prices.set('NIFTY 50', 24500);
-  feed.ageMs = TRAP_LIMITS.freshMs + 1000;
+  feed.prices.set('NIFTY 50', 23900);
   assert.deepEqual(await traps.tick(), []);
+  // The PC slept for an hour: no read failed, so nothing is blind.
+  pass(3_600_000);
   assert.equal(traps.blind().length, 0);
   feed.fail = true;
+  assert.deepEqual(await traps.tick(), []);
+  assert.equal(traps.blind().length, 0, 'one failed read is not blind yet');
   pass(TRAP_LIMITS.blindMs + 1000);
   assert.deepEqual(await traps.tick(), []);
   assert.equal(traps.blind().length, 1);
   feed.fail = false;
-  feed.ageMs = 0;
+  feed.prices.set('NIFTY 50', 24500);
+  feed.ageMs = 10 * 60_000; // a page that runs ten minutes behind
+  assert.equal((await traps.tick()).length, 1);
+  assert.equal(traps.blind().length, 0);
+});
+
+test('T3b a shut market is not read and is not blind; the same trap twice is refused', async () => {
+  const { store, feed, now, pass } = setup();
+  let open = false;
+  const gated = { name: 'gated', quote: (s: string) => feed.quote(s), open: () => open };
+  const traps = new Traps(store, gated, now);
+  assert.equal(traps.add({ ...NIFTY, side: 'above' }).ok, true);
+  assert.deepEqual(traps.add({ ...NIFTY, side: 'above' }), { ok: false, why: 'same' });
+  feed.prices.set('NIFTY 50', 24100);
+  pass(TRAP_LIMITS.blindMs * 3);
+  assert.deepEqual(await traps.tick(), []);
+  assert.deepEqual(feed.calls, []);
+  assert.equal(traps.blind().length, 0);
+  open = true;
   assert.equal((await traps.tick()).length, 1);
 });
 
@@ -94,7 +115,7 @@ test('T5 limits and bad input are refused; fired traps are listed for the summar
   assert.deepEqual(traps.add({ ...NIFTY, symbol: ' ' }), { ok: false, why: 'bad_symbol' });
   assert.deepEqual(traps.add({ ...NIFTY, line: '' }), { ok: false, why: 'no_words' });
   for (let i = 0; i < TRAP_LIMITS.armed; i++) assert.equal(traps.add({ ...NIFTY, level: 24000 + i, side: 'above' }).ok, true);
-  assert.deepEqual(traps.add(NIFTY), { ok: false, why: 'full' });
+  assert.deepEqual(traps.add({ ...NIFTY, level: 30000 }), { ok: false, why: 'full' });
   feed.prices.set('NIFTY 50', 24000);
   assert.equal((await traps.tick()).length, 1);
   const again = new Traps(store, feed, now);

@@ -20,6 +20,10 @@ import type { PriceFeed, Quote } from './traps.js';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const FETCH_MS = 8000;
 const NSE_COOKIE_MS = 10 * 60_000;
+/** One read of NSE's index page serves every index trap of a round. */
+const NSE_SHARE_MS = 5000;
+/** After NSE did not answer it is left alone this long, and Yahoo is asked directly. */
+const NSE_REST_MS = 5 * 60_000;
 const NSE_HOSTS = ['https://www.nseindia.com', 'https://www.nseindia.in'];
 
 export interface Resolved {
@@ -44,7 +48,6 @@ const INDICES: Record<string, { nse: string; yahoo: string; shown: string }> = {
 };
 const YAHOO_ONLY: Record<string, { yahoo: string; shown: string }> = {
   sensex: { yahoo: '^BSESN', shown: 'Sensex' },
-  gold: { yahoo: 'GC=F', shown: 'Gold (COMEX)' },
   usdinr: { yahoo: 'USDINR=X', shown: 'USD/INR' },
   dollar: { yahoo: 'USDINR=X', shown: 'USD/INR' },
   nasdaq: { yahoo: '^IXIC', shown: 'Nasdaq' },
@@ -89,12 +92,23 @@ export class FreeFeed implements PriceFeed {
   name = 'free public quotes';
   private cookie = '';
   private cookieAt = 0;
+  private nseRead: { at: number; rows: Promise<{ rows: Map<string, number>; at: Date }> } | undefined;
+  private nseDownAt = -Infinity;
   private nseHost = NSE_HOSTS[0]!;
 
   constructor(
     private get: Fetch = fetch,
     private now: () => Date = () => new Date(),
   ) {}
+
+  /** Indian indices and shares trade Monday to Friday, 9:15 to 15:30 India time: read from 9:00 to 15:45 only. Everything else is always read. */
+  open(symbol: string, at: Date): boolean {
+    if (!symbol.startsWith('nse:') && !/^yahoo:.*\.(NS|BO)$/.test(symbol) && !/^yahoo:\^(NSE|BSE|CNX|INDIAVIX)/.test(symbol)) return true;
+    const ist = new Date(at.getTime() + 330 * 60_000);
+    const day = ist.getUTCDay();
+    const mins = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+    return day >= 1 && day <= 5 && mins >= 9 * 60 && mins <= 15 * 60 + 45;
+  }
 
   async quote(symbol: string, signal?: AbortSignal): Promise<Quote> {
     const at = symbol.indexOf(':');
@@ -146,19 +160,49 @@ export class FreeFeed implements PriceFeed {
     return { price, at: Number.isFinite(t) && t > 0 ? new Date(t * 1000) : this.now() };
   }
 
-  /** NSE gives its page data only to a visit that first opened the home page, so the cookies of one such visit are kept for ten minutes. */
+  /**
+   * NSE gives its page data only to a visit that first opened the home page, so the cookies of one such visit
+   * are kept for ten minutes. One read serves every index asked for within a few seconds, and after a failure
+   * NSE is left alone for five minutes so a page that hangs cannot eat the round.
+   */
   private async nse(index: string, signal?: AbortSignal): Promise<Quote> {
+    const t = this.now().getTime();
+    if (t - this.nseDownAt < NSE_REST_MS) throw new Error('NSE is resting after a failed read');
+    if (!this.nseRead || t - this.nseRead.at > NSE_SHARE_MS) {
+      const rows = this.nseAll(signal);
+      rows.catch(() => undefined);
+      this.nseRead = { at: t, rows };
+    }
+    let all: { rows: Map<string, number>; at: Date };
+    try {
+      all = await this.nseRead.rows;
+    } catch (e) {
+      this.nseDownAt = this.now().getTime();
+      this.nseRead = undefined;
+      throw e;
+    }
+    const price = all.rows.get(index);
+    if (price === undefined) throw new Error('index not in the answer');
+    return { price, at: all.at };
+  }
+
+  private async nseAll(signal?: AbortSignal): Promise<{ rows: Map<string, number>; at: Date }> {
     let last: unknown;
     for (const host of [this.nseHost, ...NSE_HOSTS.filter((h) => h !== this.nseHost)]) {
       try {
         if (!this.cookie || this.now().getTime() - this.cookieAt > NSE_COOKIE_MS || host !== this.nseHost) await this.warm(host, signal);
         const { body } = await this.json(`${host}/api/allIndices`, { Cookie: this.cookie, Referer: `${host}/market-data/live-market-indices` }, signal);
         const b = body as { data?: { index?: unknown; indexSymbol?: unknown; last?: unknown }[]; timestamp?: unknown };
-        const row = b.data?.find((r) => r.index === index || r.indexSymbol === index);
-        const price = Number(row?.last);
-        if (!Number.isFinite(price) || price <= 0) throw new Error('index not in the answer');
+        const rows = new Map<string, number>();
+        for (const r of b.data ?? []) {
+          const price = Number(r.last);
+          if (!Number.isFinite(price) || price <= 0) continue;
+          if (typeof r.index === 'string') rows.set(r.index, price);
+          if (typeof r.indexSymbol === 'string') rows.set(r.indexSymbol, price);
+        }
+        if (rows.size === 0) throw new Error('no index in the answer');
         this.nseHost = host;
-        return { price, at: nseTime(b.timestamp) ?? this.now() };
+        return { rows, at: nseTime(b.timestamp) ?? this.now() };
       } catch (e) {
         last = e;
         this.cookie = '';

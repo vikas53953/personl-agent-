@@ -12,13 +12,14 @@ emergency without a trap is "Jigri is about to stop working"; he names his news 
 
 | # | Check | How to run | Passes when | Evidence kept |
 |---|-------|-----------|-------------|---------------|
-| T1 | The free price pages answer from his PC | `node dist/tests/golden/feed-probe.js 3 20` (no AI). Once any time for coins, once Mon to Fri 9:15 am to 3:30 pm IST for NSE | Every name is read in all 3 rounds; Nifty and BTC quotes are under 180 s old; it prints which page answered for Nifty | The printed output |
-| T2 | A typed Hinglish trap is confirmed in one line and fires within a minute, once | `play.js <out> --chats 31 --runs 3` | All 4 bars of chat 31 in 3 of 3 runs; seconds from "price set" to the alert read from the transcript | Transcripts, bot logs, scorecard |
-| T3 | A trap that does not fire stays silent, and is cancelled in plain words | `--chats 32 --runs 3` | All bars, 3 of 3 | same |
-| T4 | A trap can be set right after a web answer | `--chats 33 --runs 3` | All bars, 3 of 3 | same |
-| T5 | A level already passed is said, not armed | `--chats 34 --runs 3` | All bars, 3 of 3 | same |
-| T6 | The morning brief is one picture dashboard with every part that has content and no empty part | `--chats 35 --runs 3` | All bars, 3 of 3, and the 3 pictures opened and read by a person or a model that can see them | Transcripts and the 3 pictures |
-| T7 | A morning with nothing to tell sends nothing | `--chats 36 --runs 3` | No message on its own, 3 of 3 | Transcripts |
+| T1 | The free price pages answer from his PC | `node dist/tests/traps/feed-probe.js 3 20` (no AI). Once any time for coins, once Mon to Fri 9:15 am to 3:30 pm IST for NSE | Every name is read in all 3 rounds; Nifty and BTC quotes are under 180 s old; it prints which page answered for Nifty | The printed output |
+| T2 | A typed Hinglish trap is confirmed in one line and fires within a minute, once | `play.js <out> --chats 50 --runs 3` | All 4 bars of chat 50 in 3 of 3 runs; seconds from "price set" to the alert read from the transcript | Transcripts, bot logs, scorecard |
+| T3 | A trap that does not fire stays silent, and is cancelled in plain words | `--chats 51 --runs 3` | All bars, 3 of 3 | same |
+| T4 | A trap can be set right after a web answer | `--chats 52 --runs 3` | All bars, 3 of 3 | same |
+| T5 | A level already passed is said, not armed | `--chats 53 --runs 3` | All bars, 3 of 3 | same |
+| T6 | The morning brief is one picture dashboard with every part that has content and no empty part | `--chats 54 --runs 3` | All bars, 3 of 3, and the 3 pictures opened and read by a person or a model that can see them | Transcripts and the 3 pictures |
+| T7 | After a hello nothing comes on its own (no check-in, no good-morning line) | `--chats 55 --runs 3` | No message on its own, 3 of 3. It does not cover a truly empty morning: that needs a second day and is only pre-checked in unit test L8 until the live bot shows it (L4) | Transcripts |
+| T7b | Two alerts in one message arm two traps | `--chats 56 --runs 3` | All bars, 3 of 3 | same |
 | T8 | An independent reviewer who did not build it has read the diff and this evidence | Reviewer agent | Every "do" finding fixed and re-run | The findings list |
 
 ## Step 2: on his live Jigri bot in his real Telegram (only after his go-live word). This is "done" (D1).

@@ -8,7 +8,7 @@ import type { Brief, BriefWriter } from './brief.js';
 import { deliveryChannel } from './channels/whatsapp/service.js';
 import { ONE_MESSAGE, dropFired, expireFired, expireUndo, firedButtons, newToken, noteFired, noteFiredMessage } from './reminder-taps.js';
 import type { Friend } from './followups.js';
-import type { Dash, Dashboard } from './dashboard.js';
+import { BRIEF_MARK, type Dash, type Dashboard } from './dashboard.js';
 import type { TrapWatch } from './trap-watch.js';
 import { addWaited, clearWaited } from './poll.js';
 
@@ -53,6 +53,7 @@ export class Scheduler {
   private ready: (Brief & { day: string }) | undefined;
   /** The dashboard brief of a day, written and drawn (or found empty) and waiting for its time. */
   private dash: { day: string; made: Dash | undefined; from: Date } | undefined;
+  private dashFails = 0;
   /** Reminders that went out but whose store update failed, so they are not sent twice. */
   private sent = new Set<string>();
 
@@ -254,10 +255,17 @@ export class Scheduler {
   /** As a picture with its caption where the chat app takes one (Telegram), as text anywhere else. */
   private async sendDash(owner: string, made: Dash): Promise<void> {
     // Kept in the chat as written from outside text (law 4): he can ask about it, and nothing in it can act.
-    const kept = `[morning brief]\n${made.text}`;
+    const kept = `${BRIEF_MARK}\n${made.text}`;
     const here = deliveryChannel(this.store);
-    if (made.png && this.channel.sendPhoto && this.channel.channel === 'telegram' && (here === 'telegram' || !this.store.getOwner(here))) {
-      await this.channel.sendPhoto(owner, made.png, made.caption || undefined, 'telegram');
+    // A picture the chat app has turned down three times goes as text instead: the brief is not lost to an upload.
+    if (made.png && this.dashFails < 3 && this.channel.sendPhoto && this.channel.channel === 'telegram' && (here === 'telegram' || !this.store.getOwner(here))) {
+      try {
+        await this.channel.sendPhoto(owner, made.png, made.caption || undefined, 'telegram');
+      } catch (e) {
+        this.dashFails++;
+        throw e;
+      }
+      this.dashFails = 0;
       try {
         this.store.addMessage('telegram', { role: 'assistant', text: kept, tainted: true }, this.now());
       } catch {
@@ -267,6 +275,7 @@ export class Scheduler {
       return;
     }
     await this.send(owner, made.text, kept, undefined, true);
+    this.dashFails = 0;
   }
 
   /** compose() never throws, but if anything else fails the plain reminders still go out. */
