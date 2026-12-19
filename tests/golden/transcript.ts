@@ -33,6 +33,8 @@ export interface Transcript {
   /** When it was recorded (ISO), and how: "telegram-web", "browser", "by-owner", or "trial" (the real bot and real AI against the recorder on his PC, see standin.ts; never counts as the live bot). */
   recordedAt: string;
   via: string;
+  /** The local day the chat was played on (YYYY-MM-DD), when the player knows it: days in lines and bars are filled in from it. */
+  day?: string;
   events: Event[];
 }
 

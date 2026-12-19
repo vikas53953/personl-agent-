@@ -99,15 +99,16 @@ export class Standin {
   }
 
   /** The owner sends a line. */
-  say(text: string): void {
+  /** `forwarded`: the line arrives as a message he forwarded from someone else, the way Telegram marks one. */
+  say(text: string, forwarded = false): void {
     const id = this.messageId++;
     const at = Date.now();
     if (this.t0 === undefined) this.t0 = at;
     this.ownerIndex.set(id, this.events.filter((e) => e.who === 'owner').length);
-    this.events.push({ t: at - this.t0, who: 'owner', kind: 'text', text });
+    this.events.push({ t: at - this.t0, who: 'owner', kind: 'text', text: forwarded ? `(a message he forwarded, written by someone else) ${text}` : text });
     this.lastSaid = at;
     this.typingSince = -1;
-    this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor(Date.now() / 1000), text, chat: { id: OWNER_ID, type: 'private' }, from: { id: OWNER_ID } } });
+    this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor(Date.now() / 1000), text, chat: { id: OWNER_ID, type: 'private' }, from: { id: OWNER_ID }, ...(forwarded ? { forward_origin: { type: 'hidden_user', sender_user_name: 'Someone', date: Math.floor(Date.now() / 1000) } } : {}) } });
     for (const w of this.waiting.splice(0)) w();
   }
 

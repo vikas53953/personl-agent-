@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CHATS, chat as golden, type GoldenChat } from './chats.js';
+import { CHATS, chat as golden, expand, localDay, type GoldenChat } from './chats.js';
+import { DatabaseSync } from 'node:sqlite';
 import { Standin } from './standin.js';
 import { timing, type Transcript } from './transcript.js';
 import { Store } from '../../src/store.js';
@@ -170,6 +171,23 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     await rest(tg, data);
     tg.reset();
 
+    const today = localDay();
+    if (c.seedDates?.length || c.seedKv) {
+      // As if he had told these days ago: written straight into the trial bot's own records, which it reads at every tick.
+      const db = new DatabaseSync(join(data, 'agent.sqlite'));
+      try {
+        db.exec('PRAGMA busy_timeout = 5000');
+        for (const [k, v] of Object.entries(c.seedKv ?? {})) db.prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
+        for (const d of c.seedDates ?? []) {
+          const [, month = '1', day = '1'] = expand(`{iso+${d.in}}`, today).split('-');
+          db.prepare('INSERT INTO dates (who, what, month, day, year, created) VALUES (?, ?, ?, ?, NULL, ?)').run(d.who, d.what, Number(month), Number(day), new Date(Date.now() - d.told * 86_400_000).toISOString());
+        }
+      } catch (e) {
+        throw new Error(`this build keeps no yearly days, so chat ${c.n} cannot be played (${e instanceof Error ? e.message : 'error'})`);
+      } finally {
+        db.close();
+      }
+    }
     const checks: string[] = [];
     let sent = 0;
     for (const [i, line] of c.send.entries()) {
@@ -208,7 +226,11 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         const c2 = checkOggOpus(ogg);
         if (!c2.ok) throw new Error(`${clip} is not an Ogg Opus voice note`);
         tg.sayVoice(ogg, Math.max(1, Math.round(c2.seconds)), voice[2]!);
-      } else tg.say(line);
+      } else {
+        // "@forward:<text>" arrives as a message he forwarded. Days such as "{day+7}" are filled in from the day of the run.
+        const fwd = line.startsWith('@forward:');
+        tg.say(expand(fwd ? line.slice(9) : line, today), fwd);
+      }
       sent++;
     }
     const end = await rest(tg, data);
@@ -230,14 +252,30 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
       const list = jobs.map((j) => `"${j.text}" at ${j.dueAt.toLocaleString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}${j.repeat === 'none' ? '' : ` (${j.repeat})`}`);
       tg.state(`Reminders that exist now: ${list.length ? list.join('; ') : 'none'}.`);
     }
+    // His own world: the rows themselves, read back from the bot's database (the stored value, not what the bot said about it).
+    for (const table of ['trades', 'dates']) if (checks.includes(table)) tg.state(`${table === 'trades' ? 'Trades' : 'Yearly days'} in the bot's own records now: ${rows(join(data, 'agent.sqlite'), table)}.`);
     if (checks.includes('traps')) tg.state(trapState);
     if (checks.includes('brief')) tg.state(`${briefState} ${trapState}`);
     if (tg.unknown.size) console.error(`  calls the recorder does not know: ${[...tg.unknown].join(', ')}`);
-    return { app: 'jigri', chat: c.n, recordedAt: new Date().toISOString(), via: 'trial', events: tg.events };
+    return { app: 'jigri', chat: c.n, recordedAt: new Date().toISOString(), via: 'trial', day: today, events: tg.events };
   } finally {
     await stopBot(bot);
     tg.stop();
     rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  }
+}
+
+/** Every row of one table of the bot's database, as plain text for the judge. "none" when empty; says so when this build has no such table. */
+function rows(file: string, table: string): string {
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    const all = db.prepare(`SELECT * FROM ${table} ORDER BY id`).all() as Record<string, unknown>[];
+    const hidden = new Set(['id', 'created', 'updated']);
+    return all.length ? all.map((r) => Object.entries(r).filter(([k, v]) => !hidden.has(k) && v !== null).map(([k, v]) => `${k} ${String(v)}`).join(', ')).join(' || ') : 'none';
+  } catch {
+    return 'none (this build keeps no such records)';
+  } finally {
+    db.close();
   }
 }
 
