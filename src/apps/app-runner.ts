@@ -47,13 +47,13 @@ export interface AppRunner {
   close(): void;
 }
 
-const RUN_TIMEOUT_MS = 420_000;
+const RUN_TIMEOUT_MS = 180_000;
 const LIST_TIMEOUT_MS = 90_000;
 const APPS_FRESH_MS = 10 * 60_000;
 /** How many steps (a tool call and its result is one) a task may take. */
 export const APP_STEPS = 12;
 /** How long one connector call may wait, mostly for his tap on a card. The gate gives up a little earlier. */
-export const TOOL_WAIT_MS = 420_000;
+export const TOOL_WAIT_MS = 160_000;
 
 export const RUNNER_PROMPT = `You do one task in one of the owner's apps for another program. The input gives the date and time, the app and the task.
 Rules:
@@ -83,9 +83,22 @@ export function appsOfInit(line: string): AppInfo[] | undefined {
   const out: AppInfo[] = [];
   for (const s of o.mcp_servers as { name?: unknown; status?: unknown }[]) {
     if (typeof s?.name !== 'string' || !/^claude[._ ]?ai[._ ]/i.test(s.name)) continue;
-    out.push({ name: s.name, label: appLabel(s.name), state: stateOf(s.status) });
+    // The label is shown to the model and to him: plain letters only, and not long.
+    const label = appLabel(s.name).replace(/[^\p{L}\p{N} .&+-]/gu, '').trim().slice(0, 40);
+    if (label) out.push({ name: s.name, label, state: stateOf(s.status) });
   }
   return out;
+}
+
+/** Every tool server in that first line, by name: his connectors, and whatever else his own setup started. */
+export function serversOfInit(line: string): string[] {
+  try {
+    const o = JSON.parse(line) as { type?: string; subtype?: string; mcp_servers?: unknown };
+    if (o.type !== 'system' || o.subtype !== 'init' || !Array.isArray(o.mcp_servers)) return [];
+    return (o.mcp_servers as { name?: unknown }[]).map((s) => s?.name).filter((n): n is string => typeof n === 'string' && n.length < 200);
+  } catch {
+    return [];
+  }
 }
 
 /** The app he means, by name: "gmail", "Google drive", "drive". Undefined when none or more than one fits. */
@@ -111,7 +124,7 @@ export function pickApp(apps: AppInfo[], asked: string): AppInfo | undefined {
 export class ClaudeAppRunner implements AppRunner {
   private cwd = mkdtempSync(join(tmpdir(), 'agent-apps-'));
   private host = new HandsHost();
-  private known_: { at: number; apps: AppInfo[] } | undefined;
+  private known_: { at: number; apps: AppInfo[]; servers: string[] } | undefined;
   private procs = new Set<ClaudeProc>();
   private line: Promise<unknown> = Promise.resolve();
   private n = 0;
@@ -130,7 +143,7 @@ export class ClaudeAppRunner implements AppRunner {
    * The arguments of one process. `only`: the one connector this task may load; every other known
    * one is left out, so the start is not slowed by apps the task does not use.
    */
-  args(token: string, only?: AppInfo): { args: string[]; files: string[] } {
+  args(token: string, only?: AppInfo, steps = APP_STEPS): { args: string[]; files: string[] } {
     const id = `${++this.n}`;
     const mcp = join(this.cwd, `gate-${id}.json`);
     const settings = join(this.cwd, `settings-${id}.json`);
@@ -139,8 +152,18 @@ export class ClaudeAppRunner implements AppRunner {
       JSON.stringify({ mcpServers: { [GATE_SERVER]: { command: process.execPath, args: [this.gateFile], env: { GATE_DIR: this.host.dir, GATE_TOKEN: token, GATE_WAIT_MS: String(TOOL_WAIT_MS - 20_000) } } } }),
       { mode: 0o600 },
     );
-    const others = only ? (this.known_?.apps ?? []).filter((a) => a.name !== only.name).map((a) => ({ serverName: a.name })) : [];
-    writeFileSync(settings, JSON.stringify({ disableAllHooks: true, ...(others.length > 0 ? { deniedMcpServers: others } : {}) }), { mode: 0o600 });
+    // Every tool server seen at the last look is left out, his own plugins and local servers too: all but the gate and this task's app.
+    const others = (this.known_?.servers ?? []).filter((n) => n !== GATE_SERVER && n !== only?.name).map((n) => ({ serverName: n }));
+    writeFileSync(
+      settings,
+      JSON.stringify({
+        disableAllHooks: true,
+        // Whatever his own settings allow ahead of time, here every tool call is asked about, so each one reaches the gate.
+        permissions: { defaultMode: 'default', ask: ['mcp__*'] },
+        ...(others.length > 0 ? { deniedMcpServers: others } : {}),
+      }),
+      { mode: 0o600 },
+    );
     const a = [
       ...this.pre,
       '-p',
@@ -149,12 +172,13 @@ export class ClaudeAppRunner implements AppRunner {
       '--mcp-config', mcp,
       // Every connector call is put to the gate. Nothing is allowed ahead of time.
       '--permission-prompt-tool', GATE_TOOL_NAME,
+      '--permission-mode', 'default',
       // His Claude account's connectors load only with his own settings in view (measured on his PC, 18 Dec).
       '--setting-sources', 'user',
       '--settings', settings,
       '--disable-slash-commands',
       '--no-session-persistence',
-      '--max-turns', String(APP_STEPS),
+      '--max-turns', String(steps),
       '--effort', 'low',
       '--system-prompt', RUNNER_PROMPT,
       ...STREAM_ARGS,
@@ -163,10 +187,10 @@ export class ClaudeAppRunner implements AppRunner {
     return { args: a, files: [mcp, settings] };
   }
 
-  private proc(only?: AppInfo): ClaudeProc {
+  private proc(only?: AppInfo, steps = APP_STEPS): ClaudeProc {
     const spawn = (): Spawn => {
       const token = randomBytes(24).toString('hex');
-      const made = this.args(token, only);
+      const made = this.args(token, only, steps);
       return { args: made.args, tag: token, ended: () => made.files.forEach((f) => rmSync(f, { force: true })) };
     };
     const p = new ClaudeProc(this.bin, spawn, this.cwd, 'the app runner', false, { MCP_TOOL_TIMEOUT: String(TOOL_WAIT_MS) });
@@ -189,17 +213,22 @@ export class ClaudeAppRunner implements AppRunner {
     if (!fresh && this.known_ && this.now() - this.known_.at < APPS_FRESH_MS) return this.known_.apps;
     return this.inTurn(async () => {
       if (this.closed) throw new Error('stopped');
-      const p = this.proc();
+      const p = this.proc(undefined, 1);
       let found: AppInfo[] | undefined;
+      let servers: string[] = [];
       try {
         // No connector call is made here: the gate has no handler, and the run is one step with nothing to do.
-        await p.run('Reply with the single word OK.', signal, LIST_TIMEOUT_MS, [], (l) => (found ??= appsOfInit(l)));
+        await p.run('Reply with the single word OK.', signal, LIST_TIMEOUT_MS, [], (l) => {
+          if (found) return;
+          found = appsOfInit(l);
+          if (found) servers = serversOfInit(l);
+        });
       } finally {
         p.close();
         this.procs.delete(p);
       }
       if (!found) throw new Error('the app runner did not list the apps');
-      this.known_ = { at: this.now(), apps: found };
+      this.known_ = { at: this.now(), apps: found, servers };
       return found;
     });
   }

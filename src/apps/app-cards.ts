@@ -3,11 +3,10 @@ import type { Store } from '../store.js';
 import { CARD, ID_RE, newProposalId, withLastLine } from '../actions/proposal.js';
 import { errText } from '../errors.js';
 import { formatTime } from '../time.js';
-import { callCard } from './policy.js';
 import { appLabel } from './policy.js';
 
 /** How long a card for an app action waits for his tap. The run that asked waits with it. */
-export const APP_CARD_MS = 2 * 60_000;
+export const APP_CARD_MS = 100_000;
 
 export const APP_CARD = {
   ask: 'Do this?',
@@ -27,6 +26,7 @@ interface Waiting {
   card: string;
   messageId: string | undefined;
   expires: number;
+  live: () => boolean;
   settle: (a: CardAnswer) => void;
   timer: NodeJS.Timeout;
 }
@@ -61,13 +61,16 @@ export class AppCards {
   }
 
   /**
-   * Shows the card and resolves when it is answered or its time is up. `afterReading`: the run has
-   * already read something in the app, so the card carries the warning line.
+   * Shows the card and resolves when it is answered or its time is up. `body` is the call as callCard()
+   * wrote it. `afterReading`: the run has already read something, so the card carries the warning line.
+   * `life`: the run this card belongs to. When its signal ends the card is closed, and a tap that comes
+   * when `live()` is no longer true approves nothing and the card says so.
    */
-  async ask(channel: Channel, chat: string, app: string, tool: string, input: Record<string, unknown>, afterReading: boolean): Promise<CardAnswer> {
+  async ask(channel: Channel, chat: string, app: string, tool: string, body: string, afterReading: boolean, life: { waitMs?: number; signal?: AbortSignal; live?: () => boolean } = {}): Promise<CardAnswer> {
     const id = newProposalId();
-    const expires = this.now().getTime() + this.waitMs;
-    const card = [callCard(app, tool, input), ...(afterReading ? ['', APP_CARD.warning] : []), '', APP_CARD.ask].join('\n');
+    const waitMs = Math.max(1, Math.min(this.waitMs, life.waitMs ?? this.waitMs));
+    const expires = this.now().getTime() + waitMs;
+    const card = [body, ...(afterReading ? ['', APP_CARD.warning] : []), '', APP_CARD.ask].join('\n');
     let messageId: string | undefined;
     try {
       messageId = await this.channel.send({ channel, to: chat, text: card, buttons: [{ label: CARD.approve, data: `ap:${id}` }, { label: CARD.cancel, data: `cx:${id}` }] });
@@ -86,18 +89,23 @@ export class AppCards {
         card,
         messageId,
         expires,
+        live: life.live ?? (() => true),
         settle: (a) => {
           if (!this.waiting.delete(id)) return;
           clearTimeout(w.timer);
+          life.signal?.removeEventListener('abort', onEnd);
           this.store.audit('approval', `app card ${id} ${a}`);
           this.store.addMessage(channel, { role: 'assistant', text: `Card result: ${a}` }, this.now());
           resolve(a);
         },
         timer: setTimeout(() => {
           void this.finish(w, 'expired', APP_CARD.expired);
-        }, this.waitMs),
+        }, waitMs),
       };
+      const onEnd = () => void this.finish(w, 'stopped', APP_CARD.stopped);
       this.waiting.set(id, w);
+      if (life.signal?.aborted) onEnd();
+      else life.signal?.addEventListener('abort', onEnd, { once: true });
     });
   }
 
@@ -114,8 +122,13 @@ export class AppCards {
       await ack(CARD.toastExpired);
       return this.finish(w, 'expired', APP_CARD.expired);
     }
+    // The run that asked is over (stopped, out of time): the card can approve nothing, and it does not say it did.
+    if (!w.live()) {
+      await ack(CARD.toastExpired);
+      return this.finish(w, 'stopped', APP_CARD.stopped);
+    }
     await ack();
-    if (tap.choice === 'cancel') return this.finish(w, 'cancelled', APP_CARD.cancelled);
+    if (tap.choice !== 'approve') return this.finish(w, 'cancelled', APP_CARD.cancelled);
     return this.finish(w, 'approved', APP_CARD.done(formatTime(this.now(), this.tz)));
   }
 
