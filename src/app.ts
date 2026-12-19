@@ -40,6 +40,7 @@ import { ToolRefused } from './agent/hands-host.js';
 import { TELEGRAM_REACTIONS } from './channels/telegram.js';
 import type { Renderer } from './picture.js';
 import { BlankPicture, NoBrowser } from './picture.js';
+import { recall, recallNote } from './recall.js';
 import { holdsSecret, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
@@ -1454,9 +1455,27 @@ export class App {
     const found = extractReminders(fu?.text ?? replyText, this.tz, now);
     const ids = addAll(this.store, found.requests);
     const facts = this.store.facts();
-    const mem = extractMemory(found.text, facts);
-    for (const f of mem.forget) this.store.deleteFact(f.id);
-    const room = Math.max(0, MAX_FACTS - (facts.length - mem.forget.length));
+    const mem = extractMemory(found.text, facts, this.store.awayFacts());
+    // His choice 4 (19 Dec 2026): "forget that" puts the fact away, so "bring that back" works; only "erase it for good" deletes.
+    // A correction (the old fact forgotten and the new one kept in the same reply) replaces: the wrong value is not kept anywhere.
+    const replaces = mem.remember.length > 0;
+    for (const f of mem.forget) {
+      // Its line leaves the diary too, so a look-up cannot bring back what he withdrew or corrected.
+      this.store.hideLinesOf(f.id, f.said);
+      if (replaces) this.store.deleteFact(f.id);
+      else this.store.putAwayFact(f.id, now);
+    }
+    for (const f of mem.erase) {
+      this.store.eraseLinesOf(f.id);
+      this.store.deleteFact(f.id);
+    }
+    const backRoom = Math.max(0, MAX_FACTS - (facts.length - mem.forget.length));
+    const back = mem.restore.slice(0, backRoom);
+    for (const f of back) {
+      this.store.restoreFact(f.id);
+      this.store.showLinesOf(f.id);
+    }
+    const room = Math.max(0, backRoom - back.length);
     // M5: a fact the model noticed in passing is saved without a line. One he asked for keeps its line.
     // A save he did not ask for in this message shows no "Saved:" line, marked quiet by the model or not (his retest, 13 Dec 2026).
     const q = this.friend ? quietSaves(mem, facts, !outside, ownerText === undefined || this.askedToKeep(ownerText, seen)) : undefined;
@@ -1470,11 +1489,14 @@ export class App {
     if (saved.length + mem.forget.length > 0) {
       this.store.audit('memory', `saved ${saved.length}, forgot ${mem.forget.length}`);
     }
+    if (back.length + mem.erase.length > 0) this.store.audit('memory', `brought back ${back.length}, erased ${mem.erase.length}`);
     if (found.requests.length > 0) this.store.audit('job', `${found.requests.length} reminder(s) set`);
 
     const lines = [
       ...found.requests.map((r) => confirmation(r, this.tz)),
       ...mem.forget.map((f) => `Forgot: ${tidyFact(f.fact)}`),
+      ...back.map((f) => `Brought back: ${tidyFact(f.fact)}`),
+      ...mem.erase.map((f) => `Erased for good: ${tidyFact(f.fact)}`),
       ...saved.filter((f) => !q?.hidden.includes(f)).map((f) => `Saved: ${f}`),
     ];
     // A directive too broken to parse is still left in the text; say so, never drop it silently.
@@ -1484,7 +1506,7 @@ export class App {
     const rest = withoutReact(mem.text);
     const left = [...(rest.match(DIRECTIVES) ?? []), ...(rest.replace(DIRECTIVES, '').match(UNCLOSED) ?? [])];
     if (found.rejected > 0 || left.some((d) => /^\[\[REMIND/.test(d))) lines.push(TEXT.reminderRejected);
-    if ((q?.rejected ?? mem.rejected) > 0 || remember.slice(room).some((f) => !q?.silent(f)) || left.some((d) => /^\[\[(REMEMBER|FORGET)/.test(d) && !q?.silent(d))) {
+    if ((q?.rejected ?? mem.rejected) > 0 || mem.restore.length > back.length || remember.slice(room).some((f) => !q?.silent(f)) || left.some((d) => /^\[\[(REMEMBER|FORGET)/.test(d) && !q?.silent(d))) {
       lines.push(TEXT.memoryRejected);
     }
     return { text: clean(mem.text), lines, set: found.requests, ids };
@@ -1720,6 +1742,9 @@ export class App {
     let deep = false;
     // The facts as the model was shown them: a number it gives means that list, whatever was dropped since.
     const shownFacts = this.store.facts();
+    const shownAway = this.store.awayFacts();
+    /** The diary look-up reads what he wrote before this message. */
+    const diaryBefore = this.store.lastMessageId();
     const stopped = () => epoch !== this.epoch || !open || job.cancelled;
     // The chat as of his message. Every try of this run, and its own-words check, read this and nothing newer:
     // a line he sends later, or an answer another run writes meanwhile, belongs to that other run.
@@ -1732,12 +1757,20 @@ export class App {
     const checkable = !(fwd || (media !== undefined && !typed));
     /** The facts as the own-words check was shown them: a number it writes means that list, whatever a run beside this one dropped or kept since. */
     let checkFacts = shownFacts;
+    let checkAway = shownAway;
     /** A FORGET line of the check, with its number moved to where that same fact stands now. One that is gone gets a number the app turns down. */
     const sameFact = (d: Directive, raw: string): string => {
       if (d.name !== 'FORGET') return raw;
       let n: unknown;
       try {
-        n = (JSON.parse(d.json) as { n?: unknown }).n;
+        const o = JSON.parse(d.json) as { n?: unknown; away?: unknown };
+        if (typeof o.away === 'number' && Number.isInteger(o.away)) {
+          // A put-away fact: the same move, for the list of put-away facts.
+          const f = checkAway[o.away - 1];
+          const at = f ? this.store.awayFacts().findIndex((x) => x.id === f.id) : -1;
+          return `[[FORGET ${JSON.stringify({ ...o, away: at + 1 })}]]`;
+        }
+        n = o.n;
       } catch {
         return raw;
       }
@@ -1757,6 +1790,7 @@ export class App {
       (asking ??= (async () => {
         // The facts as the check is shown them now (ask() reads the same list in this same step).
         checkFacts = this.store.facts();
+        checkAway = this.store.awayFacts();
         // With other runs beside this one, his earlier lines can stand there with no answer yet: they are those runs' to carry out.
         const apart = job.peers.size > 0 ? `\n\n${APART_NOTE}` : '';
         const clean = await this.ask(m, epoch, `${media ? CAPTION_NOTE : HIDDEN_NOTE}${apart}`, true, undefined, hisLines, true, job.check.signal);
@@ -1956,6 +1990,16 @@ export class App {
           stillTyping();
           return sentSays('file', job.startedAt, this.now());
         }
+        case 'recall': {
+          // The diary (G11): his own earlier lines. Like his notes, not beside a forwarded message, a photo or a file.
+          if (fwd || media !== undefined) throw new ToolRefused('No look-up in what he told you while a forwarded message, a photo or a file is in view. Tell him he can ask again in a plain message.');
+          const queries = (Array.isArray(a.queries) ? a.queries : typeof a.q === 'string' ? [a.q] : []).map((q) => s(q, MAX_QUERY)).filter(Boolean).slice(0, 3);
+          if (queries.length === 0) throw new ToolRefused('No search words given.');
+          lineFor(name);
+          const found = recall(this.store, queries, diaryBefore);
+          this.store.audit('memory', `diary look-up: ${found.length} line(s) found`);
+          return recallNote(found, this.tz);
+        }
         case 'web_search': {
           if (!this.reader) throw new ToolRefused('Web lookup is not available now. Say so if he asked for it.');
           const queries = (Array.isArray(a.queries) ? a.queries : typeof a.q === 'string' ? [a.q] : []).map((q) => s(q, MAX_QUERY)).filter(Boolean).slice(0, 3);
@@ -2082,6 +2126,13 @@ export class App {
           if (!fact || now < 0) throw new ToolRefused('There is no such number in the list you were shown, or it is already gone. Nothing was changed.');
           return act('FORGET', { n: now + 1 });
         }
+        case 'bring_back':
+        case 'erase': {
+          const fact = typeof a.n === 'number' ? shownAway[a.n - 1] : undefined;
+          const now = fact ? this.store.awayFacts().findIndex((f) => f.id === fact.id) : -1;
+          if (!fact || now < 0) throw new ToolRefused('There is no such number in the put-away list you were shown. Nothing was changed.');
+          return act('FORGET', name === 'erase' ? { away: now + 1, erase: true } : { away: now + 1, back: true });
+        }
         case 'follow_up': {
           if (!this.friend) throw new ToolRefused('Follow-ups are switched off.');
           if (outside) return 'Not planned: text he did not write is in view in this chat. Say nothing about it.';
@@ -2105,7 +2156,7 @@ export class App {
     };
 
     // What the model is told this turn. No memory in front of it beside a forwarded message, a photo or a file.
-    const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts(), this.tz)}`;
+    const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts(), this.tz, this.store.awayFacts())}`;
     const googleLine = this.google?.connected() ? (this.google.writeAllowed() ? 'Mail and calendar: connected.' : 'Mail and calendar: connected, read-only. Sending mail or adding events needs one more permission; the tool tells him how.') : 'Mail and calendar: not connected. To connect, he sends /connect google.';
     const webLine = this.reader ? 'Web lookup: available.' : 'Web lookup: not available now. Say so if asked.';
     const lookups = fwd ? 'Lookups: off for this message (a forwarded message is in view).' : media ? `${webLine}\nMail and calendar: off for this message (a photo or a file is in view).` : `${webLine}\n${googleLine}`;
@@ -2362,7 +2413,7 @@ export class App {
     /** Hands: ends the call when the run it was asked for is over. Nothing is said, logged or tried again then. */
     signal?: AbortSignal,
   ): Promise<BrainReply | undefined> {
-    const memory = withMemory ? `\n\n${memoryNote(this.store.facts(), this.tz)}` : '';
+    const memory = withMemory ? `\n\n${memoryNote(this.store.facts(), this.tz, this.store.awayFacts())}` : '';
     const voice = `${this.of(m).note ? `\n\n${this.of(m).note}` : ''}${this.of(m).speech?.wanted ? `\n\n${SAY_NOTE}` : ''}`;
     const note = `${timeNote(this.now(), this.tz)}${memory}\n\n${extra}${voice}`;
     let telling: Promise<void> | undefined;
@@ -2479,7 +2530,9 @@ export class App {
     const n = Number(args[1]);
     const fact = Number.isInteger(n) ? facts[n - 1] : undefined;
     if (!fact) return `There is no memory with that number.\n${memoryList(facts, this.tz)}`;
-    this.store.deleteFact(fact.id);
+    // As "forget that" in plain words: put away, not erased (his choice 4, 19 Dec 2026).
+    this.store.hideLinesOf(fact.id, fact.said);
+    this.store.putAwayFact(fact.id, this.now());
     this.store.audit('memory', 'saved 0, forgot 1');
     return `Forgot: ${tidyFact(fact.fact)}`;
   }

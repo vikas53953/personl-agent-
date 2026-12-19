@@ -12,6 +12,7 @@ import type { Step } from './agent/steps.js';
 /** What each tool is shown as. A tool not listed here changes nothing. */
 const WORDS: Record<string, string> = {
   web_search: 'searching the web',
+  recall: 'thinking back',
   send_picture: 'drawing the picture',
   send_file: 'writing the file',
   read_mail: 'checking your mail',

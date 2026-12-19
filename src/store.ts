@@ -203,6 +203,10 @@ export class Store {
     // The owner's own message a fact was saved from (14 Dec 2026). Older facts have none.
     const mem = this.db.prepare('PRAGMA table_info(memory)').all() as unknown as { name: string }[];
     if (!mem.some((c) => c.name === 'said')) this.db.exec('ALTER TABLE memory ADD COLUMN said TEXT');
+    // When he had a fact put away ("forget that", 19 Dec 2026). Null: the fact is in use.
+    if (!mem.some((c) => c.name === 'away_at')) this.db.exec('ALTER TABLE memory ADD COLUMN away_at TEXT');
+    // The fact a chat line belongs to once he had that fact put away: such a line is out of the diary look-up.
+    if (!cols.some((c) => c.name === 'away_fact')) this.db.exec('ALTER TABLE messages ADD COLUMN away_fact INTEGER');
   }
 
   getOwner(channel: Channel): string | undefined {
@@ -232,9 +236,60 @@ export class Store {
   /** The most recent turns, oldest first. One thread across all channels. `tainted` is set only when true. */
   recentMessages(limit: number): ChatTurn[] {
     const rows = this.db
-      .prepare('SELECT role, text, tainted FROM messages ORDER BY id DESC LIMIT ?')
+      .prepare('SELECT role, text, tainted FROM messages WHERE away_fact IS NULL ORDER BY id DESC LIMIT ?')
       .all(limit) as unknown as { role: ChatTurn['role']; text: string; tainted: number }[];
     return rows.reverse().map((r) => (r.tainted === 1 ? { role: r.role, text: r.text, tainted: true } : { role: r.role, text: r.text }));
+  }
+
+  /** The id of the newest message, or 0. */
+  lastMessageId(): number {
+    const row = this.db.prepare('SELECT MAX(id) AS id FROM messages').get() as { id: number | null } | undefined;
+    return Number(row?.id ?? 0);
+  }
+
+  /**
+   * The diary look-up (src/recall.ts): the lines he typed himself that hold at least one of the words, newest first.
+   * Never a forwarded message or a line written from outside text, never a command, never a line of a put-away fact.
+   */
+  ownLines(terms: readonly string[], before?: number, limit = 600): { id: number; text: string; at: Date }[] {
+    if (terms.length === 0) return [];
+    const like = terms.map(() => "lower(text) LIKE ? ESCAPE '\\'").join(' OR ');
+    const args = terms.map((t) => `%${t.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+    const rows = this.db
+      .prepare(
+        `SELECT id, text, at FROM messages WHERE role = 'user' AND tainted = 0 AND away_fact IS NULL AND text NOT LIKE '/%' AND id < ? AND (${like}) ORDER BY id DESC LIMIT ?`,
+      )
+      .all(before ?? Number.MAX_SAFE_INTEGER, ...args, limit) as unknown as { id: number; text: string; at: string }[];
+    return rows.map((r) => ({ id: Number(r.id), text: r.text, at: new Date(r.at) }));
+  }
+
+  /**
+   * He had a fact put away: the line of his it was saved from, and the answers up to his next line, leave the diary
+   * and the chat the model is shown. Returns how many lines were marked.
+   */
+  hideLinesOf(factId: number, said: string | undefined): number {
+    if (!said) return 0;
+    const head = said.endsWith('...') ? said.slice(0, -3) : said;
+    const mine = this.db
+      .prepare("SELECT id FROM messages WHERE role = 'user' AND away_fact IS NULL AND substr(replace(replace(text, char(10), ' '), '  ', ' '), 1, ?) = ? ORDER BY id")
+      .all(head.length, head) as unknown as { id: number }[];
+    let n = 0;
+    for (const { id } of mine) {
+      const next = this.db.prepare("SELECT MIN(id) AS id FROM messages WHERE role = 'user' AND id > ?").get(id) as { id: number | null } | undefined;
+      const r = this.db.prepare('UPDATE messages SET away_fact = ? WHERE id >= ? AND id < ? AND away_fact IS NULL').run(factId, id, Number(next?.id ?? Number.MAX_SAFE_INTEGER));
+      n += Number(r.changes);
+    }
+    return n;
+  }
+
+  /** "Bring that back": its lines are in the diary again. */
+  showLinesOf(factId: number): void {
+    this.db.prepare('UPDATE messages SET away_fact = NULL WHERE away_fact = ?').run(factId);
+  }
+
+  /** "Erase it for good": its lines are deleted. */
+  eraseLinesOf(factId: number): number {
+    return Number(this.db.prepare('DELETE FROM messages WHERE away_fact = ?').run(factId).changes);
   }
 
   addProposal(p: Proposal): void {
@@ -339,9 +394,18 @@ export class Store {
     this.db.prepare('INSERT INTO memory (fact, learned_at, said) VALUES (?, ?, ?)').run(noNul(fact), at.toISOString(), said ? noNul(said) : null);
   }
 
-  /** Everything remembered, oldest first. The position in this list is the number the owner sees. */
+  /** Everything remembered and in use, oldest first. The position in this list is the number the owner sees. A fact put away is not in it. */
   facts(): Fact[] {
-    const rows = this.db.prepare('SELECT id, fact, learned_at, said FROM memory ORDER BY id').all() as unknown as {
+    return this.factRows('away_at IS NULL', 'id');
+  }
+
+  /** The facts he had put away, in the order he did. Never used or mentioned; kept only so he can have one back, or erased. */
+  awayFacts(): Fact[] {
+    return this.factRows('away_at IS NOT NULL', 'away_at, id');
+  }
+
+  private factRows(where: string, order: string): Fact[] {
+    const rows = this.db.prepare(`SELECT id, fact, learned_at, said FROM memory WHERE ${where} ORDER BY ${order}`).all() as unknown as {
       id: number;
       fact: string;
       learned_at: string;
@@ -350,6 +414,17 @@ export class Store {
     return rows.map((r) => ({ id: Number(r.id), fact: r.fact, learnedAt: new Date(r.learned_at), ...(r.said ? { said: r.said } : {}) }));
   }
 
+  /** "Forget that": out of use from now on, and still there for "bring that back". */
+  putAwayFact(id: number, at: Date): void {
+    this.db.prepare('UPDATE memory SET away_at = ? WHERE id = ? AND away_at IS NULL').run(at.toISOString(), id);
+  }
+
+  /** "Bring that back": in use again. */
+  restoreFact(id: number): void {
+    this.db.prepare('UPDATE memory SET away_at = NULL WHERE id = ?').run(id);
+  }
+
+  /** Gone for good, in use or put away. */
   deleteFact(id: number): void {
     this.db.prepare('DELETE FROM memory WHERE id = ?').run(id);
   }

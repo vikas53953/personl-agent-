@@ -16,8 +16,12 @@ export interface MemoryChanges {
    * asked for). A fact written twice counts only when every copy of it is marked.
    */
   quiet: string[];
-  /** Facts to delete, already resolved from their list numbers. */
+  /** Facts to take out of use, already resolved from their list numbers. */
   forget: Fact[];
+  /** Facts he had put away and now wants back, resolved from the numbers of the put-away list. */
+  restore: Fact[];
+  /** Facts he had put away and now wants erased for good. */
+  erase: Fact[];
   rejected: number;
   /** M5: how many of `rejected` were REMEMBER lines marked quiet. */
   rejectedQuiet: number;
@@ -32,17 +36,28 @@ const QUIET_MARK = /"quiet"\s*:\s*true/;
  * replies to the owner's own words: text from mail or the web must never be
  * able to write memory (spec F2-5).
  */
-export function extractMemory(reply: string, facts: Fact[]): MemoryChanges {
+export function extractMemory(reply: string, facts: Fact[], away: Fact[] = []): MemoryChanges {
   const remember: string[] = [];
   const quiet: string[] = [];
   const forget: Fact[] = [];
+  const restore: Fact[] = [];
+  const erase: Fact[] = [];
   const loud = new Set<string>();
   let rejected = 0;
   let rejectedQuiet = 0;
 
   for (const m of reply.matchAll(FORGET)) {
-    const n = parse(m[1])?.n;
-    const fact = typeof n === 'number' && Number.isInteger(n) ? facts[n - 1] : undefined;
+    const o = parse(m[1]);
+    const int = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
+    if (o && 'away' in o) {
+      // A fact he had put away: {"away":2,"back":true} brings it back, {"away":2,"erase":true} erases it for good.
+      const fact = int(o.away) ? away[o.away - 1] : undefined;
+      const into = o.back === true && o.erase !== true ? restore : o.erase === true && o.back !== true ? erase : undefined;
+      if (fact && into && !restore.includes(fact) && !erase.includes(fact)) into.push(fact);
+      else rejected++;
+      continue;
+    }
+    const fact = int(o?.n) ? facts[o.n - 1] : undefined;
     if (fact && !forget.includes(fact)) forget.push(fact);
     else rejected++;
   }
@@ -62,7 +77,7 @@ export function extractMemory(reply: string, facts: Fact[]): MemoryChanges {
     }
   }
   const text = reply.replace(REMEMBER, '').replace(FORGET, '').replace(/\n{3,}/g, '\n\n').trim();
-  return { text, remember, quiet: quiet.filter((f) => !loud.has(f)), forget, rejected, rejectedQuiet };
+  return { text, remember, quiet: quiet.filter((f) => !loud.has(f)), forget, restore, erase, rejected, rejectedQuiet };
 }
 
 /** What usually follows "The owner" when the model writes a fact about him in the third person. */
@@ -100,7 +115,7 @@ export function holdsSecret(line: string): boolean {
 }
 
 /** The app's own line for a memory change: "Saved: ..." or "Forgot: ...". */
-export const MEMORY_LINE = /^(Saved|Forgot): /;
+export const MEMORY_LINE = /^(Saved|Forgot|Brought back|Erased for good): /;
 
 /** M5: what `quietSaves` settles for one reply. */
 export interface QuietSaves {
@@ -202,7 +217,20 @@ function dayOf(at: Date, tz: string): string {
  * each fact carries the day it was learned and, when the app kept it, the message he wrote.
  * A fact without a message is one the model worded itself: there are no words of his to quote.
  */
-export function memoryNote(facts: Fact[], tz?: string): string {
+export function memoryNote(facts: Fact[], tz?: string, away: Fact[] = []): string {
+  return `${activeNote(facts, tz)}${awayNote(away)}`;
+}
+
+/**
+ * The facts he told the agent to forget. They are out of use: shown to the model only so that "bring that back"
+ * or "erase it for good" can be carried out, each under its own number.
+ */
+export function awayNote(away: Fact[]): string {
+  if (away.length === 0) return '';
+  return `\n\nPut away because he told you to forget them. To you these are forgotten: never use, mention, hint at or confirm any of them, also not when he asks about that subject (you know nothing about it). They are listed for one purpose only: when he asks to have one back, or to have one erased for good.\n${away.map((f, i) => `A${i + 1}. ${tidyFact(f.fact)}`).join('\n')}`;
+}
+
+function activeNote(facts: Fact[], tz?: string): string {
   if (facts.length === 0) return 'What you remember about the owner: nothing yet.';
   const line = (f: Fact, i: number) => {
     const base = `${i + 1}. ${tidyFact(f.fact)}`;
