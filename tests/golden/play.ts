@@ -25,8 +25,30 @@ const opt = (name: string, dflt: string): string => {
   const i = args.indexOf(`--${name}`);
   return i >= 0 && args[i + 1] ? args[i + 1]! : dflt;
 };
+const HELP = `Plays golden chats on the whole real bot with the real AI and records what he would see, with times.
+
+usage: node dist/tests/golden/play.js <out folder> [--chats 1,2,8] [--runs 3] [--warm 45]
+       node dist/tests/golden/play.js --list
+
+  <out folder>   transcripts go to <out folder>/run<k>/jigri-NN.json, the bot's own log to jigri-NN.log.txt,
+                 pictures and files it sent to NN-<name> beside them
+  --chats        numbers from tests/golden/chats.ts (default: every chat this player can send)
+  --runs         how many times each chat is played (default 1)
+  --warm         seconds the fresh bot is left to start its model processes before his first line (default 45)
+  --list         prints the chats, which goal lines each checks and whether this player can send it
+
+Then: node dist/tests/golden/run.js <out folder>/run<k>   (blind judge and scorecard; real AI)
+Full guide: docs/golden/VERIFY.md`;
+if (args.includes('--help') || args.includes('-h')) {
+  console.log(HELP);
+  process.exit(0);
+}
+if (args.includes('--list')) {
+  for (const c of CHATS) console.log(`${String(c.n).padStart(2)}  ${c.needs || c.send.some((l) => /^@(photo|voice|script)/.test(l)) ? 'not playable yet' : 'playable        '}  ${JSON.stringify(c.send[0])}${c.send.length > 1 ? ` (+${c.send.length - 1} more)` : ''}`);
+  process.exit(0);
+}
 if (!out) {
-  console.error('usage: node dist/tests/golden/play.js <out folder> [--chats 1,2,8] [--runs 3] [--warm 45]');
+  console.error(HELP);
   process.exit(2);
 }
 const runs = Math.max(1, Number(opt('runs', '1')));
