@@ -34,6 +34,8 @@ export interface AppRunOptions {
   signal?: AbortSignal;
   /** The date and time in his zone, so "today" is his today. */
   clock?: string;
+  /** For the check on his PC only (tests/real-ai/apps-check.ts): every output line of the process. It holds what the app gave, so it is never logged. */
+  watch?: (line: string) => void;
 }
 
 /** What uses his connected apps. The app passes `gate`; nothing reaches an app without it. */
@@ -252,7 +254,7 @@ export class ClaudeAppRunner implements AppRunner {
       };
       try {
         const input = `${opts.clock ? `Now: ${opts.clock}\n` : ''}App: ${app.label}\nTask: ${task}`;
-        const out = await p.run(input, opts.signal, RUN_TIMEOUT_MS, [], undefined, (token) => this.host.begin(handler, token));
+        const out = await p.run(input, opts.signal, RUN_TIMEOUT_MS, [], opts.watch, (token) => this.host.begin(handler, token));
         const parsed = resultOf(out);
         const text = (parsed?.result ?? '').trim();
         if (!parsed || parsed.is_error || !text) throw new Error('the app runner failed'); // never carry model text into logs
