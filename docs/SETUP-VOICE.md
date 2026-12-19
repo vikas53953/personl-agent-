@@ -6,6 +6,24 @@ Marks: **(PC)** means do it on the computer where the agent runs. **(Phone)** me
 
 It needs about 1 GB of downloads and about 2 GB of free memory while a voice note is being heard.
 
+## Sarvam (the pick taken on 19 Dec; made for mixed Hindi and English)
+
+Nothing to download. Sarvam, an Indian speech company, listens to your voice note and speaks the answer in an Indian voice. Claude, on your plan, still decides what the answer is. Your voice notes are sent to Sarvam. You get Rs 100 of free credit at sign-up; after that a voice note with a spoken answer costs about Rs 1. There is no monthly fee.
+
+1. **(Computer)** Sign up at dashboard.sarvam.ai and create an API key.
+2. **(PC)** Open the `.env` file in the agent's folder and add these lines, with your key after the last `=`:
+
+   ```
+   VOICE_ENABLED=1
+   VOICE_CLOUD=sarvam
+   SARVAM_API_KEY=
+   ```
+
+3. **(PC)** Save and restart the agent. Never send the key in a chat.
+4. **(Phone)** Send a voice note. Jigri answers it, and a voice note comes back with the answer. Send `/voice off` if you want text only.
+
+To try another voice, add `VOICE_CLOUD_VOICE=` with a voice name from Sarvam's voice list, and restart. `VOICE_CLOUD_TTS_MODEL=bulbul:v3` switches to the older voice model, which has its own voice names.
+
 ## The quick way: a cloud voice model (your choice, 11 Dec)
 
 Nothing to download. A voice model at OpenAI or Google listens to your voice note and speaks the answer. Claude, on your plan, still decides what the answer is. Your voice notes are sent to the company you pick, and each one costs a little (well under one US cent for a short note).
