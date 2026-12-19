@@ -64,12 +64,24 @@ export interface DashboardOptions {
   shown?: (symbol: string) => string;
   readerMs?: number;
   modelMs?: number;
+  /**
+   * Days of his own that are due to be told (a birthday today, an anniversary in a week), from another part of the
+   * program. Each is told inside the brief instead of as a line of its own; `done` is called once the brief really
+   * went out, so a day is never marked told because of a brief that failed.
+   */
+  days?: (now: Date) => DueDay[];
+}
+
+export interface DueDay {
+  line: string;
+  done: () => void;
 }
 
 interface Parts {
   chat: string[];
   reminders: string[];
   waited: Waited[];
+  days: string[];
   armed: string[];
   fired: string[];
   blind: string[];
@@ -84,6 +96,8 @@ const LAST = 'dash_last_at';
 
 export class Dashboard {
   private running = new Set<AbortController>();
+  /** The days told in the brief that was composed last, marked as told when it goes out. */
+  private told: DueDay[] = [];
 
   constructor(
     private store: Store,
@@ -107,6 +121,13 @@ export class Dashboard {
   /** The scheduler calls this once the brief really went out. */
   sent(at: Date): void {
     this.store.setKv(LAST, at.toISOString());
+    for (const d of this.told.splice(0)) {
+      try {
+        d.done();
+      } catch {
+        this.store.audit('error', 'brief: a day could not be marked as told');
+      }
+    }
   }
 
   /** Undefined: there is nothing to tell him this morning, so nothing is sent. */
@@ -144,6 +165,13 @@ export class Dashboard {
     const blindIds = new Set(traps?.blind().map((t) => t.id));
     const topics = newsTopics(this.store);
     const city = this.opts.reader ? briefCity(this.store) : undefined;
+    let days: DueDay[] = [];
+    try {
+      days = this.opts.days?.(now) ?? [];
+    } catch {
+      this.store.audit('error', 'brief: his days could not be read, left out today');
+    }
+    this.told = days;
 
     const [news, google, weather] = await Promise.all([
       Promise.all(topics.map((t) => this.read(`${t} latest news today`, NEWS_CHARS, signal).then((text) => ({ topic: t, text })))),
@@ -159,6 +187,7 @@ export class Dashboard {
         .map((m) => `${formatTime(m.at, this.tz)} ${m.role === 'user' ? 'he' : 'you'}: ${m.tainted ? '(text from a web page, mail, photo, file or forward; not shown)' : m.text.replace(/\s+/g, ' ').slice(0, CHAT_LINE)}`),
       reminders: this.store.pendingJobs().slice(0, 12).map((j) => `${formatWhen(j.dueAt, this.tz)}${j.repeat === 'none' ? '' : ` (${j.repeat})`}: ${j.outside ? '(a reminder set from a card)' : j.text}`),
       waited: readWaited(this.store, now),
+      days: days.map((d) => d.line.replace(/\s+/g, ' ').slice(0, 200)),
       armed: (traps?.armed() ?? []).map((t) => `${shown(t.symbol)} ${t.side === 'below' ? 'below' : t.side === 'above' ? 'above' : 'crossing'} ${showPrice(t.level)}${t.lastPrice !== undefined ? `, last seen ${showPrice(t.lastPrice)}` : ''}${blindIds.has(t.id) ? ' (BLIND: no live price right now)' : ''}`),
       fired: (traps?.firedSince(since) ?? []).map((t) => `${shown(t.symbol)} ${t.side} ${showPrice(t.level)} fired ${formatWhen(new Date(t.firedAt ?? 0), this.tz)} at ${showPrice(t.firedPrice ?? 0)}`),
       blind: (traps?.blind() ?? []).map((t) => shown(t.symbol)),
@@ -196,6 +225,7 @@ export class Dashboard {
   /** The brief with no model: the parts the app itself knows, in plain words. Empty when it knows none (only chat, news or weather were there). */
   plain(p: Parts): string {
     const lines: string[] = [];
+    if (p.days.length) lines.push(p.days.join(' '));
     if (p.fired.length) lines.push(`Fired: ${p.fired.join('; ')}.`);
     if (p.reminders.length) lines.push(`Reminders: ${p.reminders.join('; ')}.`);
     if (p.waited.length) lines.push(`Was going to ask: ${p.waited.map((w) => w.text).join(' ')}`);
@@ -240,6 +270,7 @@ export class Dashboard {
       if (lines.length) own.push(`${title}\n${lines.map((l) => `- ${escapeTags(l)}`).join('\n')}`);
     };
     block('Chat between you and him since the last brief (oldest first, his time):', p.chat);
+    block('Days of his own he asked to be told about (say each one, with the name, near the top):', p.days);
     block('Price traps that FIRED since the last brief (he was told at that moment):', p.fired);
     block('Price traps still armed:', p.armed);
     block('His reminders that are still to come:', p.reminders);
@@ -283,7 +314,7 @@ Write in the language and script he uses in the chat (English if unsure), in you
 }
 
 function isEmpty(p: Parts): boolean {
-  return p.chat.length === 0 && p.reminders.length === 0 && p.waited.length === 0 && p.armed.length === 0 && p.fired.length === 0 && p.news.length === 0 && !p.events?.length && !p.mails?.length && !p.weather;
+  return p.chat.length === 0 && p.reminders.length === 0 && p.waited.length === 0 && p.days.length === 0 && p.armed.length === 0 && p.fired.length === 0 && p.news.length === 0 && !p.events?.length && !p.mails?.length && !p.weather;
 }
 
 /** Runs fn with a signal that aborts after ms, or when `outer` does, and gives up at that time even if fn ignores the signal. */

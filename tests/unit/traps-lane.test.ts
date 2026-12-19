@@ -232,3 +232,24 @@ test('L8 the second morning: yesterday\'s brief in the chat is not "last night",
   t += 86_400_000;
   assert.equal(await board.compose(), undefined, 'a quiet day after a brief sends nothing');
 });
+
+test('L9 a day of his that is due is told inside the brief, and marked as told only once the brief went out', async () => {
+  const now = () => T0;
+  const store = new Store(':memory:');
+  let marked = 0;
+  const brain = new ScriptBrain("<caption>mom's birthday today</caption>\n<text>Mom's birthday today.</text>");
+  const board = new Dashboard(store, brain, TZ, now, { days: () => [{ line: 'Mom: birthday today.', done: () => marked++ }] });
+  const d = await board.compose();
+  assert.ok(d, 'a morning with only a day of his is not an empty morning');
+  assert.match(brain.notes[0]!, /Mom: birthday today\./);
+  assert.equal(marked, 0, 'composed is not sent');
+  board.sent(T0);
+  assert.equal(marked, 1);
+  board.sent(T0);
+  assert.equal(marked, 1, 'marked once');
+
+  const failing = new Dashboard(store, new ScriptBrain(new Error('down')), TZ, now, { days: () => [{ line: 'Mom: birthday today.', done: () => marked++ }] });
+  assert.match((await failing.compose())?.text ?? '', /Mom: birthday today\./);
+  const broken = new Dashboard(store, new ScriptBrain('<text>x</text>'), TZ, now, { days: () => { throw new Error('x'); } });
+  assert.equal(await broken.compose(), undefined);
+});
