@@ -50,7 +50,13 @@ export class Standin {
       // The download of a voice note he sent: Telegram serves the bytes at /file/bot<token>/<path>.
       const file = /^\/file\/bot[^/]+\/(.+)$/.exec(req.url ?? '')?.[1];
       if (file !== undefined) {
-        const bytes = this.files.get(decodeURIComponent(file));
+        let name = '';
+        try {
+          name = decodeURIComponent(file);
+        } catch {
+          // A badly written address finds no file.
+        }
+        const bytes = this.files.get(name);
         res.writeHead(bytes ? 200 : 404, { 'content-type': 'application/octet-stream' });
         return void res.end(bytes ? Buffer.from(bytes) : undefined);
       }

@@ -1,6 +1,6 @@
 # Voice notes: setup
 
-This lets you send the agent a voice note on Telegram instead of typing. It turns your voice into text on your own PC. Your voice never goes to any outside service.
+This lets you send the agent a voice note on Telegram instead of typing. There are two ways. With a cloud speech service (Sarvam, OpenAI or Google, below) your voice notes are sent to that company. With the on-your-PC way at the end of this page, your voice never leaves the PC.
 
 Marks: **(PC)** means do it on the computer where the agent runs. **(Phone)** means do it in Telegram on your phone.
 
@@ -50,7 +50,7 @@ Nothing to download. A voice model at OpenAI or Google listens to your voice not
    ```
 
 3. **(PC)** Save and restart the agent. Never send the key in a chat.
-4. **(Phone)** Send a voice note. You should see a line starting `Heard: "` and then the answer. Send `/voice on` if you want the answer spoken too.
+4. **(Phone)** Send a voice note. You get the answer, and a voice note with the answer comes back too. Send `/voice off` for text only.
 
 With OpenAI the spoken answer is a normal voice bubble. With Google it arrives as a small sound file you tap to play, unless FFmpeg (below) is installed too.
 
@@ -91,7 +91,7 @@ If your PC is slow, the smaller model `ggml-small-q8_0.bin` (264 MB) is faster b
 ## Test it with one voice note
 
 8. **(Phone)** In your chat with the bot, hold the microphone button and say: "kal subah 7 baje yaad dilana gym jaana hai". Let go to send.
-9. **(Phone)** Within about 15 seconds you should first see a line that starts with `Heard: "` and roughly your words. Then the normal answer: a reminder for 7:00 am tomorrow.
+9. **(Phone)** Within about 15 seconds you should get the normal answer: a reminder for 7:00 am tomorrow. There is no line showing what was heard; if the answer does not fit what you said, it was heard wrong.
 10. **(Phone)** If you see "I cannot listen to voice notes on this computer yet. Please type it.", one of the paths in step 6 is wrong or the line `VOICE_ENABLED=1` is missing. Check each path, save, and restart.
 11. **(Phone)** If you see "I could not understand that voice note just now", send `/log` and tell us what the last lines say.
 
@@ -101,7 +101,7 @@ If your PC is slow, the smaller model `ggml-small-q8_0.bin` (264 MB) is faster b
 - Voice notes up to 5 minutes. Longer ones get "That voice note is too long for me."
 - Only the text is kept, never the sound.
 - On a Linux server the speech program is run with no network access. If the server cannot do that, voice notes get "I could not understand that voice note just now" and `/log` shows a speech engine error. You can add `VOICE_SANDBOX=off` to `.env` to run it without that wall; ask us first.
-- If the Heard line keeps writing Hindi in Urdu letters, change `VOICE_LANG=auto` to `VOICE_LANG=hi` and restart.
+- If Hindi keeps being heard as Urdu, change `VOICE_LANG=auto` to `VOICE_LANG=hi` and restart.
 
 ## Voice replies (optional, off by default)
 
@@ -116,4 +116,4 @@ The agent can also answer with a voice note, using a separate program called Pip
     VOICE_TTS_HI=C:\agent\data\voice\piper\hi_IN-priyamvada-medium.onnx
     ```
 
-14. **(Phone)** Type "kal ka plan bol ke batao". You get the text, then a voice note. Send `/voice on` to get a voice answer to every voice note you send, and `/voice off` to stop.
+14. **(Phone)** Type "kal ka plan bol ke batao". You get the text, then a voice note. A voice note you send always gets a voice answer; send `/voice off` to stop that and `/voice on` to bring it back.

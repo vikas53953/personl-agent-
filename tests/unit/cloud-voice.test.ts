@@ -182,6 +182,7 @@ test('cloud, Sarvam speaking: Opus at 24 kHz with no converter, WAV with one; th
   await assert.rejects(new SarvamSpeaker(KEY, undefined, undefined, true, o.f).speak('x', 'en'), /speech engine exit/, 'asked for WAV, got something else');
   await assert.rejects(new SarvamSpeaker(KEY, undefined, undefined, false, fake({ audios: [] }).f).speak('x', 'en'), /speech engine exit/);
   await assert.rejects(new SarvamSpeaker(KEY, undefined, undefined, false, fake({ audios: ['not base64 !!'] }).f).speak('x', 'en'), /speech engine exit/);
+  await assert.rejects(new SarvamSpeaker(KEY, undefined, undefined, false, w.f).speak('x', 'en'), /speech engine exit/, 'asked for Opus, got bytes Telegram would not show as a voice note');
   const none = fake({ audios: ['AAAA'] });
   await assert.rejects(new SarvamSpeaker(KEY, undefined, undefined, false, none.f).speak('x'.repeat(2501), 'en'), /speech engine exit/);
   assert.equal(none.calls.length, 0, 'too long a text is never sent');

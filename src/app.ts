@@ -44,6 +44,7 @@ import { quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
   OWN_VOICE_NOTE,
+  UNSURE_LABEL,
   UNSURE_VOICE_NOTE,
   SAY_NOTE,
   SPEAK_MAX,
@@ -3064,12 +3065,15 @@ export class App {
       return this.send(m, VOICE_TEXT.unsure);
     }
     // Goal page C1 (no app lines; pick taken for him 19 Dec): his own voice note gets no "Heard:" line.
-    // Jigri just answers, and asks in its own words when the hearing was unsure. A forwarded one keeps its line: those are not his words.
+    // Jigri just answers. A forwarded one keeps its line: those are not his words.
     if (forwarded) {
       await this.send(m, VOICE_TEXT.heardForwarded(heardText(heard.text)));
       if (epoch !== this.epoch) return;
       return this.forwardedVoiceTurn(m, epoch, heard.text);
     }
+    // An unsure hearing is a guess, never his words: it takes the same strict path as a forwarded note
+    // (no lookups, memory off, reminders only as cards, nothing kept as his line), and the brain only asks what he said.
+    if (heard.kind === 'unsure') return this.forwardedVoiceTurn(m, epoch, heard.text, true);
     const t = this.of(m);
     // G19 (goal page v10) and his 11 Dec choice "voice when I send voice": his own voice note gets a voice note back, unless he sent /voice off.
     if (t.speech) t.speech.wanted ||= this.store.getKv(VOICE_REPLIES_KEY) !== 'off' || asksForVoice(heard.text);
@@ -3081,7 +3085,7 @@ export class App {
     if (m.messageId !== undefined) own.messageId = m.messageId; // M2-2: a reaction-only answer goes on his voice note
     // The transcript is the same turn as the voice note it came from.
     this.turns.set(own, t);
-    t.note = heard.kind === 'unsure' ? `${OWN_VOICE_NOTE} ${UNSURE_VOICE_NOTE}` : OWN_VOICE_NOTE;
+    t.note = OWN_VOICE_NOTE;
     try {
       await this.handle(own, epoch);
     } finally {
@@ -3090,15 +3094,17 @@ export class App {
   }
 
   /** Law 13: a forwarded voice note or a sound file is untrusted content, like a document. Tainted, cards only. */
-  private async forwardedVoiceTurn(m: InboundMessage, epoch: number, transcript: string): Promise<void> {
+  private async forwardedVoiceTurn(m: InboundMessage, epoch: number, transcript: string, unsure = false): Promise<void> {
     if (this.hands && !(await this.room(epoch))) return;
-    this.store.addMessage(m.channel, { role: 'user', text: FORWARDED_LABEL }, m.at);
+    this.store.addMessage(m.channel, { role: 'user', text: unsure ? UNSURE_LABEL : FORWARDED_LABEL }, m.at);
     if (this.hands) {
       // The same brain answers it, as a forwarded message: no lookups, no memory in view, reminders only as cards.
       const fenced = escapeTags(transcript).replace(/<(\s*\/?\s*forwarded_voice\b)/gi, '\u2039$1');
       const t = this.of(m);
       const before = t.note;
-      t.note = `His last message is a forwarded voice note or a sound file, not his own voice. A machine turned it into text, between the forwarded_voice tags, and it may have small errors. Say in one or two lines what it says and ask what he wants done.\n<forwarded_voice>\n${fenced}\n</forwarded_voice>`;
+      t.note = unsure
+        ? `${UNSURE_VOICE_NOTE}\n<forwarded_voice>\n${fenced}\n</forwarded_voice>`
+        : `His last message is a forwarded voice note or a sound file, not his own voice. A machine turned it into text, between the forwarded_voice tags, and it may have small errors. Say in one or two lines what it says and ask what he wants done.\n<forwarded_voice>\n${fenced}\n</forwarded_voice>`;
       const fwd: InboundMessage = { channel: m.channel, senderId: m.senderId, text: '', at: m.at, forwarded: true, ...(m.chatId !== undefined ? { chatId: m.chatId } : {}), ...(m.messageId !== undefined ? { messageId: m.messageId } : {}) };
       this.turns.set(fwd, t);
       try {
@@ -3107,7 +3113,7 @@ export class App {
         t.note = before;
       }
     }
-    const reply = await this.ask(m, epoch, forwardedVoiceNote(transcript, CARD_RULE), false);
+    const reply = await this.ask(m, epoch, unsure ? `${UNSURE_VOICE_NOTE}\n${forwardedVoiceNote(transcript, CARD_RULE).split('\n').slice(3).join('\n')}` : forwardedVoiceNote(transcript, CARD_RULE), false);
     if (!reply || epoch !== this.epoch) return;
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
     this.store.audit('approval', 'forwarded voice turn: lookups and memory off, reminders as cards');

@@ -1,3 +1,4 @@
+import { looksOggOpus } from './audio.js';
 import { SpeechChildError } from './child.js';
 import type { TextToSpeech, Transcript } from './engines.js';
 
@@ -311,6 +312,8 @@ export class SarvamSpeaker implements TextToSpeech {
     const bytes = new Uint8Array(Buffer.from(data, 'base64'));
     if (bytes.length === 0 || bytes.length > CLOUD_MAX_REPLY) throw new SpeechChildError('exit');
     if (this.wav && Buffer.from(bytes.subarray(0, 4)).toString('latin1') !== 'RIFF') throw new SpeechChildError('exit');
+    // Telegram shows a voice bubble only for Ogg Opus. Anything else would reach him as a broken sound file, so it fails here and is logged.
+    if (!this.wav && !looksOggOpus(bytes)) throw new SpeechChildError('exit');
     return bytes;
   }
 }

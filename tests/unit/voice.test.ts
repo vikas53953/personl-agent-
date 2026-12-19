@@ -21,6 +21,7 @@ import {
   VOICE_MAX_BYTES,
   VOICE_MAX_SECONDS,
   VOICE_PREFIX,
+  UNSURE_LABEL,
   VOICE_REPLIES_KEY,
   VOICE_TEXT,
   asksForVoice,
@@ -458,20 +459,35 @@ test('S3-V7 and hostile 3: silence and hum: empty, [Music], (music), a music sig
   assert.deepEqual(await s.hear(voiceFile(oggOpus({ mark: 6 }))), [VOICE_TEXT.failed]);
 });
 
-test('S3-V8 (C1, 19 Dec): his own note under VOICE_MIN_P or in a loop: no app lines, the brain is told the hearing was unsure and asks itself; at VOICE_MIN_P: a normal turn; a forwarded unsure one keeps the fixed lines', async () => {
+test('S3-V8 (C1, 19 Dec): his own note under VOICE_MIN_P or in a loop: no app lines, and the guess is never his words: no reminder, no memory, nothing kept as his line; at VOICE_MIN_P: a normal turn; a forwarded unsure one keeps the fixed lines', async () => {
   const s = await paired({ engine: { '1': { text: GYM, p: 0.49 }, '2': { text: GYM, p: 0.5 }, '3': { text: 'ok ok ok ok ok ok ok ok', p: 0.95 } } });
-  s.brain.script = ['kya bola? dobara bol', 'ok', 'samjha nahi, phir se?'];
-  assert.deepEqual(await s.hear(voiceFile(oggOpus({ mark: 1 }))), ['kya bola? dobara bol']);
+  // The brain does what the guessed words ask, although it was told only to ask: the code must stop it.
+  s.brain.script = [`kya bola? dobara bol\n${REMIND_GYM}\n[[REMEMBER {"fact":"Goes to the gym at 7."}]]`, 'haan bol', 'ok', 'samjha nahi, phir se?'];
+  const first = await s.hear(voiceFile(oggOpus({ mark: 1 })));
+  // The old text-only brain adds its fixed line when the model tried something that was stopped; the hands brain (the live one) does not.
+  assert.equal(first[0]!.split('\n')[0], 'kya bola? dobara bol');
+  assert.ok(!first.some((t) => /^(Heard|Reminder set|Saved)/.test(t)), first.join(' | '));
   assert.equal(s.brain.calls.length, 1);
-  assert.match(s.brain.notes[0] ?? '', /not sure it heard him right/);
+  assert.match(s.brain.notes[0] ?? '', /was not sure of the words[\s\S]*<forwarded_voice>\n[\s\S]*kal subah 7 baje/);
+  assert.equal(s.store.pendingJobs().length, 0, 'a guessed voice note set a reminder');
+  assert.equal(s.store.facts().length, 0, 'a guessed voice note saved a memory');
+  const hist = s.store.recentMessages(10);
+  assert.ok(hist.some((t) => t.role === 'user' && t.text === UNSURE_LABEL));
+  assert.ok(!hist.some((t) => t.role === 'user' && t.text.includes(GYM)), 'the guess was kept as his words');
+  // His next typed line stands on its own: the guess is not in the history for it to confirm.
+  await s.say('haan');
+  assert.ok(!s.brain.calls.flat().some((t) => t.role === 'user' && t.text.includes(GYM)));
+  assert.equal(s.store.pendingJobs().length, 0);
+  assert.equal(s.store.facts().length, 0);
+  s.brain.script = ['ok', 'samjha nahi, phir se?'];
   const normal = await s.hear(voiceFile(oggOpus({ mark: 2 })));
   assert.deepEqual(normal, ['ok']);
-  assert.doesNotMatch(s.brain.notes[1] ?? '', /not sure it heard him right/);
-  assert.deepEqual(await s.hear(voiceFile(oggOpus({ mark: 3 }))), ['samjha nahi, phir se?']);
-  assert.match(s.brain.notes[2] ?? '', /not sure it heard him right/);
-  assert.equal(s.brain.calls.length, 3);
+  assert.doesNotMatch(s.brain.notes.at(-1) ?? '', /was not sure of the words/);
+  assert.equal((await s.hear(voiceFile(oggOpus({ mark: 3 }))))[0], 'samjha nahi, phir se?');
+  assert.match(s.brain.notes.at(-1) ?? '', /was not sure of the words/);
+  const calls = s.brain.calls.length;
   assert.deepEqual(await s.hear(voiceFile(oggOpus({ mark: 1 }), { forwarded: true })), [`Heard (not sure): "${GYM}"`, VOICE_TEXT.unsure]);
-  assert.equal(s.brain.calls.length, 3, 'an unsure forwarded note never reaches the brain');
+  assert.equal(s.brain.calls.length, calls, 'an unsure forwarded note never reaches the brain');
 });
 
 // ---------- S3-V10: nothing kept ----------

@@ -18,6 +18,7 @@ import { allowedToolNames, handTools } from '../../src/agent/hands-tools.js';
 import { browserArgs, clampSize, findBrowser, wrapHtml, NoBrowser } from '../../src/picture.js';
 import { Friend } from '../../src/followups.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
+import { fakeVoice, oggOpus, type FakeVoiceOptions } from './voice-fake.js';
 
 // M8: the brain has real tools ("hands"). Rows H-1.. in docs/feel/M8-hands.md.
 // These use a scripted stand-in for the model: a pre-check only. The proof is tests/real-ai/hands.test.ts.
@@ -74,7 +75,7 @@ const tryCall = async (call: ToolCall, name: string, args: Record<string, unknow
 
 const PNG = new Uint8Array(400).fill(7);
 
-async function paired(opts: { reader?: WebReader; picture?: boolean } = {}) {
+async function paired(opts: { reader?: WebReader; picture?: boolean; voice?: FakeVoiceOptions } = {}) {
   const store = new Store(':memory:');
   const brain = new FakeBrain();
   brain.delayMs = 1;
@@ -87,6 +88,7 @@ async function paired(opts: { reader?: WebReader; picture?: boolean } = {}) {
     hands,
     friend: new Friend(store, TZ, () => T0),
     ...(opts.reader ? { reader: opts.reader } : {}),
+    ...(opts.voice ? { voiceIn: fakeVoice(opts.voice).voiceIn } : {}),
     ...(opts.picture === false ? {} : { picture: async (html: string) => (drawn.push(html), PNG) }),
   });
   await app.start();
@@ -291,6 +293,30 @@ test('H-11 (law 4): a forwarded message gets no memory, no lookup, no memory cha
   assert.ok(!hands.runs.at(-1)!.note!.includes('HDFC'), 'no memory in front of the model beside a forwarded message');
   assert.equal(brain.calls.length, before, 'a forwarded message is never re-asked as if it were his words');
   assert.equal(store.recentMessages(1)[0]!.tainted, true);
+});
+
+test('G19 safety (review 19 Dec): a voice note of his that was not heard clearly takes the strict path on the hands brain: no lookup, no memory change, a reminder only as a card, the guess never kept as his words', async () => {
+  const web = reader();
+  const { app, hands, store, channel } = await paired({ reader: web, voice: { engine: { default: { text: 'kal subah 7 baje yaad dilana gym jaana hai', p: 0.2 } } } });
+  const out: string[] = [];
+  hands.steps.push(async (call) => {
+    out.push(await tryCall(call, 'web_search', { queries: ['gym'] }));
+    out.push(await tryCall(call, 'remember', { fact: 'Goes to the gym at 7.' }));
+    out.push(await tryCall(call, 'set_reminder', { at: '2026-12-15T07:00', text: 'gym' }));
+    return 'kya bola? dobara bol';
+  });
+  const bytes = oggOpus();
+  const voice: InboundFile = { kind: 'voice', size: bytes.length, forwarded: false, download: async () => bytes };
+  await app.enqueue({ ...say(''), files: [voice] });
+  assert.match(out[0]!, /REFUSED/);
+  assert.match(out[1]!, /Not changed/);
+  assert.match(out[2]!, /waits for his tap/);
+  assert.deepEqual(web.asked, []);
+  assert.equal(store.facts().length, 0);
+  assert.equal(store.pendingJobs().length, 0);
+  assert.match(hands.runs.at(-1)!.note!, /was not sure of the words/);
+  assert.ok(!store.recentMessages(10).some((t) => t.role === 'user' && t.text.includes('gym jaana')), 'the guess was kept as his words');
+  assert.ok(!channel.sent.some((m) => m.text.startsWith('Heard')));
 });
 
 function png(): Uint8Array {

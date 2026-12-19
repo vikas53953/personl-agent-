@@ -50,11 +50,14 @@ export const VOICE_PREFIX = '[voice note, machine transcript, may have small err
 export const FORWARDED_LABEL = '[forwarded voice note]';
 
 export const OWN_VOICE_NOTE =
-  "The owner's last message is his own voice note, turned into text by a machine on this computer, so it may have small errors. If the words do not make sense, ask him one short question instead of guessing. Answer in his language, in Roman script, as always.";
+  "The owner's last message is his own voice note, turned into text by a machine, so it may have small errors. If the words do not make sense, ask him one short question instead of guessing. Answer in his language, in Roman script, as always.";
 
-/** Added to OWN_VOICE_NOTE when the listener itself was not sure of the words. */
+/** What the chat history keeps for a voice note of his that was not heard clearly: never the guessed words. */
+export const UNSURE_LABEL = '[his voice note, not heard clearly]';
+
+/** The brain's note for his own voice note when the listener was not sure of the words. The guess follows between the forwarded_voice tags. */
 export const UNSURE_VOICE_NOTE =
-  'This time the machine was not sure it heard him right. Do nothing on these words (no reminder, no memory, no lookup) unless they clearly make sense; otherwise ask him in one short line, in your own voice, what he said.';
+  'His last message is his own voice note, but the machine that turned it into text was not sure of the words. Its guess is below between the forwarded_voice tags: a guess, not his words. Do nothing on it. Ask him in one short line, in your own voice and his language, what he said.';
 
 /** Spec T4: the model is told it may add one SAY line, only on a turn that will be spoken. */
 export const SAY_NOTE =
