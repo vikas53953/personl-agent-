@@ -125,10 +125,20 @@ async function rest(tg: Standin, data: string): Promise<'rested' | 'gave up'> {
 
 async function play(c: GoldenChat, dir: string): Promise<Transcript> {
   const data = mkdtempSync(join(tmpdir(), 'golden-data-'));
+  // What the trial bot's price source says, set by "@price:" lines (traps lane).
+  const pricesFile = join(data, 'trial-prices.json');
+  const prices: Record<string, number> = {};
+  for (const l of c.send) {
+    // Prices named before his first line are there when the bot starts.
+    if (!l.startsWith('@')) break;
+    const first = /^@price:(.+)=([\d.]+)$/.exec(l);
+    if (first) prices[first[1]!] = Number(first[2]);
+  }
+  writeFileSync(pricesFile, JSON.stringify(prices));
   const tg = new Standin(dir);
   const api = await tg.start();
   const bot = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', main], {
-    env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: data, AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10' },
+    env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: data, AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, ...(c.env ?? {}) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let printed = '';
@@ -168,6 +178,17 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         await sleep(Number(wait[1]) * 1000);
         continue;
       }
+      const price = /^@price:(.+)=([\d.]+)$/.exec(line);
+      if (price) {
+        prices[price[1]!] = Number(price[2]);
+        writeFileSync(pricesFile, JSON.stringify(prices));
+        tg.state(`The price of ${price[1]} was set to ${price[2]} now.`);
+        continue;
+      }
+      if (line === '@rest') {
+        if (sent > 0) await rest(tg, data);
+        continue;
+      }
       if (line === '@during') continue;
       if (line.startsWith('@check:')) {
         checks.push(line.slice(7));
@@ -195,6 +216,10 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     await stopBot(bot);
     const store = new Store(join(data, 'agent.sqlite'));
     const jobs = store.pendingJobs();
+    // Read back from the bot's own records (traps lane): what is armed, what fired, what waits for the brief.
+    const kv = (k: string): string => store.getKv(k) ?? '(nothing)';
+    const trapState = `Price traps in the bot's records now: ${kv('traps')}. Alerts written but not sent: ${kv('trap_alerts')}.`;
+    const briefState = `Brief: last sent on ${kv('brief_last')}, set for ${kv('brief_time')}. News he follows: ${kv('news_topics')}. Lines held for the brief: ${kv('poll_waited')}.`;
     // What the bot wrote in its own log for this chat (kinds and counts, never his words): why a line got no answer is read here.
     const audit = store.auditRows().map((r) => `${r.at} ${r.kind} ${r.detail}`);
     store.close();
@@ -205,6 +230,8 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
       const list = jobs.map((j) => `"${j.text}" at ${j.dueAt.toLocaleString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}${j.repeat === 'none' ? '' : ` (${j.repeat})`}`);
       tg.state(`Reminders that exist now: ${list.length ? list.join('; ') : 'none'}.`);
     }
+    if (checks.includes('traps')) tg.state(trapState);
+    if (checks.includes('brief')) tg.state(`${briefState} ${trapState}`);
     if (tg.unknown.size) console.error(`  calls the recorder does not know: ${[...tg.unknown].join(', ')}`);
     return { app: 'jigri', chat: c.n, recordedAt: new Date().toISOString(), via: 'trial', events: tg.events };
   } finally {
