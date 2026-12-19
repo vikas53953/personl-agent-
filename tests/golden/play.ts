@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CHATS, chat as golden, type GoldenChat } from './chats.js';
+import { SCRIPTS } from './memory-script.js';
 import { Standin } from './standin.js';
 import { timing, type Transcript } from './transcript.js';
 import { Store } from '../../src/store.js';
@@ -45,7 +46,7 @@ if (args.includes('--help') || args.includes('-h')) {
   process.exit(0);
 }
 if (args.includes('--list')) {
-  for (const c of CHATS) console.log(`${String(c.n).padStart(2)}  ${c.needs === 'speech' ? 'by number only  ' : c.needs || c.send.some((l) => /^@(photo|script)/.test(l)) ? 'not playable yet' : 'playable        '}  ${JSON.stringify(c.send[0])}${c.send.length > 1 ? ` (+${c.send.length - 1} more)` : ''}`);
+  for (const c of CHATS) console.log(`${String(c.n).padStart(2)}  ${c.needs === 'speech' ? 'by number only  ' : c.needs || c.send.some((l) => /^@photo/.test(l) || (l.startsWith('@script:') && !SCRIPTS[l.slice(8)])) ? 'not playable yet' : 'playable        '}  ${JSON.stringify(c.send[0])}${c.send.length > 1 ? ` (+${c.send.length - 1} more)` : ''}`);
   process.exit(0);
 }
 if (!out) {
@@ -56,11 +57,13 @@ const runs = Math.max(1, Number(opt('runs', '1')));
 const warmS = Math.max(0, Number(opt('warm', '45')));
 
 /** Chats the player can send today: typed lines only, and nothing that needs a source that is not connected. */
-const playable = (c: GoldenChat): boolean => !c.needs && c.send.every((s) => !/^@(photo|script)/.test(s));
+const playable = (c: GoldenChat): boolean => !c.needs && c.send.every((s) => !/^@photo/.test(s) && (!s.startsWith('@script:') || SCRIPTS[s.slice(8)] !== undefined));
 /** A voice chat needs a speech service set in .env and its clip on this computer, so it is played only when asked for by number. */
-const byNumber = (c: GoldenChat): boolean => c.needs === 'speech' && c.send.every((s) => !/^@(photo|script)/.test(s));
+const byNumber = (c: GoldenChat): boolean => c.needs === 'speech' && c.send.every((s) => !/^@photo/.test(s) && (!s.startsWith('@script:') || SCRIPTS[s.slice(8)] !== undefined));
+/** A long chat kept as a script, or one that restarts the bot (memory lane): played only when asked for by number, never in the default set. */
+const long = (c: GoldenChat): boolean => c.send.some((s) => s.startsWith('@script:') || s === '@restart');
 const wanted = opt('chats', '');
-const chats = wanted ? wanted.split(',').map((n) => golden(Number(n))) : CHATS.filter(playable);
+const chats = wanted ? wanted.split(',').map((n) => golden(Number(n))) : CHATS.filter((c) => playable(c) && !long(c));
 for (const c of chats) if (!playable(c) && !byNumber(c)) throw new Error(`golden chat ${c.n} cannot be played by this player yet (${c.needs ?? 'photo, voice or script'})`);
 
 /** His lines that come one after another without waiting for an answer, and the pause between them. */
@@ -137,17 +140,21 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
   writeFileSync(pricesFile, JSON.stringify(prices));
   const tg = new Standin(dir);
   const api = await tg.start();
-  const bot = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', main], {
-    env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: data, AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, ...(c.env ?? {}) },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
   let printed = '';
-  bot.stdout!.on('data', (d: Buffer) => (printed += d.toString()));
   let errors = '';
-  bot.stderr!.on('data', (d: Buffer) => {
-    errors += d.toString();
-    process.stderr.write(`  bot: ${d.toString()}`);
-  });
+  const boot = (): ChildProcess => {
+    const b = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', main], {
+      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: data, AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, ...(c.env ?? {}) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    b.stdout!.on('data', (d: Buffer) => (printed += d.toString()));
+    b.stderr!.on('data', (d: Buffer) => {
+      errors += d.toString();
+      process.stderr.write(`  bot: ${d.toString()}`);
+    });
+    return b;
+  };
+  let bot = boot();
   try {
     // Pairing, the way he did it once: /start, then the code from the bot's own console.
     const until = Date.now() + 60_000;
@@ -172,7 +179,26 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
 
     const checks: string[] = [];
     let sent = 0;
-    for (const [i, line] of c.send.entries()) {
+    // A script chat is its lines, written out (tests/golden/memory-script.ts).
+    const send = c.send.flatMap((l) => (l.startsWith('@script:') ? SCRIPTS[l.slice(8)]!() : [l]));
+    for (const [i, line] of send.entries()) {
+      if (line === '@restart') {
+        // The bot is stopped and started again on the same data folder, as after a reboot of his PC. He is still paired.
+        await rest(tg, data);
+        await stopBot(bot);
+        rmSync(join(data, 'trial-busy'), { force: true });
+        tg.state('@restart: the bot was stopped here and started again on the same data.');
+        const mark = printed.length;
+        bot = boot();
+        const until = Date.now() + 90_000;
+        while (!/Agent is running/.test(printed.slice(mark))) {
+          if (bot.exitCode !== null) throw new Error(`the trial bot ended at its restart:\n${printed.slice(mark)}`);
+          if (Date.now() > until) throw new Error('the trial bot did not start again');
+          await sleep(200);
+        }
+        await sleep(warmS * 1000);
+        continue;
+      }
       const wait = /^@wait:(\d+)$/.exec(line);
       if (wait) {
         await sleep(Number(wait[1]) * 1000);
@@ -195,7 +221,8 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         continue;
       }
       if (sent > 0) {
-        if (c.send[i - 1] === '@during') await sleep(DURING_MS);
+        if (send[i - 1] === '@restart') await sleep(500);
+        else if (send[i - 1] === '@during') await sleep(DURING_MS);
         else if (BURST_MS[c.n]) await sleep(BURST_MS[c.n]!);
         else await rest(tg, data);
       }
