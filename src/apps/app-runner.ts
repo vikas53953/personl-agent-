@@ -193,7 +193,7 @@ export class ClaudeAppRunner implements AppRunner {
       const made = this.args(token, only, steps);
       return { args: made.args, tag: token, ended: () => made.files.forEach((f) => rmSync(f, { force: true })) };
     };
-    const p = new ClaudeProc(this.bin, spawn, this.cwd, 'the app runner', false, { MCP_TOOL_TIMEOUT: String(TOOL_WAIT_MS) });
+    const p = new ClaudeProc(this.bin, spawn, this.cwd, 'the app runner', false, 1, { MCP_TOOL_TIMEOUT: String(TOOL_WAIT_MS) });
     this.procs.add(p);
     return p;
   }

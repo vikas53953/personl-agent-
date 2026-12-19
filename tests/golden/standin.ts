@@ -1,0 +1,273 @@
+import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { AddressInfo } from 'node:net';
+import type { Event } from './transcript.js';
+
+// A Bot API recorder on this computer (127.0.0.1 only), for the golden-chat player (play.ts).
+// The WHOLE real bot (src/main.ts: router, Telegram adapter, app, brain with the real AI) talks to it in place of
+// api.telegram.org. It answers each call the way Telegram does and writes down what the owner would see, with the
+// time: every bubble, edit, removal, reaction, typing sign, picture and file. So a chat can be played and timed
+// through the same path the live bot uses, again and again, without his phone.
+// It is NOT the live bot: the final check of page v10 (D1, D5) is still made on the live bot and by him.
+
+export const OWNER_ID = 424242;
+
+interface Sent {
+  id: number;
+  event: Event;
+}
+
+type Json = Record<string, unknown>;
+
+export class Standin {
+  private server: Server;
+  private updates: Json[] = [];
+  private waiting: (() => void)[] = [];
+  private updateId = 1;
+  private messageId = 100;
+  private t0: number | undefined;
+  private sent = new Map<number, Sent>();
+  /** Owner message id to its 0-based place among his messages. */
+  private ownerIndex = new Map<number, number>();
+  private reactionOn = new Map<number, Event>();
+  private typingSince = -1;
+  private pictures = 0;
+  /** Voice notes the owner sent in this chat, by the file id the bot asks for. */
+  private files = new Map<string, Uint8Array>();
+  /** Lines that stand where another line stood before (a status line that changed, or the answer written into it). */
+  private edited = new Set<Event>();
+  events: Event[] = [];
+  /** When the bot last made any call other than asking for new messages. */
+  lastCall = Date.now();
+  /** When the owner last sent a line. */
+  lastSaid = 0;
+  /** Calls the bot made that the recorder has no answer for (answered with a plain true). */
+  unknown = new Set<string>();
+
+  constructor(private dir: string) {
+    this.server = createServer((req, res) => {
+      // The download of a voice note he sent: Telegram serves the bytes at /file/bot<token>/<path>.
+      const file = /^\/file\/bot[^/]+\/(.+)$/.exec(req.url ?? '')?.[1];
+      if (file !== undefined) {
+        let name = '';
+        try {
+          name = decodeURIComponent(file);
+        } catch {
+          // A badly written address finds no file.
+        }
+        const bytes = this.files.get(name);
+        res.writeHead(bytes ? 200 : 404, { 'content-type': 'application/octet-stream' });
+        return void res.end(bytes ? Buffer.from(bytes) : undefined);
+      }
+      void this.handle(req).then(
+        (result) => {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, result }));
+        },
+        (e) => {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error_code: 400, description: e instanceof Error ? e.message : 'bad request' }));
+        },
+      );
+    });
+  }
+
+  async start(): Promise<string> {
+    await new Promise<void>((r) => this.server.listen(0, '127.0.0.1', r));
+    return `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+  }
+
+  stop(): void {
+    for (const w of this.waiting.splice(0)) w();
+    this.server.close();
+    this.server.closeAllConnections();
+  }
+
+  /** A new chat starts: what was recorded so far (pairing, warm-up) is dropped and the clock starts at his next message. */
+  reset(): void {
+    this.events = [];
+    this.t0 = undefined;
+    this.sent.clear();
+    this.ownerIndex.clear();
+    this.reactionOn.clear();
+    this.typingSince = -1;
+  }
+
+  private now(): number {
+    return this.t0 === undefined ? 0 : Date.now() - this.t0;
+  }
+
+  /** The owner sends a line. */
+  /** `forwarded`: the line arrives as a message he forwarded from someone else, the way Telegram marks one. */
+  say(text: string, forwarded = false): void {
+    const id = this.messageId++;
+    const at = Date.now();
+    if (this.t0 === undefined) this.t0 = at;
+    this.ownerIndex.set(id, this.events.filter((e) => e.who === 'owner').length);
+    this.events.push({ t: at - this.t0, who: 'owner', kind: 'text', text: forwarded ? `(a message he forwarded, written by someone else) ${text}` : text });
+    this.lastSaid = at;
+    this.typingSince = -1;
+    this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor(Date.now() / 1000), text, chat: { id: OWNER_ID, type: 'private' }, from: { id: OWNER_ID }, ...(forwarded ? { forward_origin: { type: 'hidden_user', sender_user_name: 'Someone', date: Math.floor(Date.now() / 1000) } } : {}) } });
+    for (const w of this.waiting.splice(0)) w();
+  }
+
+  /** The owner sends a voice note: the bot gets it the way Telegram hands one over (a file id, then getFile and the download). `words` is what was said, for the reader of the transcript. */
+  sayVoice(ogg: Uint8Array, seconds: number, words: string): void {
+    const id = this.messageId++;
+    const at = Date.now();
+    if (this.t0 === undefined) this.t0 = at;
+    this.ownerIndex.set(id, this.events.filter((e) => e.who === 'owner').length);
+    this.events.push({ t: at - this.t0, who: 'owner', kind: 'voice', text: `a voice note, ${seconds} s. He says: ${words}` });
+    this.lastSaid = at;
+    this.typingSince = -1;
+    const fileId = `voice-${id}`;
+    this.files.set(fileId, ogg);
+    this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor(Date.now() / 1000), voice: { file_id: fileId, file_unique_id: fileId, duration: seconds, mime_type: 'audio/ogg', file_size: ogg.length }, chat: { id: OWNER_ID, type: 'private' }, from: { id: OWNER_ID } } });
+    for (const w of this.waiting.splice(0)) w();
+  }
+
+  /** Something the player checked in the bot's own records after the chat (never shown in the chat). */
+  state(text: string): void {
+    this.events.push({ t: this.now(), who: 'agent', kind: 'state', text });
+  }
+
+  /** The player gave up waiting: a line that stands where a status line stood is still a status line, the job never delivered. */
+  undelivered(): void {
+    for (const e of this.edited) if (!e.removed) e.kind = 'status';
+  }
+
+  /** Has the bot sent words, a picture, a file or a voice note since his last line? */
+  answered(): boolean {
+    const last = this.events.map((e) => e.who).lastIndexOf('owner');
+    return this.events.slice(last + 1).some((e) => e.who === 'agent' && !e.removed && (e.kind === 'text' || e.kind === 'picture' || e.kind === 'file' || e.kind === 'voice'));
+  }
+
+  private async handle(req: IncomingMessage): Promise<unknown> {
+    const method = /^\/bot[^/]+\/(\w+)$/.exec(req.url ?? '')?.[1];
+    if (!method) throw new Error('not found');
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const raw = Buffer.concat(chunks);
+    const type = req.headers['content-type'] ?? '';
+    let body: Json = {};
+    let upload: { name: string; bytes: Uint8Array } | undefined;
+    if (type.startsWith('multipart/')) {
+      const form = await new Response(raw, { headers: { 'content-type': type } }).formData();
+      for (const [k, v] of form) {
+        if (typeof v === 'string') body[k] = v;
+        else upload = { name: v.name, bytes: new Uint8Array(await v.arrayBuffer()) };
+      }
+    } else if (raw.length) body = JSON.parse(raw.toString('utf8')) as Json;
+    if (method !== 'getUpdates') this.lastCall = Date.now();
+    return this.answer(method, body, upload);
+  }
+
+  private add(kind: Event['kind'], text: string): number {
+    const id = this.messageId++;
+    const event: Event = { t: this.now(), who: 'agent', kind, text };
+    this.events.push(event);
+    this.sent.set(id, { id, event });
+    return id;
+  }
+
+  private async answer(method: string, b: Json, upload?: { name: string; bytes: Uint8Array }): Promise<unknown> {
+    switch (method) {
+      case 'getMe':
+        return { id: 1, is_bot: true, first_name: 'Trial', username: 'golden_trial_bot' };
+      case 'getUpdates': {
+        const offset = Number(b.offset ?? 0);
+        this.updates = this.updates.filter((u) => (u.update_id as number) >= offset);
+        if (this.updates.length === 0) {
+          const ms = Math.min(Number(b.timeout ?? 0), 25) * 1000;
+          await new Promise<void>((r) => {
+            const t = setTimeout(r, ms);
+            this.waiting.push(() => {
+              clearTimeout(t);
+              r();
+            });
+          });
+        }
+        return [...this.updates];
+      }
+      case 'sendMessage': {
+        const rows = (b.reply_markup as { inline_keyboard?: { text: string }[][] } | undefined)?.inline_keyboard;
+        const buttons = rows?.length ? `\n[buttons: ${rows.flat().map((x) => x.text).join(' | ')}]` : '';
+        const quoted = b.reply_parameters ? '(quoting his message) ' : '';
+        return { message_id: this.add('text', `${quoted}${String(b.text ?? '')}${buttons}`) };
+      }
+      case 'editMessageText': {
+        // What stood there before was a line that changed under his eyes: a status line.
+        const old = this.sent.get(Number(b.message_id));
+        if (old) {
+          old.event.kind = 'status';
+          old.event.removed = true;
+          old.event.goneAt = this.now();
+        }
+        const event: Event = { t: this.now(), who: 'agent', kind: 'text', text: String(b.text ?? '') };
+        this.events.push(event);
+        this.sent.set(Number(b.message_id), { id: Number(b.message_id), event });
+        this.edited.add(event);
+        return { message_id: Number(b.message_id) };
+      }
+      case 'deleteMessage': {
+        const old = this.sent.get(Number(b.message_id));
+        if (old) {
+          old.event.kind = 'status';
+          old.event.removed = true;
+          old.event.goneAt = this.now();
+        }
+        return true;
+      }
+      case 'setMessageReaction': {
+        const id = Number(b.message_id);
+        const before = this.reactionOn.get(id);
+        if (before) {
+          before.removed = true;
+          before.goneAt = this.now();
+        }
+        this.reactionOn.delete(id);
+        const emoji = (b.reaction as { emoji?: string }[] | undefined)?.[0]?.emoji;
+        const on = this.ownerIndex.get(id);
+        if (emoji && on !== undefined) {
+          const event: Event = { t: this.now(), who: 'agent', kind: 'reaction', text: emoji, on };
+          this.events.push(event);
+          this.reactionOn.set(id, event);
+        }
+        return true;
+      }
+      case 'sendChatAction':
+      case 'sendMessageDraft': {
+        // Every "typing" sign is kept with its time (the chat app shows one for about 5 s), so the record says whether the sign stayed up while he waited.
+        this.events.push({ t: this.now(), who: 'agent', kind: 'typing', text: method === 'sendChatAction' ? 'typing' : 'writing preview' });
+        return true;
+      }
+      case 'sendPhoto':
+      case 'sendDocument':
+      case 'sendVoice': {
+        const kind = method === 'sendPhoto' ? 'picture' : method === 'sendVoice' ? 'voice' : 'file';
+        let saved = '';
+        if (upload) {
+          const name = `${String(++this.pictures).padStart(2, '0')}-${upload.name.replace(/[^\w.-]/g, '_')}`;
+          writeFileSync(join(this.dir, name), upload.bytes);
+          // What he sees: a picture in the chat, or a file with its name. The recorder's own file name is not part of the chat.
+          saved = kind === 'picture' ? 'a picture, shown in the chat' : kind === 'voice' ? 'a voice note' : `a file named ${upload.name}, ${Math.round(upload.bytes.length / 1024)} KB`;
+        }
+        const caption = b.caption ? ` Caption: ${String(b.caption)}` : '';
+        return { message_id: this.add(kind, `${saved}.${caption}`) };
+      }
+      case 'getFile': {
+        const bytes = this.files.get(String(b.file_id ?? ''));
+        if (!bytes) throw new Error('file not found');
+        return { file_id: b.file_id, file_unique_id: b.file_id, file_size: bytes.length, file_path: String(b.file_id) };
+      }
+      case 'answerCallbackQuery':
+      case 'setMyCommands':
+      case 'deleteWebhook':
+        return true;
+      default:
+        this.unknown.add(method);
+        return true;
+    }
+  }
+}

@@ -282,7 +282,7 @@ test('AP-12: the brain is told which apps it has, and the app tools exist only w
   assert.match(hands.notes[1]!, /His apps: Connected now: Gmail, Google Drive\. Need him to sign in again: Canva\./);
   assert.equal(runner.looked, 1);
   assert.match(appsNote([GMAIL]), /waits for his tap/);
-  const names = (apps: boolean) => handTools(['👍'], true, apps).map((t) => t.name);
+  const names = (apps: boolean) => handTools(['👍'], true, false, apps).map((t) => t.name);
   assert.equal(names(false).includes('use_app'), false);
   assert.deepEqual(names(true).slice(-3), ['use_app', 'my_apps', 'connect_app']);
 });
