@@ -32,10 +32,13 @@ Chats live in `tests/golden/chats.ts`: his lines, the bars the chat must meet an
 its chats there. Lines the player understands besides plain text: `@wait:<seconds>`, `@during` (sent while the answer
 before it is still being made), `@check:reminders` (reads the bot's own records after the chat),
 `@rest` (waits until the line before it is answered), `@price:<symbol>=<number>` (sets what the trial bot's price source says,
-for a price trap: `@price:nse:NIFTY 50=24012`, `@price:binance:BTCUSDT=95000`), `@check:traps` and `@check:brief` (read back the
-traps, held lines and brief day from the bot's records). A chat may carry `env` for its trial bot alone (chat 54 starts its day at 07:00). `@voice:<file> <the words said>` sends a real recorded voice note (Ogg Opus, as Telegram records it) from the folder `golden-clips` beside `.env`, or from `GOLDEN_CLIPS`; the clips stay on that computer and never go into the repository. Voice chats are played only when named with `--chats`, and need a speech service set in `.env`. Chats that need a photo
+for a price trap: `@price:nse:NIFTY 50=24012`, `@price:binance:BTCUSDT=95000`), `@restart` (stops the bot and starts it again on the same data, as after a reboot), `@script:<name>` (a long chat kept as a script; it and any chat with `@restart` are played only when named with `--chats`), `@check:traps` and `@check:brief` (read back the
+traps, held lines and brief day from the bot's records). `@check:trades` and `@check:dates` (read back the stored rows of his trading log and yearly days), `@forward:<text>` (the line arrives as a message he forwarded). Days are filled in from the day of the run: `{day+7}` reads "26 December", `{iso-3}` "2026-12-16", `{weekday+7}` "Saturday", `{tday-1}` / `{tiso-1}` the market day before the last one. A chat may set `need` (how many of its own bars must be met, for the page's "9 of 10" lines), `seedDates` (yearly days put into the trial bot's records as if told days ago) and `seedKv` (settings in the bot's records, such as the brief time). A chat may carry `env` for its trial bot alone (chat 54 starts its day at 07:00). `@voice:<file> <the words said>` sends a real recorded voice note (Ogg Opus, as Telegram records it) from the folder `golden-clips` beside `.env`, or from `GOLDEN_CLIPS`; the clips stay on that computer and never go into the repository. Voice chats are played only when named with `--chats`, and need a speech service set in `.env`. Chats that need a photo
 or a connected source are listed as not playable yet: add the directive to `play.ts` and the recorder
 (`standin.ts`) once, for everyone, instead of a private script.
+
+Chat numbers: below 30 is the common set, played when `--chats` is left out. 30 to 49 his own world and expert answers, 50s traps and
+morning brief, 60s memory, 70s voice: these are played only when named with `--chats`, and some need that lane's code in the build.
 
 ## Evidence
 
@@ -49,6 +52,15 @@ or a connected source are listed as not playable yet: add the directive to `play
 
 A number is reported with its run count and range, on a PC that was not shared, both sides built and run the same way.
 The verdict is one of: faster, slower, no measurable difference, inconclusive. One run is inconclusive.
+
+### Expert answers against Claude's own (G13)
+
+    node --disable-warning=ExperimentalWarning dist/tests/golden/reference.js <out>/run<k>
+
+records Claude's own answer to the ten expert questions (chats 35 to 43 and 45) as `claude-NN.json` beside the Jigri
+transcripts: the same real model, asked plainly, no persona, no tools. `run.js` then compares the two blind on
+expertise alone and the scorecard shows "Equal to Claude's own answer" (8 of 10 needed, fewer than 10 compared is
+"not measured"). Only chats marked `reference` are ever sent this way.
 
 ## Cleanup
 

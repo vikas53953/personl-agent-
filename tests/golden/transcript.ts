@@ -33,6 +33,8 @@ export interface Transcript {
   /** When it was recorded (ISO), and how: "telegram-web", "browser", "by-owner", or "trial" (the real bot and real AI against the recorder on his PC, see standin.ts; never counts as the live bot). */
   recordedAt: string;
   via: string;
+  /** The local day the chat was played on (YYYY-MM-DD), when the player knows it: days in lines and bars are filled in from it. */
+  day?: string;
   events: Event[];
 }
 
@@ -120,6 +122,7 @@ export function lines(t: Transcript): string[] {
       n++;
       out.push(`${at} owner: ${e.kind === 'text' ? e.text : `(${e.kind}) ${e.text}`}`);
     } else if (e.kind === 'reaction') out.push(`${at} friend put the reaction ${e.text} on owner message ${(e.on ?? n) + 1}${e.removed ? ' (later removed)' : ' (it stayed)'}`);
+    else if (e.kind === 'state' && e.text.startsWith('@restart')) out.push(`${at} (not shown to him) the friend's program was stopped here and started again, as after a reboot of his computer`);
     else if (e.kind === 'state') out.push(`${at} (checked in the app's own records after the chat, not shown to him) ${e.text}`);
     else if (e.kind === 'status') out.push(`${at} friend status line${e.removed ? ` (taken away again${e.goneAt !== undefined ? ` at ${(e.goneAt / 1000).toFixed(1)}s` : ''}; only one such line is in the chat at a time)` : ''}: ${e.text}`);
     else out.push(`${at} friend: ${e.kind === 'text' ? e.text : `(${e.kind}) ${e.text}`}`);
