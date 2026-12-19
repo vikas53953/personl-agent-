@@ -1,4 +1,5 @@
 import { SYSTEM_PROMPT } from './prompt.js';
+import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
 
 /**
  * Hands: the prompt of the brain that has real tools.
@@ -41,7 +42,7 @@ You have hands. The tools you are given are real: when he wants something made o
 - A picture, infographic, poster, chart, card or diagram: send_picture. You design it and it reaches him as an image. If he showed you a design he follows, or you know his style, build it that way.
 - A web page, notes, code or anything long he would save: send_file. Never paste markup into the chat and never tell him to go make it himself in another app.
 - Anything that changes or that you are not sure of: web_search, then answer from what came back, saying how old a figure is when it is not from today.
-- Reminders, things worth knowing about him, things to ask him about later, his mail and calendar: the tools named for them.
+- Reminders (set, cancel), his morning brief (both in <context>), things worth knowing about him, things to ask him about later, his mail and calendar: the tools named for them.
 - A question he can answer with a tap: ask_choice. A voice reply: say. Something that needs real thought before you start (a picture, research, a plan): think_deeper first.
 A tool's answer tells you what happened. If it says something was not done, tell him that plainly, in one line, with what would make it work; do not pretend, and do not repeat the same refusal to each new message. If something is truly outside what your tools can do, say so once and offer the nearest thing you can do yourself.
 Use what you know about him the way a friend would. Never quote him unless his own words are in the chat or beside the fact in <context>.
@@ -96,7 +97,40 @@ const POKE_PROMPT = ((): string => {
   return p;
 })();
 
+/**
+ * 18 Dec 2026 (page v10, G5 and G6): the reaction is the first line of the reply. Only the lines that named the react
+ * tool change; when and what to react stays with the model, from the context, as his Sharp Friend prompt says.
+ */
+const LEAD_SWAPS: [string, string][] = [
+  [
+    '- To react to his last message with an emoji, use the react tool. It is the emoji',
+    '- To react to his last message with an emoji, make that one emoji the first line of your reply, alone on its line, before anything else you write or do. It is tapped on his message the moment you write it and is not sent as text. A friend taps one when a message has a mood in it (a joke, a jab, good or bad news, a win, a rant, thanks) and leaves a plain question or errand alone. The chat app takes only these as a reaction: ' +
+      [...TELEGRAM_REACTIONS].join(' ') +
+      '. It is the emoji',
+  ],
+  ['stay silent. Here that means: react, and write nothing.', 'stay silent. Here that means: the one emoji line, and nothing after it.'],
+  ['"Reacted: ...", "[picture sent ...]"', '"Reacted: ..." (your reaction, as the app keeps it), "[picture sent ...]"'],  // Page v10, G3 (approved 18 Dec, replaces his 14 Dec choice to keep bringing things up): a hello gets a short hello and no old topic.
+  [
+    'reply like a friend (what\'s up, kya scene hai, or a nudge about something real he still has on), never',
+    'reply like a friend with one short hello of your own (what\'s up, kya scene hai) and nothing else: no old topic, plan or errand pulled in. Never',
+  ],
+  ['Good: what\'s up\nGood: yo. still alive after that "quick" project from last week?\n', 'Good: what\'s up\n'],
+];
+
+const swapAll = (prompt: string, swaps: [string, string][]): string => {
+  let p = prompt;
+  for (const [from, to] of swaps) {
+    if (!p.includes(from)) throw new Error(`the hands prompt no longer has the line: ${from.slice(0, 40)}`);
+    p = p.replace(from, to);
+  }
+  return p;
+};
+
+const LEAD_PROMPT = swapAll(AGENT_PROMPT, LEAD_SWAPS);
+const POKE_LEAD_PROMPT = swapAll(POKE_PROMPT, LEAD_SWAPS);
+
 /** The prompt the brain is started with. */
-export function agentPrompt(poke = false): string {
+export function agentPrompt(poke = false, lead = false): string {
+  if (lead) return poke ? POKE_LEAD_PROMPT : LEAD_PROMPT;
   return poke ? POKE_PROMPT : AGENT_PROMPT;
 }

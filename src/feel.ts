@@ -67,6 +67,11 @@ export interface Feel {
   statusHoldMs?: number;
   /** M11: an answer longer than a line or two is shown while it is written, where the chat app can (Telegram's message draft). */
   liveWriting?: boolean;
+  /**
+   * 18 Dec 2026 (page v10, G5 and G6): the brain's reaction is the first line of its reply, one emoji alone. The app taps it on his
+   * message the moment that line is written, about as fast as the first word, and it costs no tool call and no second model turn.
+   */
+  lead?: boolean;
 }
 
 /** What the live bot runs with. */
@@ -74,6 +79,26 @@ export const FEEL_ON: Feel = { burstMs: 2000, searching: true, stopSays: true, r
 
 /** What the live bot runs with from M11 on: FEEL_ON, texting like Poke, with a longer pause between two bubbles. */
 export const POKE_ON: Feel = { ...FEEL_ON, poke: true, bubbleMs: 1500, eyes: true, statusHoldMs: 20_000, liveWriting: true };
+
+/**
+ * What the live bot runs with from 18 Dec 2026 (the owner's approved page v10): no "seen" eyes on every message (G6);
+ * "typing" is the sign of life (G4); the one reaction is the brain's own, read from the context, tapped as it starts to write.
+ */
+export const ALIVE_ON: Feel = { ...POKE_ON, eyes: false, lead: true };
+
+/**
+ * `lead`: the reaction a reply opens with. Its first line, when that line is one allowed emoji and nothing else.
+ * While the reply is still being written (`whole` false) the line counts only once it has ended.
+ */
+export function leadReaction(text: string, whole: boolean): { emoji: string; rest: string } | undefined {
+  const t = text.replace(/^\s+/, '');
+  const nl = t.indexOf('\n');
+  if (nl < 0 && !whole) return undefined;
+  const first = (nl < 0 ? t : t.slice(0, nl)).trim();
+  if (!first || first.length > 16) return undefined;
+  const emoji = allowedEmoji(JSON.stringify({ emoji: first }));
+  return emoji ? { emoji, rest: nl < 0 ? '' : t.slice(nl + 1) } : undefined;
+}
 
 /**
  * M2-2: the model may answer with only [[REACT {"emoji":"👍"}]] when no words are needed.

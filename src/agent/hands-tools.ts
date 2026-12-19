@@ -16,8 +16,9 @@ export const HANDS_SERVER = 'hands';
 
 const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: 'string', description, ...extra });
 
-export function handTools(reactions: readonly string[], poke = false): HandTool[] {
-  return [
+/** `lead`: the reaction is the first line of the reply (src/feel.ts), so there is no react tool to spend a step on. */
+export function handTools(reactions: readonly string[], poke = false, lead = false): HandTool[] {
+  const all: HandTool[] = [
     {
       name: 'react',
       description: 'Put one emoji reaction on his latest message, the one a close friend would tap. Call it first, before anything slow. A reaction with no text after it is a complete answer when words would add nothing.',
@@ -104,6 +105,16 @@ export function handTools(reactions: readonly string[], poke = false): HandTool[
       inputSchema: { type: 'object', properties: { n: { type: 'number' } }, required: ['n'] },
     },
     {
+      name: 'cancel_reminder',
+      description: 'Cancel one of his pending reminders when he asks, by its number in the list in <context>. The app shows its own "Cancelled" line under your reply.',
+      inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'Number of the reminder in the list in <context>.' } }, required: ['n'] },
+    },
+    {
+      name: 'set_brief',
+      description: 'Change his morning brief when he asks: the time it comes ("HH:MM" from 07:00 to 11:59, or "off"), the city for its weather (or "off"). Give only what he wants changed. The app shows its own line under your reply.',
+      inputSchema: { type: 'object', properties: { time: str('"HH:MM" from 07:00 to 11:59, or "off".'), city: str('A city name, or "off".') } },
+    },
+    {
       name: 'follow_up',
       description: 'Plan one message you will send him first, later, about something real he left open. Or cancel a planned one by its number.',
       inputSchema: { type: 'object', properties: { at: str('Local time, YYYY-MM-DDTHH:MM'), text: str('The line you will send.'), cancel: { type: 'number', description: 'Number of a planned follow-up to cancel.' } } },
@@ -129,6 +140,7 @@ export function handTools(reactions: readonly string[], poke = false): HandTool[
       inputSchema: { type: 'object', properties: { title: str('Title'), start: str('YYYY-MM-DDTHH:MM'), end: str('YYYY-MM-DDTHH:MM'), where: str('Optional place') }, required: ['title', 'start', 'end'] },
     },
   ];
+  return lead ? all.filter((t) => t.name !== 'react') : all;
 }
 
 /** The names as Claude Code shows them to the model. */
