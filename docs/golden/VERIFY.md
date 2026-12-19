@@ -30,8 +30,11 @@ variables of the bot (`AGENT_MODEL`, `AGENT_EFFORT_DEEP`, `AGENT_ALIVE=0`, `AGEN
 
 Chats live in `tests/golden/chats.ts`: his lines, the bars the chat must meet and the goal lines it checks. A lane adds
 its chats there. Lines the player understands besides plain text: `@wait:<seconds>`, `@during` (sent while the answer
-before it is still being made), `@check:reminders`, `@check:trades`, `@check:dates` (read the bot's own records after the chat: the stored rows, not what the bot said), `@forward:<text>` (the line arrives as a message he forwarded). Days are filled in from the day of the run: `{day+7}` reads "26 December", `{iso-3}` "2026-12-16", `{weekday+7}` "Saturday", `{tday-1}` / `{tiso-1}` the market day before the last one. A chat may set `clock` ("07:26": the trial bot's time of day at its start), `need` (how many of its own bars must be met, for the page's "9 of 10" lines) and `seedDates` (yearly days put into the trial bot's records as if told days ago). Chats that need a photo,
-a voice note or a connected source are listed as not playable yet: add the directive to `play.ts` and the recorder
+before it is still being made), `@check:reminders` (reads the bot's own records after the chat),
+`@rest` (waits until the line before it is answered), `@price:<symbol>=<number>` (sets what the trial bot's price source says,
+for a price trap: `@price:nse:NIFTY 50=24012`, `@price:binance:BTCUSDT=95000`), `@check:traps` and `@check:brief` (read back the
+traps, held lines and brief day from the bot's records). `@check:trades` and `@check:dates` (read back the stored rows of his trading log and yearly days), `@forward:<text>` (the line arrives as a message he forwarded). Days are filled in from the day of the run: `{day+7}` reads "26 December", `{iso-3}` "2026-12-16", `{weekday+7}` "Saturday", `{tday-1}` / `{tiso-1}` the market day before the last one. A chat may set `need` (how many of its own bars must be met, for the page's "9 of 10" lines), `seedDates` (yearly days put into the trial bot's records as if told days ago) and `seedKv` (settings in the bot's records, such as the brief time). A chat may carry `env` for its trial bot alone (chat 54 starts its day at 07:00). `@voice:<file> <the words said>` sends a real recorded voice note (Ogg Opus, as Telegram records it) from the folder `golden-clips` beside `.env`, or from `GOLDEN_CLIPS`; the clips stay on that computer and never go into the repository. Voice chats are played only when named with `--chats`, and need a speech service set in `.env`. Chats that need a photo
+or a connected source are listed as not playable yet: add the directive to `play.ts` and the recorder
 (`standin.ts`) once, for everyone, instead of a private script.
 
 ## Evidence
