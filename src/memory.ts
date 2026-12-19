@@ -239,7 +239,22 @@ export function memoryNote(facts: Fact[], tz?: string, away: Fact[] = []): strin
  */
 export function awayNote(away: Fact[]): string {
   if (away.length === 0) return '';
-  return `\n\nPut away because he told you to forget them. To you these are forgotten: never use, mention, hint at or confirm any of them, also not when he asks about that subject (you know nothing about it). They are listed for one purpose only: when he asks to have one back, or to have one erased for good.\n${away.map((f, i) => `A${i + 1}. ${tidyFact(f.fact)}`).join('\n')}`;
+  // The newest twenty, each cut short: enough to tell which one he means, and no more of it in front of the model than that.
+  const from = Math.max(0, away.length - AWAY_SHOWN);
+  const short = (t: string) => (t.length > 90 ? `${t.slice(0, 90)}...` : t);
+  return `\n\nPut away because he told you to forget them. To you these are forgotten: never use, mention, hint at or confirm any of them, also not when he asks about that subject (you know nothing about it). They are listed for one purpose only: when he asks to have one back, or to have one erased for good.\n${away
+    .slice(from)
+    .map((f, i) => `A${from + i + 1}. ${short(tidyFact(f.fact))}`)
+    .join('\n')}`;
+}
+
+/** How many put-away facts the model is shown, newest last. */
+export const AWAY_SHOWN = 20;
+
+/** His own words ask for something to be forgotten, dropped or erased (not a correction of it). */
+const ASKS_TO_FORGET = /\b(forget|forgot|drop|erase|delete|remove|wipe|bhool\w*|bhul\w*|hata\w*|mita\w*)\b|\u092d\u0942\u0932/i;
+export function asksToForget(ownerText: string | undefined): boolean {
+  return ASKS_TO_FORGET.test(ownerText ?? '');
 }
 
 function activeNote(facts: Fact[], tz?: string): string {

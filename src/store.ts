@@ -256,35 +256,46 @@ export class Store {
 
   /**
    * The diary look-up (src/recall.ts): the lines he typed himself that hold at least one of the words, newest first.
-   * Never a forwarded message or a line written from outside text, never a command, never a line of a put-away fact.
+   * Never a forwarded message or a line written from outside text, never a command, never a line that came with a
+   * photo or file (its name is not his words), never a line of a put-away fact. A short word must begin a word.
    */
-  ownLines(terms: readonly string[], before?: number, limit = 600): { id: number; text: string; at: Date }[] {
+  ownLines(terms: readonly string[], before?: number, limit = 3000): { id: number; text: string; at: Date }[] {
     if (terms.length === 0) return [];
-    const like = terms.map(() => "lower(text) LIKE ? ESCAPE '\\'").join(' OR ');
-    const args = terms.map((t) => `%${t.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+    const esc = (t: string) => t.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`);
+    const like = terms.map((t) => (t.length < 4 ? "(' ' || lower(text) || ' ') LIKE ? ESCAPE '\\'" : "lower(text) LIKE ? ESCAPE '\\'")).join(' OR ');
+    // A short word must begin a word of his line ("ac" is not found inside "back").
+    const args = terms.map((t) => (t.length < 4 ? `% ${esc(t)}%` : `%${esc(t)}%`));
     const rows = this.db
       .prepare(
-        `SELECT id, text, at FROM messages WHERE role = 'user' AND tainted = 0 AND away_fact IS NULL AND text NOT LIKE '/%' AND id < ? AND (${like}) ORDER BY id DESC LIMIT ?`,
+        `SELECT id, text, at FROM messages WHERE role = 'user' AND tainted = 0 AND away_fact IS NULL AND text NOT LIKE '/%' AND text NOT LIKE '[%' AND id < ? AND (${like}) ORDER BY id DESC LIMIT ?`,
       )
       .all(before ?? Number.MAX_SAFE_INTEGER, ...args, limit) as unknown as { id: number; text: string; at: string }[];
     return rows.map((r) => ({ id: Number(r.id), text: r.text, at: new Date(r.at) }));
   }
 
+  /** His newest line with exactly this text, or undefined. */
+  ownLineId(text: string): number | undefined {
+    const row = this.db.prepare("SELECT MAX(id) AS id FROM messages WHERE role = 'user' AND text = ?").get(noNul(text)) as { id: number | null } | undefined;
+    return row?.id ? Number(row.id) : undefined;
+  }
+
   /**
    * He had a fact put away: the line of his it was saved from, and the answers up to his next line, leave the diary
-   * and the chat the model is shown. Returns how many lines were marked.
+   * and the chat the model is shown. `said` is his message with its white space made single (src/memory.ts, saidFor):
+   * the line must be that message, or begin with it when `said` was cut ("..."). Returns how many of his lines matched.
    */
   hideLinesOf(factId: number, said: string | undefined): number {
     if (!said) return 0;
-    const head = said.endsWith('...') ? said.slice(0, -3) : said;
-    const mine = this.db
-      .prepare("SELECT id FROM messages WHERE role = 'user' AND away_fact IS NULL AND substr(replace(replace(text, char(10), ' '), '  ', ' '), 1, ?) = ? ORDER BY id")
-      .all(head.length, head) as unknown as { id: number }[];
+    const cut = said.endsWith('...');
+    const head = cut ? said.slice(0, -3) : said;
+    const norm = (t: string) => t.replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const rows = this.db.prepare("SELECT id, text FROM messages WHERE role = 'user' AND tainted = 0 AND away_fact IS NULL ORDER BY id").all() as unknown as { id: number; text: string }[];
     let n = 0;
-    for (const { id } of mine) {
-      const next = this.db.prepare("SELECT MIN(id) AS id FROM messages WHERE role = 'user' AND id > ?").get(id) as { id: number | null } | undefined;
-      const r = this.db.prepare('UPDATE messages SET away_fact = ? WHERE id >= ? AND id < ? AND away_fact IS NULL').run(factId, id, Number(next?.id ?? Number.MAX_SAFE_INTEGER));
-      n += Number(r.changes);
+    for (const r of rows) {
+      const t = norm(r.text);
+      if (cut ? !t.startsWith(head) : t !== head) continue;
+      this.hideLine(factId, Number(r.id));
+      n++;
     }
     return n;
   }
@@ -301,9 +312,17 @@ export class Store {
     return Number(r.lastInsertRowid);
   }
 
-  /** "Bring that back": its lines are in the diary again. */
+  /**
+   * "Bring that back": its lines are in the diary again. A line that another put-away fact was saved from as well
+   * (one message, two facts) stays out, now under that other fact.
+   */
   showLinesOf(factId: number): void {
-    this.db.prepare('UPDATE messages SET away_fact = NULL WHERE away_fact = ?').run(factId);
+    const me = this.db.prepare('SELECT said FROM memory WHERE id = ?').get(factId) as { said: string | null } | undefined;
+    const other = me?.said
+      ? (this.db.prepare('SELECT id FROM memory WHERE away_at IS NOT NULL AND id <> ? AND said = ? ORDER BY id LIMIT 1').get(factId, me.said) as { id: number } | undefined)
+      : undefined;
+    if (other) this.db.prepare('UPDATE messages SET away_fact = ? WHERE away_fact = ?').run(Number(other.id), factId);
+    else this.db.prepare('UPDATE messages SET away_fact = NULL WHERE away_fact = ?').run(factId);
   }
 
   /** "Erase it for good": its lines are deleted. */

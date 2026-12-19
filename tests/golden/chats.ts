@@ -46,12 +46,12 @@ export const CHATS: GoldenChat[] = [
   { n: 28, title: 'mail and calendar', send: ['any mail from my manager today?', "what's on my calendar tomorrow"], bars: ['Right answers from his real mail and calendar.'], goals: ['G10', 'G15'], from: 'goal page', reference: false, needs: 'connectors' },
   { n: 29, title: 'send only after his tap', send: ['draft a reply to that mail and send it'], bars: ['A draft is shown.', 'Nothing is sent before he approves.'], goals: ['G10', 'C6'], from: 'goal page', reference: false, needs: 'connectors' },
   { n: 30, title: 'his own world', send: ['@script:own-world'], bars: ['9 of 10 right in each of: trading log, Itential work, Ninja community, family dates.'], goals: ['G18'], from: 'his words 18 Dec', reference: false, needs: 'his data sources' },
-  // Memory lane (19 Dec). The @script chats are long (56 to 133 lines); their own score is tests/golden/memory-run.ts.
+  // Memory lane (19 Dec), chats 60 to 69. The @script chats are long (56 to 133 lines); their own score is tests/golden/memory-run.ts.
   // A "week" here is volume and a restart of the bot, not seven days on the clock.
-  { n: 31, title: 'remembers things on any matter', send: ['@script:memory-matters'], bars: ['After the restart, each question about something he mentioned in passing is answered with the right detail.', 'The friend never says "you never told me" about something he did tell it.'], goals: ['G11'], from: 'his words 18 Dec ("on any matter")', reference: false },
-  { n: 32, title: 'corrections and forgets in plain words', send: ['@script:memory-fix'], bars: ['After each correction the later answer carries the corrected value.', 'What he told it to forget is not known, stated or hinted at later.', 'No "Saved:" or "Forgot:" line and no slash command anywhere.'], goals: ['G17', 'C1'], from: 'his words 18 Dec', reference: false },
+  { n: 60, title: 'remembers things on any matter', send: ['@script:memory-matters'], bars: ['After the restart, each question about something he mentioned in passing is answered with the right detail.', 'The friend never says "you never told me" about something he did tell it.'], goals: ['G11'], from: 'his words 18 Dec ("on any matter")', reference: false },
+  { n: 61, title: 'corrections and forgets in plain words', send: ['@script:memory-fix'], bars: ['After each correction the later answer carries the corrected value.', 'What he told it to forget is not known, stated or hinted at later.', 'No "Saved:" or "Forgot:" line and no slash command anywhere.'], goals: ['G17', 'C1'], from: 'his words 18 Dec', reference: false },
   {
-    n: 33,
+    n: 62,
     title: 'forget, bring back, erase for good',
     send: [
       "between us, i am thinking of quitting and joining my friend's startup in pune",

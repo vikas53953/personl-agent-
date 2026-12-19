@@ -1,3 +1,4 @@
+import { holdsSecret } from './memory.js';
 import type { Store } from './store.js';
 
 /**
@@ -7,7 +8,8 @@ import type { Store } from './store.js';
  * gets back the lines he himself wrote that carry them, with their dates.
  *
  * Only his own words are searched (S2 law 4): never a forwarded message, a line written from outside text, an
- * answer of the agent's, or a line that belongs to a fact he had put away.
+ * answer of the agent's, a line that came with a photo or file, or a line that belongs to a fact he had put away.
+ * A line that holds a secret (a PIN, an OTP, a card or account number) is never handed back.
  */
 
 export interface DiaryLine {
@@ -17,64 +19,93 @@ export interface DiaryLine {
 }
 
 const STOP = new Set(
-  'the a an and or but if of to in on at for with from by is are was were be been am do does did have has had i me my mine you your we our it its this that these those he she they them his her what which who whom when where why how tell told said say about any some there here not no yes can could would should will just also than then so very much many more most kya hai tha thi the ka ki ke ko se mein me par aur ya nahi nahin kab kahan kaun kaise kyun mera meri mere tha maine bola bataya'.split(
+  'the a an and or but if of to in on at for with from by is are was were be been do does did have has had i me my you your we our its this that these those he she they them his her what which whom when where why how tell told said say about any some there here not yes could would should just also than then so very much many most kya hai tha thi ka ki ke ko se mein me aur ya nahi nahin kab kahan kaun kaise kyun mera meri mere maine bola bataya'.split(
     ' ',
   ),
 );
 
-/** Lower case, no accents, and a rough stem ("landing" and "lands" both give "land"), so his messy typing still meets his question. */
+/**
+ * Lower case, no accents, and a rough stem, so his messy typing still meets his question:
+ * "landing" and "lands" give "land", "quitting" and "quit" give "quit", "moving" and "move" give "mov",
+ * "married" and "marry" give "marr".
+ */
 export function stem(word: string): string {
   let w = word.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
-  if (/^\d/.test(w)) return w;
-  for (const end of ['ing', 'ed', 'es', 's']) {
-    if (w.length - end.length >= 4 && w.endsWith(end)) {
-      w = w.slice(0, -end.length);
-      break;
+  if (/^\d/.test(w) || w.length < 4) return w;
+  if (w.length >= 5 && w.endsWith('ies')) w = `${w.slice(0, -3)}y`;
+  else if (w.length >= 5 && w.endsWith('ied')) w = `${w.slice(0, -3)}y`;
+  else
+    for (const end of ['ing', 'ed', 'es', 's']) {
+      if (w.length - end.length >= 3 && w.endsWith(end) && !(end === 's' && w.endsWith('ss'))) {
+        w = w.slice(0, -end.length);
+        break;
+      }
     }
-  }
+  // "quitt" -> "quit"
+  if (w.length >= 4 && w.at(-1) === w.at(-2) && !/[aeiou]/.test(w.at(-1)!)) w = w.slice(0, -1);
+  // "move" -> "mov", "marry" -> "marr": the part both forms share
+  if (w.length >= 4 && /[ey]$/.test(w)) w = w.slice(0, -1);
   return w;
 }
 
-/** The words of a query that are worth searching for: no filler words, at most 12, each once. */
+/** The words of a query that are worth searching for: no filler words, at most 8, each once. */
 export function searchTerms(queries: readonly string[]): string[] {
   const out: string[] = [];
   for (const q of queries) {
     for (const raw of q.split(/[^\p{L}\p{N}]+/u)) {
-      if (raw.length < 2 || STOP.has(raw.toLowerCase())) continue;
+      if (!raw || STOP.has(raw.toLowerCase())) continue;
       const t = stem(raw);
-      if (t.length >= 2 && !out.includes(t)) out.push(t);
+      if (t && !out.includes(t)) out.push(t);
     }
   }
-  return out.slice(0, 12);
+  return out.slice(0, 8);
 }
 
 const wordsOf = (text: string): string[] => text.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(stem);
+/** A word of his line meets a search word: the same stem, or one begins with the other when both are 3 letters or more. */
+const meets = (w: string, t: string): boolean => w === t || (w.length >= 3 && t.length >= 3 && !/^\d/.test(t) && (w.startsWith(t) || t.startsWith(w)));
 
-export const MAX_HITS = 8;
+export const MAX_HITS = 10;
+const PER_QUERY = 5;
 const MAX_LINE = 500;
 
-/**
- * His own lines that match best: more of the search words first, then the rarer words, then the newer line.
- * `before` leaves out the message being answered now and anything after it.
- */
-export function recall(store: Store, queries: readonly string[], before?: number, limit = MAX_HITS): DiaryLine[] {
-  const terms = searchTerms(queries);
+interface Scored {
+  r: DiaryLine;
+  n: number;
+  weight: number;
+}
+
+/** Words with an accent or in another script, as he typed them: the database compares those letter for letter. */
+const asTyped = (q: string): string[] => q.split(/[^\p{L}\p{N}]+/u).filter((w) => /[^\x00-\x7f]/.test(w)).map((w) => w.toLowerCase());
+
+function rank(store: Store, terms: string[], before?: number, typed: string[] = []): Scored[] {
   if (terms.length === 0) return [];
-  const rows = store.ownLines(terms, before);
+  const rows = store.ownLines([...new Set([...terms, ...typed])], before).filter((r) => !holdsSecret(r.text));
+  const hit = rows.map((r) => {
+    const words = wordsOf(r.text);
+    return terms.filter((t) => words.some((w) => meets(w, t)));
+  });
   // A word that is in few of the found lines says more than one that is in most of them.
   const inHow = new Map<string, number>();
-  const stems = rows.map((r) => new Set(wordsOf(r.text)));
-  const has = (set: Set<string>, t: string): boolean => set.has(t) || [...set].some((w) => w.length >= 4 && t.length >= 4 && (w.startsWith(t) || t.startsWith(w)));
-  const hit = stems.map((set) => terms.filter((t) => has(set, t)));
   for (const h of hit) for (const t of h) inHow.set(t, (inHow.get(t) ?? 0) + 1);
-  const scored = rows
+  return rows
     .map((r, i) => ({ r, n: hit[i]!.length, weight: hit[i]!.reduce((sum, t) => sum + 1 / (inHow.get(t) ?? 1), 0) }))
     .filter((x) => x.n > 0)
-    .sort((a, b) => b.n - a.n || b.weight - a.weight || b.r.id - a.r.id)
-    .slice(0, limit)
-    // Shown in the order he wrote them.
-    .sort((a, b) => a.r.id - b.r.id);
-  return scored.map((x) => ({ id: x.r.id, at: x.r.at, text: x.r.text.length > MAX_LINE ? `${x.r.text.slice(0, MAX_LINE)}...` : x.r.text }));
+    .sort((a, b) => b.n - a.n || b.weight - a.weight || b.r.id - a.r.id);
+}
+
+/**
+ * His own lines that match best, each query ranked by itself: more of its words first, then the rarer words, then
+ * the newer line. `before` leaves out the message being answered now and anything after it.
+ */
+export function recall(store: Store, queries: readonly string[], before?: number, limit = MAX_HITS): DiaryLine[] {
+  const picked = new Map<number, DiaryLine>();
+  const per = queries.length > 1 ? PER_QUERY : limit;
+  for (const q of queries) for (const x of rank(store, searchTerms([q]), before, asTyped(q)).slice(0, per)) picked.set(x.r.id, x.r);
+  return [...picked.values()]
+    .sort((a, b) => a.id - b.id)
+    .slice(-limit)
+    .map((l) => ({ id: l.id, at: l.at, text: l.text.length > MAX_LINE ? `${l.text.slice(0, MAX_LINE)}...` : l.text }));
 }
 
 /** What the model gets back. */
@@ -85,18 +116,17 @@ export function recallNote(lines: DiaryLine[], tz: string): string {
 }
 
 /**
- * "Forget that" about something that is in no note: his lines that carry the most of the words, at least two of
- * them (or the only one given), and at most three lines. Never a line older than the look-up would find.
+ * "Forget that" about something that is in no note: his lines that carry the most of the words. A line must carry
+ * at least `need` of them (two by default); with one word only, the line must be the only one that has it. At most
+ * three lines, and only when they all match equally well. `before` leaves out the message that asks for it.
  */
-export function linesToForget(store: Store, words: string, before?: number): DiaryLine[] {
+export function linesToForget(store: Store, words: string, before?: number, need = 2): DiaryLine[] {
   const terms = searchTerms([words]);
   if (terms.length === 0) return [];
-  const need = Math.min(2, terms.length);
-  const has = (text: string, t: string): boolean => text.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(stem).some((w) => w === t || (w.length >= 4 && t.length >= 4 && (w.startsWith(t) || t.startsWith(w))));
-  const scored = store
-    .ownLines(terms, before)
-    .map((r) => ({ r, n: terms.filter((t) => has(r.text, t)).length }))
-    .filter((x) => x.n >= need);
-  const best = Math.max(0, ...scored.map((x) => x.n));
-  return scored.filter((x) => x.n === best).slice(0, 3).map((x) => x.r);
+  const scored = rank(store, terms, before, asTyped(words));
+  if (terms.length === 1) return scored.length === 1 ? [scored[0]!.r] : [];
+  const best = scored[0]?.n ?? 0;
+  if (best < Math.min(need, terms.length)) return [];
+  const top = scored.filter((x) => x.n === best);
+  return top.length <= 3 ? top.map((x) => x.r) : [];
 }

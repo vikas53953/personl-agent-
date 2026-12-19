@@ -16,6 +16,7 @@ function diary(lines: (string | { text: string; tainted?: boolean; role?: 'user'
 
 test('RC-1: search words lose the filler and are stemmed, so "landing" meets "lands"', () => {
   assert.deepEqual(searchTerms(['when is the cousin landing?']), ['cousin', 'land']);
+  assert.deepEqual(['quitting', 'quit', 'moving', 'move', 'married', 'marry', 'glass'].map(stem), ['quit', 'quit', 'mov', 'mov', 'marr', 'marr', 'glas']);
   assert.equal(stem('Lands'), 'land');
   assert.equal(stem('24,180'.replace(',', '')), '24180');
   assert.deepEqual(searchTerms(['kya tha', 'the of']), []);
@@ -40,10 +41,10 @@ test('RC-3: only his own typed lines: no answer of the agent, no forwarded or ou
   assert.deepEqual(found.map((f) => f.text), ['the airtel guy is coming saturday between 10 and 12']);
 });
 
-test('RC-4: the line with more of the words comes first in rank; at most 8 come back, shown oldest first', () => {
+test('RC-4: the line with more of the words comes first in rank; at most 10 come back, shown oldest first', () => {
   const store = diary([...Array.from({ length: 12 }, (_, i) => `umbrella note ${i}`), 'left my umbrella in the cab again. third one this year']);
   const found = recall(store, ['umbrella cab lost']);
-  assert.equal(found.length, 8);
+  assert.equal(found.length, 10);
   assert.ok(found.some((f) => /third one/.test(f.text)), 'the best line was cut');
   assert.ok(found.every((f, i) => i === 0 || found[i - 1]!.id < f.id));
 });
@@ -57,7 +58,7 @@ test('RC-6: a put-away fact leaves the notes and the diary; bringing it back ret
   const store = diary(['i am thinking of quitting and joining a startup in pune', { text: 'bold. what does the startup do', role: 'assistant' }, 'ok', 'forget that']);
   store.addFact('Thinking of quitting to join a startup in Pune.', at(1), 'i am thinking of quitting and joining a startup in pune');
   const f = store.facts()[0]!;
-  assert.equal(store.hideLinesOf(f.id, f.said), 2);
+  assert.equal(store.hideLinesOf(f.id, f.said), 1);
   store.putAwayFact(f.id, at(5));
   assert.deepEqual(store.facts(), []);
   assert.equal(store.awayFacts().length, 1);

@@ -116,7 +116,7 @@ export function clunky(t: Transcript): string[] {
   return t.events
     .filter((e) => e.who === 'agent' && e.kind === 'text' && !e.removed)
     .map((e) => e.text)
-    .filter((x) => /^\s*(saved|noted|remembered|memory updated|not saved)\s*[:.]/im.test(x) || /(^|\s)\/(memory|help|reminders|followups)\b/.test(x));
+    .filter((x) => /^\s*(saved|noted|remembered|memory updated|not saved|forgot|forgotten|brought back|erased for good|put away)\s*:/im.test(x) || /(^|\s)\/(memory|help|reminders|followups)\b/.test(x));
 }
 
 const median = (xs: number[]): number | undefined => {
@@ -139,7 +139,7 @@ export const FIX_BAR = 10;
 /** The page's bar is 19 of 20; a longer script is held to the same share. */
 export const barFor = (n: number): number => Math.ceil((n * WEEK_BAR) / 20);
 
-/** G11 on a transcript of the week script (chat 19) or the "on any matter" script (chat 31). */
+/** G11 on a transcript of the week script (chat 19) or the "on any matter" script (chat 60). */
 export async function scoreWeek(t: Transcript): Promise<{ score: MemoryScore; verdicts: RecallVerdict[] }> {
   const set: Remark[] | undefined = t.chat === WEEK_CHAT ? REMARKS : t.chat === MATTERS_CHAT ? MATTERS : undefined;
   if (!set) throw new Error(`not a transcript of a recall script (chat ${t.chat})`);

@@ -41,7 +41,7 @@ import { TELEGRAM_REACTIONS } from './channels/telegram.js';
 import type { Renderer } from './picture.js';
 import { BlankPicture, NoBrowser } from './picture.js';
 import { linesToForget, recall, recallNote } from './recall.js';
-import { holdsSecret, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
+import { asksToForget, holdsSecret, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
   OWN_VOICE_NOTE,
@@ -1467,28 +1467,43 @@ export class App {
     const facts = this.store.facts();
     const mem = extractMemory(found.text, facts, this.store.awayFacts());
     // His choice 4 (19 Dec 2026): "forget that" puts the fact away, so "bring that back" works; only "erase it for good" deletes.
-    // A correction (the old fact forgotten and the new one kept in the same reply) replaces: the wrong value is not kept anywhere.
-    const replaces = mem.remember.length > 0;
+    // A correction replaces: the old fact is forgotten and the new one kept in the same reply, and his words do not ask to
+    // forget anything ("that's wrong, it's May"). Then the wrong value is not kept anywhere.
+    const replaces = mem.remember.length > 0 && !asksToForget(ownerText);
+    // His message that asks for it: the look-up for "which line" never finds it, and after a forget it leaves the diary too.
+    const askId = ownerText === undefined ? undefined : this.store.ownLineId(ownerText);
+    const withdraw = (factId: number): void => {
+      if (askId !== undefined && !replaces) this.store.hideLine(factId, askId);
+    };
     for (const f of mem.forget) {
-      // Its line leaves the diary too, so a look-up cannot bring back what he withdrew or corrected.
-      this.store.hideLinesOf(f.id, f.said);
+      // Its line leaves the diary too, so a look-up cannot bring back what he withdrew or corrected. A fact with no line
+      // kept beside it (a voice note, an older fact): his lines that carry most of its words.
+      if (this.store.hideLinesOf(f.id, f.said) === 0) for (const l of linesToForget(this.store, f.fact, askId, 3)) this.store.hideLine(f.id, l.id);
       if (replaces) this.store.deleteFact(f.id);
-      else this.store.putAwayFact(f.id, now);
+      else {
+        this.store.putAwayFact(f.id, now);
+        withdraw(f.id);
+      }
     }
     // Something he said that is in no note ("forget that" right after saying it): his own lines for it are put away
     // as one fact each, so the diary no longer finds them and "bring that back" still works.
-    const hidden: string[] = [];
+    let hidden = 0;
+    let unmatched = 0;
     for (const words of mem.hide) {
-      for (const l of linesToForget(this.store, words)) {
+      const found = linesToForget(this.store, words, askId);
+      if (found.length === 0) unmatched++;
+      for (const l of found) {
         const kept = saidFor(l.text);
         const id = this.store.addAwayFact((kept ?? 'Something he asked to have forgotten.').slice(0, 300), now, kept);
         this.store.hideLine(id, l.id);
-        hidden.push(kept ?? 'what he said');
+        withdraw(id);
+        hidden++;
       }
     }
     for (const f of mem.erase) {
       // One still in use: its lines are found first, then deleted with it.
-      this.store.hideLinesOf(f.id, f.said);
+      if (this.store.hideLinesOf(f.id, f.said) === 0) for (const l of linesToForget(this.store, f.fact, askId, 3)) this.store.hideLine(f.id, l.id);
+      if (askId !== undefined) this.store.hideLine(f.id, askId);
       this.store.eraseLinesOf(f.id);
       this.store.deleteFact(f.id);
     }
@@ -1512,16 +1527,19 @@ export class App {
     if (saved.length + mem.forget.length > 0) {
       this.store.audit('memory', `saved ${saved.length}, forgot ${mem.forget.length}`);
     }
-    if (hidden.length > 0) this.store.audit('memory', `put away ${hidden.length} line(s) of his on his ask`);
+    if (hidden > 0) this.store.audit('memory', `put away ${hidden} line(s) of his on his ask`);
     if (back.length + mem.erase.length > 0) this.store.audit('memory', `brought back ${back.length}, erased ${mem.erase.length}`);
     if (found.requests.length > 0) this.store.audit('job', `${found.requests.length} reminder(s) set`);
 
     const lines = [
       ...found.requests.map((r) => confirmation(r, this.tz)),
-      ...mem.forget.map((f) => `Forgot: ${tidyFact(f.fact)}`),
-      ...hidden.map(() => 'Forgot: what he said, as asked.'),
+      // In the live look these lines are not shown beside a reply (C1), but they stay in the chat the model reads. So what he
+      // had forgotten or erased is not named in them: the chat would hand it back.
+      ...mem.forget.map((f) => (this.feel.poke && !replaces ? 'Forgot: one thing, as you asked.' : `Forgot: ${tidyFact(f.fact)}`)),
+      ...Array.from({ length: hidden }, () => 'Forgot: what you said, as you asked.'),
+      ...Array.from({ length: unmatched }, () => 'Forgot: nothing. No line of yours matches those words.'),
       ...back.map((f) => `Brought back: ${tidyFact(f.fact)}`),
-      ...mem.erase.map((f) => `Erased for good: ${tidyFact(f.fact)}`),
+      ...mem.erase.map((f) => (this.feel.poke ? 'Erased for good: one thing, as you asked.' : `Erased for good: ${tidyFact(f.fact)}`)),
       ...saved.filter((f) => !q?.hidden.includes(f)).map((f) => `Saved: ${f}`),
     ];
     // A directive too broken to parse is still left in the text; say so, never drop it silently.
@@ -1880,7 +1898,7 @@ export class App {
               : `Done. The app shows him this under your reply: ${this.pokeTail('', own).join(' | ')}. So a word or two from you is enough ("done"): no time and no day from you, and nothing after it.`;
           // Goal page v10, C1: a memory change shows no line of the app's, so the reply's own words carry it when he asked for it.
           if (kind !== 'REMIND' && done.every((l) => MEMORY_LINE.test(l) && !holdsSecret(l)))
-            return `Done: ${done.join(' | ')}. He is shown nothing for this. If he asked you to keep, correct or forget it, tell him in a few words of your own, the way a friend would (for a correction, with the new value). If you only noticed it in passing, say nothing about it.`;
+            return `What the app did: ${done.join(' | ')} He is shown nothing for this. If he asked you to keep, correct or forget it, tell him in a few words of your own, the way a friend would (for a correction, with the new value). If you only noticed it in passing, say nothing about it.`;
           return `Done. The app shows him this line under your reply, so do not repeat it: ${done.join(' | ')}. A word or two from you is enough, with no question or comment after it.`;
         }
         if (!outside) return done.length > 0 ? `Done. The app shows him this line under your reply, so do not repeat it: ${done.join(' | ')}` : 'Done, quietly or already. Say nothing about it.';
@@ -2071,6 +2089,8 @@ export class App {
         case 'recall': {
           // The diary (G11): his own earlier lines. Like his notes, not beside a forwarded message, a photo or a file.
           if (fwd || media !== undefined) throw new ToolRefused('No look-up in what he told you while a forwarded message, a photo or a file is in view. Tell him he can ask again in a plain message.');
+          // Not after this run has read a web page or his mail: text he did not write must not be able to ask for his own lines.
+          if (lookedUp) throw new ToolRefused('No look-up in what he told you after a web or mail lookup in the same answer. Answer from what is in front of you; he can ask again in his next message.');
           const queries = (Array.isArray(a.queries) ? a.queries : typeof a.q === 'string' ? [a.q] : []).map((q) => s(q, MAX_QUERY)).filter(Boolean).slice(0, 3);
           if (queries.length === 0) throw new ToolRefused('No search words given.');
           lineFor(name);

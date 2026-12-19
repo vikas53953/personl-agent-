@@ -58,7 +58,7 @@ const warmS = Math.max(0, Number(opt('warm', '45')));
 /** Chats the player can send today: typed lines only, and nothing that needs a source that is not connected. */
 const playable = (c: GoldenChat): boolean => !c.needs && c.send.every((s) => !/^@(photo|voice)/.test(s) && (!s.startsWith('@script:') || SCRIPTS[s.slice(8)] !== undefined));
 /** A long chat kept as a script (memory lane): played only when asked for by number, never in the default set. */
-const long = (c: GoldenChat): boolean => c.send.some((s) => s.startsWith('@script:'));
+const long = (c: GoldenChat): boolean => c.send.some((s) => s.startsWith('@script:') || s === '@restart');
 const wanted = opt('chats', '');
 const chats = wanted ? wanted.split(',').map((n) => golden(Number(n))) : CHATS.filter((c) => playable(c) && !long(c));
 for (const c of chats) if (!playable(c)) throw new Error(`golden chat ${c.n} cannot be played by this player yet (${c.needs ?? 'photo, voice or script'})`);
