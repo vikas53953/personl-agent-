@@ -63,7 +63,9 @@ export function scorecard(x: Inputs): GoalLine[] {
       const v = x.bars.get(t.chat);
       if (!v) continue;
       of++;
-      if (v.filter((b) => !b.standing).every((b) => b.met)) met++;
+      const own = v.filter((b) => !b.standing);
+      // "9 of 10 right" lines of the page: the chat says how many of its own bars it needs.
+      if (own.filter((b) => b.met).length >= (golden(t.chat).need ?? own.length)) met++;
     }
     return { met, of };
   };
@@ -113,6 +115,12 @@ export function scorecard(x: Inputs): GoalLine[] {
   judged('G11', 'Remembers like a person');
   judged('G12', 'Reply length by context');
   judged('G13', 'Expert on every subject');
+  {
+    // The page's own bar for G13: equal to Claude's own answer (or better) in 8 of 10, by a blind judge.
+    const mine = x.pairs.filter((p) => p.other === 'claude');
+    const level = mine.filter((p) => p.pick !== 'other').length;
+    out.push({ goal: 'G13', what: "Equal to Claude's own answer", state: state(mine.length >= 10, level / Math.max(1, mine.length) >= 0.8), detail: mine.length ? `equal or better in ${share(level, mine.length)} (better ${mine.filter((p) => p.pick === 'jigri').length}, equal ${mine.filter((p) => p.pick === 'tie').length}, worse ${mine.length - level})${mine.length < 10 ? '; fewer than 10 questions compared, so not measured' : ''}` : "no answer of Claude's own recorded" });
+  }
   judged('G14', 'A proper morning brief');
   judged('G15', 'Connectors for all the major apps');
   judged('G16', 'Traps you set by voice');
