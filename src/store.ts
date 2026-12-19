@@ -43,6 +43,31 @@ CREATE TABLE IF NOT EXISTS followups (
   status  TEXT NOT NULL CHECK (status IN ('pending','sent','dropped')),
   sent_at TEXT
 );
+CREATE TABLE IF NOT EXISTS trades (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  day        TEXT NOT NULL,
+  instrument TEXT NOT NULL,
+  side       TEXT NOT NULL CHECK (side IN ('long','short')),
+  qty        REAL,
+  entry      REAL,
+  stop       REAL,
+  target     REAL,
+  exit       REAL,
+  pnl        REAL,
+  note       TEXT,
+  said       TEXT,
+  created    TEXT NOT NULL,
+  updated    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS dates (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  who     TEXT NOT NULL,
+  what    TEXT NOT NULL,
+  month   INTEGER NOT NULL,
+  day     INTEGER NOT NULL,
+  year    INTEGER,
+  created TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -162,6 +187,41 @@ export interface Fact {
   learnedAt: Date;
   /** The owner's own message the fact was saved from, when the app kept it. Never text he did not type. */
   said?: string;
+}
+
+/** His own world: one trade he told the agent about. Numbers are his, never worked out by the app. */
+export interface Trade {
+  id: number;
+  /** The day the trade was taken, local, YYYY-MM-DD. */
+  day: string;
+  instrument: string;
+  side: 'long' | 'short';
+  qty?: number;
+  entry?: number;
+  stop?: number;
+  target?: number;
+  exit?: number;
+  /** Profit or loss as he said it, in his own currency. */
+  pnl?: number;
+  note?: string;
+  /** His own message the trade was told in, when the app kept it. */
+  said?: string;
+  created: Date;
+  updated: Date;
+}
+
+export type TradeFields = Omit<Trade, 'id' | 'created' | 'updated'>;
+
+/** His own world: a day that comes round every year (a birthday, an anniversary). */
+export interface YearlyDate {
+  id: number;
+  who: string;
+  what: string;
+  month: number;
+  day: number;
+  /** The year it first happened, when he said it (a birth year, a wedding year). */
+  year?: number;
+  created: Date;
 }
 
 /** M5: a question the agent planned to ask the owner later, on its own. */
@@ -341,6 +401,58 @@ export class Store {
     this.db.prepare('DELETE FROM jobs WHERE id = ?').run(id);
   }
 
+  addTrade(t: TradeFields, at: Date): number {
+    const r = this.db
+      .prepare('INSERT INTO trades (day, instrument, side, qty, entry, stop, target, exit, pnl, note, said, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(t.day, noNul(t.instrument), t.side, t.qty ?? null, t.entry ?? null, t.stop ?? null, t.target ?? null, t.exit ?? null, t.pnl ?? null, t.note ? noNul(t.note) : null, t.said ? noNul(t.said) : null, at.toISOString(), at.toISOString());
+    return Number(r.lastInsertRowid);
+  }
+
+  /** Every trade, oldest day first. */
+  trades(): Trade[] {
+    const rows = this.db.prepare('SELECT * FROM trades ORDER BY day, id').all() as unknown as Record<string, unknown>[];
+    const num = (v: unknown): number | undefined => (v === null || v === undefined ? undefined : Number(v));
+    return rows.map((r) => {
+      const t: Trade = { id: Number(r.id), day: String(r.day), instrument: String(r.instrument), side: r.side === 'short' ? 'short' : 'long', created: new Date(String(r.created)), updated: new Date(String(r.updated)) };
+      for (const k of ['qty', 'entry', 'stop', 'target', 'exit', 'pnl'] as const) {
+        const v = num(r[k]);
+        if (v !== undefined) t[k] = v;
+      }
+      if (r.note) t.note = String(r.note);
+      if (r.said) t.said = String(r.said);
+      return t;
+    });
+  }
+
+  /** Changes the named fields of one trade. `null` empties a field. False when there is no such trade. */
+  updateTrade(id: number, change: Partial<Record<keyof TradeFields, string | number | null>>, at: Date): boolean {
+    const cols = ['day', 'instrument', 'side', 'qty', 'entry', 'stop', 'target', 'exit', 'pnl', 'note'] as const;
+    const set = cols.filter((c) => change[c] !== undefined);
+    if (set.length === 0) return this.db.prepare('SELECT 1 FROM trades WHERE id = ?').get(id) !== undefined;
+    const values = set.map((c) => (typeof change[c] === 'string' ? noNul(change[c] as string) : (change[c] as number | null)));
+    const r = this.db.prepare(`UPDATE trades SET ${set.map((c) => `${c} = ?`).join(', ')}, updated = ? WHERE id = ?`).run(...values, at.toISOString(), id);
+    return Number(r.changes) > 0;
+  }
+
+  deleteTrade(id: number): boolean {
+    return Number(this.db.prepare('DELETE FROM trades WHERE id = ?').run(id).changes) > 0;
+  }
+
+  addDate(d: Omit<YearlyDate, 'id' | 'created'>, at: Date): number {
+    const r = this.db.prepare('INSERT INTO dates (who, what, month, day, year, created) VALUES (?, ?, ?, ?, ?, ?)').run(noNul(d.who), noNul(d.what), d.month, d.day, d.year ?? null, at.toISOString());
+    return Number(r.lastInsertRowid);
+  }
+
+  /** Every yearly date, in the order he told them. The position in this list is the number the model is shown. */
+  dates(): YearlyDate[] {
+    const rows = this.db.prepare('SELECT id, who, what, month, day, year, created FROM dates ORDER BY id').all() as unknown as Record<string, unknown>[];
+    return rows.map((r) => ({ id: Number(r.id), who: String(r.who), what: String(r.what), month: Number(r.month), day: Number(r.day), ...(r.year === null ? {} : { year: Number(r.year) }), created: new Date(String(r.created)) }));
+  }
+
+  deleteDate(id: number): boolean {
+    return Number(this.db.prepare('DELETE FROM dates WHERE id = ?').run(id).changes) > 0;
+  }
+
   /** `said` is the owner's own message the fact comes from; left out when there is none to keep. */
   addFact(fact: string, at: Date, said?: string): void {
     this.db.prepare('INSERT INTO memory (fact, learned_at, said) VALUES (?, ?, ?)').run(noNul(fact), at.toISOString(), said ? noNul(said) : null);
@@ -433,6 +545,12 @@ export class Store {
     this.db
       .prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
       .run(key, value);
+  }
+
+  /** The keys that start with `prefix`. */
+  kvKeys(prefix: string): string[] {
+    const rows = this.db.prepare('SELECT key FROM kv WHERE substr(key, 1, ?) = ?').all(prefix.length, prefix) as unknown as { key: string }[];
+    return rows.map((r) => r.key);
   }
 
   deleteKv(key: string): void {

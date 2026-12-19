@@ -8,6 +8,7 @@ import type { Brief, BriefWriter } from './brief.js';
 import { deliveryChannel } from './channels/whatsapp/service.js';
 import { ONE_MESSAGE, dropFired, expireFired, expireUndo, firedButtons, newToken, noteFired, noteFiredMessage } from './reminder-taps.js';
 import type { Friend } from './followups.js';
+import type { DatePings } from './own-world.js';
 
 const TICK_MS = 20_000;
 const LATE_MS = 120_000;
@@ -50,6 +51,8 @@ export class Scheduler {
     private opts: SchedulerOptions = {},
     /** M5: follow-ups and the daily check-in. Without one, nothing here changes. */
     private friend?: Friend,
+    /** His own world: yearly days he is told about a week before and that morning. Without one, nothing here changes. */
+    private datePings?: DatePings,
   ) {}
 
   start(): void {
@@ -102,6 +105,7 @@ export class Scheduler {
 
       if (this.opts.buttons) await this.expireButtons(owner, now);
       await this.friend?.tick(now, async (text) => void (await this.send(owner, text)));
+      await this.datePings?.tick(now, async (text) => void (await this.send(owner, text)));
       await this.maybeBrief(owner, now, quiet);
     } catch (e) {
       this.store.audit('error', `scheduler: ${e instanceof Error ? e.name : 'error'}`);

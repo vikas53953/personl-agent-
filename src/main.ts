@@ -23,6 +23,7 @@ import { sweepVoiceTemp, voiceFromSettings, voiceSettings, voiceTmpDir } from '.
 import { imessageRoute } from './channels/imessage/backend.js';
 import { Friend } from './followups.js';
 import { sweepTemp } from './temp-sweep.js';
+import { DatePings } from './own-world.js';
 import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
 import { WarmBrowser } from './warm-browser.js';
@@ -162,7 +163,7 @@ async function main(): Promise<void> {
   });
   const deadman = new DeadMan(config.deadmanUrl);
   // Through the app's own way out, so a reminder that comes due while a job runs is known to sit below that job's status line.
-  const scheduler = new Scheduler(store, app.outbound, config.timeZone, clock, google, brief, { buttons: true }, friend);
+  const scheduler = new Scheduler(store, app.outbound, config.timeZone, clock, google, brief, { buttons: true }, friend, new DatePings(store, config.timeZone, writer));
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();

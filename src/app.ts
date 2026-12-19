@@ -16,7 +16,7 @@ import { asksToKeep, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS 
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { DEFAULT_BRIEF } from './scheduler.js';
-import { dayKey, formatWhen, localIso, namesDay, saysTime, shortWhen } from './time.js';
+import { dayKey, formatWhen, localIso, namesDay, saysTime, shortWhen, wall } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
 import { daysIn, eventsText, listEvents, parseDay, MAX_RANGE_DAYS, type Day } from './google/calendar.js';
@@ -37,6 +37,7 @@ import { LANES, type HandsRunner } from './agent/agent-brain.js';
 import type { Step } from './agent/steps.js';
 import { statusText as stepWords } from './live-status.js';
 import { ToolRefused } from './agent/hands-host.js';
+import { DATES_MAX, OwnWorldRefused, dateFromArgs, dateLine, datesNote, filterFromArgs, sameDate, tradeChange, tradeFromArgs, tradeLine, tradesNote, tradesReport } from './own-world.js';
 import { TELEGRAM_REACTIONS } from './channels/telegram.js';
 import type { Renderer } from './picture.js';
 import { BlankPicture, NoBrowser } from './picture.js';
@@ -1884,6 +1885,25 @@ export class App {
       throw new ToolRefused(`Nothing was changed: the app did not find him asking for this in his own words. If he did ask in his last message, tell him in a few words to send ${command}, which always works. If he did not, say nothing about it.`);
     };
 
+    /**
+     * His own world (trades, yearly days) is written only from his own typed or spoken words: never with a forwarded
+     * message, a photo or a file in view, and never while text he did not write is in view in this chat (law 4).
+     */
+    const ownGate = (what: string): void => {
+      if (fwd || media !== undefined || outside || !ownerText) throw new ToolRefused(`No ${what} while text he did not write (a forwarded message, a photo, a file, a web page or a mail) is in view. Nothing was changed. If he asked for it himself, tell him in a few words to say it once more in a plain message.`);
+    };
+    /** A refusal from the own-world checks, passed to the model in its own words. */
+    const ownWorld = <T>(f: () => T): T => {
+      try {
+        return f();
+      } catch (e) {
+        if (e instanceof OwnWorldRefused) throw new ToolRefused(e.message);
+        throw e;
+      }
+    };
+    /** The yearly days as the model is shown them this turn: forget_date takes a number of this list. */
+    const shownDates = this.store.dates();
+
     /** More thinking time is only for a run that has done nothing yet: one that sent, set or looked up something is not started again. */
     const tooLate = (): boolean => sending || delivered > 0 || acted || lookedUp || wanted || cards.length > 0 || write !== undefined || asked !== undefined;
     /** "typing" again after something of this run went out while it still works: the chat app takes the sign away with every message that arrives. */
@@ -2181,6 +2201,63 @@ export class App {
           this.store.audit('job', 'hands: morning brief changed on his ask');
           return `Changed. The app shows him this line under your reply, so do not repeat it: ${line}`;
         }
+        case 'log_trade': {
+          ownGate('trade is logged');
+          const trade = ownWorld(() => tradeFromArgs(a, dayKey(this.now(), this.tz), ownerText));
+          const same = this.store.trades().find((x) => x.day === trade.day && x.instrument.toLowerCase() === trade.instrument.toLowerCase() && x.side === trade.side && x.entry === trade.entry && x.qty === trade.qty);
+          if (same) return `Already in his log as #${same.id}; nothing was added. To change it use update_trade.`;
+          const id = this.store.addTrade(trade, this.now());
+          acted = true;
+          this.store.audit('job', 'own world: trade logged');
+          const row = this.store.trades().find((x) => x.id === id)!;
+          return `Logged: ${tradeLine(row)}. Tell him in a few words of your own, the way a friend texts back; no form and no list of the fields.`;
+        }
+        case 'update_trade': {
+          ownGate('trade is changed');
+          const id = typeof a.n === 'number' ? a.n : NaN;
+          const before = this.store.trades().find((x) => x.id === id);
+          if (!before) throw new ToolRefused('There is no trade with that # number in his log. Nothing was changed. Read the log with read_trades to find it.');
+          if (a.remove === true) {
+            this.store.deleteTrade(id);
+            acted = true;
+            this.store.audit('job', 'own world: trade removed');
+            return `Removed from his log: ${tradeLine(before)}. Tell him in a few words.`;
+          }
+          const change = ownWorld(() => tradeChange(a, dayKey(this.now(), this.tz)));
+          if (Object.keys(change).length === 0) throw new ToolRefused('Nothing to change was given. Nothing was changed.');
+          this.store.updateTrade(id, change, this.now());
+          acted = true;
+          this.store.audit('job', 'own world: trade changed');
+          return `Changed. It now reads: ${tradeLine(this.store.trades().find((x) => x.id === id)!)}. Tell him in a few words of your own.`;
+        }
+        case 'read_trades': {
+          if (fwd || media !== undefined) throw new ToolRefused('His trading log is not read while a forwarded message, a photo or a file is in view. Tell him he can ask again in a plain message.');
+          const filter = ownWorld(() => filterFromArgs(a));
+          this.store.audit('job', 'own world: trades read');
+          return tradesReport(this.store.trades(), filter);
+        }
+        case 'save_date': {
+          ownGate('date is kept');
+          const date = ownWorld(() => dateFromArgs(a, wall(this.now(), this.tz).y));
+          const kept = this.store.dates();
+          if (kept.some((d) => sameDate(d, date))) return 'Already kept. Say nothing more about it than a friend would.';
+          const earlier = kept.find((d) => d.who.toLowerCase() === date.who.toLowerCase() && d.what.toLowerCase() === date.what.toLowerCase());
+          if (!earlier && kept.length >= DATES_MAX) throw new ToolRefused(`No more than ${DATES_MAX} yearly days can be kept. Tell him plainly.`);
+          if (earlier) this.store.deleteDate(earlier.id);
+          const id = this.store.addDate(date, this.now());
+          acted = true;
+          this.store.audit('job', earlier ? 'own world: date replaced' : 'own world: date kept');
+          const line = dateLine(this.store.dates().find((d) => d.id === id)!, dayKey(this.now(), this.tz));
+          return `${earlier ? `Kept, in place of the earlier one (${earlier.day}.${earlier.month}.)` : 'Kept'}: ${line}. The app will tell him a week before and that morning. Tell him in a few words of your own; no form.`;
+        }
+        case 'forget_date': {
+          ownGate('date is dropped');
+          const shown = typeof a.n === 'number' ? shownDates[a.n - 1] : undefined;
+          if (!shown || !this.store.deleteDate(shown.id)) throw new ToolRefused('There is no such number in the list of yearly days you were shown, or it is already gone. Nothing was changed.');
+          acted = true;
+          this.store.audit('job', 'own world: date dropped');
+          return `Dropped: ${shown.who}, ${shown.what}. Tell him in a few words.`;
+        }
         case 'follow_up': {
           if (!this.friend) throw new ToolRefused('Follow-ups are switched off.');
           if (outside) return 'Not planned: text he did not write is in view in this chat. Say nothing about it.';
@@ -2205,7 +2282,7 @@ export class App {
 
     // What the model is told this turn. No memory in front of it beside a forwarded message, a photo or a file.
     // His reminders and brief setting (S4-P1) go with it, under the same rule: his own things, beside his own words only.
-    const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts(), this.tz)}\n\n${settingsNote(shownJobs, this.tz, this.store.getKv('brief_time') ?? DEFAULT_BRIEF, briefCity(this.store))}`;
+    const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts(), this.tz)}\n\n${settingsNote(shownJobs, this.tz, this.store.getKv('brief_time') ?? DEFAULT_BRIEF, briefCity(this.store))}\n\n${tradesNote(this.store.trades())}\n\n${datesNote(shownDates, dayKey(this.now(), this.tz))}`;
     const googleLine = this.google?.connected() ? (this.google.writeAllowed() ? 'Mail and calendar: connected.' : 'Mail and calendar: connected, read-only. Sending mail or adding events needs one more permission; the tool tells him how.') : 'Mail and calendar: not connected. To connect, he sends /connect google.';
     const webLine = this.reader ? 'Web lookup: available.' : 'Web lookup: not available now. Say so if asked.';
     const lookups = fwd ? 'Lookups: off for this message (a forwarded message is in view).' : media ? `${webLine}\nMail and calendar: off for this message (a photo or a file is in view).` : `${webLine}\n${googleLine}`;

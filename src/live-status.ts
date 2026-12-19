@@ -20,6 +20,7 @@ const WORDS: Record<string, string> = {
   set_reminder: 'setting the reminder',
   propose_mail: 'drafting the mail',
   propose_event: 'drafting the event',
+  read_trades: 'reading your trading log',
 };
 
 /**
