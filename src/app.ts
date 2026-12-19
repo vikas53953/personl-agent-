@@ -40,7 +40,7 @@ import { ToolRefused } from './agent/hands-host.js';
 import { TELEGRAM_REACTIONS } from './channels/telegram.js';
 import type { Renderer } from './picture.js';
 import { BlankPicture, NoBrowser } from './picture.js';
-import { linesToForget, recall, recallNote } from './recall.js';
+import { carries, linesToForget, recall, recallNote } from './recall.js';
 import { asksToForget, holdsSecret, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
@@ -1465,7 +1465,9 @@ export class App {
     const found = extractReminders(fu?.text ?? replyText, this.tz, now);
     const ids = addAll(this.store, found.requests);
     const facts = this.store.facts();
-    const mem = extractMemory(found.text, facts, this.store.awayFacts());
+    const away = this.store.awayFacts();
+    const wasAway = new Set(away.map((f) => f.id));
+    const mem = extractMemory(found.text, facts, away);
     // His choice 4 (19 Dec 2026): "forget that" puts the fact away, so "bring that back" works; only "erase it for good" deletes.
     // A correction replaces: the old fact is forgotten and the new one kept in the same reply, and his words do not ask to
     // forget anything ("that's wrong, it's May"). Then the wrong value is not kept anywhere.
@@ -1473,12 +1475,24 @@ export class App {
     // His message that asks for it: the look-up for "which line" never finds it, and after a forget it leaves the diary too.
     const askId = ownerText === undefined ? undefined : this.store.ownLineId(ownerText);
     const withdraw = (factId: number): void => {
-      if (askId !== undefined && !replaces) this.store.hideLine(factId, askId);
+      // Never when the same message gives something to keep: that line holds the new value.
+      if (askId !== undefined && mem.remember.length === 0) this.store.hideLine(factId, askId);
+    };
+    // The line of his a fact came from leaves the diary. The message kept beside the fact is that line when it holds
+    // the matter; when it does not ("yes remember that"), only that one message goes and the line is looked for by
+    // the fact's words as well. A fact with nothing beside it (a secret, a voice note, an older fact): by its words.
+    // A line already out under another fact (one message, two facts) is left there.
+    const hideFact = (f: { id: number; fact: string; said?: string }): void => {
+      const holds = carries(f.said, f.fact);
+      const n = this.store.hideLinesOf(f.id, f.said, !holds);
+      if (n > 0 && holds) return;
+      if (n === 0 && this.store.saidIsHidden(f.said)) return;
+      for (const l of linesToForget(this.store, f.fact, askId, 3)) this.store.hideLine(f.id, l.id);
     };
     for (const f of mem.forget) {
       // Its line leaves the diary too, so a look-up cannot bring back what he withdrew or corrected. A fact with no line
       // kept beside it (a voice note, an older fact): his lines that carry most of its words.
-      if (this.store.hideLinesOf(f.id, f.said) === 0) for (const l of linesToForget(this.store, f.fact, askId, 3)) this.store.hideLine(f.id, l.id);
+      hideFact(f);
       if (replaces) this.store.deleteFact(f.id);
       else {
         this.store.putAwayFact(f.id, now);
@@ -1502,7 +1516,9 @@ export class App {
     }
     for (const f of mem.erase) {
       // One still in use: its lines are found first, then deleted with it.
-      if (this.store.hideLinesOf(f.id, f.said) === 0) for (const l of linesToForget(this.store, f.fact, askId, 3)) this.store.hideLine(f.id, l.id);
+      // One he had put away: only the lines already out under it. Nothing is searched again, or a later line of
+      // his on the same matter would be deleted with it.
+      if (!wasAway.has(f.id)) hideFact(f);
       if (askId !== undefined) this.store.hideLine(f.id, askId);
       this.store.eraseLinesOf(f.id);
       this.store.deleteFact(f.id);
@@ -1751,6 +1767,7 @@ export class App {
     /** The reply is written from outside text itself, so it is stored marked. */
     let fromUntrusted = fwd || media !== undefined;
     let lookedUp = false;
+    let recalledBesideOutside = false;
     let webText: string | undefined;
     /** Every search result of this run, each on its own: the Sources block is picked from all of them. */
     const webTexts: string[] = [];
@@ -1919,9 +1936,15 @@ export class App {
 
     // As many lookups as the answer needs (his choice, 15 Dec). A web search also works beside a photo or file he sent himself;
     // never with a forwarded message in view, and his mail and calendar are not read beside a photo or file.
+    const noLeak = (what: string): void => {
+      if (recalledBesideOutside) throw new ToolRefused(`No ${what} after a look-up in what he told you while text he did not write is in this chat. Answer from what you have; he can ask for the ${what} in his next message.`);
+    };
     const lookupGate = (what: string, besideMedia = false): void => {
       if (fwd) throw new ToolRefused(`No ${what} while a forwarded message is in view. Answer from what is in front of you, and tell him he can ask again in a plain message.`);
       if (media !== undefined && !besideMedia) throw new ToolRefused(`No ${what} while a photo or a file is in view. Tell him he can ask again in a plain message.`);
+      // His own earlier lines were read in this run while text he did not write is in the chat: nothing goes out after that,
+      // or that text could have his lines put into a search.
+      noLeak(what);
       lookedUp = true;
     };
 
@@ -2094,11 +2117,13 @@ export class App {
           const queries = (Array.isArray(a.queries) ? a.queries : typeof a.q === 'string' ? [a.q] : []).map((q) => s(q, MAX_QUERY)).filter(Boolean).slice(0, 3);
           if (queries.length === 0) throw new ToolRefused('No search words given.');
           lineFor(name);
+          if (this.historyTainted()) recalledBesideOutside = true;
           const found = recall(this.store, queries, diaryBefore);
           this.store.audit('memory', `diary look-up: ${found.length} line(s) found`);
           return recallNote(found, this.tz);
         }
         case 'web_search': {
+          noLeak('lookup');
           if (!this.reader) throw new ToolRefused('Web lookup is not available now. Say so if he asked for it.');
           const queries = (Array.isArray(a.queries) ? a.queries : typeof a.q === 'string' ? [a.q] : []).map((q) => s(q, MAX_QUERY)).filter(Boolean).slice(0, 3);
           if (queries.length === 0) throw new ToolRefused('No search words given.');
@@ -2707,7 +2732,9 @@ export class App {
     const fact = Number.isInteger(n) ? facts[n - 1] : undefined;
     if (!fact) return `There is no memory with that number.\n${memoryList(facts, this.tz)}`;
     // As "forget that" in plain words: put away, not erased (his choice 4, 19 Dec 2026).
-    this.store.hideLinesOf(fact.id, fact.said);
+    const holds = carries(fact.said, fact.fact);
+    const got = this.store.hideLinesOf(fact.id, fact.said, !holds);
+    if (!(got > 0 && holds) && !(got === 0 && this.store.saidIsHidden(fact.said))) for (const l of linesToForget(this.store, fact.fact, undefined, 3)) this.store.hideLine(fact.id, l.id);
     this.store.putAwayFact(fact.id, this.now());
     this.store.audit('memory', 'saved 0, forgot 1');
     return `Forgot: ${tidyFact(fact.fact)}`;

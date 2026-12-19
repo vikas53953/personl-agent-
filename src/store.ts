@@ -275,7 +275,7 @@ export class Store {
 
   /** His newest line with exactly this text, or undefined. */
   ownLineId(text: string): number | undefined {
-    const row = this.db.prepare("SELECT MAX(id) AS id FROM messages WHERE role = 'user' AND text = ?").get(noNul(text)) as { id: number | null } | undefined;
+    const row = this.db.prepare("SELECT MAX(id) AS id FROM messages WHERE role = 'user' AND trim(text) = ?").get(noNul(text).trim()) as { id: number | null } | undefined;
     return row?.id ? Number(row.id) : undefined;
   }
 
@@ -284,20 +284,35 @@ export class Store {
    * and the chat the model is shown. `said` is his message with its white space made single (src/memory.ts, saidFor):
    * the line must be that message, or begin with it when `said` was cut ("..."). Returns how many of his lines matched.
    */
-  hideLinesOf(factId: number, said: string | undefined): number {
+  hideLinesOf(factId: number, said: string | undefined, newestOnly = false): number {
     if (!said) return 0;
     const cut = said.endsWith('...');
     const head = cut ? said.slice(0, -3) : said;
     const norm = (t: string) => t.replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
     const rows = this.db.prepare("SELECT id, text FROM messages WHERE role = 'user' AND tainted = 0 AND away_fact IS NULL ORDER BY id").all() as unknown as { id: number; text: string }[];
-    let n = 0;
-    for (const r of rows) {
+    const hit = rows.filter((r) => {
       const t = norm(r.text);
-      if (cut ? !t.startsWith(head) : t !== head) continue;
-      this.hideLine(factId, Number(r.id));
-      n++;
-    }
-    return n;
+      return cut ? t.startsWith(head) : t === head;
+    });
+    // A short answer of his ("yes") is in the chat many times: only the one the fact was saved from.
+    const mine = newestOnly ? hit.slice(-1) : hit;
+    for (const r of mine) this.hideLine(factId, Number(r.id));
+    return mine.length;
+  }
+
+  /** True when lines are already out of the diary under this fact. */
+  hasHiddenLines(factId: number): boolean {
+    return this.db.prepare('SELECT 1 FROM messages WHERE away_fact = ? LIMIT 1').get(factId) !== undefined;
+  }
+
+  /** True when a line of his with this text is already out of the diary, under whatever fact (one message, two facts). */
+  saidIsHidden(said: string | undefined): boolean {
+    if (!said) return false;
+    const cut = said.endsWith('...');
+    const head = cut ? said.slice(0, -3) : said;
+    const norm = (t: string) => t.replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const rows = this.db.prepare("SELECT text FROM messages WHERE role = 'user' AND away_fact IS NOT NULL").all() as unknown as { text: string }[];
+    return rows.some((r) => (cut ? norm(r.text).startsWith(head) : norm(r.text) === head));
   }
 
   /** One line of his by its id, and the answers up to his next line, marked as belonging to a put-away fact. */

@@ -253,8 +253,10 @@ export const AWAY_SHOWN = 20;
 
 /** His own words ask for something to be forgotten, dropped or erased (not a correction of it). */
 const ASKS_TO_FORGET = /\b(forget|forgot|drop|erase|delete|remove|wipe|bhool\w*|bhul\w*|hata\w*|mita\w*)\b|\u092d\u0942\u0932/i;
+/** "don't forget ...", "mat bhoolna ...", "I forgot to tell you ...": the word is there, the ask is not. */
+const NOT_AN_ASK = /\b(don'?t|do\s+not|never|won'?t|mat|nahi+n?|na)\s+(you\s+|ever\s+)?(forget|bhool\w*|bhul\w*)\b|\b(i|we)\s+(forgot|forget)\b|\bforgot\s+to\b|\bbhool\s+gaya\b/gi;
 export function asksToForget(ownerText: string | undefined): boolean {
-  return ASKS_TO_FORGET.test(ownerText ?? '');
+  return ASKS_TO_FORGET.test((ownerText ?? '').replace(NOT_AN_ASK, ' '));
 }
 
 function activeNote(facts: Fact[], tz?: string): string {

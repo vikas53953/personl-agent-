@@ -78,9 +78,16 @@ interface Scored {
 /** Words with an accent or in another script, as he typed them: the database compares those letter for letter. */
 const asTyped = (q: string): string[] => q.split(/[^\p{L}\p{N}]+/u).filter((w) => /[^\x00-\x7f]/.test(w)).map((w) => w.toLowerCase());
 
-function rank(store: Store, terms: string[], before?: number, typed: string[] = []): Scored[] {
+/** A line with a secret in it, also when its number was typed in groups ("4111 1111 1111 1111"). */
+const secretLine = (text: string): boolean => holdsSecret(text) || holdsSecret(text.replace(/(?<=\d)[\s.\-]+(?=\d)/g, ''));
+
+/**
+ * `withSecrets`: the search for a line he wants forgotten or erased finds a line with a secret too (that is the line
+ * he most wants gone). The look-up the model reads never does.
+ */
+function rank(store: Store, terms: string[], before?: number, typed: string[] = [], withSecrets = false): Scored[] {
   if (terms.length === 0) return [];
-  const rows = store.ownLines([...new Set([...terms, ...typed])], before).filter((r) => !holdsSecret(r.text));
+  const rows = store.ownLines([...new Set([...terms, ...typed])], before).filter((r) => withSecrets || !secretLine(r.text));
   const hit = rows.map((r) => {
     const words = wordsOf(r.text);
     return terms.filter((t) => words.some((w) => meets(w, t)));
@@ -123,10 +130,19 @@ export function recallNote(lines: DiaryLine[], tz: string): string {
 export function linesToForget(store: Store, words: string, before?: number, need = 2): DiaryLine[] {
   const terms = searchTerms([words]);
   if (terms.length === 0) return [];
-  const scored = rank(store, terms, before, asTyped(words));
+  const scored = rank(store, terms, before, asTyped(words), true);
   if (terms.length === 1) return scored.length === 1 ? [scored[0]!.r] : [];
   const best = scored[0]?.n ?? 0;
   if (best < Math.min(need, terms.length)) return [];
   const top = scored.filter((x) => x.n === best);
   return top.length <= 3 ? top.map((x) => x.r) : [];
+}
+
+/** His line holds the matter of these words: at least two of them, or the only one. */
+export function carries(line: string | undefined, words: string): boolean {
+  if (!line) return false;
+  const terms = searchTerms([words]);
+  const have = wordsOf(line);
+  const n = terms.filter((t) => have.some((w) => meets(w, t))).length;
+  return terms.length > 0 && n >= Math.min(2, terms.length);
 }
