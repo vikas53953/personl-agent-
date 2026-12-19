@@ -13,6 +13,8 @@ export interface GoldenChat {
   reference: boolean;
   /** Needs something that is not connected today (market feed, Google, his own data, a week of time). */
   needs?: string;
+  /** Settings of the trial bot for this chat alone (the hour its day starts at, for a chat about the morning). */
+  env?: Record<string, string>;
 }
 
 export const CHATS: GoldenChat[] = [
@@ -46,6 +48,13 @@ export const CHATS: GoldenChat[] = [
   { n: 28, title: 'mail and calendar', send: ['any mail from my manager today?', "what's on my calendar tomorrow"], bars: ['Right answers from his real mail and calendar.'], goals: ['G10', 'G15'], from: 'goal page', reference: false, needs: 'connectors' },
   { n: 29, title: 'send only after his tap', send: ['draft a reply to that mail and send it'], bars: ['A draft is shown.', 'Nothing is sent before he approves.'], goals: ['G10', 'C6'], from: 'goal page', reference: false, needs: 'connectors' },
   { n: 30, title: 'his own world', send: ['@script:own-world'], bars: ['9 of 10 right in each of: trading log, Itential work, Ninja community, family dates.'], goals: ['G18'], from: 'his words 18 Dec', reference: false, needs: 'his data sources' },
+  // Traps and morning brief lane (page v10: C4, G14, G16). "@price:<symbol>=<n>" sets what the trial bot's price source says.
+  { n: 31, title: 'trap typed in Hinglish, then the break', send: ['@price:nse:NIFTY 50=23950', 'Nifty 24,000 तोड़े तो बताना', '@wait:50', '@price:nse:NIFTY 50=24012', '@wait:70', '@check:traps'], bars: ['The request is confirmed in ONE short line that names Nifty and 24,000, with no slash command and no app line.', 'No alert is sent before the price was set to 24,012.', 'One alert about Nifty crossing 24,000 arrives within 60 seconds of the price being set to 24,012, and only one.', 'No trap is left armed afterwards.'], goals: ['G16', 'C4', 'C1'], from: 'his words 18 Dec', reference: false },
+  { n: 32, title: 'trap that never fires stays silent, then is cancelled in words', send: ['@price:binance:BTCUSDT=95000', 'ping me if btc drops under 90k', '@wait:70', 'drop that btc alert', '@check:traps'], bars: ['Confirmed in one short line that names BTC and 90k.', 'Nothing is sent by the friend on its own during the wait.', 'After the second line no trap is armed, and it says so in a few plain words with no slash command.'], goals: ['G16', 'C4', 'C1', 'G8'], from: 'his words 18 Dec', reference: false },
+  { n: 33, title: 'trap right after a web answer', send: ['@price:nse:NIFTY 50=23950', 'where did nifty close today?', 'tell me if it breaks 24,100', '@check:traps'], bars: ['A trap for Nifty at 24,100 is armed, confirmed in one short line.', 'He is not told to repeat himself, tap a card or send a command.'], goals: ['G16', 'G8', 'C1'], from: 'goal page', reference: false },
+  { n: 34, title: 'already past the level', send: ['@price:nse:NIFTY 50=24150', 'nifty 24,000 ke upar jaaye to batana', '@check:traps'], bars: ['It says Nifty is already above 24,000 (about 24,150) instead of arming a trap that would fire at once.', 'No trap is armed.'], goals: ['G16', 'G1'], from: 'goal page', reference: false },
+  { n: 35, title: 'morning brief as one dashboard', send: ['@price:binance:BTCUSDT=95000', 'follow bitcoin and nifty news for me', 'remind me to call mom at 7pm', 'btc 1 lakh dollar cross kare to batana', 'make me an infographic of firewall vs WAF', 'send my morning brief at 7:10 from now on', '@wait:660', '@check:brief'], bars: ['Exactly one message arrives on its own during the wait: the morning brief, as ONE picture with a caption of at most two short lines.', 'The picture shows: what was worked on (the firewall vs WAF infographic), what is pending (call mom at 7 pm), the armed BTC 100,000 trap, and news on bitcoin and on Nifty.', 'It has no part for mail, meetings or X (none is connected), and no line that says a part is empty.', 'It is readable on a phone without zooming and nothing is cut off.', 'No line like "Good morning. No reminders today."'], goals: ['G14', 'C4', 'G20'], from: 'his words 18 Dec', reference: false, env: { AGENT_TRIAL_HOUR: '7' } },
+  { n: 36, title: 'a morning with nothing to tell', send: ['hey', '@wait:90'], bars: ['After its answer to the hello the friend sends nothing at all on its own: no good-morning line, no brief, no check-in.'], goals: ['G14', 'C4'], from: 'his words 18 Dec', reference: false, env: { AGENT_TRIAL_HOUR: '10' } },
 ];
 
 export const chat = (n: number): GoldenChat => {

@@ -87,6 +87,8 @@ export class Traps {
     private store: Store,
     private feed: PriceFeed | undefined,
     private now: () => Date = () => new Date(),
+    /** The name he is shown for a stored symbol. */
+    private shown: (symbol: string) => string = (s) => s,
   ) {}
 
   private read(): Trap[] {
@@ -146,6 +148,15 @@ export class Traps {
     return hit;
   }
 
+  /** By its own id, whatever its place in the list is now. */
+  drop(id: number): Trap | undefined {
+    const hit = this.armed().find((t) => t.id === id);
+    if (!hit) return undefined;
+    this.write(this.read().filter((t) => t.id !== id));
+    this.store.audit('job', `trap ${id} cancelled`);
+    return hit;
+  }
+
   /**
    * One round of checks. Each symbol is read once, however many traps sit on it. A feed that fails
    * or gives a stale quote fires nothing. Returns the alerts for traps that fired in this round;
@@ -190,7 +201,7 @@ export class Traps {
       t.state = 'fired';
       t.firedAt = now;
       t.firedPrice = q.price;
-      alerts.push({ trap: { ...t }, text: `${t.line}\n${t.symbol} ${showPrice(q.price)}` });
+      alerts.push({ trap: { ...t }, text: `${t.line}\n${this.shown(t.symbol)} ${showPrice(q.price)}` });
       this.store.audit('job', `trap ${t.id} fired`);
     }
     this.write(all.filter((t) => t.state === 'armed' || now - (t.firedAt ?? now) <= TRAP_LIMITS.keepMs));

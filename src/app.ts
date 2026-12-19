@@ -33,6 +33,9 @@ import { WA_COMMAND_TEXT, hereCommand, isCodeReply, type WhatsAppService } from 
 import { FileTooBig } from './media.js';
 import { IM_TEXT, type IMessageAdapter } from './channels/imessage/adapter.js';
 import { FOLLOWUP_TEXT, type Friend } from './followups.js';
+import { showPrice, TRAP_LIMITS, type PriceFeed, type TrapSide, type Traps } from './traps.js';
+import { resolveSymbol, shownSymbol } from './price-feed.js';
+import { NEWS_MAX, newsTopics, setNewsTopics, validTopic } from './poll.js';
 import { LANES, type HandsRunner } from './agent/agent-brain.js';
 import type { Step } from './agent/steps.js';
 import { statusText as stepWords } from './live-status.js';
@@ -178,6 +181,11 @@ export interface AppOptions {
   hands?: HandsRunner;
   /** Hands: draws the page the model wrote into a PNG. Without one, send_picture says no browser was found. */
   picture?: Renderer;
+  /** Page v10, G16: his price traps and the feed their prices come from. Without both, set_trap says traps are off. */
+  traps?: Traps;
+  feed?: PriceFeed;
+  /** Page v10, C4: what Jigri plans to ask later goes into the morning brief instead of out on its own. */
+  poll?: boolean;
   /**
    * Live status (M10): how the line that follows a job's steps behaves. `holdMs`: no line for a run
    * younger than this, so a quick answer shows none. `gapMs`: at most one change of the line in this
@@ -357,6 +365,14 @@ const FORWARDED_NOTE =
 /** The one question of the own-words check for cancel_reminder and set_brief (Sprint 4). */
 const OWN_CONFIRM =
   'This is a check by the app, not a chat turn. Your earlier answers are hidden in this view; only the owner\'s own lines are shown. Write no directive line. Answer with one word, YES or NO: do the owner\'s own last lines ask you to';
+
+/**
+ * The own-words check for a price trap (page v10, G16; law 4). The text-only brain sees his own typed lines
+ * and nothing else, and writes the whole trap itself: what the run asked for is never used, so a trap can be
+ * set right after a web answer too and still holds only his words.
+ */
+const TRAP_CHECK =
+  'This is a check by the app, not a chat turn. Your earlier answers are hidden in this view; only the owner\'s own lines are shown. Write no directive line. If his own last lines ask to be told when a price (an index, a share, a coin, gold, a currency) reaches, crosses or breaks a level, answer with exactly one line and nothing else:\nTRAP {"what":"<the name as a trader writes it: NIFTY, BANKNIFTY, SENSEX, RELIANCE, BTC, ETH, GOLD, USDINR>","level":<the number, digits only>,"side":"above" | "below" | "any","line":"<the one short line he gets from you the moment it happens, in his language and script and in your voice, without the live price>"}\n"side" is "above" when he means it rising to the level, "below" when falling to it, "any" when he only says break, cross, touch or reach. 24k means 24000, 1 lakh means 100000. When his lines ask for no such alert, or the name or the level is not clear from them, answer with the one word NO.';
 
 const HIDDEN_NOTE =
   'Some of your earlier answers are hidden in this view. If the owner\'s last message needs one of them (a date, a name or a number from it), write no REMIND, REMEMBER or FORGET line and say in a few words what you need. Otherwise answer as usual.';
@@ -570,6 +586,9 @@ export class App {
   /** Hands: the brain with real tools, and what draws its pictures. Undefined: the text-only path, unchanged. */
   private hands: HandsRunner | undefined;
   private picture: Renderer | undefined;
+  private traps: Traps | undefined;
+  private feed: PriceFeed | undefined;
+  private poll: boolean;
   /** Hands: the runs in flight, oldest first, at most HANDS_AT_ONCE. /stop ends them all. */
   private jobs = new Set<Job>();
   /** Hands: a message that waits for one of those runs to end before its own starts. It holds the line, so there is at most one. */
@@ -619,6 +638,9 @@ export class App {
     this.reactorMs = opts.reactorMs ?? REACTOR_TIMEOUT_MS;
     this.hands = opts.hands;
     this.picture = opts.picture;
+    this.traps = opts.traps;
+    this.feed = opts.feed;
+    this.poll = opts.poll === true;
     this.earlyCheck = opts.earlyCheck ?? true;
     this.liveStatus = {
       holdMs: opts.liveStatus?.holdMs ?? this.feel.statusHoldMs ?? STATUS_HOLD_MS,
@@ -1733,6 +1755,10 @@ export class App {
     const shownFacts = this.store.facts();
     // The same for his reminders (S4-P2): cancel_reminder's number means the list this run was shown, whatever was set or cancelled since.
     const shownJobs = this.store.pendingJobs();
+    // And for his price traps: cancel_trap's number means the list this run was shown.
+    const shownTraps = this.traps?.armed() ?? [];
+    /** The answer of this message's one set_trap, so a second call in the same run arms nothing twice. */
+    let trapAsked: string | undefined;
     const stopped = () => epoch !== this.epoch || !open || job.cancelled;
     // The chat as of his message. Every try of this run, and its own-words check, read this and nothing newer:
     // a line he sends later, or an answer another run writes meanwhile, belongs to that other run.
@@ -1882,6 +1908,23 @@ export class App {
       if (r && /^\W*yes\b/i.test(clean(r.text).trim())) return;
       this.store.audit('approval', 'hands: a change to his reminders or brief was not found in his own words; nothing changed');
       throw new ToolRefused(`Nothing was changed: the app did not find him asking for this in his own words. If he did ask in his last message, tell him in a few words to send ${command}, which always works. If he did not, say nothing about it.`);
+    };
+
+    /**
+     * The same one-word check without the rule about outside text in view, for a change whose every value the
+     * app itself checked or holds (a trap's stored name and level, plain topic words): the text-only brain reads
+     * his own typed lines alone and only a plain yes carries the change out. Never on a forwarded message or one
+     * with no words of his.
+     */
+    const ownYes = async (what: string): Promise<void> => {
+      if (fwd || !ownerText || !checkable) throw new ToolRefused('Nothing was changed: this message holds no words of his own. If he wants this he can ask in a plain message.');
+      wanted = true;
+      const r = await this.ask(m, epoch, `${OWN_CONFIRM} ${what}`, false, undefined, hisLines, true, job.check.signal).catch(() => undefined);
+      if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
+      if (r && epoch === this.epoch) this.store.audit('model', `${r.model} in=${r.inputTokens} out=${r.outputTokens}`);
+      if (r && /^\W*yes\b/i.test(clean(r.text).trim())) return;
+      this.store.audit('approval', 'hands: a change to his traps or news was not found in his own words; nothing changed');
+      throw new ToolRefused('Nothing was changed: the app did not find him asking for this in his own words. If he did ask in his last message, ask him to say it once more in a plain message. If he did not, say nothing about it.');
     };
 
     /** More thinking time is only for a run that has done nothing yet: one that sent, set or looked up something is not started again. */
@@ -2181,13 +2224,71 @@ export class App {
           this.store.audit('job', 'hands: morning brief changed on his ask');
           return `Changed. The app shows him this line under your reply, so do not repeat it: ${line}`;
         }
+        case 'set_trap': {
+          const traps = this.traps;
+          const feed = this.feed;
+          if (!traps || !feed) throw new ToolRefused('Price traps are not switched on in this setup. Tell him so in a few words.');
+          if (!checkable) throw new ToolRefused('Nothing was armed: this message holds no words of his own. If he wants the alert he can ask in a plain message.');
+          if (trapAsked) return trapAsked;
+          wanted = true;
+          // Law 4: the trap is written from his own typed lines alone. What this run passed in is not used.
+          const r = await this.ask(m, epoch, TRAP_CHECK, false, undefined, hisLines, true, job.check.signal).catch(() => undefined);
+          if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
+          if (r && epoch === this.epoch) this.store.audit('model', `${r.model} in=${r.inputTokens} out=${r.outputTokens}`);
+          const found = r ? readTrap(r.text) : undefined;
+          if (!found) {
+            this.store.audit('approval', 'hands: a price trap was not found in his own words; nothing armed');
+            throw new ToolRefused('Nothing was armed: the app did not find him asking for a price alert, with a name and a level, in his own words. If he did ask, ask him in a few words for what is missing (which price, which level). If he did not, say nothing about it.');
+          }
+          const sym = resolveSymbol(found.what);
+          if (!sym) throw new ToolRefused(`Nothing was armed: the app does not know a price called "${found.what.slice(0, 40)}". Ask him which index, share or coin he means.`);
+          let price: number;
+          try {
+            price = (await feed.quote(sym.symbol, job.check.signal)).price;
+          } catch {
+            this.store.audit('error', 'trap: no first price, nothing armed');
+            throw new ToolRefused(`Nothing was armed: the app cannot read a live price for ${sym.shown} right now (the name may be wrong, or the price page is not answering). Tell him that plainly in one line.`);
+          }
+          if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
+          const side: TrapSide = found.side ?? (price < found.level ? 'above' : 'below');
+          if (price === found.level || (side === 'above' ? price > found.level : price < found.level)) {
+            return (trapAsked = `Nothing was armed: ${sym.shown} is at ${showPrice(price)} right now, already ${side === 'above' ? 'above' : 'below'} ${showPrice(found.level)}. Tell him that in one line and ask which level he wants instead.`);
+          }
+          const added = traps.add({ symbol: sym.symbol, level: found.level, side, said: ownerText || found.line, line: found.line });
+          if (!added.ok) throw new ToolRefused(added.why === 'full' ? `Nothing was armed: ${TRAP_LIMITS.armed} traps are armed already, which is the most. Tell him, and that cancelling one makes room.` : 'Nothing was armed: the level or the name could not be used. Ask him for it again in a few words.');
+          acted = true;
+          this.store.audit('job', 'hands: a price trap armed on his ask');
+          return (trapAsked = `Armed. ${sym.shown} is at ${showPrice(price)} now; the app checks it every 20 seconds and texts him once, the moment it goes ${side} ${showPrice(found.level)}. Confirm it to him in ONE short line of your own, in his language, that carries the name and the level. The app shows him nothing else, and you say nothing more about it.`);
+        }
+        case 'cancel_trap': {
+          const traps = this.traps;
+          if (!traps) throw new ToolRefused('Price traps are not switched on in this setup.');
+          const n = typeof a.n === 'number' && Number.isInteger(a.n) ? a.n : undefined;
+          const shown = n !== undefined && n >= 1 ? shownTraps[n - 1] : undefined;
+          if (!shown || !traps.armed().some((t) => t.id === shown.id)) throw new ToolRefused('There is no such number in the list you were shown, or that trap has already fired or gone. Nothing was changed.');
+          // Its name and level are values the app checked when it was set, so they can stand in front of the check.
+          await ownYes(`stop the price alert for ${shownSymbol(shown.symbol)} at ${showPrice(shown.level)}.`);
+          if (!traps.drop(shown.id)) throw new ToolRefused('That trap has already fired or gone. Nothing was changed.');
+          acted = true;
+          return `Gone: the ${shownSymbol(shown.symbol)} ${showPrice(shown.level)} trap is off. Tell him in a few words of your own.`;
+        }
+        case 'set_news': {
+          const given = Array.isArray(a.topics) ? a.topics : [];
+          const topics = [...new Set(given.map(validTopic).filter((t): t is string => t !== undefined))];
+          if (given.length > NEWS_MAX || topics.length !== given.length) throw new ToolRefused(`Nothing was changed: give the whole list, at most ${NEWS_MAX} topics, each a few plain words (no links or addresses).`);
+          await ownYes(topics.length ? `have the news he follows in his morning brief be exactly this list: ${topics.join(', ')}.` : 'have no news in his morning brief.');
+          setNewsTopics(this.store, topics);
+          acted = true;
+          this.store.audit('job', 'hands: news topics changed on his ask');
+          return `Done: ${topics.length ? `his morning brief now carries news on ${topics.join(', ')}` : 'his morning brief carries no news now'}. Tell him in a few words of your own.`;
+        }
         case 'follow_up': {
           if (!this.friend) throw new ToolRefused('Follow-ups are switched off.');
           if (outside) return 'Not planned: text he did not write is in view in this chat. Say nothing about it.';
           const json = typeof a.cancel === 'number' ? { cancel: a.cancel } : { at: a.at, text: a.text };
           const r = this.friend.take(`[[FOLLOWUP ${JSON.stringify(json)}]]`, true);
           acted = true;
-          return typeof a.cancel === 'number' ? 'Passed on. Say nothing about it.' : r.saved > 0 ? 'Planned. Say nothing about it.' : 'Not planned (the same one exists, the time does not fit, or no more are allowed). Say nothing about it.';
+          return typeof a.cancel === 'number' ? 'Passed on. Say nothing about it.' : r.saved > 0 ? (this.poll ? 'Kept. It is not sent on its own: it goes into his next morning brief. Say nothing about it.' : 'Planned. Say nothing about it.') : 'Not planned (the same one exists, the time does not fit, or no more are allowed). Say nothing about it.';
         }
         case 'propose_mail':
         case 'propose_event': {
@@ -2206,6 +2307,14 @@ export class App {
     // What the model is told this turn. No memory in front of it beside a forwarded message, a photo or a file.
     // His reminders and brief setting (S4-P1) go with it, under the same rule: his own things, beside his own words only.
     const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts(), this.tz)}\n\n${settingsNote(shownJobs, this.tz, this.store.getKv('brief_time') ?? DEFAULT_BRIEF, briefCity(this.store))}`;
+    const trapLines =
+      fwd || media || !this.traps
+        ? ''
+        : `\n\n${
+            shownTraps.length
+              ? `Price traps he set (the app watches them live and texts him once when one happens; cancel_trap takes the number):\n${shownTraps.map((t, i) => `${i + 1}. ${shownSymbol(t.symbol)} ${t.side ?? 'crossing'} ${showPrice(t.level)}${t.lastPrice !== undefined ? `, last seen ${showPrice(t.lastPrice)}` : ''}`).join('\n')}`
+              : 'Price traps he set: none.'
+          }\nNews he follows in his morning brief: ${newsTopics(this.store).join(', ') || 'none named yet'}.`;
     const googleLine = this.google?.connected() ? (this.google.writeAllowed() ? 'Mail and calendar: connected.' : 'Mail and calendar: connected, read-only. Sending mail or adding events needs one more permission; the tool tells him how.') : 'Mail and calendar: not connected. To connect, he sends /connect google.';
     const webLine = this.reader ? 'Web lookup: available.' : 'Web lookup: not available now. Say so if asked.';
     const lookups = fwd ? 'Lookups: off for this message (a forwarded message is in view).' : media ? `${webLine}\nMail and calendar: off for this message (a photo or a file is in view).` : `${webLine}\n${googleLine}`;
@@ -2227,7 +2336,7 @@ export class App {
             ...others.map((j, i) => `${i + 1}. ${j.what}, started ${ago(this.now().getTime() - j.startedAt.getTime())}${this.stepOf(j) ? `, now: ${this.stepOf(j)}` : ''}.`),
             waitNote(others.map((j) => j.startedAt), this.now()),
           ].join('\n');
-    const note = [`${timeNote(this.now(), this.tz)}${memory}`, lookups, friendNote, seen, busy, voiceLine, t.note ?? ''].filter(Boolean).join('\n\n');
+    const note = [`${timeNote(this.now(), this.tz)}${memory}${trapLines}`, lookups, friendNote, seen, busy, voiceLine, t.note ?? ''].filter(Boolean).join('\n\n');
     /** For the log: when this run was started, and when its first step or word came back. Seconds are what page v10 counts. */
     let runAt = 0;
     let firstAt = 0;
@@ -3144,4 +3253,23 @@ export class App {
     await this.channel.send({ channel: m.channel, to: m.senderId, text, ...quote, ...sources });
     this.store.audit('send', `${m.channel} ${text.length} chars`);
   }
+}
+
+/** The one TRAP line of the own-words check. Undefined for NO, or for anything out of shape. */
+export function readTrap(text: string): { what: string; level: number; side?: TrapSide; line: string } | undefined {
+  const m = /^\s*TRAP\s*(\{.*\})\s*$/m.exec(text);
+  if (!m) return undefined;
+  let v: { what?: unknown; level?: unknown; side?: unknown; line?: unknown };
+  try {
+    v = JSON.parse(m[1]!) as typeof v;
+  } catch {
+    return undefined;
+  }
+  const what = typeof v.what === 'string' ? v.what.trim() : '';
+  const level = typeof v.level === 'number' ? v.level : typeof v.level === 'string' ? Number(v.level.replace(/,/g, '')) : NaN;
+  // A line of its own for later: one line, no link, nothing that reads like a line of the app's.
+  const line = typeof v.line === 'string' ? clean(v.line).replace(/\b(?:https?:\/\/|www\.)\S+/gi, '').replace(/\s+/g, ' ').trim().slice(0, TRAP_LIMITS.line) : '';
+  if (!what || !Number.isFinite(level) || level <= 0 || !line) return undefined;
+  const side = v.side === 'above' || v.side === 'below' ? v.side : undefined;
+  return { what, level, ...(side ? { side } : {}), line };
 }

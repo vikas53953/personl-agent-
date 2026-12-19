@@ -115,6 +115,22 @@ export function handTools(reactions: readonly string[], poke = false, lead = fal
       inputSchema: { type: 'object', properties: { time: str('"HH:MM" from 07:00 to 11:59, or "off".'), city: str('A city name, or "off".') } },
     },
     {
+      name: 'set_trap',
+      description:
+        'He asks to be told when a price reaches, crosses or breaks a level ("Nifty 24,000 tode to batana", "ping me if BTC drops under 90k"): an index, a share, a coin, gold, a currency. The app then watches the live price every 20 seconds and texts him once, the moment it happens. The answer tells you what was armed and the price now; confirm in one short line of your own.',
+      inputSchema: { type: 'object', properties: { what: str('The name: NIFTY, BANKNIFTY, SENSEX, RELIANCE, BTC, ETH, GOLD, USDINR.'), level: { type: 'number', description: 'The level, as a plain number.' } }, required: ['what', 'level'] },
+    },
+    {
+      name: 'cancel_trap',
+      description: 'Switch off one price trap he set, by its number in the list in <context>, when he asks to drop it.',
+      inputSchema: { type: 'object', properties: { n: { type: 'number' } }, required: ['n'] },
+    },
+    {
+      name: 'set_news',
+      description: 'He names what news he follows, or changes it ("follow bitcoin and Nifty", "drop the AI news"): give the WHOLE list as it should be now, the list in <context> with his change made. His morning brief carries news on these. An empty list means no news.',
+      inputSchema: { type: 'object', properties: { topics: { type: 'array', items: { type: 'string' }, maxItems: 6, description: 'Each topic a few plain words.' } }, required: ['topics'] },
+    },
+    {
       name: 'follow_up',
       description: 'Plan one message you will send him first, later, about something real he left open. Or cancel a planned one by its number.',
       inputSchema: { type: 'object', properties: { at: str('Local time, YYYY-MM-DDTHH:MM'), text: str('The line you will send.'), cancel: { type: 'number', description: 'Number of a planned follow-up to cancel.' } } },

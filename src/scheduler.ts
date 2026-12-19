@@ -8,6 +8,9 @@ import type { Brief, BriefWriter } from './brief.js';
 import { deliveryChannel } from './channels/whatsapp/service.js';
 import { ONE_MESSAGE, dropFired, expireFired, expireUndo, firedButtons, newToken, noteFired, noteFiredMessage } from './reminder-taps.js';
 import type { Friend } from './followups.js';
+import type { Dash, Dashboard } from './dashboard.js';
+import type { TrapWatch } from './trap-watch.js';
+import { addWaited, clearWaited } from './poll.js';
 
 const TICK_MS = 20_000;
 const LATE_MS = 120_000;
@@ -17,7 +20,20 @@ export const DEFAULT_BRIEF = '07:30';
 export interface SchedulerOptions {
   /** M3: a reminder that goes out on Telegram carries [Done] [10 min] [1 hour]. Off by default, on in src/main.ts. */
   buttons?: boolean;
+  /**
+   * Page v10, C4 (trap and poll): Jigri texts first only for a trap he set (and his own reminders). A follow-up
+   * that comes due is not sent: it waits for the morning brief. Off by default, on in src/main.ts.
+   */
+  poll?: boolean;
+  /** Page v10, G16: his price traps, checked on every tick. */
+  traps?: TrapWatch;
+  /** Page v10, G14: the morning brief as one dashboard picture. Without one the brief is written as before. */
+  dashboard?: Dashboard;
+  /** The dashboard is started this long before its time, so it is drawn when the time comes. */
+  dashAheadMs?: number;
 }
+
+const DASH_AHEAD_MS = 6 * 60_000;
 
 /**
  * Sends what is due: reminders and the morning brief. Reminders never wait on
@@ -35,6 +51,8 @@ export class Scheduler {
   private briefing: Promise<void> | undefined;
   /** A brief that was written but not yet sent, so a failed send does not pay for a second model call. */
   private ready: (Brief & { day: string }) | undefined;
+  /** The dashboard brief of a day, written and drawn (or found empty) and waiting for its time. */
+  private dash: { day: string; made: Dash | undefined; from: Date } | undefined;
   /** Reminders that went out but whose store update failed, so they are not sent twice. */
   private sent = new Set<string>();
 
@@ -101,8 +119,11 @@ export class Scheduler {
       }
 
       if (this.opts.buttons) await this.expireButtons(owner, now);
-      await this.friend?.tick(now, async (text) => void (await this.send(owner, text)));
-      await this.maybeBrief(owner, now, quiet);
+      // A trap he set goes out the moment it fires. Not waited for: a slow price page must not hold a reminder.
+      void this.opts.traps?.tick(async (text) => void (await this.send(owner, text)));
+      await this.friend?.tick(now, this.opts.poll ? async (text) => addWaited(this.store, text, now) : async (text) => void (await this.send(owner, text)));
+      if (this.opts.dashboard) await this.maybeDash(owner, now, quiet, this.opts.dashboard);
+      else await this.maybeBrief(owner, now, quiet);
     } catch (e) {
       this.store.audit('error', `scheduler: ${e instanceof Error ? e.name : 'error'}`);
     } finally {
@@ -192,6 +213,62 @@ export class Scheduler {
     this.store.setKv('brief_last', today); // only after it really went out
   }
 
+  /**
+   * The dashboard brief. It is written and drawn a few minutes ahead, so it lands at its time and he never
+   * waits for it. A morning with nothing to tell sends nothing. A failed send is tried again each tick with
+   * the same picture.
+   */
+  private async maybeDash(owner: string, now: Date, quiet: boolean, board: Dashboard): Promise<void> {
+    const at = this.store.getKv('brief_time') ?? DEFAULT_BRIEF;
+    if (at === 'off') return;
+    const today = dayKey(now, this.tz);
+    if (this.store.getKv('brief_last') === today) return;
+    const [h, mi] = at.split(':').map(Number) as [number, number];
+    const w = wall(now, this.tz);
+    const mins = w.h * 60 + w.mi;
+    const ahead = Math.ceil((this.opts.dashAheadMs ?? DASH_AHEAD_MS) / 60_000);
+    if (mins < h * 60 + mi - ahead || w.h >= BRIEF_LATEST_H) return;
+    if (this.dash?.day !== today) {
+      if (this.briefing) return;
+      const from = now;
+      this.briefing = board
+        .compose()
+        .then((made) => void (this.dash = { day: today, made, from }))
+        .catch((e) => this.noteFailure(e, 'brief'))
+        .finally(() => (this.briefing = undefined));
+      return;
+    }
+    if (mins < h * 60 + mi || quiet) return;
+    const made = this.dash.made;
+    try {
+      if (made) await this.sendDash(owner, made);
+      this.store.setKv('brief_last', today); // only after it really went out, or when there was nothing to send
+      board.sent(this.dash.from);
+      clearWaited(this.store, this.dash.from);
+      this.dash = undefined;
+    } catch (e) {
+      this.noteFailure(e, 'brief');
+    }
+  }
+
+  /** As a picture with its caption where the chat app takes one (Telegram), as text anywhere else. */
+  private async sendDash(owner: string, made: Dash): Promise<void> {
+    // Kept in the chat as written from outside text (law 4): he can ask about it, and nothing in it can act.
+    const kept = `[morning brief]\n${made.text}`;
+    const here = deliveryChannel(this.store);
+    if (made.png && this.channel.sendPhoto && this.channel.channel === 'telegram' && (here === 'telegram' || !this.store.getOwner(here))) {
+      await this.channel.sendPhoto(owner, made.png, made.caption || undefined, 'telegram');
+      try {
+        this.store.addMessage('telegram', { role: 'assistant', text: kept, tainted: true }, this.now());
+      } catch {
+        // It went out. A store that is busy must not make it go out a second time.
+      }
+      this.store.audit('job', `telegram brief picture ${made.png.length} bytes`);
+      return;
+    }
+    await this.send(owner, made.text, kept, undefined, true);
+  }
+
   /** compose() never throws, but if anything else fails the plain reminders still go out. */
   private async writtenBrief(owner: string, today: string, writer: BriefWriter): Promise<void> {
     try {
@@ -224,7 +301,7 @@ export class Scheduler {
    * `rows` are buttons for Telegram only: on any other channel the message goes out without them.
    * Returns where it went, the id of the message there, and whether it carried the buttons.
    */
-  private async send(owner: string, text: string, kept = text, rows?: Button[][]): Promise<{ channel: Channel; id: string | undefined; buttons: boolean }> {
+  private async send(owner: string, text: string, kept = text, rows?: Button[][], tainted = false): Promise<{ channel: Channel; id: string | undefined; buttons: boolean }> {
     let channel = this.channel.channel;
     let to = owner;
     const here = deliveryChannel(this.store);
@@ -244,7 +321,7 @@ export class Scheduler {
     const buttons = !sent && channel === 'telegram' && rows !== undefined;
     if (!sent) id = await this.channel.send({ channel, to, text, ...(buttons ? { buttonRows: rows } : {}) });
     try {
-      this.store.addMessage(channel, { role: 'assistant', text: kept }, this.now());
+      this.store.addMessage(channel, { role: 'assistant', text: kept, ...(tainted ? { tainted: true } : {}) }, this.now());
     } catch {
       // It went out. A store that is busy must not make it go out a second time.
     }
