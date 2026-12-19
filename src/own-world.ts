@@ -378,14 +378,22 @@ export class DatePings {
     await this.running;
   }
 
+  /**
+   * Marks one ping as told, so it never goes out again. For a caller that told it some other way, such as inside
+   * the morning brief. Call it only after the line really went out.
+   */
+  told(p: Ping, now: Date): void {
+    this.store.setKv(p.key, now.toISOString());
+    this.written.delete(p.key);
+  }
+
   private async one(p: Ping, now: Date, send: (text: string) => Promise<void>): Promise<void> {
     try {
       const today = dayKey(now, this.tz);
       const line = this.written.get(p.key) ?? (await this.write(p, today));
       this.written.set(p.key, line);
       await send(line);
-      this.store.setKv(p.key, now.toISOString()); // only after it really went out
-      this.written.delete(p.key);
+      this.told(p, now); // only after it really went out
       this.store.audit('job', `date ping sent (${p.ahead === 0 ? 'that morning' : p.ahead === WEEK ? 'a week before' : 'days before, the week-before one was missed'})`);
       this.prune(today);
     } catch (e) {

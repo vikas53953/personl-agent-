@@ -463,3 +463,17 @@ test('OW-11 the brain is offered the five tools, and the note tells it about the
   assert.match(hands.notes[0] ?? '', /His trading log: empty\./);
   assert.match(hands.notes[0] ?? '', /come round every year.*none kept yet/s);
 });
+
+test('OW-12 a ping told some other way (inside the morning brief) is marked and never goes out again', async () => {
+  const store = new Store(':memory:');
+  store.addDate({ who: 'Meera', what: 'birthday', month: 12, day: 26 }, ist('2026-12-01T12:00'));
+  const pings = new DatePings(store, TZ);
+  const now = ist('2026-12-26T07:30');
+  const due = pings.due(now);
+  assert.equal(due.length, 1);
+  const sent: string[] = [];
+  pings.told(due[0]!, now);
+  assert.equal(pings.due(now).length, 0);
+  await pings.tick(ist('2026-12-26T08:00'), async (t) => void sent.push(t));
+  assert.equal(sent.length, 0);
+});
