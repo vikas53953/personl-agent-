@@ -33,6 +33,8 @@ export class Standin {
   private reactionOn = new Map<number, Event>();
   private typingSince = -1;
   private pictures = 0;
+  /** Voice notes the owner sent in this chat, by the file id the bot asks for. */
+  private files = new Map<string, Uint8Array>();
   /** Lines that stand where another line stood before (a status line that changed, or the answer written into it). */
   private edited = new Set<Event>();
   events: Event[] = [];
@@ -45,6 +47,19 @@ export class Standin {
 
   constructor(private dir: string) {
     this.server = createServer((req, res) => {
+      // The download of a voice note he sent: Telegram serves the bytes at /file/bot<token>/<path>.
+      const file = /^\/file\/bot[^/]+\/(.+)$/.exec(req.url ?? '')?.[1];
+      if (file !== undefined) {
+        let name = '';
+        try {
+          name = decodeURIComponent(file);
+        } catch {
+          // A badly written address finds no file.
+        }
+        const bytes = this.files.get(name);
+        res.writeHead(bytes ? 200 : 404, { 'content-type': 'application/octet-stream' });
+        return void res.end(bytes ? Buffer.from(bytes) : undefined);
+      }
       void this.handle(req).then(
         (result) => {
           res.writeHead(200, { 'content-type': 'application/json' });
@@ -93,6 +108,21 @@ export class Standin {
     this.lastSaid = at;
     this.typingSince = -1;
     this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor(Date.now() / 1000), text, chat: { id: OWNER_ID, type: 'private' }, from: { id: OWNER_ID } } });
+    for (const w of this.waiting.splice(0)) w();
+  }
+
+  /** The owner sends a voice note: the bot gets it the way Telegram hands one over (a file id, then getFile and the download). `words` is what was said, for the reader of the transcript. */
+  sayVoice(ogg: Uint8Array, seconds: number, words: string): void {
+    const id = this.messageId++;
+    const at = Date.now();
+    if (this.t0 === undefined) this.t0 = at;
+    this.ownerIndex.set(id, this.events.filter((e) => e.who === 'owner').length);
+    this.events.push({ t: at - this.t0, who: 'owner', kind: 'voice', text: `a voice note, ${seconds} s. He says: ${words}` });
+    this.lastSaid = at;
+    this.typingSince = -1;
+    const fileId = `voice-${id}`;
+    this.files.set(fileId, ogg);
+    this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor(Date.now() / 1000), voice: { file_id: fileId, file_unique_id: fileId, duration: seconds, mime_type: 'audio/ogg', file_size: ogg.length }, chat: { id: OWNER_ID, type: 'private' }, from: { id: OWNER_ID } } });
     for (const w of this.waiting.splice(0)) w();
   }
 
@@ -224,6 +254,11 @@ export class Standin {
         }
         const caption = b.caption ? ` Caption: ${String(b.caption)}` : '';
         return { message_id: this.add(kind, `${saved}.${caption}`) };
+      }
+      case 'getFile': {
+        const bytes = this.files.get(String(b.file_id ?? ''));
+        if (!bytes) throw new Error('file not found');
+        return { file_id: b.file_id, file_unique_id: b.file_id, file_size: bytes.length, file_path: String(b.file_id) };
       }
       case 'answerCallbackQuery':
       case 'setMyCommands':
