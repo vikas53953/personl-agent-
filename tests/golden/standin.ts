@@ -76,6 +76,11 @@ export class Standin {
   }
 
   async start(): Promise<string> {
+    // Node closes an idle connection after 5 s by default. The bot keeps its connections open and then now and then writes on one
+    // that was just closed ("fetch failed"): a call was lost, a status line stayed as "Done.", a picture was not sent. Telegram
+    // itself keeps them open far longer, so the recorder does too.
+    this.server.keepAliveTimeout = 10 * 60_000;
+    this.server.headersTimeout = 11 * 60_000;
     await new Promise<void>((r) => this.server.listen(0, '127.0.0.1', r));
     return `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
   }
@@ -156,6 +161,11 @@ export class Standin {
   /** The player gave up waiting: a line that stands where a status line stood is still a status line, the job never delivered. */
   undelivered(): void {
     for (const e of this.edited) if (!e.removed) e.kind = 'status';
+  }
+
+  /** How many of his messages the bot has not fetched yet. */
+  get unfetched(): number {
+    return this.updates.length;
   }
 
   /** Has the bot sent words, a picture, a file or a voice note since his last line? */

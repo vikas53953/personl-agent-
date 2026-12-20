@@ -123,7 +123,7 @@ export class Scheduler {
     }
     const token = newToken();
     // Written before it goes out, so a tap can never arrive ahead of its record.
-    noteFired(this.store, token, { text: job.text, shown: text, at: now.getTime(), urgent: job.urgent, state: 'open' });
+    noteFired(this.store, token, { text: job.text, shown: text, at: now.getTime(), urgent: job.urgent, ...(job.outside ? { outside: true } : {}), state: 'open' });
     let went: { channel: Channel; id: string | undefined; buttons: boolean };
     try {
       went = await this.send(owner, text, text, firedButtons(token));
