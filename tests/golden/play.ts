@@ -85,6 +85,30 @@ const TAP_MS = 3000;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const main = fileURLToPath(new URL('../../src/main.js', import.meta.url));
 
+/** Every trial bot this run started, so none is left running on his plan when the run ends, however it ends. */
+const startedBots: ChildProcess[] = [];
+let recorders = 0;
+let cleaned = false;
+/** Ends what is still running of what this run started (each bot with its whole process tree) and says so in one line. */
+function cleanup(): void {
+  if (cleaned) return;
+  cleaned = true;
+  let late = 0;
+  for (const bot of startedBots) {
+    if (bot.exitCode !== null || bot.signalCode !== null || bot.pid === undefined) continue;
+    late++;
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(bot.pid), '/T', '/F'], { stdio: 'ignore' });
+    else bot.kill('SIGKILL');
+  }
+  console.log(`cleanup done, ${startedBots.length} trial bot(s) and ${recorders} recorder(s) stopped${late ? ` (${late} had to be ended at the very end)` : ''}; nothing this run started is left running`);
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const)
+  process.on(sig, () => {
+    cleanup();
+    process.exit(130);
+  });
+process.on('exit', cleanup);
+
 function stopBot(bot: ChildProcess): Promise<void> {
   return new Promise((done) => {
     if (bot.exitCode !== null) return done();
@@ -153,6 +177,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
       env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: data, AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, ...(c.env ?? {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    startedBots.push(b);
     b.stdout!.on('data', (d: Buffer) => (printed += d.toString()));
     b.stderr!.on('data', (d: Buffer) => {
       errors += d.toString();
@@ -319,6 +344,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
   } finally {
     await stopBot(bot);
     tg.stop();
+    recorders++;
     rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
   }
 }
