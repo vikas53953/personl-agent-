@@ -78,6 +78,9 @@ const ANSWER_MAX_MS = 420_000;
 const SETTLE_MS = 4000;
 const QUIET_MS = 2500;
 const DURING_MS = 8000;
+/** How long the player waits for a card or a button to appear, and how long he "reads" before a tap or a line beside a card. */
+const CARD_MAX_MS = 240_000;
+const TAP_MS = 3000;
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const main = fileURLToPath(new URL('../../src/main.js', import.meta.url));
@@ -171,10 +174,21 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
       if (Date.now() > until) throw new Error('the trial bot did not start');
       await sleep(200);
     }
+    // Each pairing line is sent only once the bot has fetched and answered the one before: on a PC that stalls, the lines
+    // otherwise land late, inside the chat that is being measured. A bot that does not pair in time is not played at all.
+    const paired = async (what: string): Promise<void> => {
+      const by = Date.now() + 120_000;
+      while (tg.unfetched > 0 || !tg.answered()) {
+        if (Date.now() > by) throw new Error(`inconclusive: the trial bot did not answer ${what} within 2 minutes (a stalled PC?)`);
+        await sleep(200);
+      }
+    };
     tg.say('/start');
-    await sleep(1500);
+    await paired('/start');
+    await sleep(500);
     tg.say(code);
-    await sleep(3000);
+    await paired('the pairing code');
+    await sleep(1500);
     // The live bot always has its model processes started and waiting. The trial bot gets the same.
     await sleep(warmS * 1000);
     await rest(tg, data);
@@ -236,6 +250,20 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         continue;
       }
       if (line === '@during') continue;
+      // "@card": waits until a message with buttons stands in the chat (a card that asks for his tap). His next line is then sent while it waits.
+      // "@tap:<words on the button>": waits for that button and taps it, as he would.
+      const tap = /^@tap:(.+)$/.exec(line);
+      if (line === '@card' || tap) {
+        const until = Date.now() + CARD_MAX_MS;
+        while (!tg.hasButton(tap?.[1]) && Date.now() < until) await sleep(250);
+        if (!tg.hasButton(tap?.[1])) tg.state(tap ? `No button "${tap[1]}" came within ${CARD_MAX_MS / 1000} s, so nothing was tapped.` : `No card with buttons came within ${CARD_MAX_MS / 1000} s.`);
+        else if (tap) {
+          // He reads a card before he taps it.
+          await sleep(TAP_MS);
+          tg.tap(tap[1]!);
+        }
+        continue;
+      }
       if (line.startsWith('@check:')) {
         checks.push(line.slice(7));
         continue;
@@ -243,6 +271,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
       if (sent > 0) {
         if (send[i - 1] === '@restart') await sleep(500);
         else if (send[i - 1] === '@during') await sleep(DURING_MS);
+        else if (send[i - 1] === '@card') await sleep(TAP_MS);
         else if (BURST_MS[c.n]) await sleep(BURST_MS[c.n]!);
         else await rest(tg, data);
       }

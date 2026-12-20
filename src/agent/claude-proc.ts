@@ -217,10 +217,11 @@ export class ClaudeProc {
     if (signal?.aborted) return Promise.reject(new Error('stopped')); // no process is spent on a cancelled request
     // The one that has waited longest: it is the surest to be past its slow start.
     let r = this.spares.shift();
-    // A spare that waited through a sleep of the PC may hold a dead connection.
-    if (r && !r.ended && !this.fresh(r)) {
-      this.kill(r.child);
-      r = undefined;
+    // A spare that waited too long (a sleep of the PC) may hold a dead connection: it is ended and the next one is looked at,
+    // so a ready one behind it is not passed over for a cold start.
+    while (r && (r.ended || !this.fresh(r))) {
+      if (!r.ended) this.kill(r.child);
+      r = this.spares.shift();
     }
     if (!r || r.ended) {
       try {

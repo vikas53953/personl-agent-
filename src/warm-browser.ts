@@ -151,6 +151,8 @@ export class WarmBrowser {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         fail(new Error(`browser: no answer to ${method}`));
+        // A browser that stopped answering is ended, so the next drawing does not wait on it again; a new one is started when needed.
+        if (this.child === child) this.close();
       }, CALL_MS);
       timer.unref();
       this.pending.set(id, { done, fail, timer });
@@ -200,6 +202,7 @@ export class WarmBrowser {
       return new Uint8Array(png);
     } finally {
       if (context) void this.call('Target.disposeBrowserContext', { browserContextId: context }).catch(() => undefined);
+      clearTimeout(this.idle);
       this.idle = setTimeout(() => this.close(), IDLE_MS);
       this.idle.unref();
     }
