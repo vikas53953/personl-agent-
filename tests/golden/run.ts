@@ -10,6 +10,9 @@ import type { Verdict } from '../real-ai/grader.js';
 // Reads real transcripts (app "jigri" and the reference apps), asks the real judge, writes scorecard.md and verdicts.json
 // into the same folder. Run on the owner's PC: the judge uses his Claude sign-in. There is no offline mode.
 
+// The judge always runs on Opus (owner's rule, 20 Dec 2026), unless a model is named for this run.
+process.env.AGENT_GRADER_MODEL ??= 'claude-opus-5-5';
+
 const dir = process.argv[2];
 if (!dir) {
   console.error('usage: node dist/tests/golden/run.js <folder of transcripts>');
