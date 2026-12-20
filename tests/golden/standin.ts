@@ -163,6 +163,11 @@ export class Standin {
     for (const e of this.edited) if (!e.removed) e.kind = 'status';
   }
 
+  /** How many of his messages the bot has not fetched yet. */
+  get unfetched(): number {
+    return this.updates.length;
+  }
+
   /** Has the bot sent words, a picture, a file or a voice note since his last line? */
   answered(): boolean {
     const last = this.events.map((e) => e.who).lastIndexOf('owner');
