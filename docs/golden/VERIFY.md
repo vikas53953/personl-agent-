@@ -64,5 +64,7 @@ expertise alone and the scorecard shows "Equal to Claude's own answer" (8 of 10 
 
 ## Cleanup
 
-The player ends the trial bot and its model processes itself (the whole process tree on Windows) and removes its data
+The player ends every trial bot it started, with its model processes, and its recorder, also when it is interrupted, and prints
+`cleanup done, N trial bot(s) and M recorder(s) stopped` as its last line: put that line in your report (his rule, 20 Dec, to save plan
+usage). Anything else you started for a run (a judge, a helper) you stop yourself, by process id. The player ends the trial bot and its model processes itself (the whole process tree on Windows) and removes its data
 folder. The out folder is yours: keep it as the evidence or delete it. Delete the lock.
