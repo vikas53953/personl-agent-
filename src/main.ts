@@ -111,7 +111,8 @@ async function main(): Promise<void> {
   // Apps: the apps connected to his Claude account, used through a second Claude Code process with an Approve card before
   // anything is sent or changed there. Off unless AGENT_APPS=1 until it has passed its real tests on his PC.
   const apps = hands && process.env.AGENT_APPS?.trim() === '1' ? new ClaudeAppRunner(config.model) : undefined;
-  if (hands && apps) hands.apps = true;
+  // With the old Google link not made, mail and calendar go through his apps alone.
+  if (hands && apps) hands.apps = google?.connected() ? true : 'only';
   // The first look at his apps takes 11 to 19 s on his PC: made once here, so his first ask does not wait for it and the brain knows their names.
   void apps?.apps().catch(() => undefined);
   if (hands) await hands.start();

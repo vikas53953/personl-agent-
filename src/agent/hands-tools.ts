@@ -39,7 +39,7 @@ export function appTools(): HandTool[] {
 }
 
 /** `lead`: the reaction is the first line of the reply (src/feel.ts), so there is no react tool to spend a step on. `apps`: his connected apps. */
-export function handTools(reactions: readonly string[], poke = false, lead = false, apps = false): HandTool[] {
+export function handTools(reactions: readonly string[], poke = false, lead = false, apps: boolean | 'only' = false): HandTool[] {
   const all: HandTool[] = [
     {
       name: 'react',
@@ -162,7 +162,10 @@ export function handTools(reactions: readonly string[], poke = false, lead = fal
       inputSchema: { type: 'object', properties: { title: str('Title'), start: str('YYYY-MM-DDTHH:MM'), end: str('YYYY-MM-DDTHH:MM'), where: str('Optional place') }, required: ['title', 'start', 'end'] },
     },
   ];
-  return [...(lead ? all.filter((t) => t.name !== 'react') : all), ...(apps ? appTools() : [])];
+  // 'only': his mail and calendar are reached through his apps alone, so the tools of the old Google link are not offered
+  // (seen on his PC: the brain tried read_mail first and lost a step each time).
+  const OLD_GOOGLE = ['read_mail', 'read_calendar', 'propose_mail', 'propose_event'];
+  return [...all.filter((t) => !(lead && t.name === 'react') && !(apps === 'only' && OLD_GOOGLE.includes(t.name))), ...(apps ? appTools() : [])];
 }
 
 /** The names as Claude Code shows them to the model. */

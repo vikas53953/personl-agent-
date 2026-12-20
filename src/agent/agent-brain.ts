@@ -116,7 +116,7 @@ export class AgentBrain implements HandsRunner, Brain {
   earlyEnd = false;
 
   /** Apps: the tools for his connected apps are served too. Set before the first message, like `poke`. */
-  apps = false;
+  apps: boolean | 'only' = false;
 
   /** The first lane's tool folder. */
   get host(): HandsHost {
@@ -147,7 +147,7 @@ export class AgentBrain implements HandsRunner, Brain {
   private settings(lane: number, token: string): string {
     const host = (this.lanes[lane] ?? this.lanes[0]!).host;
     const config = join(this.cwd, `hands-${lane}-${++this.spawned}.json`);
-    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.poke ? { HANDS_POKE: '1' } : {}), ...(this.lead ? { HANDS_LEAD: '1' } : {}), ...(this.apps ? { HANDS_APPS: '1' } : {}) } };
+    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.poke ? { HANDS_POKE: '1' } : {}), ...(this.lead ? { HANDS_LEAD: '1' } : {}), ...(this.apps ? { HANDS_APPS: this.apps === 'only' ? 'only' : '1' } : {}) } };
     writeFileSync(config, JSON.stringify({ mcpServers: { [HANDS_SERVER]: server } }), { mode: 0o600 });
     return config;
   }

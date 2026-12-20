@@ -466,3 +466,32 @@ test('AP-22: with apps on and the old Google link not made, the old mail and cal
     assert.match(o, /Do not tell him to send \/connect google/);
   }
 });
+
+test('AP-23: a second lookup in the same app needs no tap; a lookup in another app after that does (seen on his PC: cards just to read)', async () => {
+  const { app, hands, runner, channel } = await paired();
+  const out: string[] = [];
+  hands.steps.push(async (call) => {
+    runner.calls.push({ tool: 'mcp__claude_ai_Gmail__search_threads', input: { q: 'a' } });
+    out.push(await tryCall(call, 'use_app', { app: 'gmail', task: 'find a' }));
+    runner.calls.push({ tool: 'mcp__claude_ai_Gmail__search_threads', input: { q: 'b' } });
+    out.push(await tryCall(call, 'use_app', { app: 'gmail', task: 'find b' }));
+    runner.calls.push({ tool: 'mcp__claude_ai_Google_Drive__search_files', input: { q: 'c' } });
+    out.push(await tryCall(call, 'use_app', { app: 'drive', task: 'find c' }));
+    return 'ok';
+  });
+  const turn = app.enqueue(say('find a and b in gmail, then c in drive'));
+  await until(() => channel.lastCard() !== undefined);
+  assert.deepEqual(runner.said.slice(0, 2).map((s) => s.allow), [true, true], 'both Gmail lookups ran with no card');
+  assert.match(channel.lastCard()!.text, /^Google Drive: /);
+  await channel.tap(channel.lastCard()!.id, 'cancel', OWNER);
+  await turn;
+});
+
+test('AP-24: with the old Google link not made, the brain is not offered its mail and calendar tools beside the apps', () => {
+  const names = (apps: boolean | 'only') => handTools(['👍'], true, false, apps).map((t) => t.name);
+  for (const t of ['read_mail', 'read_calendar', 'propose_mail', 'propose_event']) {
+    assert.equal(names('only').includes(t), false, t);
+    assert.equal(names(true).includes(t), true, t);
+  }
+  assert.ok(names('only').includes('use_app'));
+});
