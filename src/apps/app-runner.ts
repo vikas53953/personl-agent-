@@ -103,6 +103,35 @@ export function serversOfInit(line: string): string[] {
   }
 }
 
+/**
+ * The plugins of his own Claude Code setup that the first line lists as loaded, as the ids a settings file turns off
+ * ("name@marketplace"). The id is read from where the plugin lies (…/cache/<marketplace>/<name>/<version>); a plugin
+ * synced from his Claude account is "<name>@synced". More than one guess per plugin is fine: an id nothing answers to is ignored.
+ */
+export function pluginsOfInit(line: string): string[] {
+  try {
+    const o = JSON.parse(line) as { type?: string; subtype?: string; plugins?: unknown };
+    if (o.type !== 'system' || o.subtype !== 'init' || !Array.isArray(o.plugins)) return [];
+    const ok = (x: unknown): x is string => typeof x === 'string' && /^[\w.-]{1,100}$/.test(x);
+    const ids = new Set<string>();
+    for (const p of o.plugins as { name?: unknown; path?: unknown; source?: unknown }[]) {
+      if (typeof p?.source === 'string' && /^[\w.-]{1,100}@[\w.-]{1,100}$/.test(p.source)) ids.add(p.source);
+      const parts = typeof p?.path === 'string' ? p.path.split(/[\\/]+/).filter(Boolean) : [];
+      const at = parts.lastIndexOf('cache');
+      const market = at >= 0 ? parts[at + 1] : undefined;
+      const entry = at >= 0 ? parts[at + 2] : undefined;
+      if (ok(market) && ok(entry)) ids.add(`${entry}@${market}`);
+      if (ok(p?.name)) {
+        if (ok(market)) ids.add(`${p.name}@${market}`);
+        ids.add(`${p.name}@synced`);
+      }
+    }
+    return [...ids].slice(0, 400);
+  } catch {
+    return [];
+  }
+}
+
 /** The app he means, by name: "gmail", "Google drive", "drive". Undefined when none or more than one fits. */
 export function pickApp(apps: AppInfo[], asked: string): AppInfo | undefined {
   const key = appKey(asked);
@@ -126,7 +155,7 @@ export function pickApp(apps: AppInfo[], asked: string): AppInfo | undefined {
 export class ClaudeAppRunner implements AppRunner {
   private cwd = mkdtempSync(join(tmpdir(), 'agent-apps-'));
   private host = new HandsHost();
-  private known_: { at: number; apps: AppInfo[]; servers: string[] } | undefined;
+  private known_: { at: number; apps: AppInfo[]; servers: string[]; plugins: string[] } | undefined;
   private procs = new Set<ClaudeProc>();
   private line: Promise<unknown> = Promise.resolve();
   private n = 0;
@@ -156,6 +185,7 @@ export class ClaudeAppRunner implements AppRunner {
     );
     // Every tool server seen at the last look is left out, his own plugins and local servers too: all but the gate and this task's app.
     const others = (this.known_?.servers ?? []).filter((n) => n !== GATE_SERVER && n !== only?.name).map((n) => ({ serverName: n }));
+    const plugins = this.known_?.plugins ?? [];
     writeFileSync(
       settings,
       JSON.stringify({
@@ -163,6 +193,8 @@ export class ClaudeAppRunner implements AppRunner {
         // Whatever his own settings allow ahead of time, here every tool call is asked about, so each one reaches the gate.
         permissions: { defaultMode: 'default', ask: ['mcp__*'] },
         ...(others.length > 0 ? { deniedMcpServers: others } : {}),
+        // His own plugins, seen at the last look, are switched off for this process: a setting given at start outranks his own.
+        ...(plugins.length > 0 ? { enabledPlugins: Object.fromEntries(plugins.map((id) => [id, false])) } : {}),
       }),
       { mode: 0o600 },
     );
@@ -218,19 +250,23 @@ export class ClaudeAppRunner implements AppRunner {
       const p = this.proc(undefined, 1);
       let found: AppInfo[] | undefined;
       let servers: string[] = [];
+      let plugins: string[] = [];
       try {
         // No connector call is made here: the gate has no handler, and the run is one step with nothing to do.
         await p.run('Reply with the single word OK.', signal, LIST_TIMEOUT_MS, [], (l) => {
           if (found) return;
           found = appsOfInit(l);
-          if (found) servers = serversOfInit(l);
+          if (found) {
+            servers = serversOfInit(l);
+            plugins = pluginsOfInit(l);
+          }
         });
       } finally {
         p.close();
         this.procs.delete(p);
       }
       if (!found) throw new Error('the app runner did not list the apps');
-      this.known_ = { at: this.now(), apps: found, servers };
+      this.known_ = { at: this.now(), apps: found, servers, plugins };
       return found;
     });
   }

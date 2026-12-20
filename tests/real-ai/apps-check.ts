@@ -138,12 +138,10 @@ try {
           s.name !== "gate" && s.name !== app.name && s.status === "connected",
       );
       const mcpTools = (init.tools ?? []).filter((x) => x.startsWith("mcp__"));
-      const clean =
-        count(init.plugins) === 0 &&
-        count(init.skills) === 0 &&
-        count(init.slash_commands) === 0 &&
-        own.length === 0;
-      say(
+      const names = (x: unknown): string => (Array.isArray(x) ? x.map((y) => (typeof y === 'string' ? y : String((y as { name?: unknown })?.name ?? '?'))).join(', ') : '');
+      // Agents are only listed: with none of Claude Code's own tools there is nothing that can start one. They are shown, not judged.
+      const clean = count(init.plugins) === 0 && count(init.skills) === 0 && count(init.slash_commands) === 0 && own.length === 0;
+      say('E2', clean ? 'PASS' : 'FAIL', `plugins ${count(init.plugins)}${count(init.plugins) ? ` (${names(init.plugins)})` : ''}, skills ${count(init.skills)}, slash commands ${count(init.slash_commands)}, agents ${count(init.agents)}${count(init.agents) ? ` (${names(init.agents)})` : ''}, Claude Code's own tools ${own.length}${own.length ? ` (${own.join(', ')})` : ''}`);
         "E2",
         clean ? "PASS" : "FAIL",
         `plugins ${count(init.plugins)}, skills ${count(init.skills)}, slash commands ${count(init.slash_commands)}, agents ${count(init.agents)}, Claude Code's own tools ${own.length}${own.length ? ` (${own.join(", ")})` : ""}`,

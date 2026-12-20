@@ -12,7 +12,7 @@ import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../s
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import { handTools } from '../../src/agent/hands-tools.js';
-import { ClaudeAppRunner, appsOfInit, pickApp, type AppCall, type AppInfo, type AppRunOptions, type AppRunner, type GateAnswer } from '../../src/apps/app-runner.js';
+import { ClaudeAppRunner, appsOfInit, pickApp, pluginsOfInit, type AppCall, type AppInfo, type AppRunOptions, type AppRunner, type GateAnswer } from '../../src/apps/app-runner.js';
 import { DENY, answerGate } from '../../src/apps/gate-mcp.js';
 import { actionWords, appKey, callCard, judge, looksOnly } from '../../src/apps/policy.js';
 import { APP_CARD } from '../../src/apps/app-cards.js';
@@ -395,4 +395,23 @@ test('AP-18: with apps off nothing is different: no app tools answer, and the no
   assert.match(got, /^REFUSED: Connected apps are switched off/);
   assert.doesNotMatch(hands.notes[0]!, /His apps|use_app/);
   assert.match(hands.notes[0]!, /Mail and calendar:/);
+});
+
+test('AP-19: his own plugins seen at the first look are switched off in the settings of every task process', () => {
+  const line = JSON.stringify({
+    type: 'system',
+    subtype: 'init',
+    mcp_servers: [],
+    plugins: [
+      { name: 'formatter', path: 'C:\\Users\\x\\.claude\\plugins\\cache\\team-tools\\code-formatter\\1.0.0' },
+      { name: 'notes', path: '/home/x/.claude/plugins/synced/notes' },
+      { name: 'bad name"}', path: 5 },
+    ],
+  });
+  const ids = pluginsOfInit(line);
+  assert.ok(ids.includes('code-formatter@team-tools'), 'the id is the folder name under the marketplace');
+  assert.ok(ids.includes('formatter@team-tools'));
+  assert.ok(ids.includes('notes@synced'));
+  assert.ok(ids.every((id) => /^[\w.-]+@[\w.-]+$/.test(id)), 'nothing but plain ids goes into a settings file');
+  assert.deepEqual(pluginsOfInit('not json'), []);
 });
