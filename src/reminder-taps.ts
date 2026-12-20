@@ -56,6 +56,8 @@ export interface Fired {
   /** When it went out, in ms. */
   at: number;
   urgent: boolean;
+  /** The reminder's words came from a card made with outside text in view: a snooze keeps that mark. */
+  outside?: boolean;
   state: 'open' | 'done' | 'snoozed';
 }
 
@@ -268,7 +270,7 @@ export class ReminderTaps {
     if (minutes !== undefined) {
       const at = new Date(now.getTime() + minutes * 60_000);
       // A snooze is a new one-off reminder from now, whatever the first one was.
-      this.store.addJob(at, 'none', rec.text, rec.urgent);
+      this.store.addJob(at, 'none', rec.text, rec.urgent, rec.outside === true);
       // "12:30 am" alone would hide that it is tomorrow, so past midnight the day is named too.
       toast = TAP_TEXT.snoozed(dayKey(at, this.tz) === dayKey(now, this.tz) ? formatTime(at, this.tz) : formatWhen(at, this.tz));
       line = `${toast}: ${rec.text}`;
