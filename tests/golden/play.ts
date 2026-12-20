@@ -174,10 +174,21 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
       if (Date.now() > until) throw new Error('the trial bot did not start');
       await sleep(200);
     }
+    // Each pairing line is sent only once the bot has fetched and answered the one before: on a PC that stalls, the lines
+    // otherwise land late, inside the chat that is being measured. A bot that does not pair in time is not played at all.
+    const paired = async (what: string): Promise<void> => {
+      const by = Date.now() + 120_000;
+      while (tg.unfetched > 0 || !tg.answered()) {
+        if (Date.now() > by) throw new Error(`inconclusive: the trial bot did not answer ${what} within 2 minutes (a stalled PC?)`);
+        await sleep(200);
+      }
+    };
     tg.say('/start');
-    await sleep(1500);
+    await paired('/start');
+    await sleep(500);
     tg.say(code);
-    await sleep(3000);
+    await paired('the pairing code');
+    await sleep(1500);
     // The live bot always has its model processes started and waiting. The trial bot gets the same.
     await sleep(warmS * 1000);
     await rest(tg, data);
