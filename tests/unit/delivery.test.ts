@@ -313,7 +313,7 @@ test('D-10: the workings part says how words and deliveries reach him, stays sho
   assert.match(workings, /It is delivered once/);
   assert.match(workings, /That line is the confirmation/);
   // Before this change the whole prompt was 12,040 characters. It may grow by about 600, no more.
-  assert.ok(AGENT_PROMPT.length <= 12_040 + 650, `the prompt is now ${AGENT_PROMPT.length} characters`);
+  assert.ok(AGENT_PROMPT.length <= 12_040 + 650 + 540 /* 20 Dec: the expert-answer line, page v10 G13 */, `the prompt is now ${AGENT_PROMPT.length} characters`);
   // Nothing from the recording is wired in as a phrase to avoid.
   assert.ok(!/take your time|page is up|broken on your end|one word|stll/i.test(workings));
   // No "never say" list of its own: the only one is in his part.

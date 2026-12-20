@@ -69,7 +69,7 @@ export function handTools(reactions: readonly string[], poke = false, lead = fal
     },
     {
       name: 'think_deeper',
-      description: 'Call this first, before any other tool and before writing, when what he asks needs real thought: a picture or infographic, research, a plan, a hard question. The app then starts you again on this message with more thinking time. Not for normal chat, a quick fact or a reminder: those must stay fast.',
+      description: 'Call this first, before any other tool and before writing, when what he asks needs real thought: a picture or infographic, research, a plan, a hard question, or any real question in a subject that he would take to an expert (markets, networks, money, tax, health, law, code, a design review). The app then starts you again on this message with more thinking time. Not for normal chat, a quick fact or a reminder: those must stay fast.',
       inputSchema: { type: 'object', properties: {} },
     },
     {
