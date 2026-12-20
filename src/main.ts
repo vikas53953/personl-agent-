@@ -178,6 +178,7 @@ async function main(): Promise<void> {
   const deadman = new DeadMan(config.deadmanUrl);
   // Through the app's own way out, so a reminder that comes due while a job runs is known to sit below that job's status line.
   const dashboard = trapsOn ? new Dashboard(store, writer, config.timeZone, clock, { reader, google, traps, shown: shownSymbol, picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`)) : undefined }) : undefined;
+  app.dashboard = dashboard;
   const scheduler = new Scheduler(
     store,
     app.outbound,

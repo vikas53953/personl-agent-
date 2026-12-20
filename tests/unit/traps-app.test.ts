@@ -231,3 +231,18 @@ test('A4 scheduler: a trap alert goes out at once, a due follow-up is held, and 
   assert.equal(s.channel.photos.length, 1, 'once a day');
   assert.equal(s.channel.sent.length, 1, 'and no text line beside it');
 });
+
+test('A5 /brief with traps on shows the dashboard brief, never the old empty good-morning line', async () => {
+  const s = await setup();
+  s.app.dashboard = { compose: async () => undefined };
+  await s.app.enqueue(msg(OWNER, '/brief'));
+  await s.app.idle();
+  const empty = s.channel.sent.map((x) => x.text).join('\n');
+  assert.match(empty, /Nothing to tell you right now\./);
+  assert.doesNotMatch(empty, /No reminders today/);
+  s.channel.sent.length = 0;
+  s.app.dashboard = { compose: async () => ({ text: 'BTC trap armed at 100k.' }) };
+  await s.app.enqueue(msg(OWNER, '/brief'));
+  await s.app.idle();
+  assert.match(s.channel.sent.map((x) => x.text).join('\n'), /Here it is now:\nBTC trap armed at 100k\./);
+});

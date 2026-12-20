@@ -2760,12 +2760,28 @@ export class App {
     return `Forgot: ${tidyFact(fact.fact)}`;
   }
 
+  /** Set by the program when traps are on: /brief then shows the dashboard brief. */
+  dashboard: { compose(signal?: AbortSignal): Promise<{ text: string } | undefined> } | undefined;
+
   /** Undefined when /stop came while it was being written: then nothing is sent. */
   private async brief(m: InboundMessage, args: string[], text: string, epoch: number): Promise<string | undefined> {
     const arg = args[0];
     if (!arg) {
       const at = this.store.getKv('brief_time') ?? DEFAULT_BRIEF;
       const when = at === 'off' ? 'The morning brief is off.' : `The morning brief comes at ${at}.`;
+      if (this.dashboard) {
+        // With traps on, the brief on demand is the same dashboard brief as the morning one, as text. Never the old empty line.
+        const ctl = this.fly();
+        const slow = this.waitsQuietly(m) ? undefined : setTimeout(() => void this.send(m, TEXT.working).catch(() => undefined), this.slowMs);
+        try {
+          const d = await this.dashboard.compose(ctl.signal);
+          if (epoch !== this.epoch) return undefined;
+          return d ? `${when} Here it is now:\n${d.text}` : `${when} Nothing to tell you right now.`;
+        } finally {
+          clearTimeout(slow);
+          this.landed(ctl);
+        }
+      }
       if (this.briefWriter) {
         const city = briefCity(this.store);
         let weather = '';
