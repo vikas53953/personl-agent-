@@ -44,6 +44,8 @@ export class Standin {
   lastSaid = 0;
   /** Calls the bot made that the recorder has no answer for (answered with a plain true). */
   unknown = new Set<string>();
+  /** Buttons that stand in the chat now, newest last: the message they are on, their words and what a tap sends. A link button sends nothing. */
+  private buttons: { message: number; label: string; data?: string; url?: string }[] = [];
 
   constructor(private dir: string) {
     this.server = createServer((req, res) => {
@@ -91,6 +93,7 @@ export class Standin {
     this.sent.clear();
     this.ownerIndex.clear();
     this.reactionOn.clear();
+    this.buttons = [];
     this.typingSince = -1;
   }
 
@@ -125,6 +128,24 @@ export class Standin {
     this.files.set(fileId, ogg);
     this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor(Date.now() / 1000), voice: { file_id: fileId, file_unique_id: fileId, duration: seconds, mime_type: 'audio/ogg', file_size: ogg.length }, chat: { id: OWNER_ID, type: 'private' }, from: { id: OWNER_ID } } });
     for (const w of this.waiting.splice(0)) w();
+  }
+
+  /** Is a button with these words in the chat now (any button, when no words are given)? */
+  hasButton(label?: string): boolean {
+    return this.buttons.some((x) => label === undefined || x.label.toLowerCase() === label.toLowerCase());
+  }
+
+  /** The owner taps the newest button with these words, as Telegram hands a tap over. False when there is none, or it is a link button (a link opens in his browser, the bot hears nothing). */
+  tap(label: string): boolean {
+    const hit = this.buttons.filter((x) => x.label.toLowerCase() === label.toLowerCase()).at(-1);
+    if (!hit) return false;
+    // Kept as a note, not as a line of his: the counts and seconds per message stay those of his messages.
+    this.state(hit.url ? `He taps the link button "${hit.label}", which opens ${hit.url} in his browser.` : `He taps the button "${hit.label}" now.`);
+    if (hit.data === undefined) return false;
+    this.lastSaid = Date.now();
+    this.updates.push({ update_id: this.updateId++, callback_query: { id: `tap-${this.updateId}`, from: { id: OWNER_ID }, message: { message_id: hit.message, chat: { id: OWNER_ID, type: 'private' } }, data: hit.data } });
+    for (const w of this.waiting.splice(0)) w();
+    return true;
   }
 
   /** Something the player checked in the bot's own records after the chat (never shown in the chat). */
@@ -191,10 +212,12 @@ export class Standin {
         return [...this.updates];
       }
       case 'sendMessage': {
-        const rows = (b.reply_markup as { inline_keyboard?: { text: string }[][] } | undefined)?.inline_keyboard;
-        const buttons = rows?.length ? `\n[buttons: ${rows.flat().map((x) => x.text).join(' | ')}]` : '';
+        const rows = (b.reply_markup as { inline_keyboard?: { text: string; callback_data?: string; url?: string }[][] } | undefined)?.inline_keyboard;
+        const buttons = rows?.length ? `\n[buttons: ${rows.flat().map((x) => (x.url ? `${x.text} (opens ${x.url})` : x.text)).join(' | ')}]` : '';
         const quoted = b.reply_parameters ? '(quoting his message) ' : '';
-        return { message_id: this.add('text', `${quoted}${String(b.text ?? '')}${buttons}`) };
+        const id = this.add('text', `${quoted}${String(b.text ?? '')}${buttons}`);
+        for (const x of rows?.flat() ?? []) this.buttons.push({ message: id, label: x.text, data: x.callback_data, url: x.url });
+        return { message_id: id };
       }
       case 'editMessageText': {
         // What stood there before was a line that changed under his eyes: a status line.
@@ -204,7 +227,11 @@ export class Standin {
           old.event.removed = true;
           old.event.goneAt = this.now();
         }
-        const event: Event = { t: this.now(), who: 'agent', kind: 'text', text: String(b.text ?? '') };
+        // An edit with no buttons of its own takes the old ones off, as in Telegram.
+        this.buttons = this.buttons.filter((x) => x.message !== Number(b.message_id));
+        const kept = (b.reply_markup as { inline_keyboard?: { text: string; callback_data?: string; url?: string }[][] } | undefined)?.inline_keyboard?.flat() ?? [];
+        for (const x of kept) this.buttons.push({ message: Number(b.message_id), label: x.text, data: x.callback_data, url: x.url });
+        const event: Event = { t: this.now(), who: 'agent', kind: 'text', text: `${String(b.text ?? '')}${kept.length ? `\n[buttons: ${kept.map((x) => x.text).join(' | ')}]` : ''}` };
         this.events.push(event);
         this.sent.set(Number(b.message_id), { id: Number(b.message_id), event });
         this.edited.add(event);
