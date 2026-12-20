@@ -51,7 +51,8 @@ export interface AppRunner {
 
 const RUN_TIMEOUT_MS = 180_000;
 const LIST_TIMEOUT_MS = 90_000;
-const APPS_FRESH_MS = 10 * 60_000;
+/** How long a look at his apps is used for a task before a new one is made. A look took 11 to 19 s on his PC, so it is not made per task. my_apps and a name that fits nothing always look afresh. */
+const APPS_FRESH_MS = 6 * 60 * 60_000;
 /** How many steps (a tool call and its result is one) a task may take. */
 export const APP_STEPS = 12;
 /** How long one connector call may wait, mostly for his tap on a card. The gate gives up a little earlier. */
@@ -65,6 +66,9 @@ Rules:
 - A tool that changes, sends or creates something may wait for the owner's tap. If a tool answer says it was not approved or not done, stop there. Do not try another way to get the same thing done.
 - Never guess. If the app did not give you something, say that it was not found.
 Reply in plain text, under 180 words: first what you found or did, with the names, dates, numbers and links the app gave you, copied exactly. Then, only if something waits or failed, one line saying what. No preamble and no advice.`;
+
+/** The name Claude Code gives a connector of his Claude account: "claude.ai Gmail". */
+const CONNECTOR = /^claude[._ ]?ai[._ ]/i;
 
 /** The status words Claude Code prints for a connector at start, mapped to ours. */
 function stateOf(status: unknown): AppInfo['state'] {
@@ -84,7 +88,7 @@ export function appsOfInit(line: string): AppInfo[] | undefined {
   if (o.type !== 'system' || o.subtype !== 'init' || !Array.isArray(o.mcp_servers)) return undefined;
   const out: AppInfo[] = [];
   for (const s of o.mcp_servers as { name?: unknown; status?: unknown }[]) {
-    if (typeof s?.name !== 'string' || !/^claude[._ ]?ai[._ ]/i.test(s.name)) continue;
+    if (typeof s?.name !== 'string' || !CONNECTOR.test(s.name)) continue;
     // The label is shown to the model and to him: plain letters only, and not long.
     const label = appLabel(s.name).replace(/[^\p{L}\p{N} .&+-]/gu, '').trim().slice(0, 40);
     if (label) out.push({ name: s.name, label, state: stateOf(s.status) });
@@ -184,7 +188,11 @@ export class ClaudeAppRunner implements AppRunner {
       { mode: 0o600 },
     );
     // Every tool server seen at the last look is left out, his own plugins and local servers too: all but the gate and this task's app.
-    const others = (this.known_?.servers ?? []).filter((n) => n !== GATE_SERVER && n !== only?.name).map((n) => ({ serverName: n }));
+    // A look at the list (`only` undefined) must still load every connector of his account, or it would see none: there only
+    // what is not a connector of his account (a local or plugin server) is left out.
+    const others = (this.known_?.servers ?? [])
+      .filter((n) => n !== GATE_SERVER && n !== only?.name && (only !== undefined || !CONNECTOR.test(n)))
+      .map((n) => ({ serverName: n }));
     const plugins = this.known_?.plugins ?? [];
     writeFileSync(
       settings,

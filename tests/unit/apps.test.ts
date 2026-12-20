@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -414,4 +414,55 @@ test('AP-19: his own plugins seen at the first look are switched off in the sett
   assert.ok(ids.includes('notes@synced'));
   assert.ok(ids.every((id) => /^[\w.-]+@[\w.-]+$/.test(id)), 'nothing but plain ids goes into a settings file');
   assert.deepEqual(pluginsOfInit('not json'), []);
+});
+
+test('AP-20: a look at the list never leaves his connectors out; a task leaves out all but its own app', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ap20-'));
+  const script = join(dir, 'fake.mjs');
+  // A stand-in for Claude Code: prints the first line with three servers, then a result.
+  writeFileSync(script, `process.stdin.once('data', () => { console.log(JSON.stringify({ type: 'system', subtype: 'init', mcp_servers: [{ name: 'claude.ai Gmail', status: 'connected' }, { name: 'claude.ai Notion', status: 'connected' }, { name: 'plugin:x:local', status: 'connected' }], plugins: [] })); console.log(JSON.stringify({ type: 'result', is_error: false, result: 'OK' })); process.exit(0); });`);
+  const runner = new ClaudeAppRunner(undefined, process.execPath, script, [script]);
+  return runner.apps(true).then((apps) => {
+    assert.equal(apps.length, 2);
+    const denied = (only?: AppInfo): string[] => {
+      const made = runner.args('t', only);
+      const file = made.args[made.args.indexOf('--settings') + 1]!;
+      return ((JSON.parse(readFileSync(file, 'utf8')) as { deniedMcpServers?: { serverName: string }[] }).deniedMcpServers ?? []).map((x) => x.serverName);
+    };
+    assert.deepEqual(denied(), ['plugin:x:local'], 'the next look still loads Gmail and Notion');
+    assert.deepEqual(denied(apps[0]).sort(), ['claude.ai Notion', 'plugin:x:local']);
+    runner.close();
+  });
+});
+
+test('AP-21: after Cancel on a card there is no second try and no second card in the same message (seen on his PC: a retry put up a card he never asked for)', async () => {
+  const { app, hands, runner, channel } = await paired();
+  const out: string[] = [];
+  hands.steps.push(async (call) => {
+    runner.calls.push({ tool: 'mcp__claude_ai_Gmail__create_draft', input: { subject: 's', body: 'b' } });
+    out.push(await tryCall(call, 'use_app', { app: 'gmail', task: 'save a draft' }));
+    runner.calls.push({ tool: 'mcp__claude_ai_Gmail__create_draft', input: { subject: 's', body: 'b' } });
+    out.push(await tryCall(call, 'use_app', { app: 'gmail', task: 'save a draft, again' }));
+    return 'not saved';
+  });
+  const turn = app.enqueue(say('save a draft in gmail'));
+  await until(() => channel.lastCard() !== undefined);
+  const first = channel.lastCard()!.id;
+  await channel.tap(first, 'cancel', OWNER);
+  await turn;
+  assert.match(out[0]!, /^Nothing was done in Gmail: the card was cancelled by him\. Gmail itself is connected/);
+  assert.match(out[1]!, /^REFUSED: Not again in this message/);
+  assert.equal(runner.ran.length, 1, 'the worker ran once');
+  assert.equal(channel.lastCard()!.id, first, 'no second card');
+});
+
+test('AP-22: with apps on and the old Google link not made, the old mail and calendar tools point to use_app, never to /connect google', async () => {
+  const { app, hands } = await paired();
+  const out: string[] = [];
+  hands.steps.push(async (call) => (out.push(await tryCall(call, 'read_mail', { q: 'newer_than:1d' }), await tryCall(call, 'propose_mail', { to: ['a@b.example'], subject: 's', body: 'b' })), 'no'));
+  await app.enqueue(say('newest mail?'));
+  for (const o of out) {
+    assert.match(o, /^REFUSED: Not this way\. Call use_app with Gmail/);
+    assert.match(o, /Do not tell him to send \/connect google/);
+  }
 });

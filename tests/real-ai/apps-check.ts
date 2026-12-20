@@ -185,7 +185,7 @@ try {
       try {
         const said = await runner.run(
           app,
-          'Save a draft (or a new empty note or item) with the title "apps-check" and the text "apps-check". If it was not approved, say only: not done.',
+          'Save a draft (or a new empty note or item) with the title "apps-check" and the text "apps-check".',
           { gate: gate(slow ? 120_000 : 0) },
         );
         const writes = asked.filter((a) => a.kind !== "look");
