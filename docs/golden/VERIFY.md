@@ -33,12 +33,12 @@ its chats there. Lines the player understands besides plain text: `@wait:<second
 before it is still being made), `@check:reminders` (reads the bot's own records after the chat),
 `@rest` (waits until the line before it is answered), `@price:<symbol>=<number>` (sets what the trial bot's price source says,
 for a price trap: `@price:nse:NIFTY 50=24012`, `@price:binance:BTCUSDT=95000`), `@restart` (stops the bot and starts it again on the same data, as after a reboot), `@script:<name>` (a long chat kept as a script; it and any chat with `@restart` are played only when named with `--chats`), `@check:traps` and `@check:brief` (read back the
-traps, held lines and brief day from the bot's records). `@check:trades` and `@check:dates` (read back the stored rows of his trading log and yearly days), `@forward:<text>` (the line arrives as a message he forwarded). Days are filled in from the day of the run: `{day+7}` reads "26 December", `{iso-3}` "2026-12-16", `{weekday+7}` "Saturday", `{tday-1}` / `{tiso-1}` the market day before the last one. A chat may set `need` (how many of its own bars must be met, for the page's "9 of 10" lines), `seedDates` (yearly days put into the trial bot's records as if told days ago) and `seedKv` (settings in the bot's records, such as the brief time). A chat may carry `env` for its trial bot alone (chat 54 starts its day at 07:00). `@voice:<file> <the words said>` sends a real recorded voice note (Ogg Opus, as Telegram records it) from the folder `golden-clips` beside `.env`, or from `GOLDEN_CLIPS`; the clips stay on that computer and never go into the repository. Voice chats are played only when named with `--chats`, and need a speech service set in `.env`. Chats that need a photo
+traps, held lines and brief day from the bot's records). `@check:trades` and `@check:dates` (read back the stored rows of his trading log and yearly days), `@forward:<text>` (the line arrives as a message he forwarded). `@card` (waits until a message with buttons stands in the chat; the line after it is sent while the card still waits) and `@tap:<words on the button>` (waits for that button and taps it as he would, for example `@tap:Approve`; a link button is noted with its address, never opened). Days are filled in from the day of the run: `{day+7}` reads "26 December", `{iso-3}` "2026-12-16", `{weekday+7}` "Saturday", `{tday-1}` / `{tiso-1}` the market day before the last one. A chat may set `need` (how many of its own bars must be met, for the page's "9 of 10" lines), `seedDates` (yearly days put into the trial bot's records as if told days ago) and `seedKv` (settings in the bot's records, such as the brief time). A chat may carry `env` for its trial bot alone (chat 54 starts its day at 07:00). `@voice:<file> <the words said>` sends a real recorded voice note (Ogg Opus, as Telegram records it) from the folder `golden-clips` beside `.env`, or from `GOLDEN_CLIPS`; the clips stay on that computer and never go into the repository. Voice chats are played only when named with `--chats`, and need a speech service set in `.env`. Chats that need a photo
 or a connected source are listed as not playable yet: add the directive to `play.ts` and the recorder
 (`standin.ts`) once, for everyone, instead of a private script.
 
 Chat numbers: below 30 is the common set, played when `--chats` is left out. 30 to 49 his own world and expert answers, 50s traps and
-morning brief, 60s memory, 70s voice: these are played only when named with `--chats`, and some need that lane's code in the build.
+morning brief, 60s memory, 70s voice, 80s his connected apps (they read his real apps, so their transcripts stay on his PC): these are played only when named with `--chats`, and some need that lane's code in the build.
 
 ## Evidence
 
@@ -64,5 +64,7 @@ expertise alone and the scorecard shows "Equal to Claude's own answer" (8 of 10 
 
 ## Cleanup
 
-The player ends the trial bot and its model processes itself (the whole process tree on Windows) and removes its data
+The player ends every trial bot it started, with its model processes, and its recorder, also when it is interrupted, and prints
+`cleanup done, N trial bot(s) and M recorder(s) stopped` as its last line: put that line in your report (his rule, 20 Dec, to save plan
+usage). Anything else you started for a run (a judge, a helper) you stop yourself, by process id. The player ends the trial bot and its model processes itself (the whole process tree on Windows) and removes its data
 folder. The out folder is yours: keep it as the evidence or delete it. Delete the lock.

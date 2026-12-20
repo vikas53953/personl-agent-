@@ -2279,10 +2279,16 @@ export class App {
           this.dropReminder(job.id);
           acted = true;
           // The app's own line under the reply, and so in the chat the model reads, once (reminders() writes its own for /reminders).
-          const line = `Cancelled: ${job.text}`;
+          // The words of a reminder that came from outside text are not handed back to the brain, and the run counts as having read such text from here on.
+          const words = job.outside ? `the reminder due ${formatWhen(job.dueAt, this.tz)}` : job.text;
+          if (job.outside) {
+            outside = true;
+            fromUntrusted = true;
+          }
+          const line = `Cancelled: ${words}`;
           own.lines.push(line);
           this.store.audit('job', 'hands: a reminder cancelled on his ask');
-          if (this.feel.poke) return `Cancelled: ${job.text}. Tell him in a few words of your own ("done, 7pm one is gone"). When he was moving it to another time, set the new one and say only the new time ("8pm it is").`;
+          if (this.feel.poke) return `Cancelled: ${words}. Tell him in a few words of your own ("done, 7pm one is gone"). When he was moving it to another time, set the new one and say only the new time ("8pm it is").`;
           return `Cancelled. The app shows him this line under your reply, so do not repeat it: ${line}`;
         }
         case 'set_brief': {

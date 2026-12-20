@@ -9,6 +9,9 @@ const TELEGRAM_API = 'https://api.telegram.org';
  * the whole real bot against a recorder on this same computer. Only a loopback address is ever taken, so no setting
  * can send the bot token to another machine.
  */
+/** Marks an upload that must not be sent a second time. */
+class NoRetry extends Error {}
+
 /** The wait before the one second try of an upload whose connection dropped. */
 const UPLOAD_RETRY_MS = 700;
 
@@ -490,9 +493,16 @@ export class TelegramAdapter implements ChannelAdapter {
           body: form,
           signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(DOWNLOAD_MS)]),
         });
-        json = (await res.json()) as TgReply;
-      } catch {
-        if (attempt === 1 || this.abort.signal.aborted) throw new Error(`telegram ${method} failed`);
+        try {
+          json = (await res.json()) as TgReply;
+        } catch {
+          // An answer came but could not be read: the upload may have gone through, so it is not sent again.
+          throw new NoRetry();
+        }
+      } catch (e) {
+        // Only a connection that failed is tried again. After a timeout the chat app may already hold the picture.
+        const timedOut = e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError');
+        if (attempt === 1 || e instanceof NoRetry || timedOut || this.abort.signal.aborted) throw new Error(`telegram ${method} failed`);
         await new Promise((r) => setTimeout(r, UPLOAD_RETRY_MS));
       }
     }
