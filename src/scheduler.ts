@@ -228,15 +228,21 @@ export class Scheduler {
     const w = wall(now, this.tz);
     const mins = w.h * 60 + w.mi;
     const ahead = Math.ceil((this.opts.dashAheadMs ?? DASH_AHEAD_MS) / 60_000);
-    if (mins < h * 60 + mi - ahead || w.h >= BRIEF_LATEST_H) return;
+    if (mins < h * 60 + mi - ahead) return;
     if (this.dash?.day !== today) {
-      if (this.briefing) return;
+      // The 12:00 cut-off stops a brief from being started, never one already written or being written:
+      // a brief set for 11:59 that took minutes to write still goes (until 13:00).
+      if (this.briefing || w.h >= BRIEF_LATEST_H) return;
       const from = now;
       this.briefing = board
         .compose()
         .then((made) => void (this.dash = { day: today, made, from }))
         .catch((e) => this.noteFailure(e, 'brief'))
         .finally(() => (this.briefing = undefined));
+      return;
+    }
+    if (w.h > BRIEF_LATEST_H) {
+      this.dash = undefined;
       return;
     }
     if (mins < h * 60 + mi || quiet) return;

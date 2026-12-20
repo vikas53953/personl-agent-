@@ -117,8 +117,8 @@ export function handTools(reactions: readonly string[], poke = false, lead = fal
     {
       name: 'set_trap',
       description:
-        'He asks to be told when a price reaches, crosses or breaks a level ("Nifty 24,000 tode to batana", "ping me if BTC drops under 90k"): an index, a share, a coin, gold, a currency. The app then watches the live price every 20 seconds and texts him once, the moment it happens. Two alerts in one message are two calls. The answer tells you what was armed and the price now; confirm in one short line of your own.',
-      inputSchema: { type: 'object', properties: { what: str('The name: NIFTY, BANKNIFTY, SENSEX, RELIANCE, BTC, ETH, GOLD, USDINR.'), level: { type: 'number', description: 'The level, as a plain number.' } }, required: ['what', 'level'] },
+        'He asks to be told when a price reaches, crosses or breaks a level ("Nifty 24,000 tode to batana", "ping me if BTC drops under 90k"): an index, a share, a coin, a currency. The app then watches the live price every 20 seconds and texts him once, the moment it happens. Two alerts in one message are two calls. The answer tells you what was armed and the price now; confirm in one short line of your own.',
+      inputSchema: { type: 'object', properties: { what: str('The name: NIFTY, BANKNIFTY, SENSEX, RELIANCE, BTC, ETH, USDINR.'), level: { type: 'number', description: 'The level, as a plain number.' } }, required: ['what', 'level'] },
     },
     {
       name: 'cancel_trap',

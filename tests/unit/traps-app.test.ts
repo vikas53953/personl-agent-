@@ -246,3 +246,29 @@ test('A5 /brief with traps on shows the dashboard brief, never the old empty goo
   await s.app.idle();
   assert.match(s.channel.sent.map((x) => x.text).join('\n'), /Here it is now:\nBTC trap armed at 100k\./);
 });
+
+test('A6 a brief set for 11:59 that is still being written at 12:00 goes out; none is started after 12:00', async () => {
+  const s = await setup('2026-12-18T06:24:00Z'); // 11:54 am IST
+  s.store.setKv('brief_time', '11:59');
+  s.traps.add({ symbol: 'nse:NIFTY 50', level: 24000, side: 'above', said: 'x', line: 'l' });
+  const writer = new FakeBrain();
+  writer.delayMs = 1;
+  writer.script.push('<caption>a</caption><text>Armed: Nifty.</text><page><html><body>d</body></html></page>');
+  const board = new Dashboard(s.store, writer, TZ, s.now, { traps: s.traps, shown: shownSymbol, picture: async () => new Uint8Array([9]) });
+  const sched = new Scheduler(s.store, s.channel, TZ, s.now, undefined, undefined, { dashboard: board });
+  await sched.tick();
+  s.pass(7 * 60_000); // 12:01: the writing ended after the cut-off
+  await sched.briefDone();
+  await sched.tick();
+  assert.equal(s.channel.photos.length, 1);
+
+  const late = await setup('2026-12-18T06:31:00Z'); // 12:01 pm IST, bot started late
+  late.traps.add({ symbol: 'nse:NIFTY 50', level: 24000, side: 'above', said: 'x', line: 'l' });
+  const w2 = new FakeBrain();
+  w2.script.push('<text>x</text>');
+  const sched2 = new Scheduler(late.store, late.channel, TZ, late.now, undefined, undefined, { dashboard: new Dashboard(late.store, w2, TZ, late.now, { traps: late.traps }) });
+  await sched2.tick();
+  await sched2.briefDone();
+  await sched2.tick();
+  assert.equal(late.channel.sent.length + late.channel.photos.length, 0);
+});
