@@ -20,6 +20,8 @@ export interface OffChild {
   readonly pid: number | undefined;
   /** True once the process is gone, or could not be started. */
   readonly gone: boolean;
+  /** Its exit code once it has ended by itself; null when it was ended or never started. */
+  readonly code: number | null;
   /** Its output, decoded, in the order it was printed. */
   onData: ((d: string) => void) | undefined;
   /** Called once: with an error when it could not be started, with nothing when it ended. */
@@ -45,7 +47,7 @@ interface Start {
   killWaitMs: number;
 }
 
-type Up = { t: 'spawned'; pid: number | undefined; ms: number } | { t: 'out'; d: string } | { t: 'error'; m: string } | { t: 'close' } | { t: 'killed'; ms: number };
+type Up = { t: 'spawned'; pid: number | undefined; ms: number } | { t: 'out'; d: string } | { t: 'error'; m: string } | { t: 'close'; code?: number | null } | { t: 'killed'; ms: number };
 type Down = { t: 'in'; d: string } | { t: 'kill' };
 
 function treeKill(pid: number): void {
@@ -71,6 +73,7 @@ export async function allGone(capMs = 4000): Promise<void> {
 export function spawnOff(bin: string, argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; killWaitMs?: number }): OffChild {
   let pid: number | undefined;
   let gone = false;
+  let code: number | null = null;
   let worker: Worker | undefined;
   const child: OffChild = {
     get pid() {
@@ -78,6 +81,9 @@ export function spawnOff(bin: string, argv: string[], opts: { cwd: string; env: 
     },
     get gone() {
       return gone;
+    },
+    get code() {
+      return code;
     },
     onData: undefined,
     onEnd: undefined,
@@ -127,7 +133,10 @@ export function spawnOff(bin: string, argv: string[], opts: { cwd: string; env: 
       child.onSlow?.('start', m.ms);
     } else if (m.t === 'killed') child.onSlow?.('end', m.ms);
     else if (m.t === 'error') finish(new Error(m.m));
-    else if (m.t === 'close') finish();
+    else if (m.t === 'close') {
+      code = m.code ?? null;
+      finish();
+    }
   });
   worker.on('error', (e) => finish(e instanceof Error ? e : new Error(String(e))));
   worker.on('exit', () => finish());
@@ -165,14 +174,16 @@ function runWorker(start: Start): void {
   child.on('error', (e) => {
     if (child.pid === undefined) done({ t: 'error', m: e.message });
   });
-  child.on('close', () => done({ t: 'close' }));
+  let code: number | null = null;
+  child.on('close', () => done({ t: 'close', code }));
   // On Windows another process started at the same moment can hold a copy of this one's output pipe, and 'close' then
   // waits for that other process. The end of the process itself is enough: its last output gets a short moment to arrive.
-  child.on('exit', () => {
-    const t = setTimeout(() => done({ t: 'close' }), 800);
+  child.on('exit', (c) => {
+    code = c;
+    const t = setTimeout(() => done({ t: 'close', code }), 800);
     child.stdout!.once('end', () => {
       clearTimeout(t);
-      done({ t: 'close' });
+      done({ t: 'close', code });
     });
   });
   port.on('message', (m: Down) => {

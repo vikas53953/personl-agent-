@@ -142,7 +142,10 @@ async function main(): Promise<void> {
   const browser = findBrowser();
   if (hands && !browser) console.error('No Edge or Chrome found: pictures are off. Set AGENT_BROWSER in .env to the browser program to turn them on.');
   // 18 Dec (page v10, G5): one browser is kept running for pictures. AGENT_WARM_BROWSER=0 starts one per drawing, as before.
-  const warmBrowser = hands && browser && process.env.AGENT_WARM_BROWSER?.trim() !== '0' ? new WarmBrowser(browser) : undefined;
+  // On Windows it is off unless AGENT_WARM_BROWSER=1: measured on the owner's PC (runs 5 to 18) the kept browser never drew a picture
+  // there, and starting it is done by the bot itself, which stood still for it (21 Dec).
+  const warmWanted = process.env.AGENT_WARM_BROWSER?.trim() || (process.platform === 'win32' ? '0' : '1');
+  const warmBrowser = hands && browser && warmWanted !== '0' ? new WarmBrowser(browser) : undefined;
   const app = new App(store, brain, channels, clock, {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.

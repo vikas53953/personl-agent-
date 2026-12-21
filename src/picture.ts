@@ -1,5 +1,5 @@
 import { WarmBrowser } from './warm-browser.js';
-import { spawn } from 'node:child_process';
+import { spawnOff } from './agent/off-thread.js';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -534,18 +534,16 @@ async function drawNow(bin: string, page: string, size: { width: number; height:
     writeFileSync(htmlPath, page);
     const began = Date.now();
     await new Promise<void>((done, fail) => {
-      const child = spawn(bin, browserArgs(htmlPath, pngPath, join(dir, 'profile'), size), { shell: false, windowsHide: true, stdio: 'ignore' });
+      // Started and ended beside the bot (src/agent/off-thread.ts): on his PC either step can take 10 s, and the bot must keep moving.
+      const child = spawnOff(bin, browserArgs(htmlPath, pngPath, join(dir, 'profile'), size), { cwd: process.cwd(), env: process.env });
+      child.end('');
       // On Windows the launcher's children hold the profile folder; the whole tree is ended.
-      const stop = () => {
-        if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' }).on('error', () => undefined);
-        else child.kill();
-      };
+      const stop = () => child.kill();
       const onAbort = () => (stop(), fail(new Error('stopped')));
       const timer = setTimeout(() => (stop(), fail(new Error('drawing the picture took too long'))), RENDER_MS);
       signal?.addEventListener('abort', onAbort, { once: true });
       const end = () => (clearTimeout(timer), signal?.removeEventListener('abort', onAbort));
-      child.on('error', () => (end(), fail(new Error('the browser did not start'))));
-      child.on('exit', () => (end(), done()));
+      child.onEnd = (e) => (end(), e ? fail(new Error('the browser did not start')) : done());
     });
     // Some browser versions end the process that was started a second or two in and hand the work to another one,
     // which writes the picture seconds later (seen with Edge 159: 3 to 26 s). So the file is waited for, whole.
