@@ -36,7 +36,7 @@ test('SP-2 (review, 20 Dec): a spare that waited too long is passed over for the
     proc.warmUp();
     const spares = await started(proc);
     const fresh = spares[1]!.child.pid;
-    spares[0]!.startedAt = Date.now() - 10 * 60_000; // as after a sleep of the PC
+    spares[0]!.startedAt = Date.now() - 30 * 60_000; // as after a sleep of the PC
     assert.equal(pidOf(await proc.run('x', undefined, 10_000)), fresh);
   } finally {
     proc.close();

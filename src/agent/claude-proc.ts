@@ -1,6 +1,12 @@
 import { spawnOff, type OffChild } from './off-thread.js';
 
-const MAX_WARM_MS = 4 * 60_000;
+/**
+ * How long a started process may wait before it is replaced. Was 4 minutes. On the owner's PC every new process is read
+ * by his virus scanner for a minute or more, which slows every program start meanwhile (21 Dec), so a waiting process is
+ * kept as long as it is known to stay good: one that had waited 12 minutes still answered at once (run 19).
+ * AGENT_WARM_MAX_MS sets another time.
+ */
+const MAX_WARM_MS = ((n) => (Number.isFinite(n) && n >= 30_000 ? n : 10 * 60_000))(Number(process.env.AGENT_WARM_MAX_MS));
 
 /** Where notes about slow process starts go when a process has no listener of its own (the text brain, the web reader). Numbers only. */
 export const procNotes: { note?: (line: string) => void } = {};
