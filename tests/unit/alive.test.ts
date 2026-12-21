@@ -145,3 +145,10 @@ test('AL-8: a line written before the emoji line (the model planning on the page
   assert.equal(leadSettled('first line\nsecond'), false);
   assert.equal(leadSettled('first line\nsecond\n'), true);
 });
+
+test('AL-9: nothing is previewed while the second line is an emoji line with no words after it yet', () => {
+  assert.equal(leadSettled('plan line\n🤗\n'), false);
+  assert.equal(leadSettled('plan line\n🤗\n\n'), false);
+  assert.equal(leadSettled('first line\na second line that is long'), true, 'longer than an emoji line can be');
+  assert.equal(leadSettled('first line\nshort'), false);
+});

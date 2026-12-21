@@ -2302,7 +2302,8 @@ export class App {
             if (first && !reacted && open && !stopped() && m.channel === 'telegram' && TELEGRAM_REACTIONS.has(first.emoji)) tap(first.emoji);
             // Nothing is previewed before it is known where the answer starts: a line written before the emoji line is never shown.
             if (first) onDraft?.(first.rest);
-            else if (!lead || leadSettled(soFar)) onDraft?.(soFar);
+            // '' = a new block starts: the preview is cleared as before.
+            else if (!lead || soFar === '' || leadSettled(soFar)) onDraft?.(soFar);
           }
         : undefined;
 
@@ -2416,7 +2417,7 @@ export class App {
       } else await this.say(m, question.question, true);
     }
     // M5 law 4: no open loop from a forwarded message, or while the chat holds outside text.
-    if (this.friend && !fwd && !this.historyTainted()) this.friend.afterReply(ownerText, reply.text, own.set.length);
+    if (this.friend && !fwd && !this.historyTainted()) this.friend.afterReply(ownerText, opened?.dropped ? `${opened.emoji}\n${opened.rest}` : reply.text, own.set.length);
     if (cards.length === 0 && !write) return;
     if (epoch !== this.epoch) return void this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_CARD_NOTE }, this.now());
     await this.propose(m, cards, write, outside || this.historyTainted(), () => epoch === this.epoch);

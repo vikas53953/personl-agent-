@@ -104,11 +104,19 @@ export function leadReaction(text: string, whole: boolean): { emoji: string; res
   return two && two.rest.trim() !== '' ? { ...two, dropped: t.slice(0, nl).trim() } : undefined;
 }
 
-/** `lead`, while a reply is being written: true once it is known where the answer starts (the first two lines are there). */
+/**
+ * `lead`, while a reply is being written: true once it is known where the answer starts. That is when the second line
+ * is there and is not an emoji line, or has grown longer than an emoji line can be. A second line that is an emoji
+ * with nothing after it yet is not settled: the words that make it the reaction may still be on their way.
+ */
 export function leadSettled(text: string): boolean {
   const t = text.replace(/^\s+/, '');
   const nl = t.indexOf('\n');
-  return nl >= 0 && t.slice(nl + 1).replace(/^\s+/, '').includes('\n');
+  if (nl < 0) return false;
+  const r = t.slice(nl + 1).replace(/^\s+/, '');
+  const nl2 = r.indexOf('\n');
+  if (nl2 < 0) return r.trim().length > 16;
+  return loneEmoji(r, false) === undefined;
 }
 
 function loneEmoji(t: string, whole: boolean): { emoji: string; rest: string } | undefined {
