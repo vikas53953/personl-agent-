@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
-import { removeDir } from './temp-sweep.js';
+import { removeDirLater } from './temp-sweep.js';
 
 /**
  * One browser kept running for pictures (18 Dec 2026, page v10 line G5: an infographic within 45 s).
@@ -91,7 +91,7 @@ export class WarmBrowser {
         p.fail(new Error('the browser ended'));
       }
       this.pending.clear();
-      if (this.dir) removeDir(this.dir);
+      if (this.dir) removeDirLater(this.dir);
       this.dir = undefined;
     };
     child.on('error', gone);

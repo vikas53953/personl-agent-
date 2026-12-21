@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { inflateSync } from 'node:zlib';
-import { removeDir } from './temp-sweep.js';
+import { removeDirLater } from './temp-sweep.js';
 
 /**
  * Hands: turns a small web page the model wrote into a PNG, with the browser the PC already
@@ -521,7 +521,7 @@ async function drawWarm(warm: WarmBrowser, page: string, size: { width: number; 
     writeFileSync(htmlPath, page);
     return await warm.shot(pathToFileURL(htmlPath).href, size, signal);
   } finally {
-    removeDir(dir);
+    removeDirLater(dir);
   }
 }
 
@@ -558,7 +558,7 @@ async function drawNow(bin: string, page: string, size: { width: number; height:
     return new Uint8Array(png);
   } finally {
     // A browser process still going holds its profile folder for a moment: the removal waits for it in the background.
-    removeDir(dir);
+    removeDirLater(dir);
   }
 }
 
