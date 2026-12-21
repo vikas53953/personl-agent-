@@ -89,9 +89,29 @@ export const ALIVE_ON: Feel = { ...POKE_ON, eyes: false, lead: true };
 /**
  * `lead`: the reaction a reply opens with. Its first line, when that line is one allowed emoji and nothing else.
  * While the reply is still being written (`whole` false) the line counts only once it has ended.
+ * Seen on Opus (21 Dec): one line of its own planning ("Reaction X or Y? Maybe Y.") written before the emoji line.
+ * The reply starts at the emoji line, so an emoji alone on the SECOND line is the reaction too, and the one line
+ * before it is not part of the answer when words follow the emoji: it comes back as `dropped` and is never sent.
  */
-export function leadReaction(text: string, whole: boolean): { emoji: string; rest: string } | undefined {
+export function leadReaction(text: string, whole: boolean): { emoji: string; rest: string; dropped?: string } | undefined {
   const t = text.replace(/^\s+/, '');
+  const one = loneEmoji(t, whole);
+  if (one) return one;
+  const nl = t.indexOf('\n');
+  if (nl < 0) return undefined;
+  const two = loneEmoji(t.slice(nl + 1).replace(/^\s+/, ''), whole);
+  // Only with words after it: "ok" and then an emoji is an answer of two lines, not planning and a reaction.
+  return two && two.rest.trim() !== '' ? { ...two, dropped: t.slice(0, nl).trim() } : undefined;
+}
+
+/** `lead`, while a reply is being written: true once it is known where the answer starts (the first two lines are there). */
+export function leadSettled(text: string): boolean {
+  const t = text.replace(/^\s+/, '');
+  const nl = t.indexOf('\n');
+  return nl >= 0 && t.slice(nl + 1).replace(/^\s+/, '').includes('\n');
+}
+
+function loneEmoji(t: string, whole: boolean): { emoji: string; rest: string } | undefined {
   const nl = t.indexOf('\n');
   if (nl < 0 && !whole) return undefined;
   const first = (nl < 0 ? t : t.slice(0, nl)).trim();

@@ -1,7 +1,7 @@
 import type { Attachment, Brain, BrainReply, Channel, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, OutboundMessage, WebReader } from './types.js';
 import type { Store } from './store.js';
 import { Gate } from './gate.js';
-import { SEEN, TYPING_EVERY_MS, leadReaction, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
+import { SEEN, TYPING_EVERY_MS, leadReaction, leadSettled, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
 import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
 import { Burst } from './burst.js';
@@ -2300,7 +2300,9 @@ export class App {
             if (firstAt === 0 && soFar !== '') firstAt = Date.now();
             const first = lead && soFar !== '' ? leadReaction(soFar, false) : undefined;
             if (first && !reacted && open && !stopped() && m.channel === 'telegram' && TELEGRAM_REACTIONS.has(first.emoji)) tap(first.emoji);
-            onDraft?.(first ? first.rest : soFar);
+            // Nothing is previewed before it is known where the answer starts: a line written before the emoji line is never shown.
+            if (first) onDraft?.(first.rest);
+            else if (!lead || leadSettled(soFar)) onDraft?.(soFar);
           }
         : undefined;
 
@@ -2367,6 +2369,7 @@ export class App {
     // feel.lead: the emoji line the answer opens with is its reaction, not words. Tapped here when the stream did not show it.
     const opened = lead ? leadReaction(reply.text, true) : undefined;
     if (opened && !reacted && (m.channel !== 'telegram' || TELEGRAM_REACTIONS.has(opened.emoji))) tap(opened.emoji);
+    if (opened?.dropped) this.store.audit('job', `lead: ${opened.dropped.length} chars written before the reaction line were not sent`);
     let text = clean(withoutReact((opened ? opened.rest : reply.text).slice(0, MAX_REPLY))).trim();
     const tail = own.lines.filter(Boolean);
     if (webText !== undefined) {
