@@ -108,6 +108,13 @@ async function main(): Promise<void> {
   // 18 Dec (page v10, G5): 2 to 4 s sooner per answer. AGENT_EARLY_END=0 waits for Claude Code's own closing line, as before.
   if (hands) hands.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
   if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
+  // A bot that cannot move (its own work, or the PC holding it) shows him nothing and reads no answer. Said in the log, numbers only.
+  let beatAt = Date.now();
+  setInterval(() => {
+    const late = Date.now() - beatAt - 500;
+    beatAt = Date.now();
+    if (late > 2000) store.audit('job', `held: the bot itself could not move for ${late} ms`);
+  }, 500).unref();
   if (hands) await hands.start();
   // M9 (his choice, 15 Dec): what Jigri writes on its own (the check-in, the morning brief) comes from the same brain, with its tools off.
   const writer = hands ?? brain;
