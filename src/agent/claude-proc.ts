@@ -17,8 +17,9 @@ const MAX_WARM_MS = ((n) => (Number.isFinite(n) && n >= 30_000 ? Math.min(n, 24 
  * A kind with no waiting process pays for a start when it is needed.
  */
 export function spareCounts(raw: string | undefined = process.env.AGENT_SPARES, platform: string = process.platform): { lanes: number; deep: number; text: number; reader: number } {
-  const n = (raw ?? '').split(',').map((x) => Number(x.trim()));
-  const ok = n.length === 4 && n.every((x) => Number.isInteger(x) && x >= 0 && x <= 4);
+  const parts = (raw ?? '').split(',').map((x) => x.trim());
+  const n = parts.map(Number);
+  const ok = n.length === 4 && parts.every((x) => /^\d$/.test(x)) && n.every((x) => x <= 4);
   const [lanes, deep, text, reader] = ok ? (n as [number, number, number, number]) : platform === 'win32' ? [1, 0, 1, 1] : [2, 2, 2, 2];
   return { lanes, deep, text, reader };
 }

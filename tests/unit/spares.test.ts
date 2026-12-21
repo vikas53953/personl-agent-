@@ -50,4 +50,5 @@ test('SP-3 (21 Dec): how many processes wait ready: fewer on Windows by default,
   assert.deepEqual(spareCounts('2,2,2,2', 'win32'), { lanes: 2, deep: 2, text: 2, reader: 2 });
   assert.deepEqual(spareCounts('1, 0, 1, 0', 'linux'), { lanes: 1, deep: 0, text: 1, reader: 0 });
   assert.deepEqual(spareCounts('9,9', 'win32'), { lanes: 1, deep: 0, text: 1, reader: 1 }, 'not understood: the default');
+  assert.deepEqual(spareCounts(',,,', 'linux'), { lanes: 2, deep: 2, text: 2, reader: 2 }, 'empty fields are not zeros');
 });
