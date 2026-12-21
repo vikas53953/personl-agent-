@@ -106,7 +106,14 @@ export class AgentBrain implements HandsRunner, Brain {
       });
     }
     this.textProc = new ClaudeProc(this.bin, () => [...this.pre, ...this.textArgs()], this.cwd, 'Claude Code');
+    for (const [k, l] of this.lanes.entries()) {
+      l.proc.timing = (line) => this.timing?.(`lane ${k}: ${line}`);
+      l.deepProc.timing = (line) => this.timing?.(`lane ${k}, thinking harder: ${line}`);
+    }
   }
+
+  /** Where the time before a run's first word went (src/agent/claude-proc.ts). Numbers only. */
+  timing?: (line: string) => void;
 
   /** M11: the prompt and the tool words for texting like Poke. Set before the first message; a process started earlier keeps what it had. */
   poke = false;

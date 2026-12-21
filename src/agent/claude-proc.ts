@@ -207,6 +207,9 @@ export class ClaudeProc {
     force.unref();
   }
 
+  /** Told, once per request, where its time before the first word went. Numbers only. */
+  timing?: (line: string) => void;
+
   /**
    * Sends one request and resolves to the whole output. `onLine`, when given, gets every complete
    * output line as it arrives (lines a spare printed while it waited come first), never a part of one.
@@ -223,7 +226,9 @@ export class ClaudeProc {
       if (!r.ended) this.kill(r.child);
       r = this.spares.shift();
     }
+    let cold = false;
     if (!r || r.ended) {
+      cold = true;
       try {
         r = this.start();
       } catch {
@@ -231,6 +236,21 @@ export class ClaudeProc {
       }
     }
     const running = r;
+    // Where a slow start comes from (21 Dec): was a ready process there, how old, and when did it and the model first speak.
+    const age = Date.now() - running.startedAt;
+    let sentAt = 0;
+    let firstLine = -1;
+    let modelAt = -1;
+    if (this.timing) {
+      const inner = onLine;
+      onLine = (line) => {
+        if (sentAt) {
+          if (firstLine < 0) firstLine = Date.now() - sentAt;
+          if (modelAt < 0 && line.includes('"message_start"')) modelAt = Date.now() - sentAt;
+        }
+        inner?.(line);
+      };
+    }
     onTake?.(running.tag);
     setImmediate(() => this.warmUp());
 
@@ -243,6 +263,11 @@ export class ClaudeProc {
         signal?.removeEventListener('abort', onAbort);
         running.onLine = undefined; // nothing more is given out once the request is over
         // A process that printed its answer but does not exit is ended here.
+        try {
+          this.timing?.(`${cold ? 'a process started for it' : `a ready process, ${age} ms old`}; its first line ${firstLine} ms and the model's start ${modelAt} ms after the message went in${err ? '; ended with an error' : ''}`);
+        } catch {
+          // a note only
+        }
         if (err || !running.ended) this.kill(running.child);
         if (err) reject(err);
         else resolve(running.stdout);
@@ -258,6 +283,7 @@ export class ClaudeProc {
       }
       if (running.ended) return settle();
       running.onEnd = settle;
+      sentAt = Date.now();
       running.child.stdin.end(userLine(input, blocks));
     });
   }

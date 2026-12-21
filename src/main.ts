@@ -107,6 +107,7 @@ async function main(): Promise<void> {
   if (hands) hands.lead = feel.lead === true;
   // 18 Dec (page v10, G5): 2 to 4 s sooner per answer. AGENT_EARLY_END=0 waits for Claude Code's own closing line, as before.
   if (hands) hands.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
+  if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
   if (hands) await hands.start();
   // M9 (his choice, 15 Dec): what Jigri writes on its own (the check-in, the morning brief) comes from the same brain, with its tools off.
   const writer = hands ?? brain;
