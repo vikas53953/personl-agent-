@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { spawnOff, type OffChild } from './off-thread.js';
 
 const MAX_WARM_MS = 4 * 60_000;
 
@@ -62,7 +62,7 @@ export function claudeEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.Process
 }
 
 interface Running {
-  child: ChildProcessWithoutNullStreams;
+  child: OffChild;
   /** The tag it was started with, if any. */
   tag: string | undefined;
   stdout: string;
@@ -123,7 +123,7 @@ export class ClaudeProc {
   private spares: Running[] = [];
   private recycle: NodeJS.Timeout | undefined;
   private closed = false;
-  private live = new Set<ChildProcessWithoutNullStreams>();
+  private live = new Set<OffChild>();
 
   constructor(
     private bin: string,
@@ -190,29 +190,15 @@ export class ClaudeProc {
     clearTimeout(this.recycle);
     this.spares = [];
     // Every process this started, the one answering a request too, so none is left behind on exit.
-    for (const child of this.live) this.kill(child);
+    for (const child of this.live) child.killNow();
   }
 
-  /** Asks the process to end, and forces it if it has not gone after a moment. */
-  private kill(child: ChildProcessWithoutNullStreams): void {
-    // On Windows the tool server Claude Code started is not ended with it, and it keeps the working folder in use: the whole tree is ended.
-    if (process.platform === 'win32' && child.pid !== undefined) {
-      try {
-        const t0 = Date.now();
-        spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => undefined);
-        this.slow('ending a process tree', Date.now() - t0);
-      } catch {
-        // falls through to the plain kill
-      }
-    }
+  /** Asks the process to end (on Windows its whole tree), forced if it has not gone after a moment. Done on the process's own thread. */
+  private kill(child: OffChild): void {
     child.kill();
-    const force = setTimeout(() => {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    }, KILL_WAIT_MS);
-    force.unref();
   }
 
-  /** Starting and ending a process is done in one go by the bot itself: while it lasts, nothing else of the bot moves. Said when it is slow. */
+  /** Starting and ending a process can take seconds on his PC (src/agent/off-thread.ts). Said when it is slow. */
   private slow(what: string, ms: number): void {
     if (ms < 300) return;
     try {
@@ -299,7 +285,7 @@ export class ClaudeProc {
       if (running.ended) return settle();
       running.onEnd = settle;
       sentAt = Date.now();
-      running.child.stdin.end(userLine(input, blocks));
+      running.child.end(userLine(input, blocks));
     });
   }
 
@@ -309,8 +295,9 @@ export class ClaudeProc {
     const t1 = Date.now();
     const [argv, tag, gone] = Array.isArray(how) ? [how, undefined, undefined] : [how.args, how.tag, how.ended];
     // No shell: arguments are passed as-is, so chat text can never become a command.
-    const child = spawn(this.bin, argv, { cwd: this.cwd, shell: false, windowsHide: true, env: claudeEnv() });
-    this.slow(`starting a process (its settings ${t1 - t0} ms)`, Date.now() - t0);
+    const child = spawnOff(this.bin, argv, { cwd: this.cwd, env: claudeEnv(), killWaitMs: KILL_WAIT_MS });
+    child.onSlow = (what, ms) => this.slow(what === 'start' ? 'starting a process, off the bot\'s own thread,' : 'ending a process tree, off the bot\'s own thread,', ms);
+    this.slow(`handing a process start over (its settings ${t1 - t0} ms)`, Date.now() - t0);
     const r: Running = { child, tag, stdout: '', startedAt: Date.now(), marked: false, hasResult: false, ended: undefined, onEnd: undefined, onLine: undefined, fed: 0 };
     this.live.add(child);
     const end = (how: Error | 'closed') => {
@@ -325,9 +312,7 @@ export class ClaudeProc {
       this.spares = this.spares.filter((x) => x !== r);
       r.onEnd?.();
     };
-    // Decoded as a stream, so a character split across two chunks is put back together.
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (d: string) => {
+    child.onData = (d: string) => {
       if (r.early !== undefined) return; // the answer was closed early: what the process still prints is not kept
       const tail = r.stdout.slice(-RESULT_MARK.length);
       r.stdout += d;
@@ -339,12 +324,8 @@ export class ClaudeProc {
         r.hasResult = true;
         r.onEnd?.();
       }
-    });
-    child.stderr.resume();
-    child.on('error', (e) => end(new Error(`could not start ${this.label} (${this.bin}): ${e.message}`)));
-    child.on('close', () => end('closed'));
-    // If Claude Code exits before reading its input, the write fails. That must fail this request, not crash the agent.
-    child.stdin.on('error', () => undefined);
+    };
+    child.onEnd = (e) => end(e ? new Error(`could not start ${this.label} (${this.bin}): ${e.message}`) : 'closed');
     return r;
   }
 }
