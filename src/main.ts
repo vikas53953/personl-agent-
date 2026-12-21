@@ -1,3 +1,4 @@
+import { procNotes } from './agent/claude-proc.js';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataPaths, loadConfig, loadEnv } from './config.js';
@@ -108,6 +109,7 @@ async function main(): Promise<void> {
   // 18 Dec (page v10, G5): 2 to 4 s sooner per answer. AGENT_EARLY_END=0 waits for Claude Code's own closing line, as before.
   if (hands) hands.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
   if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
+  procNotes.note = (line) => store.audit('job', `process: ${line}`);
   // A bot that cannot move (its own work, or the PC holding it) shows him nothing and reads no answer. Said in the log, numbers only.
   let beatAt = Date.now();
   setInterval(() => {

@@ -1,6 +1,9 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 
 const MAX_WARM_MS = 4 * 60_000;
+
+/** Where notes about slow process starts go when a process has no listener of its own (the text brain, the web reader). Numbers only. */
+export const procNotes: { note?: (line: string) => void } = {};
 const KILL_WAIT_MS = 2_000;
 const RESULT_MARK = '"type":"result"';
 
@@ -195,7 +198,9 @@ export class ClaudeProc {
     // On Windows the tool server Claude Code started is not ended with it, and it keeps the working folder in use: the whole tree is ended.
     if (process.platform === 'win32' && child.pid !== undefined) {
       try {
+        const t0 = Date.now();
         spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => undefined);
+        this.slow('ending a process tree', Date.now() - t0);
       } catch {
         // falls through to the plain kill
       }
@@ -205,6 +210,16 @@ export class ClaudeProc {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     }, KILL_WAIT_MS);
     force.unref();
+  }
+
+  /** Starting and ending a process is done in one go by the bot itself: while it lasts, nothing else of the bot moves. Said when it is slow. */
+  private slow(what: string, ms: number): void {
+    if (ms < 300) return;
+    try {
+      (this.timing ?? ((l: string) => procNotes.note?.(`${this.label}: ${l}`)))(`${what} took ${ms} ms`);
+    } catch {
+      // a note only
+    }
   }
 
   /** Told, once per request, where its time before the first word went. Numbers only. */
@@ -289,10 +304,13 @@ export class ClaudeProc {
   }
 
   private start(): Running {
+    const t0 = Date.now();
     const how = this.args();
+    const t1 = Date.now();
     const [argv, tag, gone] = Array.isArray(how) ? [how, undefined, undefined] : [how.args, how.tag, how.ended];
     // No shell: arguments are passed as-is, so chat text can never become a command.
     const child = spawn(this.bin, argv, { cwd: this.cwd, shell: false, windowsHide: true, env: claudeEnv() });
+    this.slow(`starting a process (its settings ${t1 - t0} ms)`, Date.now() - t0);
     const r: Running = { child, tag, stdout: '', startedAt: Date.now(), marked: false, hasResult: false, ended: undefined, onEnd: undefined, onLine: undefined, fed: 0 };
     this.live.add(child);
     const end = (how: Error | 'closed') => {
