@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnOff } from '../../src/agent/off-thread.js';
+import { allGone, spawnOff } from '../../src/agent/off-thread.js';
 
 // 21 Dec 2026: on the owner's PC starting or ending a process held the whole bot for up to 10 s a time.
 // A child is now started, fed and ended on a thread of its own. Pre-check only; what counts is the real bot on his PC.
@@ -48,4 +48,13 @@ test('OT-4: the caller is not held while a process starts: spawnOff returns befo
   assert.equal(c.pid, undefined);
   c.onEnd = () => undefined;
   c.kill();
+});
+
+test('OT-5 (review, 21 Dec): leaving waits until every process is gone, also one whose start was still under way', async () => {
+  const a = spawnOff(process.execPath, [hang], { cwd: dir, env: process.env, killWaitMs: 200 });
+  const b = spawnOff(process.execPath, [hang], { cwd: dir, env: process.env, killWaitMs: 200 });
+  a.onEnd = () => undefined;
+  b.onEnd = () => undefined;
+  await allGone(5000);
+  assert.equal(a.gone && b.gone, true);
 });

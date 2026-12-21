@@ -698,12 +698,12 @@ test('L2-15: a thinking-harder process waits ready on both warm lanes, and a fre
     assert.ok(second.up >= 500, `it was a process that waited ready, not one started cold for it: up ${second.up} ms`);
     assert.equal((await job).dir, dirOf(0));
 
-    // Both lanes are free again. The first lane's next process was started when the job took the old one;
-    // the second lane's was started later still, when the short run took its own. The one that has waited longest is taken.
+    // Both lanes are free again. A lane's next process is started when its run is over (21 Dec: not beside the answer).
+    // The second lane's short run was ended first, so its next process has waited longest; the first lane's came when the job ended.
     const a = await run('a');
-    assert.equal(a.dir, dirOf(0), 'the lane whose process has waited longest');
+    assert.equal(a.dir, dirOf(1), 'the lane whose process has waited longest');
     const b = await run('b');
-    assert.equal(b.dir, dirOf(1), 'right after it the other lane: the first has only just started its next process');
+    assert.equal(b.dir, dirOf(0), 'right after it the other lane: the first has only just started its next process');
   } finally {
     brain.close();
     rmSync(scripts, { recursive: true, force: true });

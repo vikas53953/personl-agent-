@@ -190,7 +190,7 @@ export class ClaudeProc {
     clearTimeout(this.recycle);
     this.spares = [];
     // Every process this started, the one answering a request too, so none is left behind on exit.
-    for (const child of this.live) child.killNow();
+    for (const child of this.live) child.kill();
   }
 
   /** Asks the process to end (on Windows its whole tree), forced if it has not gone after a moment. Done on the process's own thread. */
@@ -253,7 +253,6 @@ export class ClaudeProc {
       };
     }
     onTake?.(running.tag);
-    setImmediate(() => this.warmUp());
 
     return new Promise((resolve, reject) => {
       let done = false;
@@ -270,6 +269,9 @@ export class ClaudeProc {
           // a note only
         }
         if (err || !running.ended) this.kill(running.child);
+        // The next spare is started once this answer is in, not beside it: on his PC a process being started slowed the one
+        // that was answering (run 17: the ready process's first line came up to 7 s late while two others started).
+        setImmediate(() => this.warmUp());
         if (err) reject(err);
         else resolve(running.stdout);
       };
@@ -324,6 +326,10 @@ export class ClaudeProc {
         r.hasResult = true;
         r.onEnd?.();
       }
+    };
+    // Its age counts from when it exists, not from when its start was asked for.
+    child.onSpawned = () => {
+      r.startedAt = Date.now();
     };
     child.onEnd = (e) => end(e ? new Error(`could not start ${this.label} (${this.bin}): ${e.message}`) : 'closed');
     return r;

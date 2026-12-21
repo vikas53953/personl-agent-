@@ -24,13 +24,15 @@ export interface OffChild {
   onData: ((d: string) => void) | undefined;
   /** Called once: with an error when it could not be started, with nothing when it ended. */
   onEnd: ((e?: Error) => void) | undefined;
+  /** Called when the process exists. */
+  onSpawned: (() => void) | undefined;
   /** How long a step took that used to hold the bot: `what` is 'start' or 'end'. */
   onSlow: ((what: 'start' | 'end', ms: number) => void) | undefined;
   /** Writes its whole input and closes it. */
   end(input: string): void;
   /** Ends it (on Windows its whole tree), forced after a moment. */
   kill(): void;
-  /** For leaving: ends it without waiting for its thread, which goes with the bot. */
+  /** Last resort when leaving: ends it from the caller's own thread, if its id is known. */
   killNow(): void;
 }
 
@@ -51,6 +53,20 @@ function treeKill(pid: number): void {
   spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => undefined);
 }
 
+const alive = new Set<OffChild>();
+
+/**
+ * For leaving: asks every process still alive to end and waits until all are gone, at most `capMs`. A process whose
+ * thread had not got round to it by then is ended from here if its id is known. Without this wait the bot could leave
+ * while a thread was still starting a process, and that process stayed behind.
+ */
+export async function allGone(capMs = 4000): Promise<void> {
+  for (const c of alive) c.kill();
+  const until = Date.now() + capMs;
+  while (alive.size > 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+  for (const c of alive) c.killNow();
+}
+
 /** Starts `bin` with `argv` on a thread of its own. Never throws: a failure comes through onEnd. */
 export function spawnOff(bin: string, argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; killWaitMs?: number }): OffChild {
   let pid: number | undefined;
@@ -65,6 +81,7 @@ export function spawnOff(bin: string, argv: string[], opts: { cwd: string; env: 
     },
     onData: undefined,
     onEnd: undefined,
+    onSpawned: undefined,
     onSlow: undefined,
     end(input) {
       if (!gone) worker?.postMessage({ t: 'in', d: input } satisfies Down);
@@ -73,21 +90,20 @@ export function spawnOff(bin: string, argv: string[], opts: { cwd: string; env: 
       if (!gone) worker?.postMessage({ t: 'kill' } satisfies Down);
     },
     killNow() {
-      if (gone) return;
-      if (pid !== undefined) {
-        try {
-          if (process.platform === 'win32') treeKill(pid);
-          else process.kill(pid, 'SIGKILL');
-        } catch {
-          // already gone
-        }
+      if (gone || pid === undefined) return;
+      try {
+        if (process.platform === 'win32') treeKill(pid);
+        else process.kill(pid, 'SIGKILL');
+      } catch {
+        // already gone
       }
-      worker?.postMessage({ t: 'kill' } satisfies Down);
     },
   };
+  alive.add(child);
   const finish = (e?: Error) => {
     if (gone) return;
     gone = true;
+    alive.delete(child);
     try {
       child.onEnd?.(e);
     } catch {
@@ -96,7 +112,7 @@ export function spawnOff(bin: string, argv: string[], opts: { cwd: string; env: 
   };
   try {
     const data: Start = { offChild: true, bin, argv, cwd: opts.cwd, env: { ...opts.env }, killWaitMs: opts.killWaitMs ?? 2000 };
-    worker = new Worker(new URL(import.meta.url), { workerData: data, stdout: false, stderr: false });
+    worker = new Worker(new URL(import.meta.url), { workerData: data, stdout: false, stderr: false, execArgv: [] });
   } catch (e) {
     // Said on the next turn of the loop, as a failed start of the process itself is.
     setImmediate(() => finish(e instanceof Error ? e : new Error(String(e))));
@@ -107,6 +123,7 @@ export function spawnOff(bin: string, argv: string[], opts: { cwd: string; env: 
       if (!gone) child.onData?.(m.d);
     } else if (m.t === 'spawned') {
       pid = m.pid;
+      child.onSpawned?.();
       child.onSlow?.('start', m.ms);
     } else if (m.t === 'killed') child.onSlow?.('end', m.ms);
     else if (m.t === 'error') finish(new Error(m.m));
@@ -138,17 +155,25 @@ function runWorker(start: Start): void {
   child.stderr!.resume();
   // If the process exits before reading its input, the write fails. That must fail the request, not crash anything.
   child.stdin!.on('error', () => undefined);
+  const done = (m: Up) => {
+    if (closed) return;
+    closed = true;
+    send(m);
+    port.close();
+  };
+  // Only a process that never started is an error. One that started ends through 'exit' below.
   child.on('error', (e) => {
-    if (closed) return;
-    closed = true;
-    send({ t: 'error', m: e.message });
-    port.close();
+    if (child.pid === undefined) done({ t: 'error', m: e.message });
   });
-  child.on('close', () => {
-    if (closed) return;
-    closed = true;
-    send({ t: 'close' });
-    port.close();
+  child.on('close', () => done({ t: 'close' }));
+  // On Windows another process started at the same moment can hold a copy of this one's output pipe, and 'close' then
+  // waits for that other process. The end of the process itself is enough: its last output gets a short moment to arrive.
+  child.on('exit', () => {
+    const t = setTimeout(() => done({ t: 'close' }), 800);
+    child.stdout!.once('end', () => {
+      clearTimeout(t);
+      done({ t: 'close' });
+    });
   });
   port.on('message', (m: Down) => {
     if (closed) return;

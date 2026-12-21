@@ -1,3 +1,4 @@
+import { allGone } from './agent/off-thread.js';
 import { procNotes } from './agent/claude-proc.js';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -225,7 +226,8 @@ async function main(): Promise<void> {
       warmBrowser?.close();
       reader.close();
       store.close();
-      process.exit(0);
+      // A process whose start was still under way would be left behind: wait, briefly, until all are gone.
+      void allGone().finally(() => process.exit(0));
     });
   };
   process.on('SIGINT', shutdown);
