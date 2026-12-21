@@ -1,5 +1,5 @@
 import { allGone } from './agent/off-thread.js';
-import { procNotes, stopWarming } from './agent/claude-proc.js';
+import { procNotes, spareCounts, stopWarming } from './agent/claude-proc.js';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataPaths, loadConfig, loadEnv } from './config.js';
@@ -71,7 +71,7 @@ async function main(): Promise<void> {
   const brain =
     config.brain === 'api'
       ? new ClaudeBrain(config.model, config.effort)
-      : new ClaudeCodeBrain(config.model, config.effort, undefined, true, 2);
+      : new ClaudeCodeBrain(config.model, config.effort, undefined, spareCounts().text > 0, Math.max(1, spareCounts().text));
   // 18 Dec (page v10, G5): the checks of his own words answer about 2 s sooner. AGENT_EARLY_END=0 = as before.
   if (brain instanceof ClaudeCodeBrain) brain.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
   // Mail and calendar are read-only, and on only with the plan brain, like web search:

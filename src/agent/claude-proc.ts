@@ -8,6 +8,21 @@ import { spawnOff, type OffChild } from './off-thread.js';
  */
 const MAX_WARM_MS = ((n) => (Number.isFinite(n) && n >= 30_000 ? Math.min(n, 24 * 3600_000) : 10 * 60_000))(Number(process.env.AGENT_WARM_MAX_MS));
 
+/**
+ * How many started processes wait ready, as "answer lanes, thinking-harder lanes, own-words checks, web readers".
+ * AGENT_SPARES sets it, e.g. AGENT_SPARES=2,2,2,2 (what it was until 21 Dec, and still is off Windows).
+ * On Windows the default is 1,0,1,1: measured on the owner's PC, his virus scanner works on every waiting Claude Code
+ * process the whole time it waits (8 waiting: 50 to 200% of a core and 25 to 270 MB of disk reading a second, without
+ * end), and every program start and every answer is slow meanwhile; with 2 waiting it calmed down within a minute.
+ * A kind with no waiting process pays for a start when it is needed.
+ */
+export function spareCounts(raw: string | undefined = process.env.AGENT_SPARES, platform: string = process.platform): { lanes: number; deep: number; text: number; reader: number } {
+  const n = (raw ?? '').split(',').map((x) => Number(x.trim()));
+  const ok = n.length === 4 && n.every((x) => Number.isInteger(x) && x >= 0 && x <= 4);
+  const [lanes, deep, text, reader] = ok ? (n as [number, number, number, number]) : platform === 'win32' ? [1, 0, 1, 1] : [2, 2, 2, 2];
+  return { lanes, deep, text, reader };
+}
+
 let leaving = false;
 /** For leaving: from here no process is started ahead of time any more (one would be left behind half started). */
 export function stopWarming(): void {

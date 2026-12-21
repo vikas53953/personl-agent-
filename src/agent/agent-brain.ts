@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from './find-claude.js';
-import { ClaudeProc, STREAM_ARGS, resultOf, type Spawn } from './claude-proc.js';
+import { ClaudeProc, STREAM_ARGS, resultOf, spareCounts, type Spawn } from './claude-proc.js';
 import { escapeTags, mediaBlocks } from './claude-code-brain.js';
 import { agentPrompt } from './agent-prompt.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
@@ -25,14 +25,14 @@ export const PARTIAL_ARG = '--include-partial-messages';
 /** How many runs can go on side by side. Each has its own lane; the app starts no more than this. */
 export const LANES = 3;
 /** How many lanes keep a started process ready. The first answers his message; the second answers a line he sends while the first is busy. */
-const WARM_LANES = 2;
+const WARM_LANES = spareCounts().lanes;
 /**
  * How many lanes also keep their thinking-harder process ready, so think_deeper does not pay for a cold start.
  * The same lanes as above: a run that asks for more thinking time is started again on a lane that is free then,
  * which is its own lane when another job holds the first one. With only the first lane ready, a picture asked
  * for while a job runs paid for a whole cold start on top of its first short run.
  */
-const WARM_DEEP_LANES = WARM_LANES;
+const WARM_DEEP_LANES = spareCounts().deep;
 
 /** What answers a message with real tools: the app passes `call`, the runner lets the model use it while it works. */
 export interface HandsRunner {
