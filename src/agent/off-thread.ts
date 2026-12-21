@@ -62,10 +62,13 @@ const alive = new Set<OffChild>();
  * thread had not got round to it by then is ended from here if its id is known. Without this wait the bot could leave
  * while a thread was still starting a process, and that process stayed behind.
  */
-export async function allGone(capMs = 4000): Promise<void> {
+export async function allGone(capMs = 4000, startCapMs = 20_000): Promise<void> {
   for (const c of alive) c.kill();
-  const until = Date.now() + capMs;
-  while (alive.size > 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+  const began = Date.now();
+  // One whose start is still under way has no id yet and cannot be ended from here: its own thread ends it the moment
+  // the start returns (the ask is already waiting there), so it is waited for longer. On his PC a start can take 10 s.
+  const waiting = () => [...alive].some((c) => Date.now() - began < (c.pid === undefined ? startCapMs : capMs));
+  while (alive.size > 0 && waiting()) await new Promise((r) => setTimeout(r, 50));
   for (const c of alive) c.killNow();
 }
 
@@ -169,6 +172,9 @@ function runWorker(start: Start): void {
     closed = true;
     send(m);
     port.close();
+    // Nothing is read after this. A pipe another process still holds must not keep this thread alive.
+    child.stdout?.destroy();
+    child.stderr?.destroy();
   };
   // Only a process that never started is an error. One that started ends through 'exit' below.
   child.on('error', (e) => {
@@ -193,7 +199,8 @@ function runWorker(start: Start): void {
       return;
     }
     const k0 = Date.now();
-    if (process.platform === 'win32' && child.pid !== undefined) {
+    // Not for a process that has already ended: its number may belong to another program by now.
+    if (process.platform === 'win32' && child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
       try {
         treeKill(child.pid);
       } catch {

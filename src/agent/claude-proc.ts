@@ -6,7 +6,13 @@ import { spawnOff, type OffChild } from './off-thread.js';
  * kept as long as it is known to stay good: one that had waited 12 minutes still answered at once (run 19).
  * AGENT_WARM_MAX_MS sets another time.
  */
-const MAX_WARM_MS = ((n) => (Number.isFinite(n) && n >= 30_000 ? n : 10 * 60_000))(Number(process.env.AGENT_WARM_MAX_MS));
+const MAX_WARM_MS = ((n) => (Number.isFinite(n) && n >= 30_000 ? Math.min(n, 24 * 3600_000) : 10 * 60_000))(Number(process.env.AGENT_WARM_MAX_MS));
+
+let leaving = false;
+/** For leaving: from here no process is started ahead of time any more (one would be left behind half started). */
+export function stopWarming(): void {
+  leaving = true;
+}
 
 /** Where notes about slow process starts go when a process has no listener of its own (the text brain, the web reader). Numbers only. */
 export const procNotes: { note?: (line: string) => void } = {};
@@ -144,7 +150,7 @@ export class ClaudeProc {
 
   /** Start the spare now, so even the first message is fast. A spare that went stale (a sleep of the PC) is replaced. */
   warmUp(): void {
-    if (!this.warm || this.closed) return;
+    if (!this.warm || this.closed || leaving) return;
     // One left over from before a sleep of the PC, or one that ended, is not counted and not kept.
     for (const old of this.spares.filter((r) => r.ended || !this.fresh(r))) if (!old.ended) this.kill(old.child);
     this.spares = this.spares.filter((r) => !r.ended && this.fresh(r));

@@ -1,5 +1,5 @@
 import { allGone } from './agent/off-thread.js';
-import { procNotes } from './agent/claude-proc.js';
+import { procNotes, stopWarming } from './agent/claude-proc.js';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataPaths, loadConfig, loadEnv } from './config.js';
@@ -215,6 +215,7 @@ async function main(): Promise<void> {
   const shutdown = () => {
     if (stopping) process.exit(0); // a second Ctrl+C does not wait
     stopping = true;
+    stopWarming();
     channels.stop(); // take no new messages, on Telegram or WhatsApp
     scheduler.stop();
     friend.stop(); // a check-in being written is not sent
