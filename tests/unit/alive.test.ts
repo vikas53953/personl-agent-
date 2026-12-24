@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { App } from '../../src/app.js';
 import { Store } from '../../src/store.js';
-import { ALIVE_ON, POKE_ON, leadReaction, type Feel } from '../../src/feel.js';
+import { ALIVE_ON, POKE_ON, leadReaction, leadSettled, type Feel } from '../../src/feel.js';
 import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../src/types.js';
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
@@ -135,4 +135,20 @@ test('AL-7: the brain is told about the first line and has no react tool to spen
   assert.equal(handTools(['👍'], true).some((t) => t.name === 'react'), true);
   assert.equal(ALIVE_ON.eyes, false);
   assert.equal(ALIVE_ON.lead, true);
+});
+
+test('AL-8: a line written before the emoji line (the model planning on the page, seen on Opus 21 Dec) is not part of the answer', () => {
+  const t = 'Drop the act; calm. Reaction 💔 or 🤗? Maybe 🤗. Lowercase.\n🤗\nthat is a crappy feeling\nwhat actually broke?';
+  assert.deepEqual(leadReaction(t, true), { emoji: '🤗', rest: 'that is a crappy feeling\nwhat actually broke?', dropped: 'Drop the act; calm. Reaction 💔 or 🤗? Maybe 🤗. Lowercase.' });
+  assert.equal(leadReaction('Drop the act; calm.\n🤗', false), undefined, 'the emoji line may still go on');
+  assert.equal(leadReaction('line one\nline two\n🤗\nrest', true), undefined, 'only the second line, never deeper');
+  assert.equal(leadSettled('first line\nsecond'), false);
+  assert.equal(leadSettled('first line\nsecond\n'), true);
+});
+
+test('AL-9: nothing is previewed while the second line is an emoji line with no words after it yet', () => {
+  assert.equal(leadSettled('plan line\n🤗\n'), false);
+  assert.equal(leadSettled('plan line\n🤗\n\n'), false);
+  assert.equal(leadSettled('first line\na second line that is long'), true, 'longer than an emoji line can be');
+  assert.equal(leadSettled('first line\nshort'), false);
 });

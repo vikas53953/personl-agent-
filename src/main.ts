@@ -1,3 +1,5 @@
+import { allGone } from './agent/off-thread.js';
+import { procNotes, spareCounts, stopWarming } from './agent/claude-proc.js';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataPaths, loadConfig, loadEnv } from './config.js';
@@ -69,7 +71,7 @@ async function main(): Promise<void> {
   const brain =
     config.brain === 'api'
       ? new ClaudeBrain(config.model, config.effort)
-      : new ClaudeCodeBrain(config.model, config.effort, undefined, true, 2);
+      : new ClaudeCodeBrain(config.model, config.effort, undefined, spareCounts().text > 0, Math.max(1, spareCounts().text));
   // 18 Dec (page v10, G5): the checks of his own words answer about 2 s sooner. AGENT_EARLY_END=0 = as before.
   if (brain instanceof ClaudeCodeBrain) brain.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
   // Mail and calendar are read-only, and on only with the plan brain, like web search:
@@ -96,7 +98,7 @@ async function main(): Promise<void> {
   const channels = new ChannelRouter(telegram, whatsapp ? [whatsapp.adapter] : [], (l) => console.error(l));
   // Hands (M8): his messages are answered by a brain with real tools (pictures, files, reactions, reminders, memory, lookups).
   // Only with his own Claude Code. AGENT_HANDS=0 in .env goes back to the text-only brain.
-  // Normal chat runs at AGENT_EFFORT; when the brain asks for more thinking time (a picture, research, a plan) that message runs at AGENT_EFFORT_DEEP.
+  // Normal chat runs at AGENT_EFFORT; a picture the brain asks more thinking time for runs at AGENT_EFFORT_DEEP; research, a plan or a hard question at AGENT_EFFORT_HARD (default high; his pick E3, 21 Dec).
   // 19 Dec (page v10, G5; his pick, relayed): medium by default. A picture came in 53 to 55 s at medium and 104 to 123 s at high on his PC, complete at both. AGENT_EFFORT_DEEP=high = as before.
   const deepEffort = process.env.AGENT_EFFORT_DEEP?.trim() || 'medium';
   const hands = config.brain === 'plan' && process.env.AGENT_HANDS?.trim() !== '0' ? new AgentBrain(config.model, config.effort, undefined, true, undefined, deepEffort) : undefined;
@@ -107,6 +109,15 @@ async function main(): Promise<void> {
   if (hands) hands.lead = feel.lead === true;
   // 18 Dec (page v10, G5): 2 to 4 s sooner per answer. AGENT_EARLY_END=0 waits for Claude Code's own closing line, as before.
   if (hands) hands.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
+  if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
+  procNotes.note = (line) => store.audit('job', `process: ${line}`);
+  // A bot that cannot move (its own work, or the PC holding it) shows him nothing and reads no answer. Said in the log, numbers only.
+  let beatAt = Date.now();
+  setInterval(() => {
+    const late = Date.now() - beatAt - 500;
+    beatAt = Date.now();
+    if (late > 2000) store.audit('job', `held: the bot itself could not move for ${late} ms`);
+  }, 500).unref();
   if (hands) await hands.start();
   // M9 (his choice, 15 Dec): what Jigri writes on its own (the check-in, the morning brief) comes from the same brain, with its tools off.
   const writer = hands ?? brain;
@@ -131,7 +142,10 @@ async function main(): Promise<void> {
   const browser = findBrowser();
   if (hands && !browser) console.error('No Edge or Chrome found: pictures are off. Set AGENT_BROWSER in .env to the browser program to turn them on.');
   // 18 Dec (page v10, G5): one browser is kept running for pictures. AGENT_WARM_BROWSER=0 starts one per drawing, as before.
-  const warmBrowser = hands && browser && process.env.AGENT_WARM_BROWSER?.trim() !== '0' ? new WarmBrowser(browser) : undefined;
+  // On Windows it is off unless AGENT_WARM_BROWSER=1: measured on the owner's PC (runs 5 to 18) the kept browser never drew a picture
+  // there, and starting it is done by the bot itself, which stood still for it (21 Dec).
+  const warmWanted = process.env.AGENT_WARM_BROWSER?.trim() || (process.platform === 'win32' ? '0' : '1');
+  const warmBrowser = hands && browser && warmWanted !== '0' ? new WarmBrowser(browser) : undefined;
   const app = new App(store, brain, channels, clock, {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.
@@ -201,6 +215,7 @@ async function main(): Promise<void> {
   const shutdown = () => {
     if (stopping) process.exit(0); // a second Ctrl+C does not wait
     stopping = true;
+    stopWarming();
     channels.stop(); // take no new messages, on Telegram or WhatsApp
     scheduler.stop();
     friend.stop(); // a check-in being written is not sent
@@ -215,7 +230,8 @@ async function main(): Promise<void> {
       warmBrowser?.close();
       reader.close();
       store.close();
-      process.exit(0);
+      // A process whose start was still under way would be left behind: wait, briefly, until all are gone.
+      void allGone().finally(() => process.exit(0));
     });
   };
   process.on('SIGINT', shutdown);

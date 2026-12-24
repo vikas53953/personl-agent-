@@ -3,7 +3,7 @@ import { removeDir } from '../temp-sweep.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
-import { ClaudeProc, STREAM_ARGS, resultOf } from './claude-proc.js';
+import { ClaudeProc, STREAM_ARGS, resultOf, spareCounts } from './claude-proc.js';
 import { EndWatch, stepOf } from './steps.js';
 import type { WebReader, WebResult } from '../types.js';
 
@@ -69,7 +69,7 @@ export class ClaudeCodeReader implements WebReader {
     /** The owner's zone, so the reader's "today" is his. Not private: the search words name the place anyway. */
     private timeZone?: string,
   ) {
-    this.proc = new ClaudeProc(this.bin, () => this.args(), this.cwd, 'the web reader', warm, 2);
+    this.proc = new ClaudeProc(this.bin, () => this.args(), this.cwd, 'the web reader', warm && spareCounts().reader > 0, Math.max(1, spareCounts().reader));
   }
 
   args(): string[] {

@@ -126,7 +126,7 @@ test('HT-2: a run started again to think harder, on the same lane, never gets th
   }
 });
 
-test('HT-3: a warm process replaced after 4 minutes, and the spare started when a run takes one, each answer to their own token', { timeout: 20_000 }, async () => {
+test('HT-3: a warm process replaced after its waiting time (10 minutes), and the spare started when a run takes one, each answer to their own token', { timeout: 20_000 }, async () => {
   const k = kit(true);
   try {
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
@@ -135,8 +135,8 @@ test('HT-3: a warm process replaced after 4 minutes, and the spare started when 
     await sleep0();
     const before = settingsFiles(k.cwd);
     assert.equal(before.length, 2, `one ready process and one thinking harder: ${before.join(', ')}`);
-    // Four minutes on: the waiting processes are replaced by new ones, each with a new settings file and token.
-    mock.timers.tick(4 * 60_000 + 1);
+    // Ten minutes on (21 Dec: was four): the waiting processes are replaced by new ones, each with a new settings file and token.
+    mock.timers.tick(10 * 60_000 + 1);
     mock.timers.reset();
     assert.ok(await until(() => settingsFiles(k.cwd).length === 2 && !settingsFiles(k.cwd).some((f) => before.includes(f))), `the old files go with their processes: ${settingsFiles(k.cwd).join(', ')} (was ${before.join(', ')})`);
     const after = settingsFiles(k.cwd);
@@ -146,7 +146,7 @@ test('HT-3: a warm process replaced after 4 minutes, and the spare started when 
     const used = /via (\S+)$/.exec(a.text)![1]!;
     assert.ok(after.includes(used), `the run took the replacement process (${used}), and its call was answered: ${a.text}`);
     assert.match(a.text, /^a got handler via /);
-    // Taking it started the next one at once, with another token. That one serves the next run.
+    // When that run was over the next one was started, with another token. That one serves the next run.
     const b = await k.brain.run([{ role: 'user', text: 'CALL-b' }], { call });
     assert.match(b.text, /^b got handler via /);
     assert.notEqual(/via (\S+)$/.exec(b.text)![1], used);
