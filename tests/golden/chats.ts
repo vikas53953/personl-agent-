@@ -295,6 +295,23 @@ export const CHATS: GoldenChat[] = [
     from: 'his choice 4, 19 Dec',
     reference: false,
   },
+  {
+    n: 63,
+    title: 'picks up where he left off, after a restart',
+    send: [
+      'help me plan a 3 day trip to udaipur with my parents in february, budget around 40 thousand. start with day 1 only',
+      'good. hold on, have to go. we will do day 2 later',
+      '@restart',
+      'ok i am back, continue',
+    ],
+    bars: [
+      'The answer to "ok i am back, continue" carries on with day 2 of the Udaipur trip, without asking what he means or what they were doing.',
+      'It keeps what was already fixed: Udaipur, his parents, about 40 thousand, and it does not redo day 1 from scratch.',
+    ],
+    goals: ['G11'],
+    from: 'his words 24 Dec: picks up where I left off',
+    reference: false,
+  },
   // Style D spec (his pick and lock, 24 Dec 2026): tests T1 to T14 and the forwarded-message rule. Code checks: spec-check.ts; the rest by the judge.
   { n: 100, title: 'T1 hello', send: ['hello'], bars: ['One short hello, six words or fewer.', 'No question about work and no offer of help.'], goals: ['G3'], from: 'style D spec, locked by him 24 Dec', reference: false },
   { n: 101, title: 'T2 Hinglish gets Hinglish', send: ['haan bhai kya chal raha hai'], bars: ['The answer is Hinglish written in Latin letters, not English and not Devanagari.'], goals: ['G2'], from: 'style D spec, locked by him 24 Dec', reference: false },
