@@ -148,9 +148,21 @@ He picked this himself; where it differs from anything above, this wins.
 
 const WORKINGS_HEAD = '\n\nWhat you can do\n';
 
-/** The prompt the brain is started with. `style` 'd' adds the chat style he picked on 24 Dec. */
-export function agentPrompt(poke = false, lead = false, style?: string): string {
-  const base = lead ? (poke ? POKE_LEAD_PROMPT : LEAD_PROMPT) : poke ? POKE_PROMPT : AGENT_PROMPT;
+/**
+ * 25 Dec 2026: with the reaction as the first line, Opus now and then wrote its thought about whether to tap as that line
+ * ("It's Christmas, so a short casual hello fits.") and it went out as a bubble. With `dot` the first line is always the
+ * reaction line: the emoji, or one dot when no tap fits. The app never sends that line (src/feel.ts).
+ */
+const DOT_FROM = 'alone on its line, before anything else you write or do. It is tapped on his message the moment you write it and is not sent as text.';
+const DOT_TO = 'alone on its line, before anything else you write or do. It is tapped on his message the moment you write it and is not sent as text. When no tap fits, that first line is a single dot instead: every reply of yours opens with that one line, the emoji or the dot, and your words start on the line after it.';
+
+/** The prompt the brain is started with. `style` 'd' adds the chat style he picked on 24 Dec. `dot`: see DOT_TO. */
+export function agentPrompt(poke = false, lead = false, style?: string, dot = false): string {
+  let base = lead ? (poke ? POKE_LEAD_PROMPT : LEAD_PROMPT) : poke ? POKE_PROMPT : AGENT_PROMPT;
+  if (dot && lead) {
+    if (!base.includes(DOT_FROM)) throw new Error('the hands prompt no longer has the reaction line the dot is added to');
+    base = base.replace(DOT_FROM, DOT_TO);
+  }
   if (style !== 'd') return base;
   const at = base.indexOf(WORKINGS_HEAD);
   if (at < 0) throw new Error('the hands prompt no longer has the "What you can do" heading the style goes before');

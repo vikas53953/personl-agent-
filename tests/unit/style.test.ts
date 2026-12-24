@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { agentPrompt, chatStyle, STYLE_D } from '../../src/agent/agent-prompt.js';
 import { CHATS } from '../golden/chats.js';
+import { leadReaction, leadSettled } from '../../src/feel.js';
 
 // The chat style he picked on 24 Dec ("D. Hinglish yaar") is off unless asked for: without it the prompt is the live one.
 
@@ -38,4 +39,22 @@ test('ST-4 the style holds none of the locked test messages', () => {
       if (line.startsWith('@')) continue;
       assert.ok(!low.includes(line.toLowerCase()), `test message in the style: ${line}`);
     }
+});
+
+test('ST-5 the dot line is asked for only with the switch, and only where the reaction is the first line', () => {
+  assert.equal(agentPrompt(true, true, undefined, false), agentPrompt(true, true));
+  assert.ok(agentPrompt(true, true, undefined, true).includes('a single dot instead'));
+  assert.equal(agentPrompt(true, false, undefined, true), agentPrompt(true, false));
+});
+
+test('ST-6 a dot alone on the first line is the reaction line: never sent, no tap', () => {
+  assert.deepEqual(leadReaction('.\nhey, what is up', true), { emoji: '', rest: 'hey, what is up' });
+  assert.deepEqual(leadReaction('.', true), { emoji: '', rest: '' });
+  assert.equal(leadReaction('.', false), undefined, 'not ended yet');
+  // A thought written before the dot line is dropped, as before an emoji line.
+  assert.deepEqual(leadReaction("It's Christmas, so a short hello fits.\n.\nkya scene hai", true), { emoji: '', rest: 'kya scene hai', dropped: "It's Christmas, so a short hello fits." });
+  // Words that only end in a dot, or start with one, are words.
+  assert.equal(leadReaction('ok.\nfine', true), undefined);
+  assert.equal(leadReaction('...\nfine', true), undefined);
+  assert.equal(leadSettled('.\nhey'), false);
 });

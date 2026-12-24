@@ -131,6 +131,8 @@ export class AgentBrain implements HandsRunner, Brain {
   lead = false;
   /** 24 Dec 2026: the chat style he picked (AGENT_STYLE=d). None: the prompt as the live bot had it that day. */
   style: string | undefined = chatStyle();
+  /** 25 Dec 2026: every reply opens with the reaction line, an emoji or a dot (AGENT_LEAD_DOT=1). Off: the prompt as the live bot had it. */
+  leadDot = process.env.AGENT_LEAD_DOT?.trim() === '1';
   /** The answer is taken at the end of the model's last message, not at Claude Code's closing line a few seconds later. */
   earlyEnd = false;
 
@@ -191,7 +193,7 @@ export class AgentBrain implements HandsRunner, Brain {
       '--permission-prompts', 'none',
       '--max-turns', String(MAX_STEPS),
       '--effort', effort,
-      '--system-prompt', agentPrompt(this.poke, this.lead, this.style),
+      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.leadDot),
       ...STREAM_ARGS,
       // Live status: the output also says when the model starts a tool call, not only when the call is written out in full.
       // A long picture page then shows its step while it is still being written.
@@ -214,7 +216,7 @@ export class AgentBrain implements HandsRunner, Brain {
       '--permission-prompts', 'none',
       '--max-turns', '1',
       '--effort', this.effort,
-      '--system-prompt', agentPrompt(this.poke, this.lead, this.style),
+      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.leadDot),
       ...STREAM_ARGS,
     ];
     if (this.model) a.push('--model', this.model);

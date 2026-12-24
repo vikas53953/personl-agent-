@@ -119,11 +119,17 @@ export function leadSettled(text: string): boolean {
   return loneEmoji(r, false) === undefined;
 }
 
+/** The reaction line that says "none": one dot or dash, alone. */
+const NO_TAP = /^[.·\-–—]$/u;
+
 function loneEmoji(t: string, whole: boolean): { emoji: string; rest: string } | undefined {
   const nl = t.indexOf('\n');
   if (nl < 0 && !whole) return undefined;
   const first = (nl < 0 ? t : t.slice(0, nl)).trim();
   if (!first || first.length > 16) return undefined;
+  // 25 Dec 2026: a dot alone on the line is "no tap fits" (asked for with AGENT_LEAD_DOT=1). It is the reaction line all the same:
+  // never sent, and the answer starts after it. Seen on Opus without it: the thought about whether to tap went out as a bubble.
+  if (NO_TAP.test(first)) return { emoji: '', rest: nl < 0 ? '' : t.slice(nl + 1) };
   const emoji = allowedEmoji(JSON.stringify({ emoji: first }));
   return emoji ? { emoji, rest: nl < 0 ? '' : t.slice(nl + 1) } : undefined;
 }
