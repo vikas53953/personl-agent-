@@ -168,6 +168,12 @@ export class Standin {
     return this.updates.length;
   }
 
+  /** Has a picture reached the chat since his last line? (Persistent lane: the moment a job is cut off at.) */
+  pictureSinceLastLine(): boolean {
+    const last = this.events.map((e) => e.who).lastIndexOf('owner');
+    return this.events.slice(last + 1).some((e) => e.who === 'agent' && e.kind === 'picture');
+  }
+
   /** Has the bot sent words, a picture, a file or a voice note since his last line? */
   answered(): boolean {
     const last = this.events.map((e) => e.who).lastIndexOf('owner');

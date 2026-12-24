@@ -62,7 +62,7 @@ const playable = (c: GoldenChat): boolean => !c.needs && c.send.every((s) => !/^
 /** A voice chat needs a speech service set in .env and its clip on this computer, so it is played only when asked for by number. */
 const byNumber = (c: GoldenChat): boolean => c.needs === 'speech' && c.send.every((s) => !/^@photo/.test(s) && (!s.startsWith('@script:') || SCRIPTS[s.slice(8)] !== undefined));
 /** A long chat kept as a script, or one that restarts the bot (memory lane): played only when asked for by number, never in the default set. */
-const long = (c: GoldenChat): boolean => c.send.some((s) => s.startsWith('@script:') || s === '@restart');
+const long = (c: GoldenChat): boolean => c.send.some((s) => s.startsWith('@script:') || s === '@restart' || s === '@kill' || s === '@off');
 /** Chats from this number on belong to one lane (his world 30s and 40s, traps 50s, memory 60s, voice 70s) and may need that lane's code: played only when named with --chats. */
 const LANE_CHATS_FROM = 30;
 const wanted = opt('chats', '');
@@ -120,6 +120,17 @@ function stopBot(bot: ChildProcess): Promise<void> {
       bot.kill('SIGKILL');
       done();
     }, 25_000).unref();
+  });
+}
+
+/** The bot is ended at once, with no chance to finish or to write anything down: what a power cut or a crash is to it. */
+function killBot(bot: ChildProcess): Promise<void> {
+  return new Promise((done) => {
+    if (bot.exitCode !== null || bot.signalCode !== null) return done();
+    bot.once('exit', () => done());
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(bot.pid), '/T', '/F'], { stdio: 'ignore' });
+    else bot.kill('SIGKILL');
+    setTimeout(done, 10_000).unref();
   });
 }
 
@@ -238,6 +249,16 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     }
     const checks: string[] = [];
     let sent = 0;
+    /** Persistent lane: the bot is switched off ("@off") until "@on". His lines sent meanwhile wait at Telegram, as they would. */
+    let off = false;
+    const started = async (mark: number): Promise<void> => {
+      const until = Date.now() + 90_000;
+      while (!/Agent is running/.test(printed.slice(mark))) {
+        if (bot.exitCode !== null) throw new Error(`the trial bot ended at its restart:\n${printed.slice(mark)}`);
+        if (Date.now() > until) throw new Error('the trial bot did not start again');
+        await sleep(200);
+      }
+    };
     // A script chat is its lines, written out (tests/golden/memory-script.ts).
     const send = c.send.flatMap((l) => (l.startsWith('@script:') ? SCRIPTS[l.slice(8)]!() : [l]));
     for (const [i, line] of send.entries()) {
@@ -256,6 +277,39 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
           await sleep(200);
         }
         await sleep(warmS * 1000);
+        continue;
+      }
+      // Persistent lane. "@until:picture": waits until a picture of the job under way has reached the chat.
+      // "@kill": the bot is ended at once in the middle of its work (8 s after his line unless an "@until" stands before it) and started
+      // again on the same data. "@off" ends it the same way once it has come to rest and leaves it off; "@on" starts it again.
+      if (line === '@until:picture') {
+        const until = Date.now() + CARD_MAX_MS;
+        while (!tg.pictureSinceLastLine() && Date.now() < until) await sleep(100);
+        if (!tg.pictureSinceLastLine()) tg.state(`No picture came within ${CARD_MAX_MS / 1000} s.`);
+        continue;
+      }
+      if (line === '@kill' || line === '@off') {
+        if (line === '@off') await rest(tg, data);
+        else if (send[i - 1] !== '@until:picture') await sleep(DURING_MS);
+        await killBot(bot);
+        rmSync(join(data, 'trial-busy'), { force: true });
+        if (line === '@off') {
+          off = true;
+          tg.state('@off: the bot was switched off here (ended at once, like a PC that loses power).');
+          continue;
+        }
+        tg.state('@kill: the bot was ended here at once, in the middle of its work (like a PC that loses power), and started again on the same data.');
+        const mark = printed.length;
+        bot = boot();
+        await started(mark);
+        continue;
+      }
+      if (line === '@on') {
+        tg.state('@on: the bot was started again here on the same data.');
+        const mark = printed.length;
+        bot = boot();
+        await started(mark);
+        off = false;
         continue;
       }
       const wait = /^@wait:(\d+)$/.exec(line);
@@ -294,7 +348,8 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         continue;
       }
       if (sent > 0) {
-        if (send[i - 1] === '@restart') await sleep(500);
+        if (off) await sleep(500);
+        else if (send[i - 1] === '@restart') await sleep(500);
         else if (send[i - 1] === '@during') await sleep(DURING_MS);
         else if (send[i - 1] === '@card') await sleep(TAP_MS);
         else if (BURST_MS[c.n]) await sleep(BURST_MS[c.n]!);
@@ -327,6 +382,15 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     const briefState = `Brief: last sent on ${kv('brief_last')}, set for ${kv('brief_time')}. News he follows: ${kv('news_topics')}. Lines held for the brief: ${kv('poll_waited')}.`;
     // What the bot wrote in its own log for this chat (kinds and counts, never his words): why a line got no answer is read here.
     const audit = store.auditRows().map((r) => `${r.at} ${r.kind} ${r.detail}`);
+    // Persistent lane: read back from the bot's own records. Counts and the bot's own notes, never his words.
+    let workState = 'This build keeps no record of work in progress.';
+    try {
+      const tasks = store.openTasks();
+      const restarts = store.auditRows().filter((r) => r.detail.startsWith('restart:') || /second time/.test(r.detail)).map((r) => r.detail);
+      workState = `Requests still on record as unfinished: ${store.openWorkRows().length}. Open-work notes of the bot: ${tasks.length ? tasks.map((t) => `"${t.title}" (done so far: ${t.done || 'nothing'}; next: ${t.next})`).join('; ') : 'none'}. What the bot's log says about restarts: ${restarts.length ? restarts.join(' | ') : 'nothing'}.`;
+    } catch {
+      // an older build: said above
+    }
     store.close();
     writeFileSync(join(dir, `jigri-${String(c.n).padStart(2, '0')}.log.txt`), [`ended: ${end}`, ...audit, '--- what the bot printed ---', printed.replace(/^\s{4}\d{6}\s*$/m, '    <code>'), errors].join('\n'));
     if (checks.includes('reminders')) {
@@ -337,6 +401,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     }
     // His own world: the rows themselves, read back from the bot's database (the stored value, not what the bot said about it).
     for (const table of ['trades', 'dates']) if (checks.includes(table)) tg.state(`${table === 'trades' ? 'Trades' : 'Yearly days'} in the bot's own records now: ${rows(join(data, 'agent.sqlite'), table)}.`);
+    if (checks.includes('work')) tg.state(workState);
     if (checks.includes('traps')) tg.state(trapState);
     if (checks.includes('brief')) tg.state(`${briefState} ${trapState}`);
     if (tg.unknown.size) console.error(`  calls the recorder does not know: ${[...tg.unknown].join(', ')}`);
