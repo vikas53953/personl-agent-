@@ -964,6 +964,7 @@ export class App {
     const typedCodes = m.channel === 'whatsapp' || m.channel === 'imessage';
     if (typedCodes && isCodeReply(text)) return this.send(m, WA_COMMAND_TEXT.noSuchCode);
     if (isTypedApproval(text) && this.approvals.open().length > 0) {
+      this.tapHintDue(); // told now: a reaction of the brain's to a later line does not say it again
       return this.send(m, typedCodes ? WA_COMMAND_TEXT.typedApproval : CARD.typedApproval);
     }
     // Wrong type, too many or too big by the size the chat app reports: refused before any download, no model call.
@@ -2396,7 +2397,7 @@ export class App {
       if (delivered > 0 || cards.length > 0 || write || question) t.answered = true;
       else if (reacted) {
         // The reaction it tapped is the whole answer. Law 5: with a card waiting, a bare emoji on "theek hai bhej do" would read as done.
-        if (this.approvals.open().length > 0) await this.say(m, m.channel === 'whatsapp' || m.channel === 'imessage' ? WA_COMMAND_TEXT.typedApproval : CARD.typedApproval, fromUntrusted);
+        if (this.approvals.open().length > 0 && this.tapHintDue()) await this.say(m, m.channel === 'whatsapp' || m.channel === 'imessage' ? WA_COMMAND_TEXT.typedApproval : CARD.typedApproval, fromUntrusted);
         else {
           t.answered = true;
           this.store.addMessage(m.channel, { role: 'assistant', text: reactedLine(reacted), ...(fromUntrusted ? { tainted: true } : {}) }, this.now());
@@ -2822,11 +2823,30 @@ export class App {
    * out, so nothing is spoken. Without a message id or a react method (WhatsApp, iMessage), or
    * when the chat app refuses it, the emoji goes as a one-character message instead.
    */
+  /** The cards he was last told to tap, by id. */
+  private tapHinted = '';
+
+  /**
+   * When the brain's whole answer is an emoji while a card waits, "Tap Approve on the card above." is added once for
+   * those cards, not under every short line of his while they wait (seen 25 Dec 2026: nine in a row). Words that read
+   * as "go ahead" are still answered by the app itself every time, and the model is not asked (law 5, unchanged).
+   */
+  private tapHintDue(): boolean {
+    const key = this.approvals
+      .open()
+      .map((p) => p.id)
+      .sort()
+      .join(',');
+    if (key === this.tapHinted) return false;
+    this.tapHinted = key;
+    return true;
+  }
+
   private async reactReply(m: InboundMessage, picked: string, tainted = false): Promise<void> {
     const emoji = picked;
     this.answerPicked(m);
     // Law 5: with a card waiting, a bare emoji on "theek hai bhej do" would read as done. He is told to tap.
-    if (this.approvals.open().length > 0) {
+    if (this.approvals.open().length > 0 && this.tapHintDue()) {
       this.react(m, emoji);
       const typedCodes = m.channel === 'whatsapp' || m.channel === 'imessage';
       return this.say(m, typedCodes ? WA_COMMAND_TEXT.typedApproval : CARD.typedApproval, tainted);
