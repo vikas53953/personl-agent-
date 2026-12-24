@@ -2682,7 +2682,7 @@ export class App {
 
     // feel.lead: the emoji line the answer opens with is its reaction, not words. Tapped here when the stream did not show it.
     const opened = lead ? leadReaction(reply.text, true) : undefined;
-    if (opened && !reacted && (m.channel !== 'telegram' || TELEGRAM_REACTIONS.has(opened.emoji))) tap(opened.emoji);
+    if (opened && opened.emoji && !reacted && (m.channel !== 'telegram' || TELEGRAM_REACTIONS.has(opened.emoji))) tap(opened.emoji);
     if (opened?.dropped) this.store.audit('job', `lead: ${opened.dropped.length} chars written before the reaction line were not sent`);
     let text = clean(withoutReact((opened ? opened.rest : reply.text).slice(0, MAX_REPLY))).trim();
     const tail = own.lines.filter(Boolean);
@@ -2712,6 +2712,10 @@ export class App {
           if (!(await (reactSent ?? Promise.resolve(false)))) await this.send(m, reacted);
           else this.store.audit('send', `${m.channel} reaction`);
         }
+      } else if (opened && !opened.emoji) {
+        // The dot line and nothing after it: it chose to stay silent, with no tap ("ok", "thanks").
+        t.answered = true;
+        this.store.audit('job', 'lead: a dot and no words, nothing sent');
       } else await this.say(m, TEXT.noAnswer, fromUntrusted);
     } else if (fromUntrusted) {
       await this.say(m, [text, ...tailShown].filter(Boolean).join('\n'), true);
@@ -2732,7 +2736,7 @@ export class App {
       } else await this.say(m, question.question, true);
     }
     // M5 law 4: no open loop from a forwarded message, or while the chat holds outside text.
-    if (this.friend && !fwd && !this.historyTainted()) this.friend.afterReply(ownerText, opened?.dropped ? `${opened.emoji}\n${opened.rest}` : reply.text, own.set.length);
+    if (this.friend && !fwd && !this.historyTainted()) this.friend.afterReply(ownerText, opened?.dropped ? (opened.emoji ? `${opened.emoji}\n${opened.rest}` : opened.rest) : reply.text, own.set.length);
     if (cards.length === 0 && !write) return;
     if (epoch !== this.epoch) return void this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_CARD_NOTE }, this.now());
     await this.propose(m, cards, write, outside || this.historyTainted(), () => epoch === this.epoch);
