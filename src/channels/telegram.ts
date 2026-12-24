@@ -171,6 +171,8 @@ export class TelegramAdapter implements ChannelAdapter {
     private drop: (detail: string) => void = () => {},
     /** Telegram itself unless the golden-chat player gave a recorder on this computer (see telegramApi). */
     private api: string = TELEGRAM_API,
+    /** Where reading stood, kept across restarts (src/work.ts), so an update handed on before a stop is not handed on again after it. */
+    private position?: { get(): number; set(next: number): void },
   ) {
     // The token is part of every Telegram URL. Whatever an error carries, it never reaches the log.
     this.log = (line) => log(token ? line.split(token).join('<token>') : line);
@@ -191,6 +193,7 @@ export class TelegramAdapter implements ChannelAdapter {
       }
     }
     this.running = true;
+    this.offset = this.position?.get() ?? 0;
     void this.loop(onMessage);
   }
 
@@ -292,6 +295,59 @@ export class TelegramAdapter implements ChannelAdapter {
     }
   }
 
+  /**
+   * One Telegram message as the app takes it, files not downloaded. `raw` is set only when it has files:
+   * it is what revive() needs to make the same message again after a restart.
+   */
+  private inbound(msg: NonNullable<TgUpdate['message']>): { m: InboundMessage; files: InboundFile[]; text: string } {
+    // A caption is read as the text. Photos and documents are passed on undownloaded: the app
+    // fetches them only after it has checked the sender and the limits. Anything else
+    // without text is passed on marked as such, so the owner is told instead of met with silence.
+    const text = msg.text ?? msg.caption ?? '';
+    const files = this.filesOf(msg);
+    const m: InboundMessage = {
+      channel: 'telegram',
+      senderId: String(msg.from!.id),
+      text,
+      at: new Date(msg.date * 1000),
+      chatId: String(msg.chat.id),
+    };
+    if (typeof msg.message_id === 'number' && msg.message_id > 0) m.messageId = String(msg.message_id);
+    // M5 law 4: forwarded text or a forwarded caption is someone else's words (the same fields as for a voice note, below).
+    if (msg.forward_origin !== undefined || msg.forward_date !== undefined || msg.forward_from !== undefined || msg.forward_from_chat !== undefined || msg.forward_sender_name !== undefined || msg.is_automatic_forward === true || msg.via_bot !== undefined) m.forwarded = true;
+    if (files.length > 0) {
+      m.files = files;
+      m.raw = JSON.stringify([msg]);
+    } else if (!text) m.unsupported = true;
+    return { m, files, text };
+  }
+
+  /**
+   * A message with files, made again from what inbound() kept of it: the same words and marks, the files to be fetched afresh.
+   * Undefined when the text is not what this adapter wrote. Only private chats, as in the loop.
+   */
+  revive(raw: string): InboundMessage | undefined {
+    let msgs: unknown;
+    try {
+      msgs = JSON.parse(raw);
+    } catch {
+      return undefined;
+    }
+    if (!Array.isArray(msgs) || msgs.length === 0) return undefined;
+    let out: InboundMessage | undefined;
+    for (const x of msgs as NonNullable<TgUpdate['message']>[]) {
+      if (!x || typeof x !== 'object' || !x.from || !x.chat || x.chat.type !== 'private' || typeof x.date !== 'number') return undefined;
+      const { m, files, text } = this.inbound(x);
+      if (!out) out = m;
+      else {
+        out.files = [...(out.files ?? []), ...files];
+        if (!out.text) out.text = text;
+      }
+    }
+    if (out) out.raw = raw;
+    return out;
+  }
+
   private async loop(onMessage: (m: InboundMessage) => Promise<void>): Promise<void> {
     while (this.running) {
       try {
@@ -339,34 +395,20 @@ export class TelegramAdapter implements ChannelAdapter {
             }
             continue;
           }
-          // A caption is read as the text. Photos and documents are passed on undownloaded: the app
-          // fetches them only after it has checked the sender and the limits. Anything else
-          // without text is passed on marked as such, so the owner is told instead of met with silence.
-          const text = msg.text ?? msg.caption ?? '';
-          const files = this.filesOf(msg);
-          const sender = String(msg.from.id);
-          if (album && msg.media_group_id === album.group && album.m.senderId === sender) {
+          const { m, files, text } = this.inbound(msg);
+          if (album && msg.media_group_id === album.group && album.m.senderId === m.senderId) {
             album.m.files = [...(album.m.files ?? []), ...files];
             if (!album.m.text) album.m.text = text;
+            album.m.raw = JSON.stringify([...(JSON.parse(album.m.raw ?? '[]') as unknown[]), msg]);
             continue;
           }
           flush();
-          const m: InboundMessage = {
-            channel: 'telegram',
-            senderId: sender,
-            text,
-            at: new Date(msg.date * 1000),
-            chatId: String(msg.chat.id),
-          };
-          if (typeof msg.message_id === 'number' && msg.message_id > 0) m.messageId = String(msg.message_id);
-          // M5 law 4: forwarded text or a forwarded caption is someone else's words (the same fields as for a voice note, below).
-          if (msg.forward_origin !== undefined || msg.forward_date !== undefined || msg.forward_from !== undefined || msg.forward_from_chat !== undefined || msg.forward_sender_name !== undefined || msg.is_automatic_forward === true || msg.via_bot !== undefined) m.forwarded = true;
-          if (files.length > 0) m.files = files;
-          else if (!text) m.unsupported = true;
           if (msg.media_group_id && files.length > 0) album = { group: msg.media_group_id, m };
           else onMessage(m).catch(() => this.log('a message could not be handled'));
         }
         flush();
+        // Kept only after every update of the batch has been handed on, so a stop in between has them delivered again, never lost.
+        if (updates.length > 0) this.position?.set(this.offset);
       } catch (e) {
         if (!this.running) return;
         if (e instanceof TelegramError && e.code === 409) {

@@ -62,6 +62,31 @@ CREATE TABLE IF NOT EXISTS proposals (
   card       TEXT NOT NULL,
   message_id TEXT
 );
+CREATE TABLE IF NOT EXISTS work (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel    TEXT NOT NULL,
+  message_id TEXT,
+  message    TEXT NOT NULL,
+  raw        TEXT,
+  taken_at   TEXT NOT NULL,
+  status     TEXT NOT NULL CHECK (status IN ('open','done','stopped','merged','gave_up')),
+  row_in     INTEGER NOT NULL DEFAULT 0,
+  said       INTEGER NOT NULL DEFAULT 0,
+  tries      INTEGER NOT NULL DEFAULT 0,
+  ended_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS work_by_message ON work (channel, message_id);
+CREATE INDEX IF NOT EXISTS work_by_status ON work (status);
+CREATE TABLE IF NOT EXISTS tasks (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  title   TEXT NOT NULL,
+  done    TEXT NOT NULL,
+  next    TEXT NOT NULL,
+  status  TEXT NOT NULL CHECK (status IN ('open','closed')),
+  outside INTEGER NOT NULL DEFAULT 0,
+  created TEXT NOT NULL,
+  updated TEXT NOT NULL
+);
 `;
 
 export type ProposalKind = 'mail' | 'event' | 'reminder';
@@ -125,6 +150,77 @@ export interface AuditRow {
   kind: AuditKind;
   detail: string;
 }
+
+/** One message of his from the moment it arrives until its turn is over (src/work.ts). A row still open at start was cut off. */
+export type WorkStatus = 'open' | 'done' | 'stopped' | 'merged' | 'gave_up';
+
+export interface WorkRow {
+  id: number;
+  channel: Channel;
+  messageId?: string;
+  /** The message as JSON, without bytes or functions. Emptied when the row is closed: the chat history keeps his words. */
+  message: string;
+  /** What the chat app's adapter needs to make the message again with its files (src/work.ts). */
+  raw?: string;
+  takenAt: Date;
+  status: WorkStatus;
+  /** His message is in the chat the model reads. */
+  rowIn: boolean;
+  /** Its answer has been written into the chat and had started going out. */
+  said: boolean;
+  /** How many times it was carried on after a restart. */
+  tries: number;
+}
+
+interface WorkDbRow {
+  id: number;
+  channel: Channel;
+  message_id: string | null;
+  message: string;
+  raw: string | null;
+  taken_at: string;
+  status: WorkStatus;
+  row_in: number;
+  said: number;
+  tries: number;
+}
+
+const toWork = (r: WorkDbRow): WorkRow => ({
+  id: Number(r.id),
+  channel: r.channel,
+  ...(r.message_id ? { messageId: r.message_id } : {}),
+  message: r.message,
+  ...(r.raw ? { raw: r.raw } : {}),
+  takenAt: new Date(r.taken_at),
+  status: r.status,
+  rowIn: r.row_in === 1,
+  said: r.said === 1,
+  tries: Number(r.tries),
+});
+
+/** Work that runs over days, as the brain itself noted it (src/work.ts). Never his words. */
+export interface Task {
+  id: number;
+  title: string;
+  done: string;
+  next: string;
+  /** Noted while text he did not write was in view (law 4). */
+  outside: boolean;
+  created: Date;
+  updated: Date;
+}
+
+interface TaskRow {
+  id: number;
+  title: string;
+  done: string;
+  next: string;
+  outside: number;
+  created: string;
+  updated: string;
+}
+
+const toTask = (r: TaskRow): Task => ({ id: Number(r.id), title: r.title, done: r.done, next: r.next, outside: r.outside === 1, created: new Date(r.created), updated: new Date(r.updated) });
 
 export type Repeat = 'none' | 'daily' | 'weekdays' | 'weekly';
 
@@ -422,6 +518,89 @@ export class Store {
   lastOwnerMessageAt(): Date | undefined {
     const row = this.db.prepare("SELECT at FROM messages WHERE role = 'user' ORDER BY id DESC LIMIT 1").get() as { at: string } | undefined;
     return row ? new Date(row.at) : undefined;
+  }
+
+  /** A message of his has arrived. Returns the row's id. */
+  openWork(channel: Channel, messageId: string | undefined, message: string, raw: string | undefined, at: Date): number {
+    const r = this.db
+      .prepare("INSERT INTO work (channel, message_id, message, raw, taken_at, status) VALUES (?, ?, ?, ?, ?, 'open')")
+      .run(channel, messageId ?? null, noNul(message), raw ? noNul(raw) : null, at.toISOString());
+    return Number(r.lastInsertRowid);
+  }
+
+  /** True when a message with this id was taken before, whatever became of it: the chat app delivered it a second time. */
+  workSeen(channel: Channel, messageId: string): boolean {
+    return this.db.prepare('SELECT 1 FROM work WHERE channel = ? AND message_id = ? LIMIT 1').get(channel, messageId) !== undefined;
+  }
+
+  /** The rows still open, in the order his messages arrived. */
+  openWorkRows(): WorkRow[] {
+    const rows = this.db.prepare("SELECT * FROM work WHERE status = 'open' ORDER BY id").all() as unknown as WorkDbRow[];
+    return rows.map(toWork);
+  }
+
+  /** The open row of a message, by the chat app's id of it. */
+  openWorkOf(channel: Channel, messageId: string): WorkRow | undefined {
+    const r = this.db.prepare("SELECT * FROM work WHERE channel = ? AND message_id = ? AND status = 'open' ORDER BY id DESC LIMIT 1").get(channel, messageId) as unknown as WorkDbRow | undefined;
+    return r ? toWork(r) : undefined;
+  }
+
+  getWork(id: number): WorkRow | undefined {
+    const r = this.db.prepare('SELECT * FROM work WHERE id = ?').get(id) as unknown as WorkDbRow | undefined;
+    return r ? toWork(r) : undefined;
+  }
+
+  /** The message as it now stands (lines read as one, a voice note's transcript), and whether it is in the chat the model reads. */
+  setWorkMessage(id: number, message: string, rowIn: boolean, keepRaw: boolean): void {
+    this.db.prepare("UPDATE work SET message = ?, row_in = MAX(row_in, ?), raw = CASE WHEN ? = 1 THEN raw ELSE NULL END WHERE id = ? AND status = 'open'").run(noNul(message), rowIn ? 1 : 0, keepRaw ? 1 : 0, id);
+  }
+
+  setWorkSaid(id: number): void {
+    this.db.prepare("UPDATE work SET said = 1 WHERE id = ? AND status = 'open'").run(id);
+  }
+
+  /** One more carrying-on after a restart. */
+  bumpWorkTries(id: number): void {
+    this.db.prepare("UPDATE work SET tries = tries + 1 WHERE id = ? AND status = 'open'").run(id);
+  }
+
+  /** Only an open row is closed, once. His words are taken out of the row: the chat history is where they are kept. */
+  closeWork(id: number, status: Exclude<WorkStatus, 'open'>, at: Date): boolean {
+    const r = this.db.prepare("UPDATE work SET status = ?, ended_at = ?, message = '', raw = NULL WHERE id = ? AND status = 'open'").run(status, at.toISOString(), id);
+    return Number(r.changes) === 1;
+  }
+
+  /** Closed rows are kept only as long as the chat app could deliver the same message again. */
+  pruneWork(before: Date): void {
+    this.db.prepare("DELETE FROM work WHERE status <> 'open' AND ended_at < ?").run(before.toISOString());
+  }
+
+  addTask(title: string, done: string, next: string, outside: boolean, at: Date): number {
+    const r = this.db
+      .prepare("INSERT INTO tasks (title, done, next, status, outside, created, updated) VALUES (?, ?, ?, 'open', ?, ?, ?)")
+      .run(noNul(title), noNul(done), noNul(next), outside ? 1 : 0, at.toISOString(), at.toISOString());
+    return Number(r.lastInsertRowid);
+  }
+
+  /** Open work, oldest first. The position in this list is the number the brain is shown. */
+  openTasks(): Task[] {
+    const rows = this.db.prepare("SELECT * FROM tasks WHERE status = 'open' ORDER BY id").all() as unknown as TaskRow[];
+    return rows.map(toTask);
+  }
+
+  /** A mark of outside text, once set, stays. */
+  updateTask(id: number, title: string, done: string, next: string, outside: boolean, at: Date): void {
+    this.db.prepare("UPDATE tasks SET title = ?, done = ?, next = ?, outside = MAX(outside, ?), updated = ? WHERE id = ? AND status = 'open'").run(noNul(title), noNul(done), noNul(next), outside ? 1 : 0, at.toISOString(), id);
+  }
+
+  /** Closed work is deleted: nothing about it stays in the file. */
+  closeTask(id: number): void {
+    this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id);
+  }
+
+  /** Open work nobody touched since `before` is dropped, so the list cannot grow for ever. */
+  pruneTasks(before: Date): number {
+    return Number(this.db.prepare('DELETE FROM tasks WHERE updated < ?').run(before.toISOString()).changes);
   }
 
   getKv(key: string): string | undefined {

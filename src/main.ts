@@ -28,6 +28,7 @@ import { sweepTemp } from './temp-sweep.js';
 import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
 import { WarmBrowser } from './warm-browser.js';
+import { telegramPosition } from './work.js';
 
 /** How far the trial's clock stands from the real one, so that it reads `hour`:00 today (local time) right now. 0 when no hour is named. */
 function trialShift(hour: string | undefined): number {
@@ -67,6 +68,8 @@ async function main(): Promise<void> {
     },
     (detail) => store.audit('drop', detail),
     telegramApi(process.env.AGENT_TELEGRAM_API),
+    // Persistence: where reading stood is kept, so an update handed on before a stop is not handed on again after it.
+    telegramPosition(store),
   );
   const brain =
     config.brain === 'api'
@@ -224,6 +227,8 @@ async function main(): Promise<void> {
     // A message already taken from Telegram will not be sent again, so it is answered before leaving, within reason.
     const wait = new Promise((r) => setTimeout(r, 20_000));
     void Promise.race([app.idle(), wait]).finally(() => {
+      // Work of his still running stays on record: the next start carries it on (src/work.ts).
+      app.freeze();
       if (brain instanceof ClaudeCodeBrain) brain.close();
       reactor?.close();
       hands?.close();

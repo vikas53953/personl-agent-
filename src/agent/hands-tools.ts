@@ -125,6 +125,21 @@ export function handTools(reactions: readonly string[], poke = false, lead = fal
       inputSchema: { type: 'object', properties: { at: str('Local time, YYYY-MM-DDTHH:MM'), text: str('The line you will send.'), cancel: { type: 'number', description: 'Number of a planned follow-up to cancel.' } } },
     },
     {
+      name: 'work_note',
+      description:
+        'Your own short note on work for him that will not be finished in this one answer: a plan built over several messages, research in parts, a list you are working through together. Note it when such work starts and again each time a part is done, so that days later, after other talk or a restart, "continue" takes it up at the right part. title names the work; done lists the parts finished; next is the one part that comes next. Give n (its number in the open-work list in <context>) to change a note, and close:true with n when the work is finished or he drops it. Not for a one-off request, a reminder or a fact about him. He never sees the note.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          title: str('What the work is, a few words.'),
+          done: str('The parts finished so far, short.'),
+          next: str('The one part that comes next.'),
+          n: { type: 'number', description: 'Number of the open work in <context> to change or close.' },
+          close: { type: 'boolean', description: 'True with n: the work is finished or dropped.' },
+        },
+      },
+    },
+    {
       name: 'read_mail',
       description: 'Read his recent mail (senders, subjects, preview lines) with a Gmail search.',
       inputSchema: { type: 'object', properties: { q: str('Gmail search, for example from:sharma newer_than:2d') }, required: ['q'] },

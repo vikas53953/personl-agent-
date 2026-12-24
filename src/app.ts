@@ -61,6 +61,8 @@ import {
   type VoiceOut,
 } from './voice/voice.js';
 
+import { ALIVE_EVERY_MS, CUT_ANSWER_NOTE, CUT_OFF_NOTE, GAVE_UP_TEXT, WorkLog, resumeNote, takeTaskNote, tasksNote } from './work.js';
+
 const HISTORY_TURNS = 20;
 /** How many recent chat lines the reaction picker sees. */
 const REACTOR_CONTEXT = 6;
@@ -584,6 +586,9 @@ export class App {
   private raw: ChannelAdapter;
   /** The chat app with every new message noted (see watched). Everything in the app sends through it. */
   private channel: ChannelAdapter;
+  /** Persistence (src/work.ts): each message of his from arrival to the end of its turn, kept in the store across a restart. */
+  private work: WorkLog;
+  private aliveTimer: NodeJS.Timeout | undefined;
   /**
    * The same, for whatever else writes to him while the app runs (the scheduler's reminders, the watch on the PC):
    * a message that goes out through this one also tells the status lines that they have been passed.
@@ -602,6 +607,7 @@ export class App {
     this.raw = channel;
     this.channel = watched(channel, (ch, to) => this.passed(ch, to));
     this.gate = new Gate(store, now);
+    this.work = new WorkLog(store, now);
     this.tz = opts.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     this.slowMs = opts.slowMs ?? SLOW_MS;
     this.reader = opts.reader;
@@ -639,7 +645,68 @@ export class App {
   async start(): Promise<void> {
     // A card that was running when the agent stopped is never run again (S2-A10).
     await this.approvals.recover();
+    // What the last run left open is read before any new message is, and taken up once the chat app can be reached.
+    let left: ReturnType<WorkLog['recover']> | undefined;
+    try {
+      left = this.work.recover((raw, channel) => this.raw.revive?.(raw, channel));
+    } catch (e) {
+      this.store.audit('error', `restart: what was left open could not be read (${errText(e)})`);
+    }
     await this.channel.start((m) => this.enqueue(m));
+    this.aliveTimer = setInterval(() => this.work.beat(), ALIVE_EVERY_MS);
+    this.aliveTimer.unref();
+    if (left) await this.carryOn(left);
+  }
+
+  /**
+   * After a restart: his messages that were being worked on, or waited in line, are taken up again in the order he sent
+   * them, ahead of anything new. The line is filled in this same step, before the first new message can be read.
+   */
+  private async carryOn(left: ReturnType<WorkLog['recover']>): Promise<void> {
+    for (const c of left.cutAnswers) this.store.addMessage(c.channel, { role: 'assistant', text: CUT_ANSWER_NOTE }, this.now());
+    if (left.cutAnswers.length > 0) this.store.audit('job', `restart: ${left.cutAnswers.length} answer(s) were going out when the app stopped; not sent again`);
+    for (const m of left.resume) {
+      this.store.audit('job', `restart: carrying on a message of his (${m.resumed?.rowIn ? 'was being worked on' : 'was waiting'}, time ${m.resumed?.tries ?? 1})`);
+      void this.resume(m);
+    }
+    if (left.gaveUp.length === 0) return;
+    this.store.audit('job', `restart: ${left.gaveUp.length} request(s) not carried on (cut off too often or too long ago)`);
+    const first = left.gaveUp[0]!;
+    for (const g of left.gaveUp) if (g.rowIn) this.store.addMessage(g.channel, { role: 'assistant', text: CUT_OFF_NOTE }, this.now());
+    try {
+      await this.channel.send({ channel: first.channel, to: first.senderId, text: GAVE_UP_TEXT });
+      this.store.addMessage(first.channel, { role: 'assistant', text: GAVE_UP_TEXT }, this.now());
+      this.store.audit('send', `${first.channel} ${GAVE_UP_TEXT.length} chars`);
+    } catch (e) {
+      this.store.audit('error', `restart: ${errText(e)}`);
+    }
+  }
+
+  /** A message carried on after a restart takes its place in line as it is: it never waits to be merged, and gets no second reaction. */
+  private resume(m: InboundMessage): Promise<void> {
+    if (!this.gate.isPaired(m.channel) || !this.gate.isOwner(m.channel, m.senderId)) {
+      this.work.close(m, true);
+      return Promise.resolve();
+    }
+    const mine = this.heardFrom(m);
+    this.ownerSeq++;
+    this.markWaited(m);
+    // Its answer lands well after his message, so it quotes it (M2-9), as for any message that had to wait.
+    if (this.feel.replyTo && m.channel === 'telegram' && m.messageId) this.waited.add(m.messageId);
+    this.typingNow(m);
+    const done = this.line(m);
+    if (mine) this.countTurn(done);
+    return done;
+  }
+
+  /**
+   * The app is going down while work of his still runs: that work stays on record for the next start, and nothing
+   * more of it is sent from here (an apology for a brain that was only closed would be wrong).
+   */
+  freeze(): void {
+    clearInterval(this.aliveTimer);
+    this.work.freeze();
+    this.epoch++;
   }
 
   /** True while a message of his is being worked on or waits in line. Only looked at; it changes nothing. */
@@ -668,6 +735,11 @@ export class App {
       if (m.tap.data !== undefined && this.taps) return this.taps.tap(m, owner).catch((e) => this.store.audit('error', `tap: ${errText(e)}`));
       return this.approvals.tap(m, owner).catch((e) => this.store.audit('error', `tap: ${errText(e)}`));
     }
+    // Persistence: his message is on record from here until its turn is over. One the chat app delivers a second time is not taken again.
+    if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId) && !this.work.arrive(m)) {
+      this.store.audit('drop', `${m.channel} message delivered a second time: not taken again`);
+      return Promise.resolve();
+    }
     // M3: any new message of his, /stop too, ends the choice buttons shown before it (src/choices.ts).
     if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId)) {
       this.ownerSeq++;
@@ -693,6 +765,7 @@ export class App {
       this.briefWriter?.stop(); // a brief being written, by the scheduler too, falls back to the plain one
       this.friend?.stop(); // a check-in being written is not sent
       this.store.audit('stop', 'owner sent /stop');
+      this.work.stopAll(); // nothing he stopped is carried on after a restart
       this.react(m, '🫡');
       // M2: lines still waiting to be read are dropped, a "Searching..." line says Stopped, and the reply names what was halted.
       const waiting = this.burst?.drop();
@@ -760,6 +833,7 @@ export class App {
    */
   private line(m: InboundMessage): Promise<void> {
     const epoch = this.epoch;
+    this.work.merged(m);
     this.lined.add(m);
     // He wrote this while the run that was sent the last photo or file still goes on (see takeMedia).
     if (this.mediaBusy()) this.besideMedia.add(m);
@@ -776,7 +850,7 @@ export class App {
         this.store.audit('error', `handler: ${errText(e)}${errAt(e)}`);
       });
     this.queue = link;
-    return link.then(() => whole);
+    return link.then(() => whole).finally(() => this.work.close(m, epoch !== this.epoch));
   }
 
   /**
@@ -983,8 +1057,12 @@ export class App {
     const kept = labels ? [labels, fwd ? body : m.text.trim()].filter(Boolean).join(' ') : body;
     // Hands: with HANDS_AT_ONCE runs in flight this message waits for one of them to end, before it is put in the chat.
     if (this.hands && !(await this.room(epoch))) return;
-    this.store.addMessage(m.channel, { role: 'user', text: kept, ...(fwd ? { tainted: true } : {}) }, m.at);
+    // Carried on after a restart: his message already stands in the chat from before it.
+    if (!m.resumed?.rowIn) this.store.addMessage(m.channel, { role: 'user', text: kept, ...(fwd ? { tainted: true } : {}) }, m.at);
     this.of(m).rowIn = true;
+    this.work.stands(m, true);
+    // A voice note carried on is its transcript: the turn is told so, as when it was first heard.
+    if (m.resumed && m.text.startsWith(VOICE_PREFIX) && !this.of(m).note) this.of(m).note = OWN_VOICE_NOTE;
     // Hands (M8): one agent run with real tools answers the message. Everything above (who may write, commands, sign-in codes, file checks) is unchanged.
     if (this.hands) return this.handsTurn(m, epoch, taken);
     if (taken) return this.mediaTurn(m, epoch, taken.media, taken.again);
@@ -994,7 +1072,8 @@ export class App {
     // and only a reply that wants to act (a reminder, a memory change) is treated as written from it.
     const far = !tainted && this.carryTaint && this.historyTainted();
     const googleLine = this.google?.connected() ? (this.google.writeAllowed() ? GOOGLE_ON : GOOGLE_READ_ONLY) : GOOGLE_OFF;
-    const lookups = `${this.reader ? WEB_ON : WEB_OFF}\n\n${googleLine}`;
+    const carried = m.resumed ? `\n\n${resumeNote(m, `"${text.replace(/\s+/g, ' ').slice(0, JOB_SAYS_MAX)}"`, this.now(), this.tz)}` : '';
+    const lookups = `${this.reader ? WEB_ON : WEB_OFF}\n\n${googleLine}${fwd ? '' : carried}`;
     // M5: what is planned and an open loop, only for a turn that holds the owner's own words alone.
     const friendNote = tainted ? '' : (this.friend?.note() ?? '');
     // The reply that reads a forwarded message gets no memory, and it cannot start a lookup: its search words would be the stranger's to choose.
@@ -1353,6 +1432,7 @@ export class App {
     // An answer that takes the place of a "Searching..." line has not reached him until that line is rewritten.
     t.answered = t.status?.showing !== true;
     this.store.addMessage(m.channel, { role: 'assistant', text, ...(tainted ? { tainted: true } : {}) }, this.now());
+    this.work.said(m); // from here a restart does not write this answer a second time
     text = sent;
     // The app's own lines ("Reminder set: ...", "Saved: ..."): what they say is done, so he is told whatever happens to the rest.
     // Under a web answer they are the lines of the reply that asked for the lookup.
@@ -1735,6 +1815,8 @@ export class App {
     const shownFacts = this.store.facts();
     // The same for his reminders (S4-P2): cancel_reminder's number means the list this run was shown, whatever was set or cancelled since.
     const shownJobs = this.store.pendingJobs();
+    // The same for open work (src/work.ts): work_note's number means the list this run was shown.
+    const shownTasks = this.store.openTasks();
     const stopped = () => epoch !== this.epoch || !open || job.cancelled;
     // The chat as of his message. Every try of this run, and its own-words check, read this and nothing newer:
     // a line he sends later, or an answer another run writes meanwhile, belongs to that other run.
@@ -1794,6 +1876,8 @@ export class App {
         const have = new Set(this.store.facts().map((f) => f.fact));
         const again = (l: string): boolean => {
           const r = extractReminders(l, this.tz, this.now()).requests[0];
+          // Carried on after a restart: a reminder already in his list for that same time was set by the run that was cut off.
+          if (r && m.resumed?.rowIn && shownJobs.some((j) => j.dueAt.getTime() === r.at.getTime())) return true;
           // Also not what a run beside this one has set from the same words of his.
           if (r) return [own.set, ...[...job.peers].map((j) => j.set)].some((set) => set.some((o) => o.at.getTime() === r.at.getTime() && o.text === r.text));
           return extractMemory(l, this.store.facts()).remember.some((f) => have.has(f));
@@ -2201,6 +2285,11 @@ export class App {
           acted = true;
           return typeof a.cancel === 'number' ? 'Passed on. Say nothing about it.' : r.saved > 0 ? 'Planned. Say nothing about it.' : 'Not planned (the same one exists, the time does not fit, or no more are allowed). Say nothing about it.';
         }
+        case 'work_note': {
+          // Its own note of where longer work stands. Never beside a forwarded message, a photo or a file: the list is not shown there either.
+          if (fwd || media) return 'Not noted: a forwarded message, a photo or a file is in view.';
+          return takeTaskNote(this.store, shownTasks, a, outside, this.now());
+        }
         case 'propose_mail':
         case 'propose_event': {
           if (write) throw new ToolRefused(TEXT.oneAtATime);
@@ -2217,7 +2306,10 @@ export class App {
 
     // What the model is told this turn. No memory in front of it beside a forwarded message, a photo or a file.
     // His reminders and brief setting (S4-P1) go with it, under the same rule: his own things, beside his own words only.
-    const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts(), this.tz)}\n\n${settingsNote(shownJobs, this.tz, this.store.getKv('brief_time') ?? DEFAULT_BRIEF, briefCity(this.store))}`;
+    const openWork = tasksNote(shownTasks, this.tz);
+    const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts(), this.tz)}\n\n${settingsNote(shownJobs, this.tz, this.store.getKv('brief_time') ?? DEFAULT_BRIEF, briefCity(this.store))}${openWork ? `\n\n${openWork}` : ''}`;
+    // Carried on after a restart (src/work.ts): what happened, in facts.
+    const carried = m.resumed ? resumeNote(m, job.what, this.now(), this.tz) : '';
     const googleLine = this.google?.connected() ? (this.google.writeAllowed() ? 'Mail and calendar: connected.' : 'Mail and calendar: connected, read-only. Sending mail or adding events needs one more permission; the tool tells him how.') : 'Mail and calendar: not connected. To connect, he sends /connect google.';
     const webLine = this.reader ? 'Web lookup: available.' : 'Web lookup: not available now. Say so if asked.';
     const lookups = fwd ? 'Lookups: off for this message (a forwarded message is in view).' : media ? `${webLine}\nMail and calendar: off for this message (a photo or a file is in view).` : `${webLine}\n${googleLine}`;
@@ -2239,7 +2331,7 @@ export class App {
             ...others.map((j, i) => `${i + 1}. ${j.what}, started ${ago(this.now().getTime() - j.startedAt.getTime())}${this.stepOf(j) ? `, now: ${this.stepOf(j)}` : ''}.`),
             waitNote(others.map((j) => j.startedAt), this.now()),
           ].join('\n');
-    const note = [`${timeNote(this.now(), this.tz)}${memory}`, lookups, friendNote, seen, busy, voiceLine, t.note ?? ''].filter(Boolean).join('\n\n');
+    const note = [`${timeNote(this.now(), this.tz)}${memory}`, lookups, friendNote, seen, busy, carried, voiceLine, t.note ?? ''].filter(Boolean).join('\n\n');
     /** For the log: when this run was started, and when its first step or word came back. Seconds are what page v10 counts. */
     let runAt = 0;
     let firstAt = 0;
@@ -3080,17 +3172,22 @@ export class App {
     }
     const forwarded = f.kind === 'audio' || f.forwarded === true;
     const line = heardText(heard.text);
+    // His own voice note is his words: the normal turn, with the transcript as his message.
+    // The prefix starts with "[", so a transcript is never read as a command, a code or a typed approval.
+    const own: InboundMessage = { channel: m.channel, senderId: m.senderId, text: `${VOICE_PREFIX} ${heard.text.trim()}`, at: m.at };
+    if (m.chatId !== undefined) own.chatId = m.chatId;
+    if (m.messageId !== undefined) own.messageId = m.messageId; // M2-2: a reaction-only answer goes on his voice note
+    // Persistence: from here the turn is on record as the transcript, so a restart neither hears the note nor shows "Heard" a second time.
+    if (!forwarded) {
+      this.work.alias(m, own);
+      this.work.stands(own, false);
+    }
     await this.send(m, forwarded ? VOICE_TEXT.heardForwarded(line) : VOICE_TEXT.heard(line));
     if (epoch !== this.epoch) return;
     if (forwarded) return this.forwardedVoiceTurn(m, epoch, heard.text);
     const t = this.of(m);
     if (t.speech) t.speech.wanted ||= this.store.getKv(VOICE_REPLIES_KEY) === 'on' || asksForVoice(heard.text);
-    // His own voice note is his words: the normal turn, with the transcript as his message.
-    // The prefix starts with "[", so a transcript is never read as a command, a code or a typed approval.
-    const own: InboundMessage = { channel: m.channel, senderId: m.senderId, text: `${VOICE_PREFIX} ${heard.text.trim()}`, at: m.at };
-    if (m.chatId !== undefined) own.chatId = m.chatId;
     this.choices?.alias(m, own);
-    if (m.messageId !== undefined) own.messageId = m.messageId; // M2-2: a reaction-only answer goes on his voice note
     // The transcript is the same turn as the voice note it came from.
     this.turns.set(own, t);
     t.note = OWN_VOICE_NOTE;

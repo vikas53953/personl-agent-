@@ -24,6 +24,10 @@ export interface InboundMessage {
   files?: InboundFile[];
   /** M5 law 4: the chat app marks the message as forwarded, so its text or caption is not the owner's own words. */
   forwarded?: boolean;
+  /** Set by an adapter for a message with files: what its revive() needs to make the message again after a restart (src/work.ts). */
+  raw?: string;
+  /** Set by the app on a message whose work was cut off by a restart and is carried on now (src/work.ts). */
+  resumed?: { rowIn: boolean; tries: number; cutAt?: Date };
   /** Made by the app from his tap on a choice button: it is his answer, and never waits to be merged with what he types next. */
   viaTap?: boolean;
 }
@@ -116,6 +120,8 @@ export interface ChannelAdapter {
    * The same `draftId` (not 0) changes the same bubble. It is not a message: the answer is still sent the usual way.
    */
   draft?(to: string, draftId: number, text: string, channel?: Channel): Promise<void>;
+  /** Makes a message with files again from its `raw`, after a restart. Undefined: this message cannot be made again. */
+  revive?(raw: string, channel?: Channel): InboundMessage | undefined;
   /** Shows "typing" for a few seconds. The app repeats it while it works. */
   typing?(to: string, channel?: Channel): Promise<void>;
   stop(): void;
