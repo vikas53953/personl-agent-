@@ -1986,6 +1986,8 @@ export class App {
           // A caption is a short line of the model's own; a link in it is never needed and is taken out.
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
           sending = true;
+          // The drawing is over: its status words are not shown again by the beat, which once put "drawing the picture, 50s in" under the picture itself (run 26).
+          job.step = undefined;
           // Every status line now sits above the picture: the channel notes that itself, as for every message out.
           try {
             await this.channel.sendPhoto(m.senderId, png, caption || undefined, m.channel);
