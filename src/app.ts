@@ -16,7 +16,7 @@ import { asksToKeep, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS 
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { DEFAULT_BRIEF } from './scheduler.js';
-import { dayKey, formatWhen, localIso, namesDay, saysTime, shortWhen } from './time.js';
+import { dayKey, formatWhen, localIso, namesDay, saysTime, shortWhen, wall } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
 import { daysIn, eventsText, listEvents, parseDay, MAX_RANGE_DAYS, type Day } from './google/calendar.js';
@@ -2240,7 +2240,15 @@ export class App {
           const line = `Morning brief: ${[at, place && (place === 'off' ? 'no weather' : `weather for ${place}`)].filter(Boolean).join(', ')}.`;
           own.lines.push(line);
           this.store.audit('job', 'hands: morning brief changed on his ask');
-          return `Changed. The app shows him this line under your reply, so do not repeat it: ${line}`;
+          // The fact of today, so the model never has to guess it (25 Dec real run: it told him "today's still comes at 7:30").
+          let today = '';
+          if (at && at !== 'off') {
+            const w = wall(this.now(), this.tz);
+            const [bh = 0, bm = 0] = at.split(':').map(Number);
+            const gone = this.store.getKv('brief_last') === dayKey(this.now(), this.tz);
+            today = gone ? ' Fact: today\'s brief has already gone out, so the new time starts tomorrow.' : w.h * 60 + w.mi < bh * 60 + bm ? ` Fact: today's brief has not gone out yet and comes at ${at} today.` : w.h < 12 ? ' Fact: today\'s brief has not gone out yet and that time has passed, so it comes in the next few minutes.' : ' Fact: it is past noon, so the next brief is tomorrow at the new time.';
+          }
+          return `Changed. The app shows him this line under your reply, so do not repeat it: ${line}${today}`;
         }
         case 'set_trap': {
           const traps = this.traps;

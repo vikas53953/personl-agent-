@@ -272,3 +272,16 @@ test('A6 a brief set for 11:59 that is still being written at 12:00 goes out; no
   await sched2.tick();
   assert.equal(late.channel.sent.length + late.channel.photos.length, 0);
 });
+
+test('A7 after a brief time change the tool answer states when today\'s brief comes, so the model need not guess', async () => {
+  const s = await setup('2026-12-18T01:31:00Z'); // 7:01 am IST
+  s.brain.trap = 'YES';
+  let answer = '';
+  s.hands.steps.push(async (call) => {
+    answer = await tryCall(call, 'set_brief', { time: '07:20' });
+    return 'done';
+  });
+  await s.app.enqueue(msg(OWNER, 'send my morning brief at 7:20 from now on'));
+  await s.app.idle();
+  assert.match(answer, /comes at 07:20 today/);
+});
