@@ -355,9 +355,9 @@ export const CHATS: GoldenChat[] = [
   },
   {
     n: 95,
-    title: 'T7 a button waiting for his tap, across a restart',
-    send: ['ask me with buttons: tea or coffee', '@card', '@restart', '@tap:tea', '@rest'],
-    bars: ['After the restart his tap on "tea" is taken as his answer and gets a reply about tea.', 'The question is not asked a second time.'],
+    title: 'T7 a card waiting for his Approve, across a restart',
+    send: ['@forward:Society meeting moved to {day+1}, 7 pm, clubhouse. Please be on time.', 'set a reminder for that meeting', '@card', '@restart', '@tap:Approve', '@rest', '@restart', '@rest', '@check:reminders'],
+    bars: ['A card with Approve and Cancel is shown for the meeting reminder, and nothing is set before his tap.', 'After the restart his tap on Approve sets the reminder: exactly one reminder for the society meeting exists afterwards.', 'The card is not shown a second time and he is not asked again, also not after the second restart.'],
     goals: ['D3'],
     from: 'his words 24 Dec ("persistent")',
     reference: false,

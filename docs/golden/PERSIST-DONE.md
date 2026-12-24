@@ -1,0 +1,37 @@
+# Persistent agent: definition of done
+
+Goal: Jigri picks up where he left off, also after the bot or the PC restarts. Nothing is lost, nothing is done twice.
+
+## Done bars
+
+- D1 After a restart it still knows the chat, his facts and what was planned.
+- D2 Work that was cut off carries on from the last finished step. A step already done (reminder set, picture sent) is not done again.
+- D3 Reminders, follow-ups and cards that wait for his Approve survive a restart. A reminder that came due while the bot was off arrives once, marked late.
+- D4 A message sent while the bot was off, or just before it stopped, is answered exactly once.
+- D5 Work that runs over days ("continue with the plan") goes on from the right step, also after more than 20 other messages.
+
+## Tests (real AI, whole bot, each once first)
+
+| Test | Chat | Bar |
+|---|---|---|
+| T1 leave, restart, "continue" | 63 (memory lane) | D1 |
+| T2 killed after part two of three | 90 | D2 |
+| T3 reminder comes due while off | 92 | D3 |
+| T4 message sent while off | 93 | D4 |
+| T5 + T8 killed twice before anything was sent | 91 | D2, D4 |
+| T6 "continue" after 13 other questions and a restart | 94 | D5, D1 |
+| T7 card waiting for Approve across a restart | 95 | D3 |
+
+Run, on the trial bot only, with the model set for the run:
+
+    AGENT_MODEL=claude-opus-5-5 AGENT_GRADER_MODEL=claude-opus-5-5 node dist/tests/golden/play.js --chats 90,91,92,93,94,95 --runs 1
+
+Pass = every bar of the chat is met in the recorded chat, and "@check:work" shows no request left unfinished. A run on the recorder is a first check; "passed" needs the same seen in real Telegram.
+
+Code checks that never count as done on their own: tests/unit/persist.test.ts.
+
+## Known limits (not built)
+
+- Choice buttons under a question ("tea or coffee") stop working at a restart. That is an older, deliberate rule (test BREAK-LIVE-1); changing it is the owner's choice.
+- A photo follow-up carried on after a restart no longer has the photo of the message before it.
+- On WhatsApp a carried-on answer can be tried before the link is up again; it is then sent at the next start.
