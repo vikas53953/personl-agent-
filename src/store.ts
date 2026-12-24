@@ -340,6 +340,25 @@ export class Store {
     else this.db.prepare('UPDATE messages SET away_fact = NULL WHERE away_fact = ?').run(factId);
   }
 
+  /** The newest rows still in the chat, both sides, for finding answers that repeat a fact he withdrew. */
+  visibleRows(limit = 600): { id: number; role: string; text: string }[] {
+    const rows = this.db.prepare('SELECT id, role, text FROM messages WHERE away_fact IS NULL ORDER BY id DESC LIMIT ?').all(limit) as unknown as { id: number; role: string; text: string }[];
+    return rows.map((r) => ({ id: Number(r.id), role: r.role, text: r.text }));
+  }
+
+  /** One row alone, marked as belonging to a put-away fact (an answer that repeated it). */
+  hideRow(factId: number, id: number): void {
+    this.db.prepare('UPDATE messages SET away_fact = ? WHERE id = ? AND away_fact IS NULL').run(factId, id);
+  }
+
+  /** His own lines that come right after one of his lines (a correction often follows what it corrects). */
+  ownLinesAfter(id: number, n: number, before?: number): { id: number; text: string; at: Date }[] {
+    const rows = this.db
+      .prepare("SELECT id, text, at FROM messages WHERE role = 'user' AND tainted = 0 AND away_fact IS NULL AND text NOT LIKE '/%' AND text NOT LIKE '[%' AND id > ? AND id < ? ORDER BY id LIMIT ?")
+      .all(id, before ?? Number.MAX_SAFE_INTEGER, n) as unknown as { id: number; text: string; at: string }[];
+    return rows.map((r) => ({ id: Number(r.id), text: r.text, at: new Date(r.at) }));
+  }
+
   /** "Erase it for good": its lines are deleted. */
   eraseLinesOf(factId: number): number {
     return Number(this.db.prepare('DELETE FROM messages WHERE away_fact = ?').run(factId).changes);

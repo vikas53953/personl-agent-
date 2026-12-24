@@ -248,6 +248,16 @@ export function awayNote(away: Fact[]): string {
     .join('\n')}`;
 }
 
+/**
+ * For the model that answers him: it is not shown what he had put away, only that something is. A thing it cannot
+ * see it cannot hint at (first real run, 25 Dec 2026: a forgotten matter came back as a hint from this list).
+ * The own-words check still reads the full list and picks the one he means.
+ */
+export function awayCountNote(n: number): string {
+  if (n === 0) return '';
+  return `\n\nHe has had ${n === 1 ? 'one thing' : `${n} things`} put away by telling you to forget ${n === 1 ? 'it' : 'them'}. You are not shown ${n === 1 ? 'it' : 'them'} and you know nothing of ${n === 1 ? 'it' : 'them'}: asked about such a matter, you simply do not know. Only when he asks to have one back, or erased for good, call bring_back or erase; the app finds which one from his own words.`;
+}
+
 /** How many put-away facts the model is shown, newest last. */
 export const AWAY_SHOWN = 20;
 

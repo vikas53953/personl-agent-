@@ -117,13 +117,13 @@ export function handTools(reactions: readonly string[], poke = false, lead = fal
     },
     {
       name: 'bring_back',
-      description: 'He asks to have back something he earlier told you to forget ("bring that back", "woh wapas yaad rakh"): give its number in the put-away list in <context> (A1 is 1).',
-      inputSchema: { type: 'object', properties: { n: { type: 'number' } }, required: ['n'] },
+      description: 'He asks to have back something he earlier told you to forget ("bring that back", "woh wapas yaad rakh"). You are not shown what is put away; the app finds it from his own words and the answer tells you what came back.',
+      inputSchema: { type: 'object', properties: {} },
     },
     {
       name: 'erase',
-      description: 'He asks to have something he told you to forget erased for good ("erase it for good", "delete it permanently"): give its number in the put-away list in <context> (A1 is 1), or, for a fact still in your list of what you know, that number with known:true. It cannot be brought back.',
-      inputSchema: { type: 'object', properties: { n: { type: 'number' }, known: { type: 'boolean', description: 'True when n is a number of the list of what you know, not of the put-away list.' } }, required: ['n'] },
+      description: 'He asks to have something erased for good ("erase it for good", "delete it permanently"). For something he had told you to forget: call with nothing, the app finds it from his own words. For a fact still in your list of what you know: its number with known:true. It cannot be brought back.',
+      inputSchema: { type: 'object', properties: { n: { type: 'number' }, known: { type: 'boolean', description: 'True when n is a number of the list of what you know.' } } },
     },
     {
       name: 'cancel_reminder',

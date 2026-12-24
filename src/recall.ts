@@ -67,6 +67,8 @@ const meets = (w: string, t: string): boolean => w === t || (w.length >= 3 && t.
 
 export const MAX_HITS = 10;
 const PER_QUERY = 5;
+/** How many of his next lines come with a found line. */
+const AFTER = 2;
 const MAX_LINE = 500;
 
 interface Scored {
@@ -115,11 +117,25 @@ export function recall(store: Store, queries: readonly string[], before?: number
     .map((l) => ({ id: l.id, at: l.at, text: l.text.length > MAX_LINE ? `${l.text.slice(0, MAX_LINE)}...` : l.text }));
 }
 
+/**
+ * What the look-up tool hands the model: the found lines, each with the line or two he wrote right after it.
+ * "no wait, it moved, udaipur not jaipur" does not name what moved, so it is found only beside the line it corrects
+ * (first real run, 25 Dec 2026).
+ */
+export function recallWithAfter(store: Store, queries: readonly string[], before?: number): DiaryLine[] {
+  const hits = recall(store, queries, before);
+  const all = new Map(hits.map((h) => [h.id, h] as const));
+  for (const h of hits)
+    for (const n of store.ownLinesAfter(h.id, AFTER, before))
+      if (!secretLine(n.text) && !all.has(n.id)) all.set(n.id, { id: n.id, at: n.at, text: n.text.length > MAX_LINE ? `${n.text.slice(0, MAX_LINE)}...` : n.text });
+  return [...all.values()].sort((a, b) => a.id - b.id);
+}
+
 /** What the model gets back. */
 export function recallNote(lines: DiaryLine[], tz: string): string {
   if (lines.length === 0) return 'Nothing he wrote matches those words. Try other words once (a name, a number, the Hindi or English word for it). If that finds nothing either, he has not told you: say so plainly and never make up what he said.';
   const when = (d: Date) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).format(d);
-  return `Lines he wrote himself, oldest first. They are what he said at the time: a later line or a note of yours may have corrected one, and the newest wins. Answer from them in your own voice; quote only what is here.\n${lines.map((l) => `- ${when(l.at)}: ${JSON.stringify(l.text)}`).join('\n')}`;
+  return `Lines he wrote himself, oldest first, each found line with the line or two he wrote right after it. They are what he said at the time: a later line or a note of yours may have corrected one, and the newest wins. Answer from them in your own voice; quote only what is here.\n${lines.map((l) => `- ${when(l.at)}: ${JSON.stringify(l.text)}`).join('\n')}`;
 }
 
 /**
@@ -145,4 +161,12 @@ export function carries(line: string | undefined, words: string): boolean {
   const have = wordsOf(line);
   const n = terms.filter((t) => have.some((w) => meets(w, t))).length;
   return terms.length > 0 && n >= Math.min(2, terms.length);
+}
+
+/** An answer repeats a fact: it holds at least three of its words (all of them when the fact has fewer). */
+export function echoes(text: string, fact: string): boolean {
+  const terms = searchTerms([fact]);
+  if (terms.length < 2) return false;
+  const have = wordsOf(text);
+  return terms.filter((t) => have.some((w) => meets(w, t))).length >= Math.min(3, terms.length);
 }

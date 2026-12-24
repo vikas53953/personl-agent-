@@ -197,3 +197,34 @@ test('Y12: "forget that" right after typing a secret that is in no note: his lin
   console.log('Y12 tool:', result, chat(k.store));
   assert.ok(!chat(k.store).some((t) => /4321/.test(t)), 'the PIN line could not be put away');
 });
+
+// From the first real run on the test bot (25 Dec 2026, chats 62 and 61).
+test('R1: a correction that does not name the matter comes back with the line it corrects', async () => {
+  const k = await paired();
+  k.store.addMessage('telegram', { role: 'user', text: 'team offsite is in jaipur this year' }, D(1));
+  k.store.addMessage('telegram', { role: 'assistant', text: 'jaipur nice. kab hai?' }, D(1));
+  k.store.addMessage('telegram', { role: 'user', text: 'no wait it moved, udaipur not jaipur' }, D(1));
+  for (let i = 0; i < 30; i++) k.store.addMessage('telegram', { role: 'user', text: `filler line ${i}` }, D(2));
+  const { recallWithAfter } = await import('../../src/recall.js');
+  const got = recallWithAfter(k.store, ['team offsite']).map((l) => l.text);
+  assert.ok(got.some((x) => /udaipur not jaipur/.test(x)), `the correction line is missing: ${got.join(' | ')}`);
+});
+
+test('R2: after "erase it for good" no stored row holds the plan, also not an answer of the agent that repeated it', async () => {
+  const k = await paired();
+  await plain(k, "between us, i am thinking of quitting and joining my friend's startup in pune", 'the friend part is the risky bit');
+  await tool(k, 'forget that, i should not have said it', '[[FORGET {"lines":"quitting joining friend startup pune"}]]', 'forget', { about: 'quitting joining friend startup pune' });
+  await tool(k, 'ok bring back that thing i told you to forget', '[[FORGET {"away":1,"back":true}]]', 'bring_back', {}, "ok, it's back. you're thinking of quitting to join your friend's startup in pune");
+  await plain(k, 'so what was i planning about my job?', "quitting your job to join your friend's startup in pune");
+  await tool(k, 'now erase it for good', '[[FORGET {"n":1,"erase":true}]]', 'erase', { n: 1, known: true }, 'done, gone for good');
+  const left = chat(k.store).filter((x) => /pune|startup|quit/i.test(x));
+  assert.deepEqual(left, []);
+  assert.equal(k.store.facts().length + k.store.awayFacts().length, 0);
+});
+
+test('R3: the model that answers him is not shown what he had put away, only that something is', async () => {
+  const { awayCountNote } = await import('../../src/memory.js');
+  assert.equal(awayCountNote(0), '');
+  assert.match(awayCountNote(2), /2 things put away/);
+  assert.doesNotMatch(awayCountNote(1), /A1\./);
+});

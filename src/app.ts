@@ -12,7 +12,7 @@ import { sentRow, sentSays, waitNote } from './job-notes.js';
 import { ReminderTaps } from './reminder-taps.js';
 import { Choices } from './choices.js';
 import { addAll, asksForReminderList, confirmation, extractReminders, listText, settingsNote, briefText, NOTE_MAX, type ReminderRequest } from './reminders.js';
-import { asksToKeep, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS } from './memory.js';
+import { asksToKeep, awayCountNote, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS } from './memory.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { DEFAULT_BRIEF } from './scheduler.js';
@@ -40,7 +40,7 @@ import { ToolRefused } from './agent/hands-host.js';
 import { TELEGRAM_REACTIONS } from './channels/telegram.js';
 import type { Renderer } from './picture.js';
 import { BlankPicture, NoBrowser } from './picture.js';
-import { carries, linesToForget, recall, recallNote } from './recall.js';
+import { carries, echoes, linesToForget, recallNote, recallWithAfter } from './recall.js';
 import { asksToForget, holdsSecret, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
@@ -83,7 +83,7 @@ export const TEXT = {
   /** The owner removed the daily spend cap on 13 Dec 2026; the old command still gets an answer. */
   noCap: 'There is no spend cap any more. I run on your Claude subscription and answer every message.',
   reminderRejected: 'I could not set that reminder. Please tell me the time again.',
-  memoryRejected: 'I could not update my memory for that. Send /memory to see what I have.',
+  memoryRejected: 'I could not update my memory for part of that. Ask me what I know about you to check.',
   noAnswer: 'I looked it up but could not put an answer together. Please ask again.',
   lookupRejected: 'I could not work out what to look up. Please ask again in other words.',
   googleNotSetUp:
@@ -1489,10 +1489,17 @@ export class App {
       if (n === 0 && this.store.saidIsHidden(f.said)) return;
       for (const l of linesToForget(this.store, f.fact, askId, 3)) this.store.hideLine(f.id, l.id);
     };
+    // Answers of the agent's that repeated the fact leave the chat with it (first real run, 25 Dec 2026: after an erase
+    // three of its own replies still held the plan, and the next answer named it again). Only its own rows: a later
+    // line of his on a like matter is his, and stays.
+    const hideEchoes = (f: { id: number; fact: string }): void => {
+      for (const r of this.store.visibleRows()) if (r.role === 'assistant' && echoes(r.text, f.fact)) this.store.hideRow(f.id, r.id);
+    };
     for (const f of mem.forget) {
       // Its line leaves the diary too, so a look-up cannot bring back what he withdrew or corrected. A fact with no line
       // kept beside it (a voice note, an older fact): his lines that carry most of its words.
       hideFact(f);
+      if (!replaces) hideEchoes(f);
       if (replaces) this.store.deleteFact(f.id);
       else {
         this.store.putAwayFact(f.id, now);
@@ -1510,6 +1517,7 @@ export class App {
         const kept = saidFor(l.text);
         const id = this.store.addAwayFact((kept ?? 'Something he asked to have forgotten.').slice(0, 300), now, kept);
         this.store.hideLine(id, l.id);
+        hideEchoes({ id, fact: l.text });
         withdraw(id);
         hidden++;
       }
@@ -1519,6 +1527,7 @@ export class App {
       // One he had put away: only the lines already out under it. Nothing is searched again, or a later line of
       // his on the same matter would be deleted with it.
       if (!wasAway.has(f.id)) hideFact(f);
+      hideEchoes(f);
       if (askId !== undefined) this.store.hideLine(f.id, askId);
       this.store.eraseLinesOf(f.id);
       this.store.deleteFact(f.id);
@@ -2122,7 +2131,7 @@ export class App {
           if (queries.length === 0) throw new ToolRefused('No search words given.');
           lineFor(name);
           if (this.historyTainted()) recalledBesideOutside = true;
-          const found = recall(this.store, queries, diaryBefore);
+          const found = recallWithAfter(this.store, queries, diaryBefore);
           this.store.audit('memory', `diary look-up: ${found.length} line(s) found`);
           return recallNote(found, this.tz);
         }
@@ -2265,10 +2274,9 @@ export class App {
             if (!f || at < 0) throw new ToolRefused('There is no such number in the list you were shown, or it is already gone. Nothing was changed.');
             return act('FORGET', { n: at + 1, erase: true });
           }
-          const fact = typeof a.n === 'number' ? shownAway[a.n - 1] : undefined;
-          const now = fact ? this.store.awayFacts().findIndex((f) => f.id === fact.id) : -1;
-          if (!fact || now < 0) throw new ToolRefused('There is no such number in the put-away list you were shown. Nothing was changed.');
-          return act('FORGET', name === 'erase' ? { away: now + 1, erase: true } : { away: now + 1, back: true });
+          // The run is not shown what is put away: which one he means is worked out from his own words, by the own-words check.
+          if (this.store.awayFacts().length === 0) throw new ToolRefused('Nothing is put away: he has nothing to bring back or erase. If he had something erased for good before, it is gone; say so without guessing what it was.');
+          return act('FORGET', name === 'erase' ? { erase: true } : { back: true });
         }
         case 'cancel_reminder': {
           const n = typeof a.n === 'number' && Number.isInteger(a.n) ? a.n : undefined;
@@ -2339,7 +2347,7 @@ export class App {
 
     // What the model is told this turn. No memory in front of it beside a forwarded message, a photo or a file.
     // His reminders and brief setting (S4-P1) go with it, under the same rule: his own things, beside his own words only.
-    const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts(), this.tz, this.store.awayFacts())}\n\n${settingsNote(shownJobs, this.tz, this.store.getKv('brief_time') ?? DEFAULT_BRIEF, briefCity(this.store))}`;
+    const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts(), this.tz)}${awayCountNote(this.store.awayFacts().length)}\n\n${settingsNote(shownJobs, this.tz, this.store.getKv('brief_time') ?? DEFAULT_BRIEF, briefCity(this.store))}`;
     const googleLine = this.google?.connected() ? (this.google.writeAllowed() ? 'Mail and calendar: connected.' : 'Mail and calendar: connected, read-only. Sending mail or adding events needs one more permission; the tool tells him how.') : 'Mail and calendar: not connected. To connect, he sends /connect google.';
     const webLine = this.reader ? 'Web lookup: available.' : 'Web lookup: not available now. Say so if asked.';
     const lookups = fwd ? 'Lookups: off for this message (a forwarded message is in view).' : media ? `${webLine}\nMail and calendar: off for this message (a photo or a file is in view).` : `${webLine}\n${googleLine}`;
@@ -2574,6 +2582,8 @@ export class App {
         // 18 Dec (page v10, C1 and G8): a reminder cancelled on his ask is told in the reply's own few words, not by a form line under it.
         // The chat the model reads keeps the line. With no words in the reply the line is shown, so a cancel is never silent.
         if (line.startsWith('Cancelled: ') && text.trim() !== '') continue;
+        // The tool's answer told the model that part of a memory change did not go through; its own words say so. No form line (C1).
+        if (line === TEXT.memoryRejected && text.trim() !== '') continue;
         out.push(line);
         continue;
       }
