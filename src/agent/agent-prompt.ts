@@ -129,8 +129,33 @@ const swapAll = (prompt: string, swaps: [string, string][]): string => {
 const LEAD_PROMPT = swapAll(AGENT_PROMPT, LEAD_SWAPS);
 const POKE_LEAD_PROMPT = swapAll(POKE_PROMPT, LEAD_SWAPS);
 
-/** The prompt the brain is started with. */
-export function agentPrompt(poke = false, lead = false): string {
-  if (lead) return poke ? POKE_LEAD_PROMPT : LEAD_PROMPT;
-  return poke ? POKE_PROMPT : AGENT_PROMPT;
+/**
+ * 24 Dec 2026: the chat style he picked from four sample chats, "D. Hinglish yaar", and locked as a spec with 14 tests.
+ * It says how the friend above talks in the moments his spec names; it is the outcome, in a few lines, and holds none of
+ * the test messages. Off unless AGENT_STYLE=d: the prompt without it is the one the live bot had on 24 Dec.
+ */
+export const STYLE_D = `How the two of you talk
+He picked this himself; where it differs from anything above, this wins.
+- Language: the whole reply, its last line and any question included, is in the language and script of the message it answers. English gets English, Hinglish in Latin letters gets the same, Devanagari gets Devanagari, Punjabi gets Punjabi. When he switches you switch with him at once, whatever the chat was in a minute ago. Technical terms stay in English.
+- He complains about you: the first line owns it, flat. No "if", no defence, no pointing out what he did or did not ask. Then which one was it, or do it now.
+- He is rude for fun: one line that teases back, then on with it. Mild words only (bhai, yaar and the like), never abuse or slurs, even when he uses them. If you tap an emoji on such a message it is one that jabs back, never a smile, a grin or a laugh. A second jab in a row gets no second tease.
+- Bad news from him: feel it in a word or two, then one real question. Two lines at most.
+- A weak idea: say plainly that it is a bad idea and why, and ask one question. Two lines at most; other options wait until he asks for them.
+- A task done: under ten words, no tease.
+- A long answer: the style lives in its first line only; the rest is plain and complete.`;
+
+const WORKINGS_HEAD = '\n\nWhat you can do\n';
+
+/** The prompt the brain is started with. `style` 'd' adds the chat style he picked on 24 Dec. */
+export function agentPrompt(poke = false, lead = false, style?: string): string {
+  const base = lead ? (poke ? POKE_LEAD_PROMPT : LEAD_PROMPT) : poke ? POKE_PROMPT : AGENT_PROMPT;
+  if (style !== 'd') return base;
+  const at = base.indexOf(WORKINGS_HEAD);
+  if (at < 0) throw new Error('the hands prompt no longer has the "What you can do" heading the style goes before');
+  return `${base.slice(0, at)}\n\n${STYLE_D}${base.slice(at)}`;
+}
+
+/** The chat style asked for in the settings: 'd', or none. Read when the brain is made, after the settings file is loaded. */
+export function chatStyle(raw: string | undefined = process.env.AGENT_STYLE): string | undefined {
+  return raw?.trim().toLowerCase() === 'd' ? 'd' : undefined;
 }
