@@ -295,7 +295,7 @@ export const CHATS: GoldenChat[] = [
     from: 'his choice 4, 19 Dec',
     reference: false,
   },
-  // Persistent lane (24 Dec 2026), chats 90 to 99: the bot is ended in the middle of things ("@kill", "@off"/"@on") and must keep its place.
+  // Persistent lane (24 Dec 2026), chats 150 to 159: the bot is ended in the middle of things ("@kill", "@off"/"@on") and must keep its place.
   // They run on the real clock (a restart must not turn the clock back) with the morning brief off, and only by number.
   // Bars D1..D5 and tests T1..T8: docs/golden/PERSIST-DONE.md. T1 is the memory lane's chat 63.
   {
