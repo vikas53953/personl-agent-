@@ -41,7 +41,7 @@ export function sentRow(kind: 'picture' | 'file', label: string, what: string, s
 export function sentSays(kind: 'picture' | 'file', startedAt: Date, now: Date): string {
   const waited = `${span(now.getTime() - startedAt.getTime())} after he asked`;
   return kind === 'picture'
-    ? `The picture is in the chat now, ${waited}. He sees it with your caption.`
+    ? `The picture is in the chat now, ${waited}. He sees it with your caption: what it shows need not be said again. At most one short line more from you, or nothing.`
     : `The file is in the chat now, ${waited}. He has it with your caption: what is in it need not be said again in your final message.`;
 }
 
