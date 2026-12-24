@@ -1525,6 +1525,8 @@ export class App {
     // line of his on a like matter is his, and stays.
     const hideEchoes = (f: { id: number; fact: string }): void => {
       for (const r of this.store.visibleRows()) if (r.role === 'assistant' && echoes(r.text, f.fact)) this.store.hideRow(f.id, r.id);
+      // A follow-up planned about it and an open loop that quotes it are shown to the model each turn: they go as well.
+      this.friend?.forgetMatter(f.fact);
     };
     for (const f of mem.forget) {
       // Its line leaves the diary too, so a look-up cannot bring back what he withdrew or corrected. A fact with no line

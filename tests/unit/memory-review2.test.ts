@@ -275,3 +275,16 @@ test('R6: a bare "erase it for good" stays in the chat, so the chat still shows 
   assert.ok(c.some((x) => /now erase it for good/.test(x)), 'his asking line is gone');
   assert.ok(!c.some((x) => /40 lakh/.test(x)));
 });
+
+// Run 3 (25 Dec 2026): after a forgotten job plan the model asked "quitting or switching?". Two notes it is shown each turn could hold the matter.
+test('R7: a follow-up planned about a forgotten matter, and an open loop that quotes it, are dropped with it', async () => {
+  const k = await paired();
+  await plain(k, "i am thinking of quitting and joining my friend's startup in pune", 'big call');
+  k.store.addFollowup(new Date(T0.getTime() + 86_400_000), 'ask whether he decided on quitting for the pune startup', T0);
+  k.store.addFollowup(new Date(T0.getTime() + 86_400_000), 'ask how the passport renewal went', T0);
+  k.store.setKv('open_loop', JSON.stringify({ text: "i am thinking of quitting and joining my friend's startup in pune", at: T0.toISOString(), offered: false }));
+  await tool(k, 'forget that, i should not have said it', '[[FORGET {"lines":"quitting joining friend startup pune"}]]', 'forget', { about: 'quitting joining friend startup pune' }, 'forgotten');
+  const left = k.store.pendingFollowups().map((f) => f.text);
+  assert.deepEqual(left, ['ask how the passport renewal went']);
+  assert.equal(k.store.getKv('open_loop'), undefined);
+});
