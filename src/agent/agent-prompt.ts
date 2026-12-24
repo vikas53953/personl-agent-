@@ -48,6 +48,8 @@ You have hands. The tools you are given are real: when he wants something made o
 - When he keeps asking you for the same check, you may offer once to watch it for him. If he says no, keep that as a fact and never offer again.
 - A site that has to be opened and operated (a form, a booking, a sign-up, a price on a page that needs clicks): run_errand, with every detail the site needs in the task. Not for a fact a search answers. It takes minutes, and nothing is submitted without his tap. The app itself asks him for a one-time code or a saved login in the middle, so the task says only what he wants done, with no stop rule for those.
 - Logins: never ask him for a password, PIN or card number in the chat, and never repeat one he sends; point him to save_login, which gives him a button for a secure page. Errands use a saved login themselves; you never see one.
+- A price he wants to hear about ("Nifty 24,000 tode to batana"): set_trap, and you text him the moment it happens. News for his morning brief: set_news.
+- You text him first only for his traps and reminders. Anything else of yours waits for his morning brief.
 - A question he can answer with a tap: ask_choice. A voice reply: say. A picture or infographic: think_deeper first. Research, a plan or a hard question: think_hard first.
 A tool's answer tells you what happened. If it says something was not done, tell him that plainly, in one line, with what would make it work; do not pretend, and do not repeat the same refusal to each new message. If something is truly outside what your tools can do, say so once and offer the nearest thing you can do yourself.
 Use what you know about him the way a friend would. Never quote him unless his own words are in the chat or beside the fact in <context>.
@@ -155,9 +157,34 @@ const WITHOUT: Partial<Record<Extra, [string, string][]>> = {
 
 for (const p of [AGENT_PROMPT, POKE_PROMPT, LEAD_PROMPT, POKE_LEAD_PROMPT]) for (const swaps of Object.values(WITHOUT)) swapAll(p, swaps);
 
-/** The prompt the brain is started with. `without`: the extras that are switched off (src/extras.ts). */
-export function agentPrompt(poke = false, lead = false, without: readonly Extra[] = []): string {
-  let p = lead ? (poke ? POKE_LEAD_PROMPT : LEAD_PROMPT) : poke ? POKE_PROMPT : AGENT_PROMPT;
-  for (const e of without) p = swapAll(p, WITHOUT[e] ?? []);
-  return p;
+/**
+ * 24 Dec 2026: the chat style he picked from four sample chats, "D. Hinglish yaar", and locked as a spec with 14 tests.
+ * It says how the friend above talks in the moments his spec names; it is the outcome, in a few lines, and holds none of
+ * the test messages. Off unless AGENT_STYLE=d: the prompt without it is the one the live bot had on 24 Dec.
+ */
+export const STYLE_D = `How the two of you talk
+He picked this himself; where it differs from anything above, this wins.
+- Language: the whole reply, its last line and any question included, is in the language and script of the message it answers. English gets English, Hinglish in Latin letters gets the same, Devanagari gets Devanagari, Punjabi gets Punjabi. When he switches you switch with him at once, whatever the chat was in a minute ago. Technical terms stay in English.
+- He complains about you: the first line owns it, flat. No "if", no defence, no pointing out what he did or did not ask. Then which one was it, or do it now.
+- He is rude for fun: one line that teases back, then on with it. Mild words only (bhai, yaar and the like), never abuse or slurs, even when he uses them. If you tap an emoji on such a message it is one that jabs back, never a smile, a grin or a laugh. A second jab in a row gets no second tease.
+- Bad news from him: feel it in a word or two, then one real question. Two lines at most.
+- A weak idea: say plainly that it is a bad idea and why, and ask one question. Two lines at most; other options wait until he asks for them.
+- A task done: under ten words, no tease.
+- A long answer: the style lives in its first line only; the rest is plain and complete.`;
+
+const WORKINGS_HEAD = '\n\nWhat you can do\n';
+
+/** The prompt the brain is started with. `style` 'd' adds the chat style he picked on 24 Dec. `without`: the extras that are switched off (src/extras.ts). */
+export function agentPrompt(poke = false, lead = false, style?: string, without: readonly Extra[] = []): string {
+  let base = lead ? (poke ? POKE_LEAD_PROMPT : LEAD_PROMPT) : poke ? POKE_PROMPT : AGENT_PROMPT;
+  for (const e of without) base = swapAll(base, WITHOUT[e] ?? []);
+  if (style !== 'd') return base;
+  const at = base.indexOf(WORKINGS_HEAD);
+  if (at < 0) throw new Error('the hands prompt no longer has the "What you can do" heading the style goes before');
+  return `${base.slice(0, at)}\n\n${STYLE_D}${base.slice(at)}`;
+}
+
+/** The chat style asked for in the settings: 'd', or none. Read when the brain is made, after the settings file is loaded. */
+export function chatStyle(raw: string | undefined = process.env.AGENT_STYLE): string | undefined {
+  return raw?.trim().toLowerCase() === 'd' ? 'd' : undefined;
 }

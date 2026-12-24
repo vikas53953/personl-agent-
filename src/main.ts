@@ -1,3 +1,7 @@
+import { Traps } from './traps.js';
+import { FileFeed, FreeFeed, shownSymbol } from './price-feed.js';
+import { TrapWatch } from './trap-watch.js';
+import { Dashboard } from './dashboard.js';
 import { allGone } from './agent/off-thread.js';
 import { procNotes, spareCounts, stopWarming } from './agent/claude-proc.js';
 import { writeFileSync } from 'node:fs';
@@ -160,6 +164,14 @@ async function main(): Promise<void> {
   const receipts = extras.receipts && google && process.env.AGENT_RECEIPTS?.trim() !== '0' ? new Receipts(store, config.timeZone, clock, google) : undefined;
   // Switched off (or no Google): mails left waiting by an earlier start are forgotten, so their addresses do not stay.
   if (!receipts) forgetReceipts(store);
+  // 19 Dec (page v10: C4 trap and poll, G14 dashboard brief, G16 price traps; his picks of 19 Dec). AGENT_TRAPS=0 goes back to
+  // how it was: follow-ups and check-ins sent on their own, the brief as a short text, no price traps.
+  const trapsOn = hands !== undefined && process.env.AGENT_TRAPS?.trim() !== '0';
+  // The shared verification script hands its trial bot a price file, so a level can break at a known second. Never on the live bot.
+  const trialPrices = process.env.AGENT_TELEGRAM_API?.trim() ? process.env.AGENT_TRIAL_PRICES?.trim() : undefined;
+  const feed = !trapsOn ? undefined : trialPrices ? new FileFeed(trialPrices, clock) : new FreeFeed(fetch, clock);
+  const traps = trapsOn ? new Traps(store, feed, clock, shownSymbol) : undefined;
+  if (trapsOn) friend.checkins = false;
   // Working folders left in the temp folder by earlier starts are cleared, a little after start so it never slows the first message.
   setTimeout(() => {
     const n = sweepTemp();
@@ -221,6 +233,9 @@ async function main(): Promise<void> {
     picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`)) : undefined,
     // Sprint 5, milestone 4 (CR-11): a long result as a PDF, printed by the same browser under the same lock as a picture.
     pdf: extras.pdf && browser ? browserPrinter(browser) : undefined,
+    traps,
+    feed,
+    poll: trapsOn,
     // The check of his own words is asked for beside every message of his, so a reminder does not wait for it (one more small model call per message).
     // AGENT_EARLY_CHECK=0 asks for it only when a reminder or memory change is on its way: fewer calls on his plan, a few seconds slower then.
     earlyCheck: process.env.AGENT_EARLY_CHECK?.trim() !== '0',
@@ -248,7 +263,21 @@ async function main(): Promise<void> {
   });
   const deadman = new DeadMan(config.deadmanUrl);
   // Through the app's own way out, so a reminder that comes due while a job runs is known to sit below that job's status line.
-  const scheduler = new Scheduler(store, app.outbound, config.timeZone, clock, google, brief, { buttons: true }, friend, watchers, receipts, errandMail);
+  const dashboard = trapsOn ? new Dashboard(store, writer, config.timeZone, clock, { reader, google, traps, shown: shownSymbol, picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`)) : undefined }) : undefined;
+  app.dashboard = dashboard;
+  const scheduler = new Scheduler(
+    store,
+    app.outbound,
+    config.timeZone,
+    clock,
+    google,
+    brief,
+    { buttons: true, poll: trapsOn, ...(traps ? { traps: new TrapWatch(store, traps, config.timeZone, shownSymbol, clock) } : {}), ...(dashboard ? { dashboard } : {}) },
+    friend,
+    watchers,
+    receipts,
+    errandMail,
+  );
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();

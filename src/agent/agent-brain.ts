@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { findClaude } from './find-claude.js';
 import { ClaudeProc, STREAM_ARGS, resultOf, spareCounts, type Spawn } from './claude-proc.js';
 import { escapeTags, mediaBlocks } from './claude-code-brain.js';
-import { agentPrompt } from './agent-prompt.js';
+import { agentPrompt, chatStyle } from './agent-prompt.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
 import { HANDS_SERVER, allowedToolNames, handTools } from './hands-tools.js';
 import { EndWatch, stepOf, type Step, textOf } from './steps.js';
@@ -132,6 +132,8 @@ export class AgentBrain implements HandsRunner, Brain {
   poke = false;
   /** 18 Dec 2026: the reaction is the first line of the reply, not a tool. Set before the first message, like `poke`. */
   lead = false;
+  /** 24 Dec 2026: the chat style he picked (AGENT_STYLE=d). None: the prompt as the live bot had it that day. */
+  style: string | undefined = chatStyle();
   /** The answer is taken at the end of the model's last message, not at Claude Code's closing line a few seconds later. */
   earlyEnd = false;
   /** The extras of Sprints 4 and 5 that are switched off (src/extras.ts): left out of the prompt and the tools. Set before the first process starts. */
@@ -194,7 +196,7 @@ export class AgentBrain implements HandsRunner, Brain {
       '--permission-prompts', 'none',
       '--max-turns', String(MAX_STEPS),
       '--effort', effort,
-      '--system-prompt', agentPrompt(this.poke, this.lead, this.without),
+      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.without),
       ...STREAM_ARGS,
       // Live status: the output also says when the model starts a tool call, not only when the call is written out in full.
       // A long picture page then shows its step while it is still being written.
@@ -217,7 +219,7 @@ export class AgentBrain implements HandsRunner, Brain {
       '--permission-prompts', 'none',
       '--max-turns', '1',
       '--effort', this.effort,
-      '--system-prompt', agentPrompt(this.poke, this.lead, this.without),
+      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.without),
       ...STREAM_ARGS,
     ];
     if (this.model) a.push('--model', this.model);
@@ -231,7 +233,7 @@ export class AgentBrain implements HandsRunner, Brain {
    */
   async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
     const note = [opts.note, TEXT_ONLY_NOTE].filter(Boolean).join('\n\n');
-    const out = await this.textProc.run(renderForAgent(history, note, true), opts.signal, TEXT_TIMEOUT_MS, mediaBlocks(opts.attachments));
+    const out = await this.textProc.run(renderForAgent(history, note, true), opts.signal, opts.timeoutMs ?? TEXT_TIMEOUT_MS, mediaBlocks(opts.attachments));
     const parsed = resultOf(out);
     if (!parsed) throw new Error('claude -p returned something that is not JSON');
     const text = (parsed.result ?? '').trim();

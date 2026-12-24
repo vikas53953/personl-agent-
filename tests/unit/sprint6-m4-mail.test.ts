@@ -509,7 +509,7 @@ test('A5 (S6-A5): /errandmail shows the address, the way, on or off and the last
   }
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8');
   assert.match(main, /process\.env\.AGENT_ERRAND_MAIL\?\.trim\(\) !== '0' \? new GoogleAuth\(store, config\.googleClientId, config\.googleClientSecret, undefined, undefined, \{ prefix: 'errandbox', read: ERRAND_SCOPES, markEnd: true \}\)/);
-  assert.match(main, /friend, watchers, receipts, errandMail\)/);
+  assert.match(main, /friend,\s+watchers,\s+receipts,\s+errandMail,?\s*\)/);
   const doc = readFileSync(new URL('../../../docs/SETUP-ERRAND-MAIL.md', import.meta.url), 'utf8');
   for (const w of ['+jigri', '/connect errands', '/disconnect errands', '/errandmail', 'Nothing is ever sent', 'real address', 'AGENT_ERRAND_MAIL=0']) assert.ok(doc.includes(w), w);
 });

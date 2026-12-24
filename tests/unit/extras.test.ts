@@ -22,15 +22,15 @@ test('X-1: nothing is on unless named; "all" is all; a name it does not know swi
 
 test('X-2: with every extra off the prompt names no PDF, no watcher and no correction line, in all four looks, and still has errands and logins', () => {
   for (const [poke, lead] of [[false, false], [true, false], [false, true], [true, true]] as const) {
-    const p = agentPrompt(poke, lead, EXTRAS);
+    const p = agentPrompt(poke, lead, undefined, EXTRAS);
     for (const word of ['send_pdf', 'PDF', 'watch it for him', '/watchers', '"Correction: ..."', 'never as fresh']) assert.ok(!p.includes(word), `${word} (poke ${poke}, lead ${lead})`);
     assert.match(p, /anything long he would save: send_file\. Never paste/);
     assert.match(p, /ever say something is sent, added or set before the tool's answer or a "Card result" line says so\./);
     assert.match(p, /run_errand/);
     assert.match(p, /save_login/);
     // Named: only that extra's words come back.
-    assert.ok(agentPrompt(poke, lead, EXTRAS.filter((e) => e !== 'pdf')).includes('send_pdf'));
-    assert.equal(agentPrompt(poke, lead, []), agentPrompt(poke, lead));
+    assert.ok(agentPrompt(poke, lead, undefined, EXTRAS.filter((e) => e !== 'pdf')).includes('send_pdf'));
+    assert.equal(agentPrompt(poke, lead, undefined, []), agentPrompt(poke, lead));
   }
 });
 

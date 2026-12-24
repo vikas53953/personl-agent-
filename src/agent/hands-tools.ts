@@ -189,6 +189,22 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
       inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'Number of the watcher in the list in <context>.' } }, required: ['n'] },
     },
     {
+      name: 'set_trap',
+      description:
+        'He asks to be told when a price reaches, crosses or breaks a level ("Nifty 24,000 tode to batana", "ping me if BTC drops under 90k"): an index, a share, a coin, a currency. The app then watches the live price every 20 seconds and texts him once, the moment it happens. Two alerts in one message are two calls. The answer tells you what was armed and the price now; confirm in one short line of your own.',
+      inputSchema: { type: 'object', properties: { what: str('The name: NIFTY, BANKNIFTY, SENSEX, RELIANCE, BTC, ETH, USDINR.'), level: { type: 'number', description: 'The level, as a plain number.' } }, required: ['what', 'level'] },
+    },
+    {
+      name: 'cancel_trap',
+      description: 'Switch off one price trap he set, by its number in the list in <context>, when he asks to drop it.',
+      inputSchema: { type: 'object', properties: { n: { type: 'number' } }, required: ['n'] },
+    },
+    {
+      name: 'set_news',
+      description: 'He names what news he follows, or changes it ("follow bitcoin and Nifty", "drop the AI news"). The app works the new list out from his own words and the list in <context>; the answer tells you what it is now. His morning brief carries news on these.',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
       name: 'follow_up',
       description: 'Plan one message you will send him first, later, about something real he left open. Or cancel a planned one by its number.',
       inputSchema: { type: 'object', properties: { at: str('Local time, YYYY-MM-DDTHH:MM'), text: str('The line you will send.'), cancel: { type: 'number', description: 'Number of a planned follow-up to cancel.' } } },

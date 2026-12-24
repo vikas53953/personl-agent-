@@ -276,6 +276,12 @@ export class Friend {
   /** The rows behind the numbers of the planned list note() showed this turn, for a cancel line. */
   private listed: number[] | undefined;
 
+  /**
+   * Page v10, C4 (trap and poll): false when Jigri texts first only for a trap he set. Then no check-in
+   * is written at all, and the scheduler puts a due follow-up into the morning brief instead of sending it.
+   */
+  checkins = true;
+
   constructor(
     private store: Store,
     private tz: string,
@@ -643,7 +649,7 @@ export class Friend {
       this.maybeNudge(now, send);
       // S5-F4: before the check-in, so on a day it goes it takes the check-in's place.
       this.maybeThread(now, send);
-      this.maybeCheckin(now, send);
+      if (this.checkins) this.maybeCheckin(now, send);
     } catch (e) {
       this.store.audit('error', `follow-ups: ${errName(e)}`);
     }
