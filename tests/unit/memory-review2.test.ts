@@ -288,3 +288,12 @@ test('R7: a follow-up planned about a forgotten matter, and an open loop that qu
   assert.deepEqual(left, ['ask how the passport renewal went']);
   assert.equal(k.store.getKv('open_loop'), undefined);
 });
+
+test('R8: the answer to "forget that" is put away with his line, so an answer that names the matter does not stay in the chat', async () => {
+  const k = await paired();
+  await plain(k, "i am thinking of quitting and joining my friend's startup in pune", 'big call');
+  await tool(k, 'forget that, i should not have said it', '[[FORGET {"lines":"quitting joining friend startup pune"}]]', 'forget', { about: 'quitting joining friend startup pune' }, 'done, bhool gaya. pune wali baat kabhi hui hi nahi');
+  assert.deepEqual(chat(k.store).filter((x) => /pune|startup|quit/i.test(x)), []);
+  await plain(k, 'tell me a joke', 'no');
+  assert.ok(chat(k.store).some((x) => /tell me a joke/.test(x)) && chat(k.store).some((x) => x === 'assistant: no'), 'a later exchange was put away too');
+});

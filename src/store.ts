@@ -238,6 +238,12 @@ export class Store {
     this.db
       .prepare('INSERT INTO messages (channel, role, text, at, tainted) VALUES (?, ?, ?, ?, ?)')
       .run(channel, turn.role, noNul(turn.text), at.toISOString(), turn.tainted ? 1 : 0);
+    // An answer to a line of his that is put away is put away with it: the answer to "forget that" is written after
+    // the line was put away, and may name the matter ("the pune thing never happened"; rerun of 25 Dec 2026).
+    if (turn.role === 'assistant') {
+      const last = this.db.prepare("SELECT away_fact FROM messages WHERE role = 'user' ORDER BY id DESC LIMIT 1").get() as { away_fact: number | null } | undefined;
+      if (last?.away_fact != null) this.db.prepare('UPDATE messages SET away_fact = ? WHERE id = (SELECT MAX(id) FROM messages)').run(Number(last.away_fact));
+    }
   }
 
   /** The most recent turns, oldest first. One thread across all channels. `tainted` is set only when true. */
