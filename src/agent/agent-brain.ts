@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from './find-claude.js';
-import { ClaudeProc, STREAM_ARGS, resultOf, type Spawn } from './claude-proc.js';
+import { ClaudeProc, STREAM_ARGS, resultOf, spareCounts, type Spawn } from './claude-proc.js';
 import { escapeTags, mediaBlocks } from './claude-code-brain.js';
 import { agentPrompt } from './agent-prompt.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
@@ -16,6 +16,9 @@ import type { Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
 
 const TIMEOUT_MS = 240_000;
 const DEEP_TIMEOUT_MS = 420_000;
+/** E3 (his pick, 21 Dec): research, plans and hard questions think at this level; pictures at AGENT_EFFORT_DEEP. AGENT_EFFORT_HARD changes it. */
+/** Read when a brain is made, not when this file loads: the settings file is read after the imports. */
+const hardEffort = (): string => process.env.AGENT_EFFORT_HARD?.trim() || 'high';
 const TEXT_TIMEOUT_MS = 90_000;
 /** How many steps (a tool call and its result is one) the brain may take for one message. */
 export const MAX_STEPS = 14;
@@ -25,14 +28,14 @@ export const PARTIAL_ARG = '--include-partial-messages';
 /** How many runs can go on side by side. Each has its own lane; the app starts no more than this. */
 export const LANES = 3;
 /** How many lanes keep a started process ready. The first answers his message; the second answers a line he sends while the first is busy. */
-const WARM_LANES = 2;
+const warmLanes = (): number => spareCounts().lanes;
 /**
  * How many lanes also keep their thinking-harder process ready, so think_deeper does not pay for a cold start.
  * The same lanes as above: a run that asks for more thinking time is started again on a lane that is free then,
  * which is its own lane when another job holds the first one. With only the first lane ready, a picture asked
  * for while a job runs paid for a whole cold start on top of its first short run.
  */
-const WARM_DEEP_LANES = WARM_LANES;
+const warmDeepLanes = (): number => spareCounts().deep;
 
 /** What answers a message with real tools: the app passes `call`, the runner lets the model use it while it works. */
 export interface HandsRunner {
@@ -41,7 +44,7 @@ export interface HandsRunner {
    * `onStep`: called for each step the run takes while it works (a tool it starts, text it writes).
    * Several runs may be going at the same time; each one's tool calls reach its own `call` only.
    */
-  run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; onStep?: (s: Step) => void; onText?: (soFar: string) => void }): Promise<BrainReply>;
+  run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; hard?: boolean; onStep?: (s: Step) => void; onText?: (soFar: string) => void }): Promise<BrainReply>;
 }
 
 /**
@@ -57,6 +60,8 @@ interface Lane {
   proc: ClaudeProc;
   /** The same brain thinking harder, for a message it asked to think about (a picture, research, a plan). */
   deepProc: ClaudeProc;
+  /** The same brain at the highest thinking level, for research, a plan or a hard question. Never kept ready: such work is slow anyway. */
+  hardProc: ClaudeProc;
   busy: boolean;
 }
 
@@ -97,16 +102,28 @@ export class AgentBrain implements HandsRunner, Brain {
     private pre: string[] = [],
     laneCount = LANES,
   ) {
+    const lanesWarm = warmLanes();
+    const deepWarm = warmDeepLanes();
+    const hard = hardEffort();
     for (let k = 0; k < Math.max(1, laneCount); k++) {
       this.lanes.push({
         host: new HandsHost(),
-        proc: new ClaudeProc(this.bin, () => this.spawn(this.effort, k), this.cwd, 'Claude Code', warm && k < WARM_LANES),
-        deepProc: new ClaudeProc(this.bin, () => this.spawn(this.deepEffort, k), this.cwd, 'Claude Code', warm && k < WARM_DEEP_LANES),
+        proc: new ClaudeProc(this.bin, () => this.spawn(this.effort, k), this.cwd, 'Claude Code', warm && k < lanesWarm),
+        deepProc: new ClaudeProc(this.bin, () => this.spawn(this.deepEffort, k), this.cwd, 'Claude Code', warm && k < deepWarm),
+        hardProc: new ClaudeProc(this.bin, () => this.spawn(hard, k), this.cwd, 'Claude Code', false),
         busy: false,
       });
     }
     this.textProc = new ClaudeProc(this.bin, () => [...this.pre, ...this.textArgs()], this.cwd, 'Claude Code');
+    for (const [k, l] of this.lanes.entries()) {
+      l.proc.timing = (line) => this.timing?.(`lane ${k}: ${line}`);
+      l.deepProc.timing = (line) => this.timing?.(`lane ${k}, thinking harder: ${line}`);
+      l.hardProc.timing = (line) => this.timing?.(`lane ${k}, thinking hardest: ${line}`);
+    }
   }
+
+  /** Where the time before a run's first word went (src/agent/claude-proc.ts). Numbers only. */
+  timing?: (line: string) => void;
 
   /** M11: the prompt and the tool words for texting like Poke. Set before the first message; a process started earlier keeps what it had. */
   poke = false;
@@ -267,7 +284,7 @@ export class AgentBrain implements HandsRunner, Brain {
     this.waiting.shift()?.();
   }
 
-  async run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; onStep?: (s: Step) => void; onText?: (soFar: string) => void }): Promise<BrainReply> {
+  async run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; hard?: boolean; onStep?: (s: Step) => void; onText?: (soFar: string) => void }): Promise<BrainReply> {
     await this.start();
     const lane = await this.take(opts.deep === true, opts.signal);
     try {
@@ -300,7 +317,7 @@ export class AgentBrain implements HandsRunner, Brain {
           : undefined;
       // From the moment the process is taken to end(), its tool calls, and no other process's, reach this run's `call`.
       const bind = (token: string | undefined) => lane.host.begin(opts.call, token);
-      const out = await (opts.deep ? lane.deepProc : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, watch ? (line) => watch.see(line) : undefined);
+      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, watch ? (line) => watch.see(line) : undefined);
       const parsed = resultOf(out);
       if (!parsed) throw new Error('claude -p returned something that is not JSON');
       // A run that used its tools and wrote no closing words is a complete answer (a picture, a reaction).
@@ -327,6 +344,7 @@ export class AgentBrain implements HandsRunner, Brain {
     for (const lane of this.lanes) {
       lane.proc.close();
       lane.deepProc.close();
+      lane.hardProc.close();
       lane.host.stop();
     }
     for (const wake of this.waiting.splice(0)) wake();

@@ -1,6 +1,38 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { spawnOff, type OffChild } from './off-thread.js';
 
-const MAX_WARM_MS = 4 * 60_000;
+/**
+ * How long a started process may wait before it is replaced. Was 4 minutes. On the owner's PC every new process is read
+ * by his virus scanner for a minute or more, which slows every program start meanwhile (21 Dec), so a waiting process is
+ * kept as long as it is known to stay good: one that had waited 12 minutes still answered at once (run 19).
+ * AGENT_WARM_MAX_MS sets another time.
+ */
+/** Read at each use, not when this file loads: the settings file is read after the imports. */
+const maxWarmMs = (): number => ((n) => (Number.isFinite(n) && n >= 30_000 ? Math.min(n, 24 * 3600_000) : 10 * 60_000))(Number(process.env.AGENT_WARM_MAX_MS));
+
+/**
+ * How many started processes wait ready, as "answer lanes, thinking-harder lanes, own-words checks, web readers".
+ * AGENT_SPARES sets it, e.g. AGENT_SPARES=2,2,2,2 (what it was until 21 Dec, and still is off Windows).
+ * On Windows the default is 1,1,1,1 (1,0,1,1 until 24 Dec: a picture then paid 3 to 7 s for a cold thinking-harder start): measured on the owner's PC, his virus scanner works on every waiting Claude Code
+ * process the whole time it waits (8 waiting: 50 to 200% of a core and 25 to 270 MB of disk reading a second, without
+ * end), and every program start and every answer is slow meanwhile; with 2 waiting it calmed down within a minute.
+ * A kind with no waiting process pays for a start when it is needed.
+ */
+export function spareCounts(raw: string | undefined = process.env.AGENT_SPARES, platform: string = process.platform): { lanes: number; deep: number; text: number; reader: number } {
+  const parts = (raw ?? '').split(',').map((x) => x.trim());
+  const n = parts.map(Number);
+  const ok = n.length === 4 && parts.every((x) => /^\d$/.test(x)) && n.every((x) => x <= 4);
+  const [lanes, deep, text, reader] = ok ? (n as [number, number, number, number]) : platform === 'win32' ? [1, 1, 1, 1] : [2, 2, 2, 2];
+  return { lanes, deep, text, reader };
+}
+
+let leaving = false;
+/** For leaving: from here no process is started ahead of time any more (one would be left behind half started). */
+export function stopWarming(): void {
+  leaving = true;
+}
+
+/** Where notes about slow process starts go when a process has no listener of its own (the text brain, the web reader). Numbers only. */
+export const procNotes: { note?: (line: string) => void } = {};
 const KILL_WAIT_MS = 2_000;
 const RESULT_MARK = '"type":"result"';
 
@@ -59,7 +91,7 @@ export function claudeEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.Process
 }
 
 interface Running {
-  child: ChildProcessWithoutNullStreams;
+  child: OffChild;
   /** The tag it was started with, if any. */
   tag: string | undefined;
   stdout: string;
@@ -120,7 +152,7 @@ export class ClaudeProc {
   private spares: Running[] = [];
   private recycle: NodeJS.Timeout | undefined;
   private closed = false;
-  private live = new Set<ChildProcessWithoutNullStreams>();
+  private live = new Set<OffChild>();
 
   constructor(
     private bin: string,
@@ -137,7 +169,7 @@ export class ClaudeProc {
 
   /** Start the spare now, so even the first message is fast. A spare that went stale (a sleep of the PC) is replaced. */
   warmUp(): void {
-    if (!this.warm || this.closed) return;
+    if (!this.warm || this.closed || leaving) return;
     // One left over from before a sleep of the PC, or one that ended, is not counted and not kept.
     for (const old of this.spares.filter((r) => r.ended || !this.fresh(r))) if (!old.ended) this.kill(old.child);
     this.spares = this.spares.filter((r) => !r.ended && this.fresh(r));
@@ -158,7 +190,7 @@ export class ClaudeProc {
       for (const r of this.spares) this.kill(r.child);
       this.spares = [];
       this.warmUp();
-    }, MAX_WARM_MS);
+    }, maxWarmMs());
     this.recycle.unref();
   }
 
@@ -181,7 +213,7 @@ export class ClaudeProc {
 
   /** A spare that has waited longer than this may hold a dead connection (the PC slept: timers did not run). */
   private fresh(r: Running): boolean {
-    return Date.now() - r.startedAt <= MAX_WARM_MS + 30_000;
+    return Date.now() - r.startedAt <= maxWarmMs() + 30_000;
   }
 
   close(): void {
@@ -189,25 +221,26 @@ export class ClaudeProc {
     clearTimeout(this.recycle);
     this.spares = [];
     // Every process this started, the one answering a request too, so none is left behind on exit.
-    for (const child of this.live) this.kill(child);
+    for (const child of this.live) child.kill();
   }
 
-  /** Asks the process to end, and forces it if it has not gone after a moment. */
-  private kill(child: ChildProcessWithoutNullStreams): void {
-    // On Windows the tool server Claude Code started is not ended with it, and it keeps the working folder in use: the whole tree is ended.
-    if (process.platform === 'win32' && child.pid !== undefined) {
-      try {
-        spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => undefined);
-      } catch {
-        // falls through to the plain kill
-      }
-    }
+  /** Asks the process to end (on Windows its whole tree), forced if it has not gone after a moment. Done on the process's own thread. */
+  private kill(child: OffChild): void {
     child.kill();
-    const force = setTimeout(() => {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    }, KILL_WAIT_MS);
-    force.unref();
   }
+
+  /** Starting and ending a process can take seconds on his PC (src/agent/off-thread.ts). Said when it is slow. */
+  private slow(what: string, ms: number): void {
+    if (ms < 300) return;
+    try {
+      (this.timing ?? ((l: string) => procNotes.note?.(`${this.label}: ${l}`)))(`${what} took ${ms} ms`);
+    } catch {
+      // a note only
+    }
+  }
+
+  /** Told, once per request, where its time before the first word went. Numbers only. */
+  timing?: (line: string) => void;
 
   /**
    * Sends one request and resolves to the whole output. `onLine`, when given, gets every complete
@@ -225,7 +258,9 @@ export class ClaudeProc {
       if (!r.ended) this.kill(r.child);
       r = this.spares.shift();
     }
+    let cold = false;
     if (!r || r.ended) {
+      cold = true;
       try {
         r = this.start();
       } catch {
@@ -233,8 +268,22 @@ export class ClaudeProc {
       }
     }
     const running = r;
+    // Where a slow start comes from (21 Dec): was a ready process there, how old, and when did it and the model first speak.
+    const age = Date.now() - running.startedAt;
+    let sentAt = 0;
+    let firstLine = -1;
+    let modelAt = -1;
+    if (this.timing) {
+      const inner = onLine;
+      onLine = (line) => {
+        if (sentAt) {
+          if (firstLine < 0) firstLine = Date.now() - sentAt;
+          if (modelAt < 0 && line.includes('"message_start"')) modelAt = Date.now() - sentAt;
+        }
+        inner?.(line);
+      };
+    }
     onTake?.(running.tag);
-    setImmediate(() => this.warmUp());
 
     return new Promise((resolve, reject) => {
       let done = false;
@@ -245,7 +294,15 @@ export class ClaudeProc {
         signal?.removeEventListener('abort', onAbort);
         running.onLine = undefined; // nothing more is given out once the request is over
         // A process that printed its answer but does not exit is ended here.
+        try {
+          this.timing?.(`${cold ? 'a process started for it' : `a ready process, ${age} ms old`}; its first line ${firstLine} ms and the model's start ${modelAt} ms after the message went in${err ? '; ended with an error' : ''}`);
+        } catch {
+          // a note only
+        }
         if (err || !running.ended) this.kill(running.child);
+        // The next spare is started once this answer is in, not beside it: on his PC a process being started slowed the one
+        // that was answering (run 17: the ready process's first line came up to 7 s late while two others started).
+        setImmediate(() => this.warmUp());
         if (err) reject(err);
         else resolve(running.stdout);
       };
@@ -260,15 +317,20 @@ export class ClaudeProc {
       }
       if (running.ended) return settle();
       running.onEnd = settle;
-      running.child.stdin.end(userLine(input, blocks));
+      sentAt = Date.now();
+      running.child.end(userLine(input, blocks));
     });
   }
 
   private start(): Running {
+    const t0 = Date.now();
     const how = this.args();
+    const t1 = Date.now();
     const [argv, tag, gone] = Array.isArray(how) ? [how, undefined, undefined] : [how.args, how.tag, how.ended];
     // No shell: arguments are passed as-is, so chat text can never become a command.
-    const child = spawn(this.bin, argv, { cwd: this.cwd, shell: false, windowsHide: true, env: { ...claudeEnv(), ...this.env } });
+    const child = spawnOff(this.bin, argv, { cwd: this.cwd, env: { ...claudeEnv(), ...this.env }, killWaitMs: KILL_WAIT_MS });
+    child.onSlow = (what, ms) => this.slow(what === 'start' ? 'starting a process, off the bot\'s own thread,' : 'ending a process tree, off the bot\'s own thread,', ms);
+    this.slow(`handing a process start over (its settings ${t1 - t0} ms)`, Date.now() - t0);
     const r: Running = { child, tag, stdout: '', startedAt: Date.now(), marked: false, hasResult: false, ended: undefined, onEnd: undefined, onLine: undefined, fed: 0 };
     this.live.add(child);
     const end = (how: Error | 'closed') => {
@@ -283,9 +345,7 @@ export class ClaudeProc {
       this.spares = this.spares.filter((x) => x !== r);
       r.onEnd?.();
     };
-    // Decoded as a stream, so a character split across two chunks is put back together.
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (d: string) => {
+    child.onData = (d: string) => {
       if (r.early !== undefined) return; // the answer was closed early: what the process still prints is not kept
       const tail = r.stdout.slice(-RESULT_MARK.length);
       r.stdout += d;
@@ -297,12 +357,12 @@ export class ClaudeProc {
         r.hasResult = true;
         r.onEnd?.();
       }
-    });
-    child.stderr.resume();
-    child.on('error', (e) => end(new Error(`could not start ${this.label} (${this.bin}): ${e.message}`)));
-    child.on('close', () => end('closed'));
-    // If Claude Code exits before reading its input, the write fails. That must fail this request, not crash the agent.
-    child.stdin.on('error', () => undefined);
+    };
+    // Its age counts from when it exists, not from when its start was asked for.
+    child.onSpawned = () => {
+      r.startedAt = Date.now();
+    };
+    child.onEnd = (e) => end(e ? new Error(`could not start ${this.label} (${this.bin}): ${e.message}`) : 'closed');
     return r;
   }
 }

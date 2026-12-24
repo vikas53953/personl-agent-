@@ -495,3 +495,23 @@ test('AP-24: with the old Google link not made, the brain is not offered its mai
   }
   assert.ok(names('only').includes('use_app'));
 });
+
+test('AP-25: lookups-only slice: a lookup runs, a saving call is refused with no card at all', async () => {
+  const store = new Store(':memory:');
+  const hands = new FakeHands();
+  const runner = new FakeRunner();
+  const channel = new FakeChannel();
+  const app = new App(store, new FakeBrain(), channel, () => T0, { timeZone: TZ, feel: LIVE, hands, apps: runner, appsLookOnly: true });
+  await app.start();
+  const code = app.gate.newPairingCode();
+  await app.enqueue(msg(OWNER, '/start'));
+  await app.enqueue(msg(OWNER, code));
+  hands.steps.push(async (call) => {
+    runner.calls.push({ tool: 'mcp__claude_ai_Gmail__search_threads', input: { q: 'a' } }, { tool: 'mcp__claude_ai_Gmail__create_draft', input: { subject: 's', body: 'b' } });
+    return tryCall(call, 'use_app', { app: 'gmail', task: 'find a and save a draft' });
+  });
+  await app.enqueue(say('find a and save a draft'));
+  assert.deepEqual(runner.said.map((s) => s.allow), [true, false]);
+  assert.match((runner.said[1] as { message: string }).message, /not switched on yet/);
+  assert.equal(channel.lastCard(), undefined, 'no card is ever shown');
+});

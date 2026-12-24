@@ -84,9 +84,9 @@ type Script = (call: ToolCall, history: ChatTurn[], opts: RunOpts) => Promise<st
 class FastHands implements HandsRunner {
   t0 = Date.now();
   steps: Script[] = [];
-  runs: { at: number; note: string; deep: boolean }[] = [];
+  runs: { at: number; note: string; deep: boolean; hard: boolean }[] = [];
   async run(history: ChatTurn[], opts: RunOpts): Promise<BrainReply> {
-    this.runs.push({ at: Date.now() - this.t0, note: opts.note ?? '', deep: opts.deep === true });
+    this.runs.push({ at: Date.now() - this.t0, note: opts.note ?? '', deep: opts.deep === true, hard: (opts as { hard?: boolean }).hard === true });
     const step = this.steps.shift() ?? (async () => 'ok');
     const stopped = new Promise<never>((_, reject) => {
       if (opts.signal?.aborted) reject(new Error('stopped'));
@@ -692,20 +692,41 @@ test('L2-15: a thinking-harder process waits ready on both warm lanes, and a fre
     stop.abort(); // the app ends the first short run
     await assert.rejects(first, /stopped/);
     const second = await run('plan', true);
-    assert.equal(second.dir, dirOf(1), 'the second start runs on its own lane: the first is still busy with the job');
     assert.equal(second.effort, 'high');
     t.diagnostic(`the thinking-harder process on the second lane had been up ${second.up} ms when the message came`);
     assert.ok(second.up >= 500, `it was a process that waited ready, not one started cold for it: up ${second.up} ms`);
-    assert.equal((await job).dir, dirOf(0));
+    // Which warm lane the job took depends on whose process came up first (startedAt is set when it has started), so the lanes are compared, not named.
+    const jobDir = (await job).dir;
+    assert.ok([dirOf(0), dirOf(1)].includes(jobDir), 'the job ran on a warm lane');
+    assert.ok([dirOf(0), dirOf(1)].includes(second.dir) && second.dir !== jobDir, 'the second start runs on its own lane: the other is still busy with the job');
 
-    // Both lanes are free again. The first lane's next process was started when the job took the old one;
-    // the second lane's was started later still, when the short run took its own. The one that has waited longest is taken.
+    // Both lanes are free again. A lane's next process is started when its run is over (21 Dec: not beside the answer).
+    // The second lane's short run was ended first, so its next process has waited longest; the first lane's came when the job ended.
     const a = await run('a');
-    assert.equal(a.dir, dirOf(0), 'the lane whose process has waited longest');
+    assert.equal(a.dir, second.dir, 'the lane whose process has waited longest');
     const b = await run('b');
-    assert.equal(b.dir, dirOf(1), 'right after it the other lane: the first has only just started its next process');
+    assert.equal(b.dir, jobDir, 'right after it the other lane: that one has only just started its next process');
   } finally {
     brain.close();
     rmSync(scripts, { recursive: true, force: true });
+  }
+});
+
+test('E3-1 (his pick, 21 Dec): think_hard starts the run again at the highest level, think_deeper at the picture level', async () => {
+  for (const [tool, hard] of [['think_hard', true], ['think_deeper', false]] as const) {
+    const k = await paired();
+    k.hands.steps.push(async (_call, _h, opts) => {
+      opts.onStep?.({ kind: 'tool', name: tool });
+      await sleep(50);
+      return 'never read';
+    });
+    k.hands.steps.push(async () => 'done');
+    k.zero();
+    await k.app.enqueue(say('plan my week'));
+    await k.app.idle();
+    assert.equal(k.hands.runs.length, 2, `${tool}: two starts`);
+    assert.equal(k.hands.runs[0]!.hard, false);
+    assert.equal(k.hands.runs[1]!.deep, true, `${tool}: the second start thinks harder`);
+    assert.equal(k.hands.runs[1]!.hard, hard, `${tool}: its level`);
   }
 });

@@ -91,7 +91,12 @@ export function handTools(reactions: readonly string[], poke = false, lead = fal
     },
     {
       name: 'think_deeper',
-      description: 'Call this first, before any other tool and before writing, when what he asks needs real thought: a picture or infographic, research, a plan, a hard question. The app then starts you again on this message with more thinking time. Not for normal chat, a quick fact or a reminder: those must stay fast.',
+      description: 'Call this first, before any other tool and before writing, when he asks for a picture or infographic. The app then starts you again on this message with more thinking time. Not for normal chat, a quick fact or a reminder: those must stay fast.',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'think_hard',
+      description: 'Call this first, before any other tool and before writing, when what he asks needs the most thought and no picture: research, a plan, a hard question. The app then starts you again on this message with the most thinking time. Not for a picture or infographic (think_deeper is for those), and not for normal chat, a quick fact or a reminder: those must stay fast.',
       inputSchema: { type: 'object', properties: {} },
     },
     {

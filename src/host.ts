@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawnOff } from './agent/off-thread.js';
 import { tmpdir } from 'node:os';
 import type { ChannelAdapter } from './types.js';
 import type { Store } from './store.js';
@@ -63,30 +63,19 @@ export function runAuthStatus(bin: string, pre: string[] = [], timeoutMs = AUTH_
       clearTimeout(timer);
       resolve(r);
     };
-    let child: ReturnType<typeof spawn>;
-    try {
-      child = spawn(bin, [...pre, 'auth', 'status', '--text'], { cwd: tmpdir(), windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
-    } catch {
-      return finish({ code: 127, out: '' });
-    }
+    // Beside the bot (src/agent/off-thread.ts): starting it can take 10 s on his PC.
+    const child = spawnOff(bin, [...pre, 'auth', 'status', '--text'], { cwd: tmpdir(), env: process.env, killWaitMs: 0 });
+    child.end('');
     const timer = setTimeout(() => {
-      try {
-        child.kill('SIGKILL');
-      } catch {
-        // already gone
-      }
+      child.kill();
       finish({ code: null, out });
     }, timeoutMs);
     timer.unref();
-    child.stdout?.setEncoding('utf8');
-    child.stdout?.on('data', (d: string) => {
+    child.onData = (d) => {
       if (out.length < 64 * 1024) out += d;
-    });
-    child.on('error', (e: NodeJS.ErrnoException) => {
-      // Claude Code is not installed: not signed in either.
-      finish(e.code === 'ENOENT' ? { code: 127, out: '' } : { code: null, out });
-    });
-    child.on('close', (code, signal) => finish({ code: signal ? null : code, out }));
+    };
+    // Claude Code is not installed: not signed in either.
+    child.onEnd = (e) => finish(e ? (/ENOENT/.test(e.message) ? { code: 127, out: '' } : { code: null, out }) : { code: child.code, out });
   });
 }
 

@@ -1,7 +1,7 @@
 import type { Attachment, Brain, BrainReply, Channel, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, OutboundMessage, WebReader } from './types.js';
 import type { Store } from './store.js';
 import { Gate } from './gate.js';
-import { SEEN, TYPING_EVERY_MS, leadReaction, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
+import { SEEN, TYPING_EVERY_MS, leadReaction, leadSettled, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
 import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
 import { Burst } from './burst.js';
@@ -155,8 +155,8 @@ export function appsSay(list: readonly { label: string; state: string }[]): stri
 }
 
 /** Apps: the line in <context>. `known` is what was last seen; undefined before the first look. */
-export function appsNote(known: readonly { label: string; state: string }[] | undefined): string {
-  const tail = 'Use them with use_app: his mail, calendar, files and notes are reached this way (Gmail, Google Calendar, Google Drive, Notion and so on), not with /connect google. Anything that sends or changes something there waits for his tap on a card the app shows. To add an app, connect_app.';
+export function appsNote(known: readonly { label: string; state: string }[] | undefined, lookOnly = false): string {
+  const tail = (lookOnly ? 'For now you can only look things up there (search, read, list); saving, sending or changing is not switched on, so say that plainly when he asks for it. ' : '') + 'Use them with use_app: his mail, calendar, files and notes are reached this way (Gmail, Google Calendar, Google Drive, Notion and so on), not with /connect google. Anything that sends or changes something there waits for his tap on a card the app shows. To add an app, connect_app.';
   return known ? `His apps: ${appsSay(known)} ${tail}` : `His apps: connected through his Claude account; call my_apps for the list. ${tail}`;
 }
 
@@ -209,6 +209,8 @@ export interface AppOptions {
   apps?: AppRunner;
   /** Apps: how long a card for an app action waits for his tap. Tests shorten it. */
   appCardMs?: number;
+  /** Apps, first slice: lookups only. Nothing is saved, sent or changed in his apps and no card is shown. */
+  appsLookOnly?: boolean;
   /**
    * Live status (M10): how the line that follows a job's steps behaves. `holdMs`: no line for a run
    * younger than this, so a quick answer shows none. `gapMs`: at most one change of the line in this
@@ -602,6 +604,7 @@ export class App {
   private hands: HandsRunner | undefined;
   private apps: AppRunner | undefined;
   private appCards: AppCards | undefined;
+  private appsLookOnly = false;
   private picture: Renderer | undefined;
   /** Hands: the runs in flight, oldest first, at most HANDS_AT_ONCE. /stop ends them all. */
   private jobs = new Set<Job>();
@@ -667,6 +670,7 @@ export class App {
     this.approvals = new Approvals(store, this.channel, now, this.tz, executors);
     this.apps = opts.apps;
     if (this.apps) this.appCards = new AppCards(store, this.channel, now, this.tz, opts.appCardMs);
+    this.appsLookOnly = opts.appsLookOnly === true;
     if (this.feel.choices) this.choices = new Choices(store, this.channel, now, (c) => this.enqueue(c));
     if (this.feel.reminderButtons || this.feel.choices) this.taps = new ReminderTaps(store, this.channel, now, this.tz, this.choices, this.feel.reminderButtons === true);
   }
@@ -1780,6 +1784,8 @@ export class App {
     /** The brain asked for more thinking time: the run is started again once, thinking harder. */
     let restart = false;
     let deep = false;
+    /** E3 (his pick, 21 Dec): research, a plan or a hard question thinks at the highest level; a picture at the picture level. */
+    let hard = false;
     // The facts as the model was shown them: a number it gives means that list, whatever was dropped since.
     const shownFacts = this.store.facts();
     // The same for his reminders (S4-P2): cancel_reminder's number means the list this run was shown, whatever was set or cancelled since.
@@ -2035,6 +2041,8 @@ export class App {
           // A caption is a short line of the model's own; a link in it is never needed and is taken out.
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
           sending = true;
+          // The drawing is over: its status words are not shown again by the beat, which once put "drawing the picture, 50s in" under the picture itself (run 26).
+          job.step = undefined;
           // Every status line now sits above the picture: the channel notes that itself, as for every message out.
           try {
             await this.channel.sendPhoto(m.senderId, png, caption || undefined, m.channel);
@@ -2237,6 +2245,11 @@ export class App {
                   this.store.audit('app', `${picked.label} ${tool}: looked`);
                   return { allow: true };
                 }
+                // First slice: lookups only. No card, so nothing can be saved, sent or changed in his apps, whatever is tapped.
+                if (this.appsLookOnly) {
+                  this.store.audit('app', `${picked.label} ${tool}: not a plain lookup, refused (lookups only)`);
+                  return { allow: false, message: v.kind === 'look' ? 'Not now: text he did not write is in view, and only plain lookups are switched on. Stop and tell him to ask again in a fresh message.' : 'Saving, sending or changing things in his apps is not switched on yet; only looking things up is. Nothing was done. Stop and tell him exactly that.' };
+                }
                 // Anything that is not plainly a lookup waits for his tap, on a card the app writes from the call itself.
                 if (m.channel !== 'telegram') return { allow: false, message: 'This needs his tap on a card, and this chat app cannot show one. Tell him to ask on Telegram.' };
                 const body = callCard(picked.name, tool, c.input);
@@ -2304,9 +2317,11 @@ export class App {
           spoken = say;
           return 'Those words will be spoken to him after your text.';
         }
-        case 'think_deeper': {
+        case 'think_deeper':
+        case 'think_hard': {
           if (deep) return 'You already have more thinking time for this message. Go on.';
           if (tooLate()) return 'Too late for this message: something was already done. Go on as you are.';
+          if (!restart) hard = name === 'think_hard';
           restart = true;
           job.flight?.abort();
           throw new ToolRefused('Starting again with more thinking time.');
@@ -2416,7 +2431,7 @@ export class App {
     const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts(), this.tz)}\n\n${settingsNote(shownJobs, this.tz, this.store.getKv('brief_time') ?? DEFAULT_BRIEF, briefCity(this.store))}`;
     const googleLine = this.google?.connected() ? (this.google.writeAllowed() ? 'Mail and calendar: connected.' : 'Mail and calendar: connected, read-only. Sending mail or adding events needs one more permission; the tool tells him how.') : 'Mail and calendar: not connected. To connect, he sends /connect google.';
     const webLine = this.reader ? 'Web lookup: available.' : 'Web lookup: not available now. Say so if asked.';
-    const appsLine = this.apps ? appsNote(this.apps.known()) : '';
+    const appsLine = this.apps ? appsNote(this.apps.known(), this.appsLookOnly) : '';
     const lookups = fwd ? 'Lookups: off for this message (a forwarded message is in view).' : media ? `${webLine}\n${this.apps ? 'Mail, calendar and apps' : 'Mail and calendar'}: off for this message (a photo or a file is in view).` : [webLine, this.apps && !this.google?.connected() ? '' : googleLine, appsLine].filter(Boolean).join('\n');
     const friendNote = outside ? '' : (this.friend?.note() ?? '');
     const seen = fwd
@@ -2448,8 +2463,9 @@ export class App {
       showStep(step);
       // More thinking time (his choice, 15 Dec), taken up the moment the brain starts to ask for it: the run is ended here and started again,
       // without waiting for the rest of that reply to be written and for the tool call to come round. The same rule as in the tool itself.
-      if (step.kind === 'tool' && step.name === 'think_deeper' && !deep && !restart && !tooLate()) {
+      if (step.kind === 'tool' && (step.name === 'think_deeper' || step.name === 'think_hard') && !deep && !restart && !tooLate()) {
         restart = true;
+        hard = step.name === 'think_hard';
         job.flight?.abort();
       }
     };
@@ -2503,7 +2519,10 @@ export class App {
             if (firstAt === 0 && soFar !== '') firstAt = Date.now();
             const first = lead && soFar !== '' ? leadReaction(soFar, false) : undefined;
             if (first && !reacted && open && !stopped() && m.channel === 'telegram' && TELEGRAM_REACTIONS.has(first.emoji)) tap(first.emoji);
-            onDraft?.(first ? first.rest : soFar);
+            // Nothing is previewed before it is known where the answer starts: a line written before the emoji line is never shown.
+            if (first) onDraft?.(first.rest);
+            // '' = a new block starts: the preview is cleared as before.
+            else if (!lead || soFar === '' || leadSettled(soFar)) onDraft?.(soFar);
           }
         : undefined;
 
@@ -2520,7 +2539,7 @@ export class App {
       runAt = Date.now();
       firstAt = 0;
       try {
-        reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), call: timed, onStep, ...(onText ? { onText } : {}) });
+        reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), ...(deep && hard ? { hard: true } : {}), call: timed, onStep, ...(onText ? { onText } : {}) });
       } catch (e) {
         if (stopped()) return; // halted by /stop
         if (restart) {
@@ -2528,7 +2547,7 @@ export class App {
           restart = false;
           deep = true;
           attempt--;
-          this.store.audit('model', 'hands: more thinking time asked for, run started again');
+          this.store.audit('model', `hands: more thinking time asked for (${hard ? 'think_hard' : 'think_deeper'}), run started again`);
           continue;
         }
         this.store.audit('error', `hands attempt ${attempt}: ${errText(e)}`);
@@ -2560,7 +2579,7 @@ export class App {
       return;
     }
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
-    this.store.audit('job', `hands timing: waited ${runAt - started} ms for its turn and earlier tries, first step after ${firstAt ? firstAt - runAt : -1} ms, done after ${Date.now() - runAt} ms, ${tries} start(s)${deep ? ', thinking harder' : ''}`);
+    this.store.audit('job', `hands timing: waited ${runAt - started} ms for its turn and earlier tries, first step after ${firstAt ? firstAt - runAt : -1} ms, done after ${Date.now() - runAt} ms, ${tries} start(s)${deep ? (hard ? ', thinking hardest' : ', thinking harder') : ''}`);
     // Its own spoken words (his choice, 15 Dec), never from an answer written out of other people's text.
     if (t.speech) t.speech.say = fromUntrusted ? undefined : spoken;
     // Buttons only under a question that saw his own words only; otherwise it goes out as plain words.
@@ -2570,6 +2589,7 @@ export class App {
     // feel.lead: the emoji line the answer opens with is its reaction, not words. Tapped here when the stream did not show it.
     const opened = lead ? leadReaction(reply.text, true) : undefined;
     if (opened && !reacted && (m.channel !== 'telegram' || TELEGRAM_REACTIONS.has(opened.emoji))) tap(opened.emoji);
+    if (opened?.dropped) this.store.audit('job', `lead: ${opened.dropped.length} chars written before the reaction line were not sent`);
     let text = clean(withoutReact((opened ? opened.rest : reply.text).slice(0, MAX_REPLY))).trim();
     const tail = own.lines.filter(Boolean);
     if (webText !== undefined) {
@@ -2616,7 +2636,7 @@ export class App {
       } else await this.say(m, question.question, true);
     }
     // M5 law 4: no open loop from a forwarded message, or while the chat holds outside text.
-    if (this.friend && !fwd && !this.historyTainted()) this.friend.afterReply(ownerText, reply.text, own.set.length);
+    if (this.friend && !fwd && !this.historyTainted()) this.friend.afterReply(ownerText, opened?.dropped ? `${opened.emoji}\n${opened.rest}` : reply.text, own.set.length);
     if (cards.length === 0 && !write) return;
     if (epoch !== this.epoch) return void this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_CARD_NOTE }, this.now());
     await this.propose(m, cards, write, outside || this.historyTainted(), () => epoch === this.epoch);
