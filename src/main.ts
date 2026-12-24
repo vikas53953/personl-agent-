@@ -98,7 +98,7 @@ async function main(): Promise<void> {
   const channels = new ChannelRouter(telegram, whatsapp ? [whatsapp.adapter] : [], (l) => console.error(l));
   // Hands (M8): his messages are answered by a brain with real tools (pictures, files, reactions, reminders, memory, lookups).
   // Only with his own Claude Code. AGENT_HANDS=0 in .env goes back to the text-only brain.
-  // Normal chat runs at AGENT_EFFORT; when the brain asks for more thinking time (a picture, research, a plan) that message runs at AGENT_EFFORT_DEEP.
+  // Normal chat runs at AGENT_EFFORT; a picture the brain asks more thinking time for runs at AGENT_EFFORT_DEEP; research, a plan or a hard question at AGENT_EFFORT_HARD (default high; his pick E3, 21 Dec).
   // 19 Dec (page v10, G5; his pick, relayed): medium by default. A picture came in 53 to 55 s at medium and 104 to 123 s at high on his PC, complete at both. AGENT_EFFORT_DEEP=high = as before.
   const deepEffort = process.env.AGENT_EFFORT_DEEP?.trim() || 'medium';
   const hands = config.brain === 'plan' && process.env.AGENT_HANDS?.trim() !== '0' ? new AgentBrain(config.model, config.effort, undefined, true, undefined, deepEffort) : undefined;

@@ -6,7 +6,8 @@ import { spawnOff, type OffChild } from './off-thread.js';
  * kept as long as it is known to stay good: one that had waited 12 minutes still answered at once (run 19).
  * AGENT_WARM_MAX_MS sets another time.
  */
-const MAX_WARM_MS = ((n) => (Number.isFinite(n) && n >= 30_000 ? Math.min(n, 24 * 3600_000) : 10 * 60_000))(Number(process.env.AGENT_WARM_MAX_MS));
+/** Read at each use, not when this file loads: the settings file is read after the imports. */
+const maxWarmMs = (): number => ((n) => (Number.isFinite(n) && n >= 30_000 ? Math.min(n, 24 * 3600_000) : 10 * 60_000))(Number(process.env.AGENT_WARM_MAX_MS));
 
 /**
  * How many started processes wait ready, as "answer lanes, thinking-harder lanes, own-words checks, web readers".
@@ -187,7 +188,7 @@ export class ClaudeProc {
       for (const r of this.spares) this.kill(r.child);
       this.spares = [];
       this.warmUp();
-    }, MAX_WARM_MS);
+    }, maxWarmMs());
     this.recycle.unref();
   }
 
@@ -210,7 +211,7 @@ export class ClaudeProc {
 
   /** A spare that has waited longer than this may hold a dead connection (the PC slept: timers did not run). */
   private fresh(r: Running): boolean {
-    return Date.now() - r.startedAt <= MAX_WARM_MS + 30_000;
+    return Date.now() - r.startedAt <= maxWarmMs() + 30_000;
   }
 
   close(): void {

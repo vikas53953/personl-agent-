@@ -2109,8 +2109,8 @@ export class App {
         case 'think_hard': {
           if (deep) return 'You already have more thinking time for this message. Go on.';
           if (tooLate()) return 'Too late for this message: something was already done. Go on as you are.';
+          if (!restart) hard = name === 'think_hard';
           restart = true;
-          hard = name === 'think_hard';
           job.flight?.abort();
           throw new ToolRefused('Starting again with more thinking time.');
         }

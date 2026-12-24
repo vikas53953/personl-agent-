@@ -17,7 +17,8 @@ import type { Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
 const TIMEOUT_MS = 240_000;
 const DEEP_TIMEOUT_MS = 420_000;
 /** E3 (his pick, 21 Dec): research, plans and hard questions think at this level; pictures at AGENT_EFFORT_DEEP. AGENT_EFFORT_HARD changes it. */
-const HARD_EFFORT = process.env.AGENT_EFFORT_HARD?.trim() || 'high';
+/** Read when a brain is made, not when this file loads: the settings file is read after the imports. */
+const hardEffort = (): string => process.env.AGENT_EFFORT_HARD?.trim() || 'high';
 const TEXT_TIMEOUT_MS = 90_000;
 /** How many steps (a tool call and its result is one) the brain may take for one message. */
 export const MAX_STEPS = 14;
@@ -27,14 +28,14 @@ export const PARTIAL_ARG = '--include-partial-messages';
 /** How many runs can go on side by side. Each has its own lane; the app starts no more than this. */
 export const LANES = 3;
 /** How many lanes keep a started process ready. The first answers his message; the second answers a line he sends while the first is busy. */
-const WARM_LANES = spareCounts().lanes;
+const warmLanes = (): number => spareCounts().lanes;
 /**
  * How many lanes also keep their thinking-harder process ready, so think_deeper does not pay for a cold start.
  * The same lanes as above: a run that asks for more thinking time is started again on a lane that is free then,
  * which is its own lane when another job holds the first one. With only the first lane ready, a picture asked
  * for while a job runs paid for a whole cold start on top of its first short run.
  */
-const WARM_DEEP_LANES = spareCounts().deep;
+const warmDeepLanes = (): number => spareCounts().deep;
 
 /** What answers a message with real tools: the app passes `call`, the runner lets the model use it while it works. */
 export interface HandsRunner {
@@ -101,12 +102,15 @@ export class AgentBrain implements HandsRunner, Brain {
     private pre: string[] = [],
     laneCount = LANES,
   ) {
+    const lanesWarm = warmLanes();
+    const deepWarm = warmDeepLanes();
+    const hard = hardEffort();
     for (let k = 0; k < Math.max(1, laneCount); k++) {
       this.lanes.push({
         host: new HandsHost(),
-        proc: new ClaudeProc(this.bin, () => this.spawn(this.effort, k), this.cwd, 'Claude Code', warm && k < WARM_LANES),
-        deepProc: new ClaudeProc(this.bin, () => this.spawn(this.deepEffort, k), this.cwd, 'Claude Code', warm && k < WARM_DEEP_LANES),
-        hardProc: new ClaudeProc(this.bin, () => this.spawn(HARD_EFFORT, k), this.cwd, 'Claude Code', false),
+        proc: new ClaudeProc(this.bin, () => this.spawn(this.effort, k), this.cwd, 'Claude Code', warm && k < lanesWarm),
+        deepProc: new ClaudeProc(this.bin, () => this.spawn(this.deepEffort, k), this.cwd, 'Claude Code', warm && k < deepWarm),
+        hardProc: new ClaudeProc(this.bin, () => this.spawn(hard, k), this.cwd, 'Claude Code', false),
         busy: false,
       });
     }
