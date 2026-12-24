@@ -53,7 +53,7 @@ The button is meant for the Telegram app on the phone. Nothing of it has been tr
 - Use the site's name as it is in the address bar **on the page where you type the password** (for example `irctc.co.in`, `www.` is dropped). Many sites sign in on another name than their home page, often `accounts.` or `login.` (`accounts.google.com`, `login.example.com`): save the login under that name. A login is used only on that exact site, over https and the usual port, and an errand that used it cannot open any other site afterwards.
 - A user name that holds the password is refused.
 
-To switch logins off completely, add `AGENT_LOGINS=0` to `.env` and restart.
+Logins are off unless `AGENT_LOGINS=1` is in `.env` (since 25 Dec 2026).
 
 ## When the logins cannot be unlocked
 

@@ -63,4 +63,4 @@ While your Google app is in Testing (docs/SETUP-GOOGLE.md), Google ends this sig
 - If the last look failed (Google could not be reached), `/errandmail` says so and when; Jigri tries again every 30 minutes.
 - A mail there is written by strangers. Jigri never does what a mail tells it to (forward something, set a reminder, start an errand).
 - `/errandmail off` stops it: errands get no address and Jigri does not look at that mail. `/errandmail on` starts it again.
-- To switch it off for good on this PC, put `AGENT_ERRAND_MAIL=0` in the `.env` file and restart Jigri.
+- It is off unless `AGENT_ERRAND_MAIL=1` is in the `.env` file (since 25 Dec 2026). Take the line out and restart Jigri to switch it off again.

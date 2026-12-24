@@ -118,8 +118,8 @@ async function main(): Promise<void> {
   // Normal chat runs at AGENT_EFFORT; a picture the brain asks more thinking time for runs at AGENT_EFFORT_DEEP; research, a plan or a hard question at AGENT_EFFORT_HARD (default high; his pick E3, 21 Dec).
   // 19 Dec (page v10, G5; his pick, relayed): medium by default. A picture came in 53 to 55 s at medium and 104 to 123 s at high on his PC, complete at both. AGENT_EFFORT_DEEP=high = as before.
   const deepEffort = process.env.AGENT_EFFORT_DEEP?.trim() || 'medium';
-  // Sprint 6, milestone 4: its own mail address (below) is on with Google unless AGENT_ERRAND_MAIL=0; the brain's read_mail then has its box.
-  const errandMailOn = Boolean(google) && process.env.AGENT_ERRAND_MAIL?.trim() !== '0';
+  // Sprint 6, milestone 4: its own mail address (below) is on with Google only with AGENT_ERRAND_MAIL=1 (off by default since 25 Dec 2026: not in the first combined release); the brain's read_mail then has its box.
+  const errandMailOn = Boolean(google) && process.env.AGENT_ERRAND_MAIL?.trim() === '1';
   const hands = config.brain === 'plan' && process.env.AGENT_HANDS?.trim() !== '0' ? new AgentBrain(config.model, config.effort, undefined, true, undefined, deepEffort, undefined, undefined, errandMailOn) : undefined;
   // M11: texting like Poke. AGENT_POKE=0 goes back to the look before it.
   // 18 Dec (page v10): no eyes on every message, the brain's own reaction tapped as it starts to write. AGENT_ALIVE=0 goes back to M11 as it was.
@@ -190,7 +190,7 @@ async function main(): Promise<void> {
   const errandsOff = errands ? undefined : !errandsSwitch ? 'errands are switched off in this setup' : !browser ? 'no browser was found on the PC' : 'errands need the brain with tools';
   // Sprint 6, milestone 3 (CR-13): saved logins. The vault's key file is made only when the first login is saved.
   // AGENT_VAULT_PAGE is the published secure page (docs/SETUP-VAULT.md); without it logins are typed at the PC
-  // with npm run agent:login. AGENT_LOGINS=0 in .env leaves them out.
+  // with npm run agent:login. Only with AGENT_LOGINS=1 in .env (off by default since 25 Dec 2026: not in the first combined release).
   // A wrong AGENT_VAULT_PAGE never stops the bot: logins by page are off, and the audit and the console say why.
   let page: string | undefined;
   try {
@@ -203,9 +203,9 @@ async function main(): Promise<void> {
   // Sprint 6, milestone 4 (CR-14): Jigri's own mail address, "+jigri" on his own Gmail until he connects a mailbox of its own
   // with /connect errands (a second sign-in, read only, with its own keys). Needs Google, so only with the plan brain. The app
   // and the scheduler share the one object. AGENT_ERRAND_MAIL=0 in .env leaves it out.
-  const errandBox = google && process.env.AGENT_ERRAND_MAIL?.trim() !== '0' ? new GoogleAuth(store, config.googleClientId, config.googleClientSecret, undefined, undefined, { prefix: 'errandbox', read: ERRAND_SCOPES, markEnd: true }) : undefined;
+  const errandBox = google && process.env.AGENT_ERRAND_MAIL?.trim() === '1' ? new GoogleAuth(store, config.googleClientId, config.googleClientSecret, undefined, undefined, { prefix: 'errandbox', read: ERRAND_SCOPES, markEnd: true }) : undefined;
   const errandMail = errandBox ? new ErrandMail(store, google, errandBox, config.timeZone) : undefined;
-  const logins = process.env.AGENT_LOGINS?.trim() !== '0' ? { vault: new Vault(store, join(config.dataDir, 'vault.key')), page } : undefined;
+  const logins = process.env.AGENT_LOGINS?.trim() === '1' ? { vault: new Vault(store, join(config.dataDir, 'vault.key')), page } : undefined;
   // 18 Dec (page v10, G5): one browser is kept running for pictures. AGENT_WARM_BROWSER=0 starts one per drawing, as before.
   // On Windows it is off unless AGENT_WARM_BROWSER=1: measured on the owner's PC (runs 5 to 18) the kept browser never drew a picture
   // there, and starting it is done by the bot itself, which stood still for it (21 Dec).
