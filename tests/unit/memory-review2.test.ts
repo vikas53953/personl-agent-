@@ -228,3 +228,24 @@ test('R3: the model that answers him is not shown what he had put away, only tha
   assert.match(awayCountNote(2), /2 things put away/);
   assert.doesNotMatch(awayCountNote(1), /A1\./);
 });
+
+test('R4: a plain "forget" only puts his line and the agent\'s replies about it away: "bring it back" restores every row; only "erase for good" deletes them', async () => {
+  const k = await paired();
+  const rows = () => (k.store as unknown as { db: { prepare(q: string): { get(): { n: number } } } }).db.prepare('SELECT COUNT(*) AS n FROM messages').get().n;
+  await plain(k, "between us, i am thinking of quitting and joining my friend's startup in pune", "quitting for your friend's startup in pune is a big call");
+  await plain(k, 'yeah', "sleep on the pune startup thing before quitting, friend or not");
+  const before = rows();
+  await tool(k, 'forget that, i should not have said it', '[[FORGET {"lines":"quitting joining friend startup pune"}]]', 'forget', { about: 'quitting joining friend startup pune' }, 'forgotten');
+  // Put away, not deleted: nothing about it is in the chat the model reads, and every row is still stored.
+  assert.deepEqual(chat(k.store).filter((x) => /pune|startup|quit/i.test(x)), []);
+  assert.ok(rows() >= before, 'a plain forget deleted rows');
+  await tool(k, 'bring that back', '[[FORGET {"away":1,"back":true}]]', 'bring_back', {}, 'back');
+  const back = chat(k.store).filter((x) => /pune/i.test(x));
+  assert.ok(back.some((x) => /between us/.test(x)), 'his own line did not come back');
+  assert.ok(back.some((x) => /big call/.test(x)) && back.some((x) => /sleep on the pune/.test(x)), `the agent's replies did not come back: ${back.join(' | ')}`);
+  await tool(k, 'erase it for good', '[[FORGET {"n":1,"erase":true}]]', 'erase', { n: 1, known: true }, 'gone');
+  assert.deepEqual(chat(k.store).filter((x) => /pune|startup|quit/i.test(x)), []);
+  assert.ok(rows() < before + 6, 'erase deleted nothing');
+  await tool(k, 'bring that back', '', 'bring_back', {}, 'nothing there');
+  assert.deepEqual(chat(k.store).filter((x) => /pune|startup|quit/i.test(x)), []);
+});

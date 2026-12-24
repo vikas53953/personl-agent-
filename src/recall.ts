@@ -154,10 +154,13 @@ export function linesToForget(store: Store, words: string, before?: number, need
   return top.length <= 3 ? top.map((x) => x.r) : [];
 }
 
+/** Every word of a sentence that says something: three letters or more, no filler word, as its stem, each once. No cap, unlike a search. */
+const matterWords = (text: string): string[] => [...new Set(text.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !STOP.has(w.toLowerCase())).map(stem))];
+
 /** His line holds the matter of these words: at least two of them, or the only one. */
 export function carries(line: string | undefined, words: string): boolean {
   if (!line) return false;
-  const terms = searchTerms([words]);
+  const terms = matterWords(words);
   const have = wordsOf(line);
   const n = terms.filter((t) => have.some((w) => meets(w, t))).length;
   return terms.length > 0 && n >= Math.min(2, terms.length);
@@ -165,7 +168,7 @@ export function carries(line: string | undefined, words: string): boolean {
 
 /** An answer repeats a fact: it holds at least three of its words (all of them when the fact has fewer). */
 export function echoes(text: string, fact: string): boolean {
-  const terms = searchTerms([fact]);
+  const terms = matterWords(fact);
   if (terms.length < 2) return false;
   const have = wordsOf(text);
   return terms.filter((t) => have.some((w) => meets(w, t))).length >= Math.min(3, terms.length);
