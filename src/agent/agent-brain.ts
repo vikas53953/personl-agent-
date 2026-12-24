@@ -16,6 +16,8 @@ import type { Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
 
 const TIMEOUT_MS = 240_000;
 const DEEP_TIMEOUT_MS = 420_000;
+/** E3 (his pick, 21 Dec): research, plans and hard questions think at this level; pictures at AGENT_EFFORT_DEEP. AGENT_EFFORT_HARD changes it. */
+const HARD_EFFORT = process.env.AGENT_EFFORT_HARD?.trim() || 'high';
 const TEXT_TIMEOUT_MS = 90_000;
 /** How many steps (a tool call and its result is one) the brain may take for one message. */
 export const MAX_STEPS = 14;
@@ -41,7 +43,7 @@ export interface HandsRunner {
    * `onStep`: called for each step the run takes while it works (a tool it starts, text it writes).
    * Several runs may be going at the same time; each one's tool calls reach its own `call` only.
    */
-  run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; onStep?: (s: Step) => void; onText?: (soFar: string) => void }): Promise<BrainReply>;
+  run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; hard?: boolean; onStep?: (s: Step) => void; onText?: (soFar: string) => void }): Promise<BrainReply>;
 }
 
 /**
@@ -57,6 +59,8 @@ interface Lane {
   proc: ClaudeProc;
   /** The same brain thinking harder, for a message it asked to think about (a picture, research, a plan). */
   deepProc: ClaudeProc;
+  /** The same brain at the highest thinking level, for research, a plan or a hard question. Never kept ready: such work is slow anyway. */
+  hardProc: ClaudeProc;
   busy: boolean;
 }
 
@@ -102,6 +106,7 @@ export class AgentBrain implements HandsRunner, Brain {
         host: new HandsHost(),
         proc: new ClaudeProc(this.bin, () => this.spawn(this.effort, k), this.cwd, 'Claude Code', warm && k < WARM_LANES),
         deepProc: new ClaudeProc(this.bin, () => this.spawn(this.deepEffort, k), this.cwd, 'Claude Code', warm && k < WARM_DEEP_LANES),
+        hardProc: new ClaudeProc(this.bin, () => this.spawn(HARD_EFFORT, k), this.cwd, 'Claude Code', false),
         busy: false,
       });
     }
@@ -109,6 +114,7 @@ export class AgentBrain implements HandsRunner, Brain {
     for (const [k, l] of this.lanes.entries()) {
       l.proc.timing = (line) => this.timing?.(`lane ${k}: ${line}`);
       l.deepProc.timing = (line) => this.timing?.(`lane ${k}, thinking harder: ${line}`);
+      l.hardProc.timing = (line) => this.timing?.(`lane ${k}, thinking hardest: ${line}`);
     }
   }
 
@@ -271,7 +277,7 @@ export class AgentBrain implements HandsRunner, Brain {
     this.waiting.shift()?.();
   }
 
-  async run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; onStep?: (s: Step) => void; onText?: (soFar: string) => void }): Promise<BrainReply> {
+  async run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; hard?: boolean; onStep?: (s: Step) => void; onText?: (soFar: string) => void }): Promise<BrainReply> {
     await this.start();
     const lane = await this.take(opts.deep === true, opts.signal);
     try {
@@ -304,7 +310,7 @@ export class AgentBrain implements HandsRunner, Brain {
           : undefined;
       // From the moment the process is taken to end(), its tool calls, and no other process's, reach this run's `call`.
       const bind = (token: string | undefined) => lane.host.begin(opts.call, token);
-      const out = await (opts.deep ? lane.deepProc : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, watch ? (line) => watch.see(line) : undefined);
+      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, watch ? (line) => watch.see(line) : undefined);
       const parsed = resultOf(out);
       if (!parsed) throw new Error('claude -p returned something that is not JSON');
       // A run that used its tools and wrote no closing words is a complete answer (a picture, a reaction).
@@ -331,6 +337,7 @@ export class AgentBrain implements HandsRunner, Brain {
     for (const lane of this.lanes) {
       lane.proc.close();
       lane.deepProc.close();
+      lane.hardProc.close();
       lane.host.stop();
     }
     for (const wake of this.waiting.splice(0)) wake();

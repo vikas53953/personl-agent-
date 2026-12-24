@@ -1729,6 +1729,8 @@ export class App {
     /** The brain asked for more thinking time: the run is started again once, thinking harder. */
     let restart = false;
     let deep = false;
+    /** E3 (his pick, 21 Dec): research, a plan or a hard question thinks at the highest level; a picture at the picture level. */
+    let hard = false;
     // The facts as the model was shown them: a number it gives means that list, whatever was dropped since.
     const shownFacts = this.store.facts();
     // The same for his reminders (S4-P2): cancel_reminder's number means the list this run was shown, whatever was set or cancelled since.
@@ -2103,10 +2105,12 @@ export class App {
           spoken = say;
           return 'Those words will be spoken to him after your text.';
         }
-        case 'think_deeper': {
+        case 'think_deeper':
+        case 'think_hard': {
           if (deep) return 'You already have more thinking time for this message. Go on.';
           if (tooLate()) return 'Too late for this message: something was already done. Go on as you are.';
           restart = true;
+          hard = name === 'think_hard';
           job.flight?.abort();
           throw new ToolRefused('Starting again with more thinking time.');
         }
@@ -2245,8 +2249,9 @@ export class App {
       showStep(step);
       // More thinking time (his choice, 15 Dec), taken up the moment the brain starts to ask for it: the run is ended here and started again,
       // without waiting for the rest of that reply to be written and for the tool call to come round. The same rule as in the tool itself.
-      if (step.kind === 'tool' && step.name === 'think_deeper' && !deep && !restart && !tooLate()) {
+      if (step.kind === 'tool' && (step.name === 'think_deeper' || step.name === 'think_hard') && !deep && !restart && !tooLate()) {
         restart = true;
+        hard = step.name === 'think_hard';
         job.flight?.abort();
       }
     };
@@ -2320,7 +2325,7 @@ export class App {
       runAt = Date.now();
       firstAt = 0;
       try {
-        reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), call: timed, onStep, ...(onText ? { onText } : {}) });
+        reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), ...(deep && hard ? { hard: true } : {}), call: timed, onStep, ...(onText ? { onText } : {}) });
       } catch (e) {
         if (stopped()) return; // halted by /stop
         if (restart) {
@@ -2360,7 +2365,7 @@ export class App {
       return;
     }
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
-    this.store.audit('job', `hands timing: waited ${runAt - started} ms for its turn and earlier tries, first step after ${firstAt ? firstAt - runAt : -1} ms, done after ${Date.now() - runAt} ms, ${tries} start(s)${deep ? ', thinking harder' : ''}`);
+    this.store.audit('job', `hands timing: waited ${runAt - started} ms for its turn and earlier tries, first step after ${firstAt ? firstAt - runAt : -1} ms, done after ${Date.now() - runAt} ms, ${tries} start(s)${deep ? (hard ? ', thinking hardest' : ', thinking harder') : ''}`);
     // Its own spoken words (his choice, 15 Dec), never from an answer written out of other people's text.
     if (t.speech) t.speech.say = fromUntrusted ? undefined : spoken;
     // Buttons only under a question that saw his own words only; otherwise it goes out as plain words.
