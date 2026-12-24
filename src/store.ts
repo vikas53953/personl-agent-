@@ -364,6 +364,14 @@ export class Store {
     return Number(this.db.prepare('DELETE FROM messages WHERE away_fact = ?').run(factId).changes);
   }
 
+  /** The turns since `since`, oldest first, each with its time. At most `limit`, the newest ones. For the morning brief. */
+  messagesSince(since: Date, limit: number): (ChatTurn & { at: Date })[] {
+    const rows = this.db
+      .prepare('SELECT role, text, tainted, at FROM messages WHERE at >= ? AND away_fact IS NULL ORDER BY id DESC LIMIT ?')
+      .all(since.toISOString(), limit) as unknown as { role: ChatTurn['role']; text: string; tainted: number; at: string }[];
+    return rows.reverse().map((r) => ({ role: r.role, text: r.text, ...(r.tainted === 1 ? { tainted: true } : {}), at: new Date(r.at) }));
+  }
+
   addProposal(p: Proposal): void {
     this.db
       .prepare(

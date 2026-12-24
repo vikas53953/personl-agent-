@@ -228,7 +228,7 @@ export class AgentBrain implements HandsRunner, Brain {
    */
   async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
     const note = [opts.note, TEXT_ONLY_NOTE].filter(Boolean).join('\n\n');
-    const out = await this.textProc.run(renderForAgent(history, note, true), opts.signal, TEXT_TIMEOUT_MS, mediaBlocks(opts.attachments));
+    const out = await this.textProc.run(renderForAgent(history, note, true), opts.signal, opts.timeoutMs ?? TEXT_TIMEOUT_MS, mediaBlocks(opts.attachments));
     const parsed = resultOf(out);
     if (!parsed) throw new Error('claude -p returned something that is not JSON');
     const text = (parsed.result ?? '').trim();

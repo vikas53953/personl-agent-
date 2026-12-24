@@ -313,8 +313,9 @@ test('D-10: the workings part says how words and deliveries reach him, stays sho
   assert.match(workings, /It is delivered once/);
   assert.match(workings, /That line is the confirmation/);
   // Before this change the whole prompt was 12,040 characters. It may grow by about 600, no more.
-  // 19 Dec 2026: one more line, for the diary look-up (recall), about 140 characters.
-  assert.ok(AGENT_PROMPT.length <= 12_040 + 650 + 150, `the prompt is now ${AGENT_PROMPT.length} characters`);
+  // 19 Dec 2026: one more line, for the diary look-up (recall), about 140 characters; two lines for price traps and the
+  // morning brief (page v10, C4 and G16) add about 270 more; 25 Dec: no / command, 50.
+  assert.ok(AGENT_PROMPT.length <= 12_040 + 650 + 280 + 200, `the prompt is now ${AGENT_PROMPT.length} characters`);
   // Nothing from the recording is wired in as a phrase to avoid.
   assert.ok(!/take your time|page is up|broken on your end|one word|stll/i.test(workings));
   // No "never say" list of its own: the only one is in his part.

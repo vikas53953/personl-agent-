@@ -249,3 +249,29 @@ test('R4: a plain "forget" only puts his line and the agent\'s replies about it 
   await tool(k, 'bring that back', '', 'bring_back', {}, 'nothing there');
   assert.deepEqual(chat(k.store).filter((x) => /pune|startup|quit/i.test(x)), []);
 });
+
+// From the rerun on the test bot (25 Dec 2026, chat 61 and 62).
+test('R5: what a look-up found stays in the chat the model reads and is never shown to him', async () => {
+  const k = await paired();
+  k.store.addMessage('telegram', { role: 'user', text: 'team offsite is in jaipur this year' }, D(1));
+  k.store.addMessage('telegram', { role: 'user', text: 'no wait it moved, udaipur not jaipur' }, D(1));
+  for (let i = 0; i < 25; i++) k.store.addMessage('telegram', { role: 'user', text: `filler line ${i}` }, D(2));
+  k.hands.steps.push(async (call) => {
+    await call('recall', { queries: ['team offsite'] });
+    return 'udaipur. it was jaipur first, then you said it moved';
+  });
+  await k.app.enqueue(say('where is the team offsite?'));
+  const stored = chat(k.store).filter((x) => x.startsWith('assistant:')).pop() ?? '';
+  assert.match(stored, /Looked up in what he wrote before: .*udaipur not jaipur/);
+  const shownToHim = JSON.stringify(k.channel);
+  assert.doesNotMatch(shownToHim, /Looked up in what he wrote before/);
+});
+
+test('R6: a bare "erase it for good" stays in the chat, so the chat still shows that he asked for it', async () => {
+  const k = await paired();
+  await tool(k, 'remember my salary is 40 lakh', '[[REMEMBER {"fact":"Salary is 40 lakh."}]]', 'remember', { fact: 'Salary is 40 lakh.' });
+  await tool(k, 'now erase it for good', '[[FORGET {"n":1,"erase":true}]]', 'erase', { n: 1, known: true }, 'gone for good');
+  const c = chat(k.store);
+  assert.ok(c.some((x) => /now erase it for good/.test(x)), 'his asking line is gone');
+  assert.ok(!c.some((x) => /40 lakh/.test(x)));
+});
