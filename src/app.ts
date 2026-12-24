@@ -2194,8 +2194,10 @@ export class App {
           this.store.audit('memory', `diary look-up: ${found.length} line(s) found`);
           // What was found stays in the chat the model reads (never shown to him), so its next answer still knows where this
           // one came from (rerun of 25 Dec 2026: a right answer was taken back one message later as "made up").
-          if (found.length > 0 && !own.lines.some((l) => LOOKED_UP.test(l)))
-            own.lines.push(`${LOOKED_UP_HEAD}${found.slice(-4).map((l) => JSON.stringify(l.text.length > 160 ? `${l.text.slice(0, 160)}...` : l.text)).join(' | ')}`);
+          // Only lines that say something: a stray "ok" or "back" that a weak match found is not worth keeping.
+          const worth = found.filter((l) => l.text.split(/\s+/).filter(Boolean).length >= 3);
+          if (worth.length > 0 && !own.lines.some((l) => LOOKED_UP.test(l)))
+            own.lines.push(`${LOOKED_UP_HEAD}${worth.slice(-4).map((l) => JSON.stringify(l.text.length > 160 ? `${l.text.slice(0, 160)}...` : l.text)).join(' | ')}`);
           return recallNote(found, this.tz);
         }
         case 'web_search': {

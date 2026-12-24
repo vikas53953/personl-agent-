@@ -125,9 +125,12 @@ export function recall(store: Store, queries: readonly string[], before?: number
 export function recallWithAfter(store: Store, queries: readonly string[], before?: number): DiaryLine[] {
   const hits = recall(store, queries, before);
   const all = new Map(hits.map((h) => [h.id, h] as const));
-  for (const h of hits)
+  for (const h of hits) {
+    // A one or two word line ("back", "ok") is nothing a later line would correct.
+    if (h.text.split(/\s+/).filter(Boolean).length < 3) continue;
     for (const n of store.ownLinesAfter(h.id, AFTER, before))
       if (!secretLine(n.text) && !all.has(n.id)) all.set(n.id, { id: n.id, at: n.at, text: n.text.length > MAX_LINE ? `${n.text.slice(0, MAX_LINE)}...` : n.text });
+  }
   return [...all.values()].sort((a, b) => a.id - b.id);
 }
 
