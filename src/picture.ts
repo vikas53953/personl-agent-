@@ -311,16 +311,32 @@ export function browserRenderer(bin: string | undefined = findBrowser(), warm?: 
     const size = clampSize(width, height);
     const kind = pageKind(html);
     const at = (s: { width: number; height: number }) => drawBest((motion) => drawOnce(bin, wrapHtml(html, s, motion), s, signal, warm, note), kind);
-    const first = await at(size);
-    if (size.height >= PICTURE_MAX.height) return first;
+    if (size.height >= PICTURE_MAX.height) return await at(size);
     // The brain guesses the height of its page. A page longer than the guess was cut off at the bottom:
     // it is drawn once more on a taller sheet to see where it really ends, and then at that height.
     const tall = { width: size.width, height: Math.min(PICTURE_MAX.height, Math.max(size.height * 2, size.height + 1200)) };
+    // Taken again while the browser had not drawn the frame yet: an empty tall sheet would pass a cut-off page as fitting.
+    const drawTall = () => drawPainted(() => drawOnce(bin, wrapHtml(html, tall, 'end'), tall, signal, warm), PAINT_TRIES);
+    // 25 Dec 2026: both sheets are drawn side by side (two browsers may draw at once, DRAWING_MAX). On his PC one start
+    // of the browser took 2 to 18 s, and the two one after the other were the largest part of a picture's wait.
+    // Only with AGENT_DRAW_TOGETHER=1, until a run on his PC shows it is no worse: without it, one after the other as before.
+    const together = process.env.AGENT_DRAW_TOGETHER?.trim() === '1';
+    const ahead = together ? drawTall().then((r) => ({ r }), (e: unknown) => ({ e })) : undefined;
+    let first: Uint8Array;
+    try {
+      first = await at(size);
+    } catch (e) {
+      await ahead; // never left running behind a failed picture
+      throw e;
+    }
     let fit: number | undefined;
     let long: Uint8Array | undefined;
     try {
-      // Taken again while the browser had not drawn the frame yet: an empty tall sheet would pass a cut-off page as fitting.
-      [long] = await drawPainted(() => drawOnce(bin, wrapHtml(html, tall, 'end'), tall, signal, warm), PAINT_TRIES);
+      if (ahead) {
+        const got = await ahead;
+        if ('e' in got) throw got.e;
+        [long] = got.r;
+      } else [long] = await drawTall();
       fit = fitHeight(first, long, size.height);
     } catch (e) {
       if (signal?.aborted) throw e;
