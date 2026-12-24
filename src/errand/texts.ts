@@ -194,7 +194,8 @@ export function pressCard(c: { words: string; host: string; to?: string; hidden?
     ...(c.to && c.to !== c.host ? [CARD_LINES.goesTo(c.to)] : []),
     // Never "Filled in: nothing." when values go: the hidden ones are said below.
     ...(c.filled.length ? [CARD_LINES.filled] : hidden ? [] : [CARD_LINES.filledNothing]),
-    ...c.filled.map((f) => `- ${quoteSafe(f.label) || 'a field'}: ${f.value === '' ? '(empty)' : `"${quoteSafe(f.value)}"`}${f.length !== undefined ? ` (cut here; ${f.length} characters in all)` : ''}`),
+    // A label that ends in its own colon ("Customer name:") is shown with one.
+    ...c.filled.map((f) => `- ${quoteSafe(f.label).replace(/\s*:+\s*$/, '') || 'a field'}: ${f.value === '' ? '(empty)' : `"${quoteSafe(f.value)}"`}${f.length !== undefined ? ` (cut here; ${f.length} characters in all)` : ''}`),
     ...(hidden ? [CARD_LINES.hiddenValues(hidden)] : []),
     ...(note ? [CARD_LINES.note(note)] : []),
     CARD_LINES.until(formatTime(expires, tz)),

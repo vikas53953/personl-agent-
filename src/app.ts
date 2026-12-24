@@ -776,7 +776,8 @@ export class App {
   /** True while a message of his is being worked on or waits in line. Only looked at; it changes nothing. */
   get working(): boolean {
     // An errand goes on after the run that started it (Sprint 6): until it is over, work is going on.
-    return this.wholes.size > 0 || this.lined.size > 0 || (this.errand !== undefined && !this.errand.e.over);
+    // Held until its last words are out: an errand that is closing still has its result to send.
+    return this.wholes.size > 0 || this.lined.size > 0 || this.errand !== undefined;
   }
 
   /** Resolves when every message taken so far has been handled. For shutdown. */
@@ -2786,7 +2787,7 @@ export class App {
           if (outside || history.some((h) => h.tainted)) {
             errandCards.push(req);
             this.store.audit('approval', 'hands: an errand asked for with outside text in view; a start card, no check by a model');
-            return 'Text he did not write is in view, so nothing is opened yet: the app shows him a card with the whole task, and it waits for his tap. Say that it waits for his tap.';
+            return 'Text he did not write is in view, so nothing is opened yet and nothing is filled in: the app shows him a card with the whole task, and it waits for his tap. Say only that the card waits for his tap; nothing has been done yet.';
           }
           const yes =
             checkable &&
@@ -2799,7 +2800,7 @@ export class App {
             // Text he did not write may have come into view while the check ran: then the card after all.
             if (outside || history.some((h) => h.tainted)) {
               errandCards.push(req);
-              return 'Text he did not write is in view, so nothing is opened yet: the app shows him a card with the whole task, and it waits for his tap. Say that it waits for his tap.';
+              return 'Text he did not write is in view, so nothing is opened yet and nothing is filled in: the app shows him a card with the whole task, and it waits for his tap. Say only that the card waits for his tap; nothing has been done yet.';
             }
             const line = this.beginErrand(req, m.channel, m.senderId, false);
             if (!line) throw new ToolRefused('Nothing was started: an errand is already running. He can end it with /stop.');
