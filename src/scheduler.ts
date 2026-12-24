@@ -8,6 +8,9 @@ import type { Brief, BriefWriter } from './brief.js';
 import { deliveryChannel } from './channels/whatsapp/service.js';
 import { ONE_MESSAGE, dropFired, expireFired, expireUndo, firedButtons, newToken, noteFired, noteFiredMessage } from './reminder-taps.js';
 import type { Friend } from './followups.js';
+import type { Watchers } from './watchers.js';
+import type { Receipts } from './receipts.js';
+import type { ErrandMail } from './errand-mail.js';
 import { BRIEF_MARK, type Dash, type Dashboard } from './dashboard.js';
 import type { TrapWatch } from './trap-watch.js';
 import { addWaited, clearWaited } from './poll.js';
@@ -69,6 +72,12 @@ export class Scheduler {
     private opts: SchedulerOptions = {},
     /** M5: follow-ups and the daily check-in. Without one, nothing here changes. */
     private friend?: Friend,
+    /** Sprint 5 (CR-9): watchers and calendar clash flags. Without one, nothing here changes. */
+    private watchers?: Watchers,
+    /** Sprint 5 (CR-10, S5-R2): the bounce checks after a mail went out. Without one, nothing here changes. */
+    private receipts?: Receipts,
+    /** Sprint 6 (CR-14, S6-A4): new mail at Jigri's own address, looked for every 30 minutes. Without one, nothing here changes. */
+    private errandMail?: ErrandMail,
   ) {}
 
   start(): void {
@@ -122,7 +131,34 @@ export class Scheduler {
       if (this.opts.buttons) await this.expireButtons(owner, now);
       // A trap he set goes out the moment it fires. Not waited for: a slow price page must not hold a reminder.
       void this.opts.traps?.tick(async (text) => void (await this.send(owner, text)));
-      await this.friend?.tick(now, this.opts.poll ? async (text) => addWaited(this.store, text, now) : async (text) => void (await this.send(owner, text)));
+      // The id of the message on Telegram, so his thumbs on a line sent on its own can find it (S5-F5). With the poll on, the line waits for his brief instead.
+      await this.friend?.tick(
+        now,
+        this.opts.poll
+          ? async (text) => {
+              addWaited(this.store, text, now);
+              return undefined;
+            }
+          : async (text) => {
+              const went = await this.send(owner, text);
+              return went.channel === 'telegram' ? went.id : undefined;
+            },
+      );
+      // S5-W9: the checks themselves run off to the side and are never waited for here; this only starts them
+      // and sends the lines that are ready. An alert is kept in the chat marked as written from outside text.
+      await this.watchers?.tick(now, async (text, how) => {
+        await this.send(owner, text, how?.kept ?? text, undefined, how);
+      });
+      // S5-R2: the same way: the inbox checks run off to the side; a correction that is ready goes out, kept in the chat as an app line,
+      // marked as written from outside text when the mail's card was (it carries that card's address).
+      await this.receipts?.tick(now, async (text, how) => {
+        await this.send(owner, text, text, undefined, how?.outside ? { outside: true } : {});
+      });
+      // S6-A4: the look for new mail at its own address runs off to the side; a line that is ready goes out in the app's own words,
+      // kept in the chat marked as written from outside text (a sender and a subject are other people's words), so it never acts.
+      await this.errandMail?.tick(now, async (text) => {
+        await this.send(owner, text, text, undefined, { outside: true });
+      });
       if (this.opts.dashboard) await this.maybeDash(owner, now, quiet, this.opts.dashboard);
       else await this.maybeBrief(owner, now, quiet);
     } catch (e) {
@@ -315,8 +351,18 @@ export class Scheduler {
    * falls back to the main channel, so a reminder never waits on WhatsApp.
    * `rows` are buttons for Telegram only: on any other channel the message goes out without them.
    * Returns where it went, the id of the message there, and whether it carried the buttons.
+   * `how` (Sprint 5, a watcher's lines): `outside` keeps it in the chat marked as written from text he did not
+   * write (law 4), `sources` says the text is the app's own Sources block, `unkept` leaves it out of the chat.
    */
-  private async send(owner: string, text: string, kept = text, rows?: Button[][], tainted = false): Promise<{ channel: Channel; id: string | undefined; buttons: boolean }> {
+  private async send(
+    owner: string,
+    text: string,
+    kept = text,
+    rows?: Button[][],
+    /** How it is kept; `true` alone means written from outside text. */
+    mark: { outside?: boolean; sources?: boolean; unkept?: boolean } | boolean = {},
+  ): Promise<{ channel: Channel; id: string | undefined; buttons: boolean }> {
+    const how = typeof mark === 'boolean' ? { outside: mark } : mark;
     let channel = this.channel.channel;
     let to = owner;
     const here = deliveryChannel(this.store);
@@ -325,7 +371,7 @@ export class Scheduler {
     let id: string | undefined;
     if (hereOwner) {
       try {
-        id = await this.channel.send({ channel: here, to: hereOwner, text });
+        id = await this.channel.send({ channel: here, to: hereOwner, text, ...(how.sources ? { sources: true } : {}) });
         channel = here;
         to = hereOwner;
         sent = true;
@@ -334,9 +380,9 @@ export class Scheduler {
       }
     }
     const buttons = !sent && channel === 'telegram' && rows !== undefined;
-    if (!sent) id = await this.channel.send({ channel, to, text, ...(buttons ? { buttonRows: rows } : {}) });
+    if (!sent) id = await this.channel.send({ channel, to, text, ...(buttons ? { buttonRows: rows } : {}), ...(how.sources ? { sources: true } : {}) });
     try {
-      this.store.addMessage(channel, { role: 'assistant', text: kept, ...(tainted ? { tainted: true } : {}) }, this.now());
+      if (!how.unkept) this.store.addMessage(channel, { role: 'assistant', text: kept, ...(how.outside ? { tainted: true } : {}) }, this.now());
     } catch {
       // It went out. A store that is busy must not make it go out a second time.
     }

@@ -3,3 +3,6 @@
 # The spec and guides are compared word for word by tests: same line endings everywhere.
 *.md text eol=lf
 *.service text eol=lf
+# Sprint 6: the secure page's script and style are hashed into its content policy (src/vault-page.ts): a checkout with
+# CRLF would change those bytes. The page is built with LF whatever the checkout does, and kept LF here too.
+*.html text eol=lf

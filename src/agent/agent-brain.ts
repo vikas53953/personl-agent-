@@ -1,3 +1,4 @@
+import type { Extra } from '../extras.js';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { removeDir } from '../temp-sweep.js';
@@ -101,6 +102,8 @@ export class AgentBrain implements HandsRunner, Brain {
     /** Arguments put before the brain's own. Tests run a script in place of Claude Code with it. */
     private pre: string[] = [],
     laneCount = LANES,
+    /** Sprint 6, milestone 4: read_mail has the box "jigri" (its own mail address is on). Off: as before that feature. */
+    private jigri = false,
   ) {
     const lanesWarm = warmLanes();
     const deepWarm = warmDeepLanes();
@@ -135,6 +138,8 @@ export class AgentBrain implements HandsRunner, Brain {
   leadDot = process.env.AGENT_LEAD_DOT?.trim() === '1';
   /** The answer is taken at the end of the model's last message, not at Claude Code's closing line a few seconds later. */
   earlyEnd = false;
+  /** The extras of Sprints 4 and 5 that are switched off (src/extras.ts): left out of the prompt and the tools. Set before the first process starts. */
+  without: readonly Extra[] = [];
 
   /** The first lane's tool folder. */
   get host(): HandsHost {
@@ -165,7 +170,7 @@ export class AgentBrain implements HandsRunner, Brain {
   private settings(lane: number, token: string): string {
     const host = (this.lanes[lane] ?? this.lanes[0]!).host;
     const config = join(this.cwd, `hands-${lane}-${++this.spawned}.json`);
-    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.poke ? { HANDS_POKE: '1' } : {}), ...(this.lead ? { HANDS_LEAD: '1' } : {}) } };
+    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.jigri ? { HANDS_TOOLS: 'jigri' } : {}), ...(this.poke ? { HANDS_POKE: '1' } : {}), ...(this.lead ? { HANDS_LEAD: '1' } : {}), ...(this.without.length ? { HANDS_WITHOUT: this.without.join(',') } : {}) } };
     writeFileSync(config, JSON.stringify({ mcpServers: { [HANDS_SERVER]: server } }), { mode: 0o600 });
     return config;
   }
@@ -186,14 +191,14 @@ export class AgentBrain implements HandsRunner, Brain {
       '--tools', '',
       '--mcp-config', config,
       '--strict-mcp-config',
-      '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS], this.poke, this.lead)),
+      '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS], { poke: this.poke, lead: this.lead, without: this.without })),
       '--setting-sources', 'project',
       '--disable-slash-commands',
       '--no-session-persistence',
       '--permission-prompts', 'none',
       '--max-turns', String(MAX_STEPS),
       '--effort', effort,
-      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.leadDot),
+      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.without, this.leadDot),
       ...STREAM_ARGS,
       // Live status: the output also says when the model starts a tool call, not only when the call is written out in full.
       // A long picture page then shows its step while it is still being written.
@@ -216,7 +221,7 @@ export class AgentBrain implements HandsRunner, Brain {
       '--permission-prompts', 'none',
       '--max-turns', '1',
       '--effort', this.effort,
-      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.leadDot),
+      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.without, this.leadDot),
       ...STREAM_ARGS,
     ];
     if (this.model) a.push('--model', this.model);

@@ -14,6 +14,7 @@ const WORDS: Record<string, string> = {
   web_search: 'searching the web',
   send_picture: 'drawing the picture',
   send_file: 'writing the file',
+  send_pdf: 'making the pdf',
   read_mail: 'checking your mail',
   read_calendar: 'checking your calendar',
   think_deeper: 'thinking it through',

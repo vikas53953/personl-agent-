@@ -163,6 +163,10 @@ export class ClaudeProc {
     private warm = false,
     /** How many started processes wait at once. Two serve two requests that come within a start time of each other. */
     private keep = 1,
+    /** More environment for every process started (the errand's runner sets its tool wait). The CLAUDE.md switch is always on. */
+    private extraEnv: NodeJS.ProcessEnv = {},
+    /** The environment to start from in place of the app's whole one (the errand's runner gets a short allow-list). */
+    private baseEnv?: () => NodeJS.ProcessEnv,
   ) {}
 
   /** Start the spare now, so even the first message is fast. A spare that went stale (a sleep of the PC) is replaced. */
@@ -326,7 +330,7 @@ export class ClaudeProc {
     const t1 = Date.now();
     const [argv, tag, gone] = Array.isArray(how) ? [how, undefined, undefined] : [how.args, how.tag, how.ended];
     // No shell: arguments are passed as-is, so chat text can never become a command.
-    const child = spawnOff(this.bin, argv, { cwd: this.cwd, env: claudeEnv(), killWaitMs: KILL_WAIT_MS });
+    const child = spawnOff(this.bin, argv, { cwd: this.cwd, env: claudeEnv({ ...(this.baseEnv ? this.baseEnv() : process.env), ...this.extraEnv }), killWaitMs: KILL_WAIT_MS });
     child.onSlow = (what, ms) => this.slow(what === 'start' ? 'starting a process, off the bot\'s own thread,' : 'ending a process tree, off the bot\'s own thread,', ms);
     this.slow(`handing a process start over (its settings ${t1 - t0} ms)`, Date.now() - t0);
     const r: Running = { child, tag, stdout: '', startedAt: Date.now(), marked: false, hasResult: false, ended: undefined, onEnd: undefined, onLine: undefined, fed: 0 };

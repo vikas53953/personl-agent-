@@ -262,8 +262,9 @@ test('S2-M2: Approve makes one POST to messages/send with an RFC 2822 message bu
   assert.equal(body, MAIL_JSON.body.replace(/\n/g, '\r\n'));
   const p = s.store.getProposal(card!.id)!;
   assert.equal(p.status, 'sent');
-  assert.equal(s.channel.edits.at(-1)?.text, MAIL_CARD.replace(/Nothing is sent until.*$/, 'Sent at 3:14 pm.'));
-  assert.equal(s.store.recentMessages(1)[0]?.text, 'Card result: sent');
+  // Sprint 5 (S5-R1): the receipt names the address and says that whether it arrived is not known; the chat's app line says so too.
+  assert.equal(s.channel.edits.at(-1)?.text, MAIL_CARD.replace(/Nothing is sent until.*$/, 'Sent at 3:14 pm to sharma@example.com. Gmail took it; I cannot see whether it arrived or was read.'));
+  assert.equal(s.store.recentMessages(1)[0]?.text, 'Card result: sent (Gmail took it; whether it arrived is not known)');
   const rows = s.store.auditRows();
   assert.ok(rows.some((r) => r.kind === 'approval' && r.detail === `approved mail ${p.id}`));
   assert.ok(rows.some((r) => r.kind === 'send' && r.detail === `mail ${p.id} done`));
@@ -343,7 +344,8 @@ test('S2-M3: "kal 5 baje dentist" on Fri 11 Dec 20:00 IST (the contract says "Th
     start: { dateTime: '2026-12-12T17:00:00', timeZone: 'Asia/Kolkata' },
     end: { dateTime: '2026-12-12T18:00:00', timeZone: 'Asia/Kolkata' },
   });
-  assert.equal(s.channel.edits.at(-1)?.text.split('\n').at(-1), 'Added at 8:00 pm.');
+  // Sprint 5 (S5-R1): the receipt says what was added and when. Google gave no link here, so none is shown.
+  assert.equal(s.channel.edits.at(-1)?.text.split('\n').at(-1), 'Added at 8:00 pm: Dentist, Sat 12 Dec, 5:00 pm.');
   assert.equal(s.store.getProposal(card.id)!.status, 'sent');
   assert.ok(!auditText(s).includes('Dentist'));
 });

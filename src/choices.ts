@@ -71,12 +71,26 @@ export function choicesOf(replyText: string): string[] | undefined {
   return options;
 }
 
-/** Up to three short options in one row; otherwise two per row. */
-export function choiceRows(token: string, options: string[]): Button[][] {
+/** S4-T3: the last button under every question, put there by the app. A tap on it is his words "Something else". */
+export const SOMETHING_ELSE = 'Something else';
+
+/** The answers as he gets them: the brain's own, then "Something else", unless the brain gave that one itself. */
+export function withElse(options: string[]): string[] {
+  // "something else?" and "Something else." are the same button to the eye.
+  const same = (o: string) => o.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() === SOMETHING_ELSE.toLowerCase();
+  return options.some(same) ? options : [...options, SOMETHING_ELSE];
+}
+
+/**
+ * The brain's options, up to three short ones in one row, otherwise two per row. Then "Something else" on a row
+ * of its own, with the index after the last option (see withElse: the set is kept with it at that place).
+ */
+export function choiceRows(token: string, options: string[], plusElse = true): Button[][] {
   const buttons = options.map((label, i) => ({ label, data: `ch:${token}:${i}` }));
-  if (buttons.length <= 3 && options.every((o) => [...o].length <= 12)) return [buttons];
   const rows: Button[][] = [];
-  for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
+  if (buttons.length <= 3 && options.every((o) => [...o].length <= 12)) rows.push(buttons);
+  else for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
+  if (plusElse && withElse(options).length > options.length) rows.push([{ label: SOMETHING_ELSE, data: `ch:${token}:${options.length}` }]);
   return rows;
 }
 
@@ -108,6 +122,11 @@ export class Choices {
   private typed = 0;
   /** Which count each of his messages got, so a question answered after he wrote again gets no buttons. */
   private seen = new WeakMap<InboundMessage, number>();
+  /** S5-F1: told of each question that went out with buttons. Set by the app; never throws back here. */
+  onAsked: ((q: { token: string; question: string; options: string[]; at: number; liveMs: number }) => void) | undefined;
+
+  /** S4-T3: the app's own "Something else" button goes under every question. Off: the brain's answers alone, as before it (src/extras.ts). */
+  plusElse = true;
 
   constructor(
     private store: Store,
@@ -166,16 +185,18 @@ export class Choices {
   /**
    * Sends the question with its options and keeps it in the chat. Telegram shows buttons;
    * a channel without buttons (WhatsApp, iMessage) gets the options as a plain last line,
-   * and typing one works as any typed message.
+   * and typing one works as any typed message. On Telegram the app's own "Something else"
+   * is the last button (S4-T3). `replyTo`: the message of his the question quotes (S4-T1).
    */
-  async ask(m: InboundMessage, question: string, options: string[]): Promise<void> {
+  async ask(m: InboundMessage, question: string, options: string[], replyTo?: string): Promise<void> {
+    const quote = replyTo ? { replyTo } : {};
     // Buttons sit under one message only, so a question too long for one goes out as plain text.
     const buttons = m.channel === 'telegram' && question.length <= ONE_MESSAGE;
     const shown = buttons || m.channel === 'telegram' ? question : `${question}\n${options.join(' / ')}`;
     // The chat keeps what he saw, without the directive.
     this.store.addMessage(m.channel, { role: 'assistant', text: shown }, this.now());
     if (!buttons) {
-      await this.channel.send({ channel: m.channel, to: m.senderId, text: shown });
+      await this.channel.send({ channel: m.channel, to: m.senderId, text: shown, ...quote });
       this.store.audit('send', `${m.channel} ${shown.length} chars`);
       return;
     }
@@ -187,11 +208,12 @@ export class Choices {
       }
     }
     const token = randomBytes(4).toString('hex');
-    sets.push({ token, question, options, channel: m.channel, to: m.senderId, at: this.now().getTime() });
+    // Kept with "Something else" in its place, so its tap is found by its index like any other.
+    sets.push({ token, question, options: this.plusElse ? withElse(options) : options, channel: m.channel, to: m.senderId, at: this.now().getTime() });
     this.save(sets);
     let id: string | undefined;
     try {
-      id = await this.channel.send({ channel: m.channel, to: m.senderId, text: question, buttonRows: choiceRows(token, options) });
+      id = await this.channel.send({ channel: m.channel, to: m.senderId, text: question, buttonRows: choiceRows(token, options, this.plusElse), ...quote });
     } catch (e) {
       // The buttons must never cost him the question: it goes once more as plain text, and the set is over.
       this.store.audit('error', `choices not sent with buttons: ${errText(e)}`);
@@ -199,11 +221,18 @@ export class Choices {
       const failed = now.find((s) => s.token === token);
       if (failed) failed.ended = true;
       this.save(now);
-      await this.channel.send({ channel: m.channel, to: m.senderId, text: question });
+      await this.channel.send({ channel: m.channel, to: m.senderId, text: question, ...quote });
       this.store.audit('send', `${m.channel} ${question.length} chars`);
       return;
     }
     this.store.audit('send', `${m.channel} ${question.length} chars, ${options.length} choices`);
+    try {
+      const sent = this.load().find((s) => s.token === token);
+      // He may have written while it was on its way: then it is already answered and not left open.
+      if (sent && !sent.ended && !sent.used) this.onAsked?.({ token, question, options, at: sent.at, liveMs: CHOICES_LIVE_MS });
+    } catch {
+      // a nicety: the question is out and its buttons work whatever this did
+    }
     if (id === undefined) return;
     const after = this.load();
     const mine = after.find((s) => s.token === token);
