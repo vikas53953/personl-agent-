@@ -66,6 +66,22 @@ export class Approvals {
     private executors: Executors,
   ) {}
 
+  /**
+   * A card for exactly this was made at or after `since` and is no longer waiting: he tapped it, it ran out, or a newer
+   * card took its place. One that still waits (shown, or stored when the app stopped) is not counted: a fresh card
+   * for it takes the old one's place, as for any newer turn, so there is never a second one he can tap.
+   */
+  settled(kind: ProposalKind, payload: unknown, since: Date): boolean {
+    const json = canonical(payload);
+    return (['executing', 'sent', 'cancelled', 'expired', 'replaced', 'failed', 'unknown'] as const).some((st) => {
+      try {
+        return this.store.proposalsWith(st).some((p) => p.kind === kind && p.payload === json && p.created.getTime() >= since.getTime());
+      } catch {
+        return false;
+      }
+    });
+  }
+
   /** Cards waiting for a tap whose time has not run out. */
   open(): Proposal[] {
     const t = this.now().getTime();

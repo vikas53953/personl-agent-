@@ -34,4 +34,5 @@ Code checks that never count as done on their own: tests/unit/persist.test.ts.
 
 - Choice buttons under a question ("tea or coffee") stop working at a restart. That is an older, deliberate rule (test BREAK-LIVE-1); changing it is the owner's choice.
 - A photo follow-up carried on after a restart no longer has the photo of the message before it.
-- On WhatsApp a carried-on answer can be tried before the link is up again; it is then sent at the next start.
+- On WhatsApp a carried-on answer can be tried before the link is up again; that answer is then lost (the log says so). Telegram is not affected.
+- Notes on open work are refused while text he did not write is within the last 40 messages. A retelling of such text that outlives that is not caught (same limit as tests P4a, P4b).

@@ -673,26 +673,34 @@ export class App {
     for (const c of left.cutAnswers) {
       try {
         const to = c.m && this.gate.isPaired(c.channel) && this.gate.isOwner(c.channel, c.m.senderId) ? c.m.senderId : undefined;
-        if (c.rest.length > 0 && to) {
-          for (const part of c.rest) await this.channel.send({ channel: c.channel, to, text: part });
+        // Counted before anything leaves: a start that dies or fails here still counts, so it is tried at no more than RESUME_TRIES starts.
+        if (to && !c.spent && (c.rest.length > 0 || c.cards)) this.work.triedOut(c.id);
+        if (c.rest.length > 0 && to && !c.spent) {
+          // Each part is counted as it is confirmed, so a start that dies in the middle sends none of them twice.
+          for (const part of c.rest) {
+            await this.channel.send({ channel: c.channel, to, text: part });
+            this.work.sentOut(c.id);
+          }
           this.store.audit('job', `restart: ${c.rest.length} part(s) of an answer that was going out were sent now`);
         } else if (c.rest.length > 0 || !c.known) {
           this.store.addMessage(c.channel, { role: 'assistant', text: c.known ? CUT_ANSWER_NOTE : CUT_PLAIN_NOTE }, this.now());
           this.store.audit('job', 'restart: something was cut off that is not taken up again; the chat says so');
         }
-        if (c.cards && c.m && to) {
+        if (c.cards && c.m && to && !c.spent) {
           const kept = JSON.parse(c.cards) as { requests?: { at: string; repeat: ReminderRequest['repeat']; text: string; urgent: boolean }[]; write?: WriteRequest; tainted?: boolean };
-          const requests = (kept.requests ?? []).map((r) => ({ ...r, at: new Date(r.at) })).filter((r) => !Number.isNaN(r.at.getTime()));
+          // A card he already tapped before the app stopped is not made again. One that still waits is shown afresh in place of the old one.
+          const requests = (kept.requests ?? [])
+            .map((r) => ({ ...r, at: new Date(r.at) }))
+            .filter((r) => !Number.isNaN(r.at.getTime()) && !this.approvals.settled('reminder', { at: r.at.toISOString(), repeat: r.repeat, text: r.text, urgent: r.urgent }, c.since));
+          const write = kept.write && !this.approvals.settled(kept.write.kind, kept.write.payload, c.since) ? kept.write : undefined;
           // Always as from outside text: a card made after a restart is never treated as more trusted than the first one was.
-          await this.propose(c.m, requests, kept.write, true);
+          if (requests.length > 0 || write) await this.propose(c.m, requests, write, true);
           this.store.audit('job', 'restart: the card(s) that were to follow an answer are shown now');
         } else if (c.cards) this.store.addMessage(c.channel, { role: 'assistant', text: CUT_CARD_NOTE }, this.now());
         this.work.settle(c.id, 'done');
       } catch (e) {
-        // It could not be sent now either. The chat says where things stand, and it is not tried at every start.
-        this.store.addMessage(c.channel, { role: 'assistant', text: CUT_ANSWER_NOTE }, this.now());
-        this.work.settle(c.id, 'done');
-        this.store.audit('error', `restart: ${errText(e)}`);
+        // It could not be sent now either: the row stays open, and the next start tries the rest once more (RESUME_TRIES in all).
+        this.store.audit('error', `restart: the rest of an answer could not be sent now (${errText(e)})`);
       }
     }
     if (left.gaveUp.length === 0) return;
@@ -1156,7 +1164,11 @@ export class App {
     // the lookup still runs (it only reads), and anything else it asked for is named, not done.
     const own = tainted
       ? { text: '', lines: /\[\[(REMIND|REMEMBER|FORGET)\b/.test(this.loud(reply.text)) ? [TEXT.taintedOff] : [], set: [], ids: [] }
-      : this.applyOwnDirectives(reply.text, m.forwarded === true, m.text, m.viaTap !== true && !m.text.startsWith(VOICE_PREFIX));
+      : m.resumed?.rowIn && this.work.steps(m).own
+        ? // Carried on after a restart: the reply that was cut off had already set and kept what his words ask for. Its lines are only taken out here.
+          { text: clean(extractMemory(extractReminders(reply.text, this.tz, this.now()).text, this.store.facts()).text), lines: [], set: [], ids: [] }
+        : this.applyOwnDirectives(reply.text, m.forwarded === true, m.text, m.viaTap !== true && !m.text.startsWith(VOICE_PREFIX));
+    if (!tainted && (own.set.length > 0 || own.lines.length > 0)) this.work.ownDone(m);
     const setByOwn = own.set;
     if (!query && !asked) {
       // M3: this reply saw his own words only, so a question in it may carry its answers as buttons (src/choices.ts).
@@ -1865,13 +1877,19 @@ export class App {
     const shownTasks = this.store.openTasks();
     // Carried on after a restart: what the run that was cut off had already done for this same message.
     const before = m.resumed?.rowIn ? this.work.steps(m) : {};
+    // Law 4: the run that was cut off had read text he did not write. This run starts from there, whatever the chat rows show.
+    if (before.outside) {
+      outside = true;
+      fromUntrusted = true;
+    }
+    let warnedCancel = false;
     /** A picture or file asked for again on a carried-on message is held back once: the run is told what he already has. */
     let warned = false;
     const heldBack = (kind: 'picture' | 'file'): void => {
       const had = before.sent ?? [];
       if (warned || had.length === 0) return;
       warned = true;
-      const list = had.map((x) => `a ${x.kind}${x.label ? ` ("${x.label}")` : ''}${x.sent ? '' : ', which was going out when the app stopped and may not have reached him'}`).join('; ');
+      const list = had.map((x) => `a ${x.kind}${x.label && !before.outside ? ` ("${x.label}")` : ''}${x.sent ? '' : ', which was going out when the app stopped and may not have reached him'}`).join('; ');
       throw new ToolRefused(`Not sent. Before the restart this same message of his already got: ${list}. If this ${kind} is that one again, do not send it: he has it (or ask him in one short line whether it arrived). Only if his message asks for a further, different ${kind} call the tool once more.`);
     };
     const stopped = () => epoch !== this.epoch || !open || job.cancelled;
@@ -2208,6 +2226,7 @@ export class App {
           if (texts.length === 0) throw new ToolRefused('The search failed just now. Tell him it did not work; do not answer from memory as if it had.');
           webText = texts.join('\n');
           webTexts.push(...texts);
+          this.work.sawOutside(m);
           outside = true;
           fromUntrusted = true;
           this.store.audit('web', 'hands: web text read; reminders and memory go by his own words only from here');
@@ -2240,6 +2259,7 @@ export class App {
           } finally {
             this.landed(ctl);
           }
+          this.work.sawOutside(m);
           outside = true;
           fromUntrusted = true;
           const who = asked.kind === 'mail' ? 'Anyone can send him a mail' : 'Anyone can send him an invite';
@@ -2313,15 +2333,22 @@ export class App {
           // Gone meanwhile (a run beside this one, a Cancel tap, or it went off): nothing to do, and the model is told so.
           const job = shown ? this.store.getJob(shown.id) : undefined;
           if (!job) throw new ToolRefused('There is no such number in the list you were shown, or that reminder is already gone. Nothing was changed.');
+          // Carried on after a restart: the run that was cut off had already cancelled for these same words of his. Held back once.
+          if (before.cancelled && !warnedCancel) {
+            warnedCancel = true;
+            throw new ToolRefused(`Not cancelled. Before the restart this same message of his already had ${before.cancelled === 1 ? 'one reminder' : `${before.cancelled} reminders`} cancelled: gone from the list you were shown. Only if his message asks for a further one to go, call the tool once more.`);
+          }
           // Words of a reminder that came from outside text are not put in front of the check either.
           await ownAsks(`cancel his reminder ${job.outside ? '' : `${JSON.stringify(job.text)} `}that is due ${formatWhen(job.dueAt, this.tz)}.`, cmd);
           if (!this.store.getJob(job.id)) throw new ToolRefused('That reminder is already gone. Nothing was changed.');
           this.dropReminder(job.id);
+          this.work.cancelled(m);
           acted = true;
           // The app's own line under the reply, and so in the chat the model reads, once (reminders() writes its own for /reminders).
           // The words of a reminder that came from outside text are not handed back to the brain, and the run counts as having read such text from here on.
           const words = job.outside ? `the reminder due ${formatWhen(job.dueAt, this.tz)}` : job.text;
           if (job.outside) {
+            this.work.sawOutside(m);
             outside = true;
             fromUntrusted = true;
           }
@@ -2360,7 +2387,8 @@ export class App {
         case 'work_note': {
           // Its own note of where longer work stands. Never beside a forwarded message, a photo or a file: the list is not shown there either.
           if (fwd || media) return 'Not noted: a forwarded message, a photo or a file is in view.';
-          return takeTaskNote(this.store, shownTasks, a, outside, this.now());
+          // Law 4: also not while such text stands anywhere in twice the chat the model reads: an answer that retold it can still be in view after its marked rows have left.
+          return takeTaskNote(this.store, shownTasks, a, outside || this.store.recentMessages(HISTORY_TURNS * 2).some((x) => x.tainted), this.now());
         }
         case 'propose_mail':
         case 'propose_event': {
