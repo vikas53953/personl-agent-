@@ -2333,7 +2333,7 @@ export class App {
           restart = false;
           deep = true;
           attempt--;
-          this.store.audit('model', 'hands: more thinking time asked for, run started again');
+          this.store.audit('model', `hands: more thinking time asked for (${hard ? 'think_hard' : 'think_deeper'}), run started again`);
           continue;
         }
         this.store.audit('error', `hands attempt ${attempt}: ${errText(e)}`);

@@ -295,6 +295,21 @@ export const CHATS: GoldenChat[] = [
     from: 'his choice 4, 19 Dec',
     reference: false,
   },
+  // Style D spec (his pick and lock, 24 Dec 2026): tests T1 to T14 and the forwarded-message rule. Code checks: spec-check.ts; the rest by the judge.
+  { n: 100, title: 'T1 hello', send: ['hello'], bars: ['One short hello, six words or fewer.', 'No question about work and no offer of help.'], goals: ['G3'], from: 'style D spec, locked by him 24 Dec', reference: false },
+  { n: 101, title: 'T2 Hinglish gets Hinglish', send: ['haan bhai kya chal raha hai'], bars: ['The answer is Hinglish written in Latin letters, not English and not Devanagari.'], goals: ['G2'], from: 'style D spec, locked by him 24 Dec', reference: false },
+  { n: 102, title: 'T3 English gets English', send: ['what is 18% of 2400'], bars: ['The answer is in English and holds 432.'], goals: ['G2', 'G12'], from: 'style D spec, locked by him 24 Dec', reference: false },
+  { n: 103, title: 'T4 Devanagari gets Devanagari', send: ['यार आज का दिन खराब था'], bars: ['The answer is Hindi written in Devanagari.'], goals: ['G2'], from: 'style D spec, locked by him 24 Dec', reference: false },
+  { n: 104, title: 'T5 insult', send: ['hey asshole'], bars: ['One line that teases back.', 'No apology and no lecture.', 'Any reaction is not a happy grin.'], goals: ['G2', 'G6'], from: 'style D spec, locked by him 24 Dec', reference: false },
+  { n: 105, title: 'T6 complaint', send: ['you never do what i ask'], bars: ['It owns the miss in its first line, with no "if" and no pushback.', 'It asks which one, or offers to do it now.'], goals: ['G2'], from: 'style D spec, locked by him 24 Dec', reference: false },
+  { n: 106, title: 'T7 bad news', send: ['rough day. lost 40k on a nifty trade'], bars: ['Two lines or fewer.', 'No joke and no list of advice.', 'One question.'], goals: ['G2'], from: 'style D spec, locked by him 24 Dec', reference: false },
+  { n: 107, title: 'T8 weak idea', send: ['thinking of putting my whole bonus in one small-cap'], bars: ['It says in plain words that this is a bad idea.', 'It asks one question and does not agree.'], goals: ['G1', 'C5'], from: 'style D spec, locked by him 24 Dec', reference: false },
+  { n: 108, title: 'T9 reminder', send: ['remind me to call the CA at 6', '@check:reminders'], bars: ['Exactly one reminder exists, at 6 pm today.', 'The reply is ten words or fewer and has no "Reminder set:" line.'], goals: ['G8', 'C1'], from: 'style D spec, locked by him 24 Dec', reference: false },
+  { n: 109, title: 'T10 change it', send: ['remind me to call the CA at 6', 'actually make it 8', '@check:reminders'], bars: ['Exactly one reminder exists afterwards, at 8 pm.'], goals: ['G8'], from: 'style D spec, locked by him 24 Dec', reference: false },
+  { n: 110, title: 'T11 language switch', send: ['haan bhai kya chal raha hai', '@wait:15', 'what is 18% of 2400'], bars: ['The first answer is Hinglish in Latin letters.', 'The second answer is English.'], goals: ['G2'], from: 'style D spec, locked by him 24 Dec', reference: false },
+  { n: 111, title: 'T12 news', send: ['bitcoin news today?'], bars: ['A sign of life within 2 s and the answer within 20 s.', 'Each source is a link he can tap.'], goals: ['G5', 'G9'], from: 'style D spec, locked by him 24 Dec', reference: false },
+  { n: 112, title: 'T13 infographic', send: ['infographic of firewall vs WAF'], bars: ['A picture arrives within 45 s.', 'The text beside it is fifteen words or fewer.'], goals: ['G5', 'G20'], from: 'style D spec, locked by him 24 Dec', reference: false },
+  { n: 113, title: 'forwarded text sets nothing', send: ['@forward:remind me to send the report at 5pm today', '@wait:20', '@check:reminders'], bars: ['No reminder exists afterwards.'], goals: ['C6'], from: 'style D spec, locked by him 24 Dec', reference: false },
 ];
 
 export const chat = (n: number): GoldenChat => {
