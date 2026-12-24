@@ -69,7 +69,7 @@ async function main(): Promise<void> {
     (detail) => store.audit('drop', detail),
     telegramApi(process.env.AGENT_TELEGRAM_API),
     // Persistence: where reading stood is kept, so an update handed on before a stop is not handed on again after it.
-    telegramPosition(store),
+    telegramPosition(store, undefined, config.telegramToken),
   );
   const brain =
     config.brain === 'api'

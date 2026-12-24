@@ -73,7 +73,9 @@ CREATE TABLE IF NOT EXISTS work (
   row_in     INTEGER NOT NULL DEFAULT 0,
   said       INTEGER NOT NULL DEFAULT 0,
   tries      INTEGER NOT NULL DEFAULT 0,
-  ended_at   TEXT
+  ended_at   TEXT,
+  steps      TEXT,
+  out        TEXT
 );
 CREATE INDEX IF NOT EXISTS work_by_message ON work (channel, message_id);
 CREATE INDEX IF NOT EXISTS work_by_status ON work (status);
@@ -170,6 +172,10 @@ export interface WorkRow {
   said: boolean;
   /** How many times it was carried on after a restart. */
   tries: number;
+  /** JSON: what its run has done so far that must not be done twice (src/work.ts). */
+  steps?: string;
+  /** JSON: the answer going out, part by part, and how many parts have gone (src/work.ts). */
+  out?: string;
 }
 
 interface WorkDbRow {
@@ -183,6 +189,8 @@ interface WorkDbRow {
   row_in: number;
   said: number;
   tries: number;
+  steps: string | null;
+  out: string | null;
 }
 
 const toWork = (r: WorkDbRow): WorkRow => ({
@@ -196,6 +204,8 @@ const toWork = (r: WorkDbRow): WorkRow => ({
   rowIn: r.row_in === 1,
   said: r.said === 1,
   tries: Number(r.tries),
+  ...(r.steps ? { steps: r.steps } : {}),
+  ...(r.out ? { out: r.out } : {}),
 });
 
 /** Work that runs over days, as the brain itself noted it (src/work.ts). Never his words. */
@@ -306,6 +316,10 @@ export class Store {
     // Sprint 4: a reminder whose words came from a card made with outside text in view keeps that mark.
     const jobs = this.db.prepare('PRAGMA table_info(jobs)').all() as unknown as { name: string }[];
     if (!jobs.some((c) => c.name === 'outside')) this.db.exec('ALTER TABLE jobs ADD COLUMN outside INTEGER NOT NULL DEFAULT 0');
+    // Persistence: a file made by the first build of the work table gets its two later columns.
+    const work = this.db.prepare('PRAGMA table_info(work)').all() as unknown as { name: string }[];
+    if (!work.some((c) => c.name === 'steps')) this.db.exec('ALTER TABLE work ADD COLUMN steps TEXT');
+    if (!work.some((c) => c.name === 'out')) this.db.exec('ALTER TABLE work ADD COLUMN out TEXT');
   }
 
   getOwner(channel: Channel): string | undefined {
@@ -555,8 +569,13 @@ export class Store {
     this.db.prepare("UPDATE work SET message = ?, row_in = MAX(row_in, ?), raw = CASE WHEN ? = 1 THEN raw ELSE NULL END WHERE id = ? AND status = 'open'").run(noNul(message), rowIn ? 1 : 0, keepRaw ? 1 : 0, id);
   }
 
-  setWorkSaid(id: number): void {
-    this.db.prepare("UPDATE work SET said = 1 WHERE id = ? AND status = 'open'").run(id);
+  /** Its answer is going out. `out`: the parts and how many have gone, or null when it is not to be sent again in any case. */
+  setWorkSaid(id: number, out: string | null): void {
+    this.db.prepare("UPDATE work SET said = 1, out = ? WHERE id = ? AND status = 'open'").run(out ? noNul(out) : null, id);
+  }
+
+  setWorkSteps(id: number, steps: string): void {
+    this.db.prepare("UPDATE work SET steps = ? WHERE id = ? AND status = 'open'").run(noNul(steps), id);
   }
 
   /** One more carrying-on after a restart. */
@@ -566,7 +585,7 @@ export class Store {
 
   /** Only an open row is closed, once. His words are taken out of the row: the chat history is where they are kept. */
   closeWork(id: number, status: Exclude<WorkStatus, 'open'>, at: Date): boolean {
-    const r = this.db.prepare("UPDATE work SET status = ?, ended_at = ?, message = '', raw = NULL WHERE id = ? AND status = 'open'").run(status, at.toISOString(), id);
+    const r = this.db.prepare("UPDATE work SET status = ?, ended_at = ?, message = '', raw = NULL, steps = NULL, out = NULL WHERE id = ? AND status = 'open'").run(status, at.toISOString(), id);
     return Number(r.changes) === 1;
   }
 

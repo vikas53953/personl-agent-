@@ -2,6 +2,8 @@ import type { Channel, InboundMessage } from './types.js';
 import type { Store, Task, WorkRow } from './store.js';
 import { formatWhen } from './time.js';
 import { span } from './job-notes.js';
+import { createHash } from 'node:crypto';
+import { isBareCode, isRedirect } from './google/oauth.js';
 
 /**
  * Persistence: Jigri keeps its place across a restart of the bot or of the PC.
@@ -40,24 +42,35 @@ const TASK_KEEP_MS = 30 * 24 * 3_600_000;
 export const CUT_OFF_NOTE = '(The app was restarted while this request of his was being worked on, more than once or too long ago to carry on by itself. It was not finished. What the chat above shows as sent or set is done; the rest is not.)';
 /** What the chat the model reads says about an answer that was going out when the app stopped. */
 export const CUT_ANSWER_NOTE = '(The app was restarted while the answer above was going out. He may not have received all of it.)';
+/** What the chat the model reads says when something was cut off and it is not known how far it got. */
+export const CUT_PLAIN_NOTE = '(The app was restarted while his message above was being handled. That was not finished and is not taken up again by itself.)';
 /** The one line he gets when a request is not carried on by itself any more. */
 export const GAVE_UP_TEXT = 'I restarted in the middle of that and could not finish it. Say continue and I will pick it up.';
+/** The one line he gets when a command that changes something was cut off: it is not run a second time by itself. */
+export const COMMAND_CUT_TEXT = 'I restarted just as that command came in, so I did not run it. Send it once more.';
+/** What the chat the model reads says about cards that could not be shown after a restart. */
+export const CUT_CARD_NOTE = '(A card for his tap was to follow the answer above, but the app was restarted before it was shown. Nothing was set, sent or added.)';
 
-/** Where Telegram reading stood, with the time it was noted. */
-export function telegramPosition(store: Store, now: () => Date = () => new Date()): { get(): number; set(next: number): void } {
+/**
+ * Where Telegram reading stood, with the time it was noted. `bot` names the bot (its token, never kept: only a short
+ * fingerprint of it is), so a position noted for one bot is never used for another.
+ */
+export function telegramPosition(store: Store, now: () => Date = () => new Date(), bot = ''): { get(): number; set(next: number): void } {
+  const key = bot ? `${POSITION_KEY}:${createHash('sha256').update(bot).digest('hex').slice(0, 12)}` : POSITION_KEY;
   return {
     get() {
       try {
-        const v = JSON.parse(store.getKv(POSITION_KEY) ?? 'null') as { next?: unknown; at?: unknown } | null;
+        const v = JSON.parse(store.getKv(key) ?? 'null') as { next?: unknown; at?: unknown } | null;
         if (!v || typeof v.next !== 'number' || !Number.isSafeInteger(v.next) || v.next < 0 || typeof v.at !== 'number') return 0;
-        return now().getTime() - v.at <= POSITION_MAX_MS ? v.next : 0;
+        const age = now().getTime() - v.at;
+        return age >= 0 && age <= POSITION_MAX_MS ? v.next : 0;
       } catch {
         return 0;
       }
     },
     set(next: number) {
       try {
-        store.setKv(POSITION_KEY, JSON.stringify({ next, at: now().getTime() }));
+        store.setKv(key, JSON.stringify({ next, at: now().getTime() }));
       } catch {
         // A busy store: the message was handed on, and its id still keeps it from being answered twice.
       }
@@ -67,11 +80,14 @@ export function telegramPosition(store: Store, now: () => Date = () => new Date(
 
 /** The fields of a message that can be written down. Bytes, fetchers and a tap are never kept. */
 function plain(m: InboundMessage): string {
+  // A Google sign-in address or code is used once and kept nowhere (see App.handle): its row holds no text.
+  const secret = isRedirect(m.text.trim()) || isBareCode(m.text.trim());
   return JSON.stringify({
     channel: m.channel,
     senderId: m.senderId,
-    text: m.text,
+    text: secret ? '' : m.text,
     at: m.at.toISOString(),
+    ...(secret ? { secret: true } : {}),
     ...(m.chatId !== undefined ? { chatId: m.chatId } : {}),
     ...(m.messageId !== undefined ? { messageId: m.messageId } : {}),
     ...(m.joinedIds?.length ? { joinedIds: m.joinedIds } : {}),
@@ -81,7 +97,7 @@ function plain(m: InboundMessage): string {
   });
 }
 
-function fromPlain(json: string): InboundMessage | undefined {
+function fromPlain(json: string): (InboundMessage & { secret?: boolean }) | undefined {
   try {
     const o = JSON.parse(json) as Record<string, unknown>;
     const channel = o.channel;
@@ -89,29 +105,68 @@ function fromPlain(json: string): InboundMessage | undefined {
     if (typeof o.senderId !== 'string' || typeof o.text !== 'string' || typeof o.at !== 'string') return undefined;
     const at = new Date(o.at);
     if (Number.isNaN(at.getTime())) return undefined;
-    const m: InboundMessage = { channel, senderId: o.senderId, text: o.text, at };
+    const m: InboundMessage & { secret?: boolean } = { channel, senderId: o.senderId, text: o.text, at };
     if (typeof o.chatId === 'string') m.chatId = o.chatId;
     if (typeof o.messageId === 'string') m.messageId = o.messageId;
     if (Array.isArray(o.joinedIds) && o.joinedIds.every((x) => typeof x === 'string')) m.joinedIds = o.joinedIds as string[];
     if (o.forwarded === true) m.forwarded = true;
     if (o.viaTap === true) m.viaTap = true;
     if (o.unsupported === true) m.unsupported = true;
+    if (o.secret === true) m.secret = true;
     return m;
   } catch {
     return undefined;
   }
 }
 
-/** A command is answered by the app in one step and is never carried on: run twice, "/memory forget 2" would drop two facts. */
-const isCommand = (text: string): boolean => /^\s*\/[a-z]+(@\w+)?(\s|$)/i.test(text);
+/** Commands that only show something: run a second time they change nothing, so one cut off by a restart is simply answered. */
+const READ_ONLY = new Set(['reminders', 'status', 'help', 'pending', 'log']);
+/** The name of a command, or undefined. A forwarded message is never a command (law 4), as in App.handle. */
+const commandOf = (m: InboundMessage): string | undefined => (m.forwarded ? undefined : /^\s*\/([a-z]+)(@\w+)?(\s|$)/i.exec(m.text)?.[1]?.toLowerCase());
+
+/** What a run has done for one message that must not be done a second time. Kept on its row while the row is open. */
+export interface Steps {
+  /** What his own words ask for (reminders, facts to keep or drop) has been carried out, all of it, in one step. */
+  own?: boolean;
+  /** Pictures and files: `sent` once the chat app confirmed it, else it was going out when the record was written. */
+  sent?: { kind: 'picture' | 'file'; label: string; sent: boolean }[];
+  /** Cards that are to follow the answer, as JSON the app can make them from again. Taken out once they are shown. */
+  cards?: string;
+}
+
+/** An answer going out: its parts in order, and how many of them the chat app has confirmed. */
+interface Out {
+  parts: string[];
+  sent: number;
+}
+
+/** One request left open by the last run that is not carried on by itself. */
+export interface GivenUp {
+  id: number;
+  m: InboundMessage;
+  rowIn: boolean;
+  /** A command that changes something: he is asked to send it once more. */
+  command: boolean;
+}
+
+/** An answer that was going out when the app stopped. */
+export interface CutAnswer {
+  id: number;
+  m: InboundMessage | undefined;
+  channel: Channel;
+  /** The parts that had not been confirmed as sent, in order. Empty: nothing is known to be missing. */
+  rest: string[];
+  /** False: no parts were on record (a forwarded voice note that had been heard): what was cut off is not known. */
+  known: boolean;
+  /** Cards that were to follow it (Steps.cards). */
+  cards?: string;
+}
 
 export interface Recovered {
   /** His messages to take up again now, oldest first, each marked `resumed`. */
   resume: InboundMessage[];
-  /** Requests that are not carried on any more (cut off too often or too long ago). He is told once. */
-  gaveUp: { channel: Channel; senderId: string; rowIn: boolean }[];
-  /** Answers that were going out when the app stopped. Not sent again. */
-  cutAnswers: { channel: Channel }[];
+  gaveUp: GivenUp[];
+  cutAnswers: CutAnswer[];
   /** When the app was last known to be running before this start. */
   aliveAt: Date | undefined;
 }
@@ -121,6 +176,7 @@ export class WorkLog {
   private ids = new WeakMap<InboundMessage, number>();
   /** Set at shutdown: rows still open then stay open, so the next start carries them on. */
   private frozen = false;
+  private prunedAt = 0;
 
   constructor(
     private store: Store,
@@ -143,17 +199,16 @@ export class WorkLog {
   }
 
   /** Lines of his read as one turn: the last line's row stands for all of them from here, the others are closed into it. */
-  merged(m: InboundMessage): void {
-    if (this.ids.has(m) || m.messageId === undefined) return;
+  join(merged: InboundMessage, lines: readonly InboundMessage[]): void {
+    if (this.ids.has(merged) || lines.length < 2) return;
+    const own = this.ids.get(lines.at(-1)!);
+    if (own === undefined) return;
+    this.ids.set(merged, own);
     try {
-      const own = this.store.openWorkOf(m.channel, m.messageId);
-      if (!own) return;
-      this.ids.set(m, own.id);
-      if (!m.joinedIds?.length) return;
-      this.store.setWorkMessage(own.id, plain(m), false, false);
-      for (const id of m.joinedIds) {
-        const row = this.store.openWorkOf(m.channel, id);
-        if (row && row.id !== own.id) this.store.closeWork(row.id, 'merged', this.now());
+      this.store.setWorkMessage(own, plain(merged), false, false);
+      for (const l of lines.slice(0, -1)) {
+        const id = this.ids.get(l);
+        if (id !== undefined && id !== own) this.store.closeWork(id, 'merged', this.now());
       }
     } catch {
       // as in arrive()
@@ -180,12 +235,86 @@ export class WorkLog {
     }
   }
 
-  /** Its answer is in the chat the model reads and is going out now. */
-  said(m: InboundMessage): void {
+  /** What the run of `m` has done so far. For a message carried on: what the run that was cut off had done. */
+  steps(m: InboundMessage): Steps {
+    const id = this.ids.get(m);
+    if (id === undefined) return {};
+    try {
+      const v = JSON.parse(this.store.getWork(id)?.steps ?? '{}') as Steps;
+      return v && typeof v === 'object' ? v : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private setSteps(m: InboundMessage, change: (s: Steps) => void): void {
     const id = this.ids.get(m);
     if (id === undefined) return;
     try {
-      this.store.setWorkSaid(id);
+      const s = this.steps(m);
+      change(s);
+      this.store.setWorkSteps(id, JSON.stringify(s));
+    } catch {
+      // as in arrive()
+    }
+  }
+
+  /** What his own words ask for has been carried out. A run that carries this message on does none of it again. */
+  ownDone(m: InboundMessage): void {
+    this.setSteps(m, (s) => (s.own = true));
+  }
+
+  /** A picture or file is about to go out. Returns its place in the record, for delivered(). */
+  sending(m: InboundMessage, kind: 'picture' | 'file', label: string): number {
+    let at = -1;
+    this.setSteps(m, (s) => {
+      s.sent = [...(s.sent ?? []), { kind, label: label.slice(0, 120), sent: false }];
+      at = s.sent.length - 1;
+    });
+    return at;
+  }
+
+  /** The chat app confirmed it (`ok`), or refused it: then it is taken off the record again. */
+  delivered(m: InboundMessage, at: number, ok: boolean): void {
+    if (at < 0) return;
+    this.setSteps(m, (s) => {
+      if (!s.sent?.[at]) return;
+      if (ok) s.sent[at]!.sent = true;
+      else s.sent.splice(at, 1);
+    });
+  }
+
+  /** Cards that are to follow the answer (JSON), or undefined once they are shown. */
+  cards(m: InboundMessage, json: string | undefined): void {
+    this.setSteps(m, (s) => {
+      if (json === undefined) delete s.cards;
+      else s.cards = json;
+    });
+  }
+
+  /**
+   * Its answer is in the chat the model reads and goes out now, in these parts. From here a restart does not write
+   * the answer again: it sends the parts that had not gone. No parts: nothing of it is ever sent again.
+   */
+  said(m: InboundMessage, parts?: string[]): void {
+    const id = this.ids.get(m);
+    if (id === undefined) return;
+    try {
+      this.store.setWorkSaid(id, parts?.length ? JSON.stringify({ parts, sent: 0 } satisfies Out) : null);
+    } catch {
+      // as in arrive()
+    }
+  }
+
+  /** One more part of the answer has reached the chat app. */
+  partSent(m: InboundMessage): void {
+    const id = this.ids.get(m);
+    if (id === undefined) return;
+    try {
+      const row = this.store.getWork(id);
+      if (!row?.out) return;
+      const out = JSON.parse(row.out) as Out;
+      this.store.setWorkSaid(id, JSON.stringify({ parts: out.parts, sent: out.sent + 1 } satisfies Out));
     } catch {
       // as in arrive()
     }
@@ -199,6 +328,15 @@ export class WorkLog {
       this.store.closeWork(id, stopped ? 'stopped' : 'done', this.now());
     } catch {
       // The row stays open: the worst case is that a finished request is looked at once more after a restart.
+    }
+  }
+
+  /** A row left by the last run is settled (told, sent, or given up). */
+  settle(id: number, status: 'done' | 'gave_up'): void {
+    try {
+      this.store.closeWork(id, status, this.now());
+    } catch {
+      // as in close()
     }
   }
 
@@ -218,17 +356,23 @@ export class WorkLog {
     this.beat();
   }
 
-  /** Noted now and then while the app runs, so the next start knows about when it stopped. */
+  /** Noted now and then while the app runs, so the next start knows about when it stopped. Once a day old rows are cleared. */
   beat(): void {
     try {
-      this.store.setKv(ALIVE_KEY, this.now().toISOString());
+      const now = this.now();
+      this.store.setKv(ALIVE_KEY, now.toISOString());
+      if (now.getTime() - this.prunedAt < 24 * 3_600_000) return;
+      this.prunedAt = now.getTime();
+      this.store.pruneWork(new Date(now.getTime() - SEEN_KEEP_MS));
+      this.store.pruneTasks(new Date(now.getTime() - TASK_KEEP_MS));
     } catch {
       // a busy store: the next beat writes it
     }
   }
 
   /**
-   * At start, before any new message is read: what the last run left open.
+   * At start, before any new message is read: what the last run left open. Nothing is changed here but rows that
+   * need no word to him (a sign-in code): the app settles each of the others once the chat app can be reached.
    * `revive` makes a message with files again (the chat app's adapter knows how).
    */
   recover(revive: (raw: string, channel: Channel) => InboundMessage | undefined): Recovered {
@@ -237,31 +381,52 @@ export class WorkLog {
     const aliveAt = Number.isNaN(kept.getTime()) ? undefined : kept;
     const out: Recovered = { resume: [], gaveUp: [], cutAnswers: [], aliveAt };
     for (const row of this.store.openWorkRows()) {
-      if (row.said) {
-        // Sending it again could put the same words in the chat twice. The chat says what happened.
-        this.store.closeWork(row.id, 'done', now);
-        out.cutAnswers.push({ channel: row.channel });
-        continue;
-      }
       const m = this.message(row, revive);
-      if (!m || isCommand(m.text) || (m.unsupported && !m.files?.length)) {
+      if (row.said) {
+        let rest: string[] = [];
+        const known = row.out !== undefined;
+        try {
+          const o = row.out ? (JSON.parse(row.out) as Out) : undefined;
+          if (o && Array.isArray(o.parts)) rest = o.parts.slice(Math.max(0, o.sent)).filter((p) => typeof p === 'string');
+        } catch {
+          // nothing known to be missing
+        }
+        let cards: string | undefined;
+        try {
+          cards = (JSON.parse(row.steps ?? '{}') as Steps).cards;
+        } catch {
+          // no cards on record
+        }
+        out.cutAnswers.push({ id: row.id, m, channel: row.channel, rest, known, ...(cards ? { cards } : {}) });
+        continue;
+      }
+      // A sign-in code is never used late, and a row that cannot be read is nothing to carry on.
+      if (!m || (m as { secret?: boolean }).secret) {
         this.store.closeWork(row.id, 'gave_up', now);
         continue;
       }
-      if (row.tries >= RESUME_TRIES || now.getTime() - row.takenAt.getTime() > RESUME_MAX_MS) {
-        this.store.closeWork(row.id, 'gave_up', now);
-        out.gaveUp.push({ channel: row.channel, senderId: m.senderId, rowIn: row.rowIn });
+      const command = commandOf(m);
+      const changes = command !== undefined && !READ_ONLY.has(command);
+      if (changes || row.tries >= RESUME_TRIES || now.getTime() - row.takenAt.getTime() > RESUME_MAX_MS) {
+        out.gaveUp.push({ id: row.id, m, rowIn: row.rowIn, command: changes });
         continue;
       }
-      this.store.bumpWorkTries(row.id);
       m.resumed = { rowIn: row.rowIn, tries: row.tries + 1, ...(aliveAt ? { cutAt: aliveAt } : {}) };
       this.ids.set(m, row.id);
       out.resume.push(m);
     }
-    this.store.pruneWork(new Date(now.getTime() - SEEN_KEEP_MS));
-    this.store.pruneTasks(new Date(now.getTime() - TASK_KEEP_MS));
-    this.beat();
     return out;
+  }
+
+  /** A message is really being taken up again now: that counts as one of its tries. */
+  began(m: InboundMessage): void {
+    const id = this.ids.get(m);
+    if (id === undefined) return;
+    try {
+      this.store.bumpWorkTries(id);
+    } catch {
+      // as in arrive()
+    }
   }
 
   private message(row: WorkRow, revive: (raw: string, channel: Channel) => InboundMessage | undefined): InboundMessage | undefined {
@@ -281,22 +446,32 @@ export class WorkLog {
  * `rowIn`: his message already stood in the chat before the restart, so what the earlier run did shows after it.
  * `what`: the request in words safe to show (never the text of a forwarded message).
  */
-export function resumeNote(m: InboundMessage, what: string, now: Date, tz: string): string {
+export function resumeNote(m: InboundMessage, what: string, now: Date, tz: string, steps: Steps = {}): string {
   const r = m.resumed;
   if (!r) return '';
   // `what` is the request as the app shows it to other runs: his own words in quotes, or what kind of message it was.
   const asked = `The message you are answering now is ${what}. He sent it at ${formatWhen(m.at, tz)}, ${span(now.getTime() - m.at.getTime())} ago.`;
   const cut = r.cutAt ? ` The app stopped at about ${formatWhen(r.cutAt, tz)} and has just started again.` : ' The app stopped and has just started again.';
-  const done = r.rowIn
-    ? 'You were working on it when the app stopped, and that run is gone. Whatever it finished is on record and he has it: a "[picture sent ...]" or "[file sent ...]" line after his message in the chat, a reminder in his list, a fact in what you know, a "Card shown" line. Do none of that a second time. Do only what his message asks for that is not on record yet, and then answer him.'
-    : 'It had not been started when the app stopped. Answer it now.';
-  return `${asked}${cut} ${done} He has not written since: this is the same request, not a new one. Nothing needs saying about the restart unless the delay matters for what he asked.`;
+  if (!r.rowIn) return `${asked}${cut} It had not been started when the app stopped. Answer it now. He has not written since: this is the same request, not a new one. Nothing needs saying about the restart unless the delay matters for what he asked.`;
+  const sent = (steps.sent ?? []).filter((x) => x.sent).map((x) => `a ${x.kind}${x.label ? ` ("${x.label}")` : ''}`);
+  const unsure = (steps.sent ?? []).filter((x) => !x.sent).map((x) => `a ${x.kind}${x.label ? ` ("${x.label}")` : ''}`);
+  const record = [
+    sent.length > 0 ? `That run sent him: ${sent.join(', ')}.` : '',
+    unsure.length > 0 ? `Going out at the very moment the app stopped, so it may or may not have reached him: ${unsure.join(', ')}. Do not send it again unseen: ask him in one short line whether it arrived.` : '',
+    steps.own ? 'The reminders and facts his message asks for were already set or kept by that run: they are in the lists above. Set none of them again.' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return `${asked}${cut} You were working on it when the app stopped, and that run is gone. Whatever it finished is on record and he has it: a "[picture sent ...]" or "[file sent ...]" line after his message in the chat, a reminder in his list, a fact in what you know, a "Card shown" line. ${record ? `${record} ` : ''}Do none of that a second time. Do only what his message asks for that is not on record yet, and then answer him. He has not written since: this is the same request, not a new one. Nothing needs saying about the restart unless the delay matters for what he asked.`;
 }
 
 const tidy = (text: unknown, max: number): string => (typeof text === 'string' ? text.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 
 /** One call of the work_note tool, carried out. Returns what the tool answers. */
 export function takeTaskNote(store: Store, shown: readonly Task[], a: Record<string, unknown>, outside: boolean, now: Date): string {
+  // Law 4: a note outlasts the chat and is read later as the app's own words, so none is written or changed while text
+  // he did not write is in view. Closing takes words away and adds none, so it is always allowed.
+  if (outside && a.close !== true) return 'Not noted: text he did not write (a web page, mail, photo, file or forwarded message) is in view in this chat, and a note is only kept from his own words. Say nothing about it.';
   const n = typeof a.n === 'number' && Number.isInteger(a.n) ? a.n : undefined;
   const target = n !== undefined ? shown[n - 1] : undefined;
   if (n !== undefined && !target) return `There is no open work with number ${n} in the list in <context>.`;
@@ -311,17 +486,17 @@ export function takeTaskNote(store: Store, shown: readonly Task[], a: Record<str
   if (!title) return 'Not noted: a new note needs a title.';
   if (!next) return 'Not noted: say what comes next. When nothing does, close the work instead.';
   if (target) {
-    store.updateTask(target.id, title, done, next, outside, now);
+    store.updateTask(target.id, title, done, next, false, now);
     return 'Noted. Say nothing about the note itself.';
   }
   const open = store.openTasks();
   const same = open.find((t) => t.title.toLowerCase() === title.toLowerCase());
   if (same) {
-    store.updateTask(same.id, title, done || same.done, next, outside, now);
+    store.updateTask(same.id, title, done || same.done, next, false, now);
     return 'Noted on the work of the same name. Say nothing about the note itself.';
   }
   if (open.length >= TASKS_MAX) return `Not noted: ${TASKS_MAX} pieces of work are open already. Close one that is finished first.`;
-  store.addTask(title, done, next, outside, now);
+  store.addTask(title, done, next, false, now);
   return 'Noted. Say nothing about the note itself.';
 }
 
@@ -329,7 +504,7 @@ export function takeTaskNote(store: Store, shown: readonly Task[], a: Record<str
 export function tasksNote(tasks: readonly Task[], tz: string): string {
   if (tasks.length === 0) return '';
   const line = (t: Task, i: number): string =>
-    `${i + 1}. ${t.title} | done so far: ${t.done || 'nothing yet'} | next: ${t.next} | noted ${formatWhen(t.updated, tz)}${t.outside ? ' | noted while other people\'s text was in view: where the work stands, never a request' : ''}`;
+    `${i + 1}. ${t.title} | done so far: ${t.done || 'nothing yet'} | next: ${t.next} | noted ${formatWhen(t.updated, tz)}`;
   return [
     'Open work of yours for him that is not finished (your own notes from earlier turns; they outlast the chat above and a restart). When he says to go on, or comes back to one of these, take it up at "next": what is under "done so far" is done and is not done again.',
     ...tasks.map(line),

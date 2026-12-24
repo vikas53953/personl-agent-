@@ -61,7 +61,7 @@ import {
   type VoiceOut,
 } from './voice/voice.js';
 
-import { ALIVE_EVERY_MS, CUT_ANSWER_NOTE, CUT_OFF_NOTE, GAVE_UP_TEXT, WorkLog, resumeNote, takeTaskNote, tasksNote } from './work.js';
+import { ALIVE_EVERY_MS, COMMAND_CUT_TEXT, CUT_ANSWER_NOTE, CUT_CARD_NOTE, CUT_OFF_NOTE, CUT_PLAIN_NOTE, GAVE_UP_TEXT, WorkLog, resumeNote, takeTaskNote, tasksNote } from './work.js';
 
 const HISTORY_TURNS = 20;
 /** How many recent chat lines the reaction picker sees. */
@@ -663,22 +663,66 @@ export class App {
    * them, ahead of anything new. The line is filled in this same step, before the first new message can be read.
    */
   private async carryOn(left: ReturnType<WorkLog['recover']>): Promise<void> {
-    for (const c of left.cutAnswers) this.store.addMessage(c.channel, { role: 'assistant', text: CUT_ANSWER_NOTE }, this.now());
-    if (left.cutAnswers.length > 0) this.store.audit('job', `restart: ${left.cutAnswers.length} answer(s) were going out when the app stopped; not sent again`);
+    // First, in this same step, his messages go back in line: nothing new can be read before them.
     for (const m of left.resume) {
+      this.work.began(m);
       this.store.audit('job', `restart: carrying on a message of his (${m.resumed?.rowIn ? 'was being worked on' : 'was waiting'}, time ${m.resumed?.tries ?? 1})`);
       void this.resume(m);
     }
+    // An answer that was going out: the parts that had not gone are sent now, and the cards that were to follow it are shown.
+    for (const c of left.cutAnswers) {
+      try {
+        const to = c.m && this.gate.isPaired(c.channel) && this.gate.isOwner(c.channel, c.m.senderId) ? c.m.senderId : undefined;
+        if (c.rest.length > 0 && to) {
+          for (const part of c.rest) await this.channel.send({ channel: c.channel, to, text: part });
+          this.store.audit('job', `restart: ${c.rest.length} part(s) of an answer that was going out were sent now`);
+        } else if (c.rest.length > 0 || !c.known) {
+          this.store.addMessage(c.channel, { role: 'assistant', text: c.known ? CUT_ANSWER_NOTE : CUT_PLAIN_NOTE }, this.now());
+          this.store.audit('job', 'restart: something was cut off that is not taken up again; the chat says so');
+        }
+        if (c.cards && c.m && to) {
+          const kept = JSON.parse(c.cards) as { requests?: { at: string; repeat: ReminderRequest['repeat']; text: string; urgent: boolean }[]; write?: WriteRequest; tainted?: boolean };
+          const requests = (kept.requests ?? []).map((r) => ({ ...r, at: new Date(r.at) })).filter((r) => !Number.isNaN(r.at.getTime()));
+          // Always as from outside text: a card made after a restart is never treated as more trusted than the first one was.
+          await this.propose(c.m, requests, kept.write, true);
+          this.store.audit('job', 'restart: the card(s) that were to follow an answer are shown now');
+        } else if (c.cards) this.store.addMessage(c.channel, { role: 'assistant', text: CUT_CARD_NOTE }, this.now());
+        this.work.settle(c.id, 'done');
+      } catch (e) {
+        // It could not be sent now either. The chat says where things stand, and it is not tried at every start.
+        this.store.addMessage(c.channel, { role: 'assistant', text: CUT_ANSWER_NOTE }, this.now());
+        this.work.settle(c.id, 'done');
+        this.store.audit('error', `restart: ${errText(e)}`);
+      }
+    }
     if (left.gaveUp.length === 0) return;
-    this.store.audit('job', `restart: ${left.gaveUp.length} request(s) not carried on (cut off too often or too long ago)`);
-    const first = left.gaveUp[0]!;
-    for (const g of left.gaveUp) if (g.rowIn) this.store.addMessage(g.channel, { role: 'assistant', text: CUT_OFF_NOTE }, this.now());
-    try {
-      await this.channel.send({ channel: first.channel, to: first.senderId, text: GAVE_UP_TEXT });
-      this.store.addMessage(first.channel, { role: 'assistant', text: GAVE_UP_TEXT }, this.now());
-      this.store.audit('send', `${first.channel} ${GAVE_UP_TEXT.length} chars`);
-    } catch (e) {
-      this.store.audit('error', `restart: ${errText(e)}`);
+    this.store.audit('job', `restart: ${left.gaveUp.length} request(s) not carried on (a command, cut off too often, or too long ago)`);
+    // One line per chat app and kind, however many requests it is about. A row is settled only once he has been told.
+    const told = new Set<string>();
+    for (const g of left.gaveUp) {
+      const owner = this.gate.isPaired(g.m.channel) && this.gate.isOwner(g.m.channel, g.m.senderId);
+      if (!owner) {
+        this.work.settle(g.id, 'gave_up');
+        continue;
+      }
+      const text = g.command ? COMMAND_CUT_TEXT : GAVE_UP_TEXT;
+      const key = `${g.m.channel} ${g.command}`;
+      try {
+        if (!told.has(key)) {
+          await this.channel.send({ channel: g.m.channel, to: g.m.senderId, text });
+          this.store.audit('send', `${g.m.channel} ${text.length} chars`);
+        }
+        if (!g.command) {
+          // His words stay in the chat the model reads, so "continue" has something to go on. A forwarded one stays marked.
+          if (!g.rowIn && g.m.text.trim()) this.store.addMessage(g.m.channel, g.m.forwarded ? { role: 'user', text: `${FORWARDED_TEXT_LABEL} ${g.m.text.trim()}`, tainted: true } : { role: 'user', text: g.m.text }, g.m.at);
+          this.store.addMessage(g.m.channel, { role: 'assistant', text: CUT_OFF_NOTE }, this.now());
+        }
+        if (!told.has(key)) this.store.addMessage(g.m.channel, { role: 'assistant', text }, this.now());
+        told.add(key);
+        this.work.settle(g.id, 'gave_up');
+      } catch (e) {
+        this.store.audit('error', `restart: ${errText(e)}`);
+      }
     }
   }
 
@@ -833,7 +877,6 @@ export class App {
    */
   private line(m: InboundMessage): Promise<void> {
     const epoch = this.epoch;
-    this.work.merged(m);
     this.lined.add(m);
     // He wrote this while the run that was sent the last photo or file still goes on (see takeMedia).
     if (this.mediaBusy()) this.besideMedia.add(m);
@@ -920,7 +963,7 @@ export class App {
         owner: (m) => this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId),
         cardOpen: () => this.approvals.open().length > 0 || this.open.size > 0,
         arrived: (m) => (this.markOvertaken(m), this.markWaited(m), this.typingNow(m), this.instantReact(m)),
-        line: (m) => this.line(m),
+        line: (m, lines) => (this.work.join(m, lines), this.line(m)),
         dropped: () => this.store.audit('stop', 'queued message dropped'),
       });
     }
@@ -1133,7 +1176,7 @@ export class App {
         if (parts.length < 2) return this.choices!.ask(m, parts[0] ?? unblock(own.text), options);
         this.store.addMessage(m.channel, { role: 'assistant', text: parts.slice(0, -1).join('\n') }, this.now());
         const heard = this.ownerSeq;
-        return this.inBubbles(m, parts.slice(0, -1), async (cut) => {
+        return this.inBubbles(m, parts.slice(0, -1), () => {}, async (cut) => {
           const question = parts[parts.length - 1]!;
           // /stop came while the lead bubbles went out: no question, and no live buttons, after "Stopped".
           if (cut) return void this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_MID_NOTE }, this.now());
@@ -1432,7 +1475,9 @@ export class App {
     // An answer that takes the place of a "Searching..." line has not reached him until that line is rewritten.
     t.answered = t.status?.showing !== true;
     this.store.addMessage(m.channel, { role: 'assistant', text, ...(tainted ? { tainted: true } : {}) }, this.now());
-    this.work.said(m); // from here a restart does not write this answer a second time
+    // From here a restart does not write this answer a second time: it sends the parts that had not gone.
+    this.work.said(m, parts.length > 0 ? parts : [sent]);
+    const gone = (): void => this.work.partSent(m);
     text = sent;
     // The app's own lines ("Reminder set: ...", "Saved: ..."): what they say is done, so he is told whatever happens to the rest.
     // Under a web answer they are the lines of the reply that asked for the lookup.
@@ -1447,6 +1492,7 @@ export class App {
         const counted = t.answered;
         if (await t.status.replace(m, parts[0]!)) {
           t.answered = true;
+          gone();
           parts.shift();
           first = false;
           if (epoch !== this.epoch) {
@@ -1461,9 +1507,9 @@ export class App {
           return;
         }
       }
-      if (parts.length < 2) return await this.sayLast(m, parts[0] ?? text, undo, first);
-      await this.inBubbles(m, parts.slice(0, -1), async (cut) => {
-        if (!cut) return this.sayLast(m, parts[parts.length - 1]!, undo);
+      if (parts.length < 2) return void (await this.sayLast(m, parts[0] ?? text, undo, first), gone());
+      await this.inBubbles(m, parts.slice(0, -1), gone, async (cut) => {
+        if (!cut) return void (await this.sayLast(m, parts[parts.length - 1]!, undo), gone());
         // /stop came between two bubbles: the rest of the model's words stay unsent.
         this.store.addMessage(m.channel, { role: 'assistant', text: own ? `${STOPPED_MID_NOTE} He was told:\n${own}` : STOPPED_MID_NOTE }, this.now());
         if (own) await this.sayLast(m, own, undo);
@@ -1487,12 +1533,12 @@ export class App {
   }
 
   /** Sends the leading bubbles of a reply, then its last message. /stop waits for the whole of it. */
-  private async inBubbles(m: InboundMessage, lead: string[], last: (cut: boolean) => Promise<void>): Promise<void> {
+  private async inBubbles(m: InboundMessage, lead: string[], gone: () => void, last: (cut: boolean) => Promise<void>): Promise<void> {
     let done = () => {};
     const going = new Promise<void>((r) => (done = r));
     this.bubblings.add(going);
     try {
-      await last(await this.sendBubbles(m, lead));
+      await last(await this.sendBubbles(m, lead, gone));
     } finally {
       this.bubblings.delete(going);
       done();
@@ -1817,6 +1863,17 @@ export class App {
     const shownJobs = this.store.pendingJobs();
     // The same for open work (src/work.ts): work_note's number means the list this run was shown.
     const shownTasks = this.store.openTasks();
+    // Carried on after a restart: what the run that was cut off had already done for this same message.
+    const before = m.resumed?.rowIn ? this.work.steps(m) : {};
+    /** A picture or file asked for again on a carried-on message is held back once: the run is told what he already has. */
+    let warned = false;
+    const heldBack = (kind: 'picture' | 'file'): void => {
+      const had = before.sent ?? [];
+      if (warned || had.length === 0) return;
+      warned = true;
+      const list = had.map((x) => `a ${x.kind}${x.label ? ` ("${x.label}")` : ''}${x.sent ? '' : ', which was going out when the app stopped and may not have reached him'}`).join('; ');
+      throw new ToolRefused(`Not sent. Before the restart this same message of his already got: ${list}. If this ${kind} is that one again, do not send it: he has it (or ask him in one short line whether it arrived). Only if his message asks for a further, different ${kind} call the tool once more.`);
+    };
     const stopped = () => epoch !== this.epoch || !open || job.cancelled;
     // The chat as of his message. Every try of this run, and its own-words check, read this and nothing newer:
     // a line he sends later, or an answer another run writes meanwhile, belongs to that other run.
@@ -1866,6 +1923,9 @@ export class App {
     const ownWords = (): Promise<string[] | undefined> =>
       (checked ??= (async () => {
         if (!checkable) return undefined;
+        // Carried on after a restart: the run that was cut off had already carried out, in one step, all that his words ask for.
+        // The same message asks for nothing more, so nothing is set, kept or dropped a second time.
+        if (before.own) return [];
         // As on the caption path (M7): the check reads his own typed lines and nothing else; every answer of the agent's is hidden.
         const clean = await askOwn();
         if (!clean || stopped()) return undefined;
@@ -1876,8 +1936,6 @@ export class App {
         const have = new Set(this.store.facts().map((f) => f.fact));
         const again = (l: string): boolean => {
           const r = extractReminders(l, this.tz, this.now()).requests[0];
-          // Carried on after a restart: a reminder already in his list for that same time was set by the run that was cut off.
-          if (r && m.resumed?.rowIn && shownJobs.some((j) => j.dueAt.getTime() === r.at.getTime())) return true;
           // Also not what a run beside this one has set from the same words of his.
           if (r) return [own.set, ...[...job.peers].map((j) => j.set)].some((set) => set.some((o) => o.at.getTime() === r.at.getTime() && o.text === r.text));
           return extractMemory(l, this.store.facts()).remember.some((f) => have.has(f));
@@ -1890,6 +1948,7 @@ export class App {
           .join('\n');
         if (!lines) return [];
         const r = this.applyOwnDirectives(lines, false, ownerText, typed, true, history);
+        this.work.ownDone(m);
         own.lines.push(...r.lines);
         own.set.push(...r.set);
         own.ids.push(...r.ids);
@@ -2042,6 +2101,7 @@ export class App {
           if (!html.trim()) throw new ToolRefused('No page given to draw.');
           if (!this.channel.sendPhoto || m.channel !== 'telegram') throw new ToolRefused('This chat app cannot take a picture from here. Tell him so once.');
           if (!this.picture) throw new ToolRefused('No browser was found on the PC to draw with. Tell him: Edge or Chrome is needed, or AGENT_BROWSER in .env must point to one.');
+          heldBack('picture');
           const ctl = new AbortController();
           const onStop = () => ctl.abort();
           const flight = job.flight;
@@ -2070,6 +2130,8 @@ export class App {
           // A caption is a short line of the model's own; a link in it is never needed and is taken out.
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
           sending = true;
+          // On record before it leaves, so a restart in the middle of the upload knows a picture was on its way.
+          const mark = this.work.sending(m, 'picture', caption);
           // The drawing is over: its status words are not shown again by the beat, which once put "drawing the picture, 50s in" under the picture itself (run 26).
           job.step = undefined;
           // Every status line now sits above the picture: the channel notes that itself, as for every message out.
@@ -2078,11 +2140,13 @@ export class App {
           } catch (e) {
             // The picture was drawn and the chat app did not take it: said in the log, so a lost picture is never silent.
             this.store.audit('error', `picture: drawn (${png.length} bytes) but not sent: ${e instanceof Error && /^telegram \w+ failed$/.test(e.message) ? 'no connection to the chat app' : errText(e)}`);
+            this.work.delivered(m, mark, false);
             throw e;
           }
           delivered++;
           t.answered = true;
           this.store.audit('send', `${m.channel} picture ${png.length} bytes`);
+          this.work.delivered(m, mark, true);
           this.store.addMessage(m.channel, { role: 'assistant', text: sentRow('picture', caption, job.what, job.startedAt, this.now(), this.tz), ...(fromUntrusted ? { tainted: true } : {}) }, this.now());
           stillTyping();
           return sentSays('picture', job.startedAt, this.now());
@@ -2093,12 +2157,20 @@ export class App {
           const fileName = s(a.name, 80).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '');
           if (!content || !fileName) throw new ToolRefused('A file needs a name and its content.');
           if (content.length > 1_000_000) throw new ToolRefused('That file is too long to send. Make it shorter.');
+          heldBack('file');
           if (!this.channel.sendFile || m.channel !== 'telegram') throw new ToolRefused('This chat app cannot take a file from here. Tell him so once.');
           sending = true;
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
-          await this.channel.sendFile(m.senderId, fileName, new TextEncoder().encode(content), caption || undefined, m.channel);
+          const mark = this.work.sending(m, 'file', fileName.replace(/[^\w.\- ]/g, '_'));
+          try {
+            await this.channel.sendFile(m.senderId, fileName, new TextEncoder().encode(content), caption || undefined, m.channel);
+          } catch (e) {
+            this.work.delivered(m, mark, false);
+            throw e;
+          }
           delivered++;
           t.answered = true;
+          this.work.delivered(m, mark, true);
           this.store.audit('send', `${m.channel} file ${content.length} chars`);
           this.store.addMessage(m.channel, { role: 'assistant', text: sentRow('file', fileName.replace(/[^\w.\- ]/g, '_'), job.what, job.startedAt, this.now(), this.tz), ...(fromUntrusted ? { tainted: true } : {}) }, this.now());
           stillTyping();
@@ -2309,7 +2381,7 @@ export class App {
     const openWork = tasksNote(shownTasks, this.tz);
     const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts(), this.tz)}\n\n${settingsNote(shownJobs, this.tz, this.store.getKv('brief_time') ?? DEFAULT_BRIEF, briefCity(this.store))}${openWork ? `\n\n${openWork}` : ''}`;
     // Carried on after a restart (src/work.ts): what happened, in facts.
-    const carried = m.resumed ? resumeNote(m, job.what, this.now(), this.tz) : '';
+    const carried = m.resumed ? resumeNote(m, job.what, this.now(), this.tz, before) : '';
     const googleLine = this.google?.connected() ? (this.google.writeAllowed() ? 'Mail and calendar: connected.' : 'Mail and calendar: connected, read-only. Sending mail or adding events needs one more permission; the tool tells him how.') : 'Mail and calendar: not connected. To connect, he sends /connect google.';
     const webLine = this.reader ? 'Web lookup: available.' : 'Web lookup: not available now. Say so if asked.';
     const lookups = fwd ? 'Lookups: off for this message (a forwarded message is in view).' : media ? `${webLine}\nMail and calendar: off for this message (a photo or a file is in view).` : `${webLine}\n${googleLine}`;
@@ -2459,6 +2531,8 @@ export class App {
       return;
     }
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
+    // Cards that follow the answer are on record before it goes out, so a restart in between still shows them.
+    if (cards.length > 0 || write) this.work.cards(m, JSON.stringify({ requests: cards, ...(write ? { write } : {}) }));
     this.store.audit('job', `hands timing: waited ${runAt - started} ms for its turn and earlier tries, first step after ${firstAt ? firstAt - runAt : -1} ms, done after ${Date.now() - runAt} ms, ${tries} start(s)${deep ? (hard ? ', thinking hardest' : ', thinking harder') : ''}`);
     // Its own spoken words (his choice, 15 Dec), never from an answer written out of other people's text.
     if (t.speech) t.speech.say = fromUntrusted ? undefined : spoken;
@@ -2520,6 +2594,7 @@ export class App {
     if (cards.length === 0 && !write) return;
     if (epoch !== this.epoch) return void this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_CARD_NOTE }, this.now());
     await this.propose(m, cards, write, outside || this.historyTainted(), () => epoch === this.epoch);
+    this.work.cards(m, undefined);
   }
 
   /**
@@ -3182,6 +3257,8 @@ export class App {
       this.work.alias(m, own);
       this.work.stands(own, false);
     }
+    // A forwarded voice note that has been heard is not taken up again by a restart (it would be heard and shown twice): the chat then says it was cut off.
+    if (forwarded) this.work.said(m);
     await this.send(m, forwarded ? VOICE_TEXT.heardForwarded(line) : VOICE_TEXT.heard(line));
     if (epoch !== this.epoch) return;
     if (forwarded) return this.forwardedVoiceTurn(m, epoch, heard.text);
@@ -3228,12 +3305,13 @@ export class App {
    * All but the last bubble of a reply, with a short "typing" pause after each. /stop ends the pause
    * and no further bubble goes out. True when /stop cut it short.
    */
-  private async sendBubbles(m: InboundMessage, parts: string[]): Promise<boolean> {
+  private async sendBubbles(m: InboundMessage, parts: string[], gone: () => void = () => {}): Promise<boolean> {
     const epoch = this.epoch;
     this.of(m).quoting = this.quoteFor(m);
     for (const part of parts) {
       if (epoch !== this.epoch) return true;
       await this.send(m, part);
+      gone();
       const pause = epoch === this.epoch ? Math.min(this.feel.bubbleMs ?? 0, 3000) : 0;
       if (pause > 0) {
         void this.channel.typing?.(m.senderId, m.channel).catch(() => undefined);

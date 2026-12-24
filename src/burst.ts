@@ -14,8 +14,8 @@ export interface BurstHooks {
   cardOpen(): boolean;
   /** Called for each line the moment it arrives, before any waiting (the emoji reaction). */
   arrived(m: InboundMessage): void;
-  /** Puts the merged message in line behind whatever runs now. Resolves when its turn is over. */
-  line(m: InboundMessage): Promise<void>;
+  /** Puts the merged message in line behind whatever runs now. Resolves when its turn is over. `lines`: the lines it was made of. */
+  line(m: InboundMessage, lines: readonly InboundMessage[]): Promise<void>;
   /** /stop dropped lines that were still waiting. */
   dropped(): void;
 }
@@ -111,7 +111,7 @@ export class Burst {
     clearTimeout(h.timer);
     let turn: Promise<void>;
     try {
-      turn = this.hooks.line(mergeLines(h.lines));
+      turn = this.hooks.line(mergeLines(h.lines), h.lines);
     } catch {
       turn = Promise.resolve();
     }
