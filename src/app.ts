@@ -401,6 +401,8 @@ export function draftText(soFar: string): string {
 
 /** Live status: no line for a run younger than this. */
 const STATUS_HOLD_MS = 2000;
+/** An errand's first status line: after the reply and the start line, which take about 5 s (25 Dec run: 32 to 34 s with a run's hold). */
+const ERRAND_STATUS_HOLD_MS = 6000;
 /** Live status: how often the words of a step that is still going are looked at again. */
 const STATUS_BEAT_MS = 10_000;
 /** Hands: what stop_job answers while text he did not write is in view. */
@@ -3392,8 +3394,9 @@ export class App {
         await this.channel.edit?.(to, id, text);
       },
       keep: (role, text) => this.store.addMessage(channel, { role, text, ...(role === 'assistant' ? { tainted: true } : {}) }, this.now()),
-      // Its first words wait as long as a run's do, so the reply that started it comes first.
-      status: (words) => status?.step(where, words, undefined, this.liveStatus.holdMs),
+      // Its first words wait a moment, so the reply that started it comes first. Not a run's whole hold (20 s in the
+      // Poke look, there so a quick answer shows no line): an errand is never quick, and its start line is out already.
+      status: (words) => status?.step(where, words, undefined, Math.min(this.liveStatus.holdMs, ERRAND_STATUS_HOLD_MS)),
       statusEnd: async (stopped) => {
         if (!status) return;
         // After his /stop too the line is taken away, not turned into "Stopped.": the errand's own line says it stopped.
