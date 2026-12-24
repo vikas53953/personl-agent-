@@ -17,11 +17,16 @@ export const HANDS_SERVER = 'hands';
 const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: 'string', description, ...extra });
 
 /**
- * The brain's tools. `jigri`: Sprint 6, milestone 4 (S6-A4): read_mail gets the box "jigri" (its own mail address). Left
+ * The brain's tools. `lead`: the reaction is the first line of the reply (src/feel.ts), so there is no react tool to
+ * spend a step on. `jigri`: Sprint 6, milestone 4 (S6-A4): read_mail gets the box "jigri" (its own mail address). Left
  * out (AGENT_ERRAND_MAIL=0, or no Google): read_mail is exactly as before that feature.
+ * The second value is `poke` itself, or the settings as one object.
  */
-export function handTools(reactions: readonly string[], o: { jigri?: boolean } = {}): HandTool[] {
-  return [
+export function handTools(reactions: readonly string[], how: boolean | { poke?: boolean; lead?: boolean; jigri?: boolean } = false, leadToo = false): HandTool[] {
+  const o = typeof how === 'object' ? how : { poke: how, lead: leadToo };
+  const poke = o.poke === true;
+  const lead = o.lead === true;
+  const all: HandTool[] = [
     {
       name: 'react',
       description: 'Put one emoji reaction on his latest message, the one a close friend would tap. Call it first, before anything slow. A reaction with no text after it is a complete answer when words would add nothing.',
@@ -82,7 +87,12 @@ export function handTools(reactions: readonly string[], o: { jigri?: boolean } =
     },
     {
       name: 'think_deeper',
-      description: 'Call this first, before any other tool and before writing, when what he asks needs real thought: a picture or infographic, research, a plan, a hard question. The app then starts you again on this message with more thinking time. Not for normal chat, a quick fact or a reminder: those must stay fast.',
+      description: 'Call this first, before any other tool and before writing, when he asks for a picture or infographic. The app then starts you again on this message with more thinking time. Not for normal chat, a quick fact or a reminder: those must stay fast.',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'think_hard',
+      description: 'Call this first, before any other tool and before writing, when what he asks needs the most thought and no picture: research, a plan, a hard question. The app then starts you again on this message with the most thinking time. Not for a picture or infographic (think_deeper is for those), and not for normal chat, a quick fact or a reminder: those must stay fast.',
       inputSchema: { type: 'object', properties: {} },
     },
     {
@@ -93,7 +103,9 @@ export function handTools(reactions: readonly string[], o: { jigri?: boolean } =
     },
     {
       name: 'set_reminder',
-      description: 'Set a reminder he asked for. The app confirms it to him with its own "Reminder set" line under your reply. That line is the confirmation, so your words need not say it is set or repeat the details.',
+      description: poke
+        ? 'Set a reminder he asked for. The answer gives you the time it is stored for. Tell him in a few words of your own that carry that time, the way a friend texts back "done, 10am".'
+        : 'Set a reminder he asked for. The app confirms it to him with its own "Reminder set" line under your reply. That line is the confirmation, so your words need not say it is set or repeat the details.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -201,6 +213,7 @@ export function handTools(reactions: readonly string[], o: { jigri?: boolean } =
       inputSchema: { type: 'object', properties: { title: str('Title'), start: str('YYYY-MM-DDTHH:MM'), end: str('YYYY-MM-DDTHH:MM'), where: str('Optional place') }, required: ['title', 'start', 'end'] },
     },
   ];
+  return lead ? all.filter((t) => t.name !== 'react') : all;
 }
 
 /** The names as Claude Code shows them to the model. */

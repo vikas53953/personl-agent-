@@ -14,3 +14,4 @@ data/
 creds.json
 # The secure login page made by npm run agent:login -- page (S6-V2): his own copy, published elsewhere.
 /jigri-vault-page/
+golden-clips/

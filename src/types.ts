@@ -13,6 +13,8 @@ export interface InboundMessage {
   chatId?: string;
   /** The chat app's id of this message, when it has one. Used to react to it. */
   messageId?: string;
+  /** M11: the ids of his earlier lines that were read together with this one as one turn. */
+  joinedIds?: string[];
   /** Photos and documents (Sprint 2, P rows). Bytes stay in memory for the one turn (law 12). */
   attachments?: Attachment[];
   /**
@@ -136,6 +138,13 @@ export interface ChannelAdapter {
   ack?(ackId: string, text?: string): Promise<void>;
   /** Puts one emoji reaction on the owner's message. Best effort: a failure is never an error for the turn. */
   react?(to: string, messageId: string, emoji: string, channel?: Channel): Promise<void>;
+  /** M11: takes the app's own reaction off the owner's message again. Best effort. */
+  unreact?(to: string, messageId: string, channel?: Channel): Promise<void>;
+  /**
+   * M11, live writing: shows `text` as a message still being written (Telegram's sendMessageDraft, private chats).
+   * The same `draftId` (not 0) changes the same bubble. It is not a message: the answer is still sent the usual way.
+   */
+  draft?(to: string, draftId: number, text: string, channel?: Channel): Promise<void>;
   /** Shows "typing" for a few seconds. The app repeats it while it works. */
   typing?(to: string, channel?: Channel): Promise<void>;
   stop(): void;
@@ -174,6 +183,8 @@ export interface Brain {
 export interface WebResult {
   text: string;
   costUsd?: number;
+  /** For the log: the reader's steps and when each began, in ms. Tool names of Claude Code only, never search words or page text. */
+  trace?: string;
 }
 
 /** Looks things up on the open web. It is given the search words and nothing private. */

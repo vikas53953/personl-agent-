@@ -309,11 +309,15 @@ export class StatusLine {
     if (id === undefined) return;
     await l.tail;
     if (!stopped && this.steps && this.channel.remove) {
-      try {
-        return await this.channel.remove(l.to, id);
-      } catch {
-        // It could not be taken away: its words are changed instead.
+      // Tried twice: one dropped connection must not leave a stray "Done." beside the answer (seen on his PC, 20 Dec).
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          return await this.channel.remove(l.to, id);
+        } catch {
+          if (attempt === 0) await new Promise((r) => setTimeout(r, 600));
+        }
       }
+      // It could not be taken away: its words are changed instead.
     }
     try {
       await this.channel.edit!(l.to, id, stopped ? STATUS.stopped : moved ? STEP_MOVED : l.kind === 'step' ? STEP_DONE : STATUS_DONE[l.kind]);

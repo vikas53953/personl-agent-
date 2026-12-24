@@ -1,14 +1,18 @@
+import { allGone } from './agent/off-thread.js';
+import { procNotes, spareCounts, stopWarming } from './agent/claude-proc.js';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { dataPaths, loadConfig, loadEnv, vaultPage } from './config.js';
 import { Vault } from './vault.js';
 import { Store } from './store.js';
 import { App } from './app.js';
-import { FEEL_ON } from './feel.js';
+import { ALIVE_ON, FEEL_ON, POKE_ON } from './feel.js';
 import { ClaudeBrain } from './agent/brain.js';
 import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
 import { ClaudeCodeReader } from './agent/reader.js';
 import { ClaudeCodeReactor } from './agent/reactor.js';
 import { Scheduler } from './scheduler.js';
-import { TelegramAdapter } from './channels/telegram.js';
+import { TelegramAdapter, telegramApi } from './channels/telegram.js';
 import { ERRAND_SCOPES, GoogleAuth } from './google/oauth.js';
 import { ErrandMail } from './errand-mail.js';
 import { BriefWriter } from './brief.js';
@@ -28,12 +32,26 @@ import { sweepTemp } from './temp-sweep.js';
 import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
 import { browserPrinter } from './pdf.js';
-import { join } from 'node:path';
 import { errandBrowser } from './errand/errand.js';
 import { ErrandRunner } from './errand/runner.js';
+import { WarmBrowser } from './warm-browser.js';
+
+/** How far the trial's clock stands from the real one, so that it reads `hour`:00 today (local time) right now. 0 when no hour is named. */
+function trialShift(hour: string | undefined): number {
+  const h = Number(hour);
+  if (!hour?.trim() || !Number.isInteger(h) || h < 0 || h > 23) return 0;
+  const now = new Date();
+  const want = new Date(now);
+  want.setHours(h, 0, 0, 0);
+  return want.getTime() - now.getTime();
+}
 
 async function main(): Promise<void> {
   const upSince = new Date();
+  // Only under the golden-chat player: the day starts at the hour the player names, so "remind me at 7pm" means
+  // the same thing at whatever time of day the chats are played. The live bot always uses the real clock.
+  const shift = process.env.AGENT_TELEGRAM_API?.trim() ? trialShift(process.env.AGENT_TRIAL_HOUR) : 0;
+  const clock = (): Date => new Date(Date.now() + shift);
   loadEnv(); // AGENT_DATA_DIR may be set in .env
   const lock = takeLock(dataPaths().lockPath);
   if (!lock.ok) {
@@ -56,12 +74,14 @@ async function main(): Promise<void> {
     },
     (detail) => store.audit('drop', detail),
     // Sprint 5 (S5-F5): his reactions reach the app, so a thumbs-down on a line sent on its own means fewer of that kind.
-    { reactions: true },
+    { reactions: true, api: telegramApi(process.env.AGENT_TELEGRAM_API) },
   );
   const brain =
     config.brain === 'api'
       ? new ClaudeBrain(config.model, config.effort)
-      : new ClaudeCodeBrain(config.model, config.effort, undefined, true);
+      : new ClaudeCodeBrain(config.model, config.effort, undefined, spareCounts().text > 0, Math.max(1, spareCounts().text));
+  // 18 Dec (page v10, G5): the checks of his own words answer about 2 s sooner. AGENT_EARLY_END=0 = as before.
+  if (brain instanceof ClaudeCodeBrain) brain.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
   // Mail and calendar are read-only, and on only with the plan brain, like web search:
   // that brain is the one that fences outside text off from the owner's words.
   const google = config.brain === 'plan' ? new GoogleAuth(store, config.googleClientId, config.googleClientSecret) : undefined;
@@ -86,34 +106,52 @@ async function main(): Promise<void> {
   const channels = new ChannelRouter(telegram, whatsapp ? [whatsapp.adapter] : [], (l) => console.error(l));
   // Hands (M8): his messages are answered by a brain with real tools (pictures, files, reactions, reminders, memory, lookups).
   // Only with his own Claude Code. AGENT_HANDS=0 in .env goes back to the text-only brain.
-  // Normal chat runs at AGENT_EFFORT; when the brain asks for more thinking time (a picture, research, a plan) that message runs at AGENT_EFFORT_DEEP.
-  const deepEffort = process.env.AGENT_EFFORT_DEEP?.trim() || 'high';
+  // Normal chat runs at AGENT_EFFORT; a picture the brain asks more thinking time for runs at AGENT_EFFORT_DEEP; research, a plan or a hard question at AGENT_EFFORT_HARD (default high; his pick E3, 21 Dec).
+  // 19 Dec (page v10, G5; his pick, relayed): medium by default. A picture came in 53 to 55 s at medium and 104 to 123 s at high on his PC, complete at both. AGENT_EFFORT_DEEP=high = as before.
+  const deepEffort = process.env.AGENT_EFFORT_DEEP?.trim() || 'medium';
   // Sprint 6, milestone 4: its own mail address (below) is on with Google unless AGENT_ERRAND_MAIL=0; the brain's read_mail then has its box.
   const errandMailOn = Boolean(google) && process.env.AGENT_ERRAND_MAIL?.trim() !== '0';
   const hands = config.brain === 'plan' && process.env.AGENT_HANDS?.trim() !== '0' ? new AgentBrain(config.model, config.effort, undefined, true, undefined, deepEffort, undefined, undefined, errandMailOn) : undefined;
+  // M11: texting like Poke. AGENT_POKE=0 goes back to the look before it.
+  // 18 Dec (page v10): no eyes on every message, the brain's own reaction tapped as it starts to write. AGENT_ALIVE=0 goes back to M11 as it was.
+  const feel = process.env.AGENT_POKE?.trim() === '0' ? FEEL_ON : process.env.AGENT_ALIVE?.trim() === '0' ? POKE_ON : ALIVE_ON;
+  if (hands) hands.poke = feel.poke === true;
+  if (hands) hands.lead = feel.lead === true;
+  // 18 Dec (page v10, G5): 2 to 4 s sooner per answer. AGENT_EARLY_END=0 waits for Claude Code's own closing line, as before.
+  if (hands) hands.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
+  if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
+  procNotes.note = (line) => store.audit('job', `process: ${line}`);
+  // A bot that cannot move (its own work, or the PC holding it) shows him nothing and reads no answer. Said in the log, numbers only.
+  let beatAt = Date.now();
+  setInterval(() => {
+    const late = Date.now() - beatAt - 500;
+    beatAt = Date.now();
+    if (late > 2000) store.audit('job', `held: the bot itself could not move for ${late} ms`);
+  }, 500).unref();
   if (hands) await hands.start();
   // M9 (his choice, 15 Dec): what Jigri writes on its own (the check-in, the morning brief) comes from the same brain, with its tools off.
   const writer = hands ?? brain;
   const reader = new ClaudeCodeReader(config.model, undefined, config.brain === 'plan', config.timeZone);
+  reader.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
   // The model-written brief reads mail, calendar and the web, so it is on only with the plan
   // brain too. With the API brain the brief stays plain code: reminders and counts.
   const brief =
     config.brain === 'plan'
-      ? new BriefWriter(store, writer, config.timeZone, () => new Date(), { reader, google })
+      ? new BriefWriter(store, writer, config.timeZone, clock, { reader, google })
       : undefined;
   // M5: follow-ups, the daily check-in and open loops. The app and the scheduler share the one object.
   // The emoji on his message at arrival is picked by a small fast model on his own Claude Code. With the API brain it is a plain "seen".
-  // With one reaction per message (FEEL_ON.oneReaction) there is no second model to ask, so none is started.
-  const reactor = config.brain === 'plan' && !FEEL_ON.oneReaction ? new ClaudeCodeReactor(process.env.AGENT_REACT_MODEL?.trim() || 'haiku', undefined, true) : undefined;
-  const friend = new Friend(store, config.timeZone, () => new Date(), writer);
+  // With one reaction per message (feel.oneReaction) there is no second model to ask, so none is started.
+  const reactor = config.brain === 'plan' && !feel.oneReaction ? new ClaudeCodeReactor(process.env.AGENT_REACT_MODEL?.trim() || 'haiku', undefined, true) : undefined;
+  const friend = new Friend(store, config.timeZone, clock, writer);
   // Sprint 5, milestone 2 (CR-9): watchers and calendar clash flags. Only with the plan brain, like web search and
   // Google: its checks read the web and his mail, and the judge of what came back is the brain with its tools off.
   // The app and the scheduler share the one object. AGENT_WATCHERS=0 in .env leaves them out.
-  const watchers = config.brain === 'plan' && process.env.AGENT_WATCHERS?.trim() !== '0' ? new Watchers(store, config.timeZone, () => new Date(), writer, { reader, google }) : undefined;
+  const watchers = config.brain === 'plan' && process.env.AGENT_WATCHERS?.trim() !== '0' ? new Watchers(store, config.timeZone, clock, writer, { reader, google }) : undefined;
   // Sprint 5, milestone 3 (CR-10, S5-R2): after a mail he approved went out, his inbox is looked at five times in the next day
   // for Gmail's own failure notice in the mail's thread, read only, and a correction in fixed words goes out once per address. Needs Google, so only with the plan
   // brain. The app and the scheduler share the one object. AGENT_RECEIPTS=0 in .env leaves the checks out.
-  const receipts = google && process.env.AGENT_RECEIPTS?.trim() !== '0' ? new Receipts(store, config.timeZone, () => new Date(), google) : undefined;
+  const receipts = google && process.env.AGENT_RECEIPTS?.trim() !== '0' ? new Receipts(store, config.timeZone, clock, google) : undefined;
   // Switched off (or no Google): mails left waiting by an earlier start are forgotten, so their addresses do not stay.
   if (!receipts) forgetReceipts(store);
   // Working folders left in the temp folder by earlier starts are cleared, a little after start so it never slows the first message.
@@ -150,7 +188,12 @@ async function main(): Promise<void> {
   const errandBox = google && process.env.AGENT_ERRAND_MAIL?.trim() !== '0' ? new GoogleAuth(store, config.googleClientId, config.googleClientSecret, undefined, undefined, { prefix: 'errandbox', read: ERRAND_SCOPES, markEnd: true }) : undefined;
   const errandMail = errandBox ? new ErrandMail(store, google, errandBox, config.timeZone) : undefined;
   const logins = process.env.AGENT_LOGINS?.trim() !== '0' ? { vault: new Vault(store, join(config.dataDir, 'vault.key')), page } : undefined;
-  const app = new App(store, brain, channels, () => new Date(), {
+  // 18 Dec (page v10, G5): one browser is kept running for pictures. AGENT_WARM_BROWSER=0 starts one per drawing, as before.
+  // On Windows it is off unless AGENT_WARM_BROWSER=1: measured on the owner's PC (runs 5 to 18) the kept browser never drew a picture
+  // there, and starting it is done by the bot itself, which stood still for it (21 Dec).
+  const warmWanted = process.env.AGENT_WARM_BROWSER?.trim() || (process.platform === 'win32' ? '0' : '1');
+  const warmBrowser = hands && browser && warmWanted !== '0' ? new WarmBrowser(browser) : undefined;
+  const app = new App(store, brain, channels, clock, {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.
     reader: config.brain === 'plan' ? reader : undefined,
@@ -165,11 +208,11 @@ async function main(): Promise<void> {
     whatsapp,
     voiceIn: voice.voiceIn,
     voiceOut: voice.voiceOut,
-    feel: FEEL_ON,
+    feel,
     reactor,
     friend,
     hands,
-    picture: browser ? browserRenderer(browser) : undefined,
+    picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`)) : undefined,
     // Sprint 5, milestone 4 (CR-11): a long result as a PDF, printed by the same browser under the same lock as a picture.
     pdf: browser ? browserPrinter(browser) : undefined,
     // The check of his own words is asked for beside every message of his, so a reminder does not wait for it (one more small model call per message).
@@ -197,7 +240,7 @@ async function main(): Promise<void> {
   });
   const deadman = new DeadMan(config.deadmanUrl);
   // Through the app's own way out, so a reminder that comes due while a job runs is known to sit below that job's status line.
-  const scheduler = new Scheduler(store, app.outbound, config.timeZone, () => new Date(), google, brief, { buttons: true }, friend, watchers, receipts, errandMail);
+  const scheduler = new Scheduler(store, app.outbound, config.timeZone, clock, google, brief, { buttons: true }, friend, watchers, receipts, errandMail);
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();
@@ -208,6 +251,18 @@ async function main(): Promise<void> {
   }
 
   await app.start();
+  // Only under the golden-chat player (tests/golden/play.ts): a small file in the trial's own data folder says whether
+  // work is going on, so the player knows when a chat has come to rest. The live bot never writes it.
+  if (process.env.AGENT_TELEGRAM_API?.trim()) {
+    // Written again every few hundred ms with the time, so a bot too busy to write is never read as a bot at rest.
+    setInterval(() => {
+      try {
+        writeFileSync(join(config.dataDir, 'trial-busy'), `${app.working ? 1 : 0} ${Date.now()}`);
+      } catch {
+        // the player then falls back to waiting for quiet
+      }
+    }, 300).unref();
+  }
   scheduler.start();
   watch.start();
   deadman.start();
@@ -217,12 +272,14 @@ async function main(): Promise<void> {
   if (brain instanceof ClaudeCodeBrain) brain.warmUp();
   reactor?.warmUp();
   hands?.warmUp();
+  warmBrowser?.warmUp();
   reader.warmUp();
 
   let stopping = false;
   const shutdown = () => {
     if (stopping) process.exit(0); // a second Ctrl+C does not wait
     stopping = true;
+    stopWarming();
     channels.stop(); // take no new messages, on Telegram or WhatsApp
     scheduler.stop();
     friend.stop(); // a check-in being written is not sent
@@ -240,9 +297,11 @@ async function main(): Promise<void> {
       if (brain instanceof ClaudeCodeBrain) brain.close();
       reactor?.close();
       hands?.close();
+      warmBrowser?.close();
       reader.close();
       store.close();
-      process.exit(0);
+      // A process whose start was still under way would be left behind: wait, briefly, until all are gone.
+      void allGone().finally(() => process.exit(0));
     });
   };
   process.on('SIGINT', shutdown);

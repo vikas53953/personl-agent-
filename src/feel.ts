@@ -54,10 +54,79 @@ export interface Feel {
   quietWait?: boolean;
   /** 14 Dec 2026: a web answer goes out as short bubbles too, with its Sources block as the last one. */
   webBubbles?: boolean;
+  /**
+   * M11 (17 Dec 2026, the owner's "pick all" on the side-by-side with Poke): text like Poke.
+   * At most 3 bubbles; a reminder set is told in the reply's own few words and the app's
+   * "Reminder set: ..." line and its Undo button are not shown (the chat the model reads keeps the line);
+   * an answer quotes his message only when he has written again since.
+   */
+  poke?: boolean;
+  /** M11: "seen" eyes go on his typed message at once; the answer's own emoji takes their place, or they are taken off when the answer is there. */
+  eyes?: boolean;
+  /** M11: no status line for a job younger than this many ms (typing and the eyes show it is alive). Absent: the app's own short hold. */
+  statusHoldMs?: number;
+  /** M11: an answer longer than a line or two is shown while it is written, where the chat app can (Telegram's message draft). */
+  liveWriting?: boolean;
+  /**
+   * 18 Dec 2026 (page v10, G5 and G6): the brain's reaction is the first line of its reply, one emoji alone. The app taps it on his
+   * message the moment that line is written, about as fast as the first word, and it costs no tool call and no second model turn.
+   */
+  lead?: boolean;
 }
 
 /** What the live bot runs with. */
 export const FEEL_ON: Feel = { burstMs: 2000, searching: true, stopSays: true, replyTo: true, sources: true, reminderButtons: true, choices: true, friend: true, bubbles: true, bubbleMs: 700, oneReaction: true, quietWait: true, webBubbles: true };
+
+/** What the live bot runs with from M11 on: FEEL_ON, texting like Poke, with a longer pause between two bubbles. */
+export const POKE_ON: Feel = { ...FEEL_ON, poke: true, bubbleMs: 1500, eyes: true, statusHoldMs: 20_000, liveWriting: true };
+
+/**
+ * What the live bot runs with from 18 Dec 2026 (the owner's approved page v10): no "seen" eyes on every message (G6);
+ * "typing" is the sign of life (G4); the one reaction is the brain's own, read from the context, tapped as it starts to write.
+ */
+export const ALIVE_ON: Feel = { ...POKE_ON, eyes: false, lead: true };
+
+/**
+ * `lead`: the reaction a reply opens with. Its first line, when that line is one allowed emoji and nothing else.
+ * While the reply is still being written (`whole` false) the line counts only once it has ended.
+ * Seen on Opus (21 Dec): one line of its own planning ("Reaction X or Y? Maybe Y.") written before the emoji line.
+ * The reply starts at the emoji line, so an emoji alone on the SECOND line is the reaction too, and the one line
+ * before it is not part of the answer when words follow the emoji: it comes back as `dropped` and is never sent.
+ */
+export function leadReaction(text: string, whole: boolean): { emoji: string; rest: string; dropped?: string } | undefined {
+  const t = text.replace(/^\s+/, '');
+  const one = loneEmoji(t, whole);
+  if (one) return one;
+  const nl = t.indexOf('\n');
+  if (nl < 0) return undefined;
+  const two = loneEmoji(t.slice(nl + 1).replace(/^\s+/, ''), whole);
+  // Only with words after it: "ok" and then an emoji is an answer of two lines, not planning and a reaction.
+  return two && two.rest.trim() !== '' ? { ...two, dropped: t.slice(0, nl).trim() } : undefined;
+}
+
+/**
+ * `lead`, while a reply is being written: true once it is known where the answer starts. That is when the second line
+ * is there and is not an emoji line, or has grown longer than an emoji line can be. A second line that is an emoji
+ * with nothing after it yet is not settled: the words that make it the reaction may still be on their way.
+ */
+export function leadSettled(text: string): boolean {
+  const t = text.replace(/^\s+/, '');
+  const nl = t.indexOf('\n');
+  if (nl < 0) return false;
+  const r = t.slice(nl + 1).replace(/^\s+/, '');
+  const nl2 = r.indexOf('\n');
+  if (nl2 < 0) return r.trim().length > 16;
+  return loneEmoji(r, false) === undefined;
+}
+
+function loneEmoji(t: string, whole: boolean): { emoji: string; rest: string } | undefined {
+  const nl = t.indexOf('\n');
+  if (nl < 0 && !whole) return undefined;
+  const first = (nl < 0 ? t : t.slice(0, nl)).trim();
+  if (!first || first.length > 16) return undefined;
+  const emoji = allowedEmoji(JSON.stringify({ emoji: first }));
+  return emoji ? { emoji, rest: nl < 0 ? '' : t.slice(nl + 1) } : undefined;
+}
 
 /**
  * M2-2: the model may answer with only [[REACT {"emoji":"👍"}]] when no words are needed.

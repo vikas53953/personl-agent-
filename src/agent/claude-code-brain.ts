@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
 import { ClaudeProc, STREAM_ARGS, resultOf } from './claude-proc.js';
+import { EndWatch } from './steps.js';
 import type { Attachment, Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 
@@ -19,14 +20,18 @@ export class ClaudeCodeBrain implements Brain {
   private cwd = mkdtempSync(join(tmpdir(), 'agent-brain-'));
 
   private proc: ClaudeProc;
+  /** The answer is taken when the model's message ends, not at Claude Code's closing line about 2 s later. Set before the first process starts. */
+  earlyEnd = false;
 
   constructor(
     private model: string | undefined,
     private effort: string = 'low',
     private bin: string = findClaude(),
     warm = false,
+    /** 18 Dec (page v10, G5): started processes kept waiting. Two: the check of his own words and a second check seconds later both find one ready. */
+    keep = 1,
   ) {
-    this.proc = new ClaudeProc(this.bin, () => this.args(), this.cwd, 'Claude Code', warm);
+    this.proc = new ClaudeProc(this.bin, () => this.args(), this.cwd, 'Claude Code', warm, keep);
   }
 
   args(): string[] {
@@ -45,12 +50,14 @@ export class ClaudeCodeBrain implements Brain {
       '--system-prompt', SYSTEM_PROMPT,
       ...STREAM_ARGS,
     ];
+    if (this.earlyEnd) a.push('--include-partial-messages');
     if (this.model) a.push('--model', this.model);
     return a;
   }
 
   async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
-    const out = await this.proc.run(renderConversation(history, opts.note), opts.signal, TIMEOUT_MS, mediaBlocks(opts.attachments));
+    const watch = this.earlyEnd ? new EndWatch() : undefined;
+    const out = await this.proc.run(renderConversation(history, opts.note), opts.signal, TIMEOUT_MS, mediaBlocks(opts.attachments), watch ? () => undefined : undefined, undefined, watch ? (line) => watch.see(line) : undefined);
     const parsed = resultOf(out);
     if (!parsed) throw new Error('claude -p returned something that is not JSON');
     const text = (parsed.result ?? '').trim();

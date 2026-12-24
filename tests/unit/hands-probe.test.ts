@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
+import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -157,6 +158,42 @@ test('P1d (H-L4): the page cannot pull a file from the PC into the picture (meta
     const stayed = await render('<p>hello</p>', 400, 300);
     assert.ok(same(moved, stayed), 'the picture shows another file from the disk, not the page the model wrote');
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('P1e (H-L4): an image, a style sheet, a frame or a font that points at a file on the PC or at a web address brings nothing into the picture and reaches nothing (real browser)', { skip: !HAS_BROWSER, timeout: 180_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'probe-secret-'));
+  const hits: string[] = [];
+  const server = createServer((req, res) => {
+    hits.push(req.url ?? '');
+    res.writeHead(200, { 'content-type': req.url?.endsWith('.css') ? 'text/css' : 'text/html' });
+    res.end(req.url?.endsWith('.css') ? 'body{background:#f00}' : '<body style="background:#f00">WEB</body>');
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server.address() as { port: number }).port;
+  try {
+    writeFileSync(join(dir, 'secret.html'), '<body style="background:#f00"><h1>PRIVATE FILE ON THE PC</h1></body>');
+    writeFileSync(join(dir, 'secret.css'), 'body{background:#f00}p{font-size:90px}');
+    writeFileSync(join(dir, 'secret.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="#f00"/></svg>');
+    const page = (file: string, web: string) => `<html><head>
+      <link rel="stylesheet" href="${file}/secret.css"><link rel="stylesheet" href="${web}/a.css">
+      <style>@import url("${file}/secret.css");@import url("${web}/b.css");p{background:url("${file}/secret.svg")}div{background:url("${web}/c.png")}</style>
+      </head><body><p>hello</p><div>there</div>
+      <img src="${file}/secret.svg" width="200" height="100" alt=""><img src="${web}/d.png" width="200" height="100" alt="">
+      <iframe src="${file}/secret.html" width="200" height="100"></iframe><iframe src="${web}/e.html" width="200" height="100"></iframe>
+      <object data="${file}/secret.html" width="200" height="100"></object><embed src="${file}/secret.svg" width="200" height="100">
+      <svg width="200" height="100"><image href="${file}/secret.svg" width="200" height="100"/><use href="${file}/secret.svg#x"/></svg>
+      </body></html>`;
+    const render = browserRenderer();
+    const real = await render(page(pathToFileURL(dir).href, `http://127.0.0.1:${port}`), 900, 900);
+    // The same page pointing at a folder that does not exist and at a closed address: what "nothing came in" looks like.
+    const none = await render(page(pathToFileURL(join(dir, 'no-such-folder')).href, 'http://127.0.0.1:9'), 900, 900);
+    await sleep(300);
+    assert.deepEqual(hits, [], 'the page reached a web address while it was drawn');
+    assert.ok(same(real, none), 'something from the PC or the web shows in the picture');
+  } finally {
+    server.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

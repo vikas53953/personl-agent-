@@ -51,3 +51,11 @@ export function removeDir(path: string): void {
   }
   rm(path, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }).catch(() => undefined);
 }
+
+/**
+ * The same for a big folder (a browser's profile: thousands of files), never in one go on the bot's own thread.
+ * On his PC removing one held the whole bot for up to 53 s while a picture was drawn (run 21, 21 Dec).
+ */
+export function removeDirLater(path: string): void {
+  rm(path, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }).catch(() => undefined);
+}

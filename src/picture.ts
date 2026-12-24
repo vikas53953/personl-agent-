@@ -1,10 +1,13 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { WarmBrowser } from './warm-browser.js';
+import { spawnOff } from './agent/off-thread.js';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { inflateSync } from 'node:zlib';
+import { removeDirLater } from './temp-sweep.js';
 
 /**
  * Hands: turns a small web page the model wrote into a PNG, with the browser the PC already
@@ -19,6 +22,8 @@ export const PICTURE_DEFAULT = { width: 1080, height: 1350 } as const;
 /** The longest page that is drawn or printed, in characters. */
 export const HTML_MAX = 400_000;
 const RENDER_MS = 45_000;
+/** How long the picture file is waited for after the started browser process has ended. */
+export const AFTER_EXIT_MS = 30_000;
 
 export class NoBrowser extends Error {
   constructor() {
@@ -76,6 +81,10 @@ export function lockedArgs(profileDir: string): string[] {
     // Scripts are off by the page's sandbox and its policy (the browser's own script switch also stops the screenshot). WebRTC may not open a socket of its own.
     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
     '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+    // The page's frame is drawn in the same process as the outer page (owner's choice, 16 Dec): in a process of its own the
+    // picture was often taken before the frame was drawn (7 good of 18 on his PC, against 18 of 18 with this). The frame's
+    // sandbox and the page policy stay: no scripts, no network, no navigation (rows P1b, P1c, P1d).
+    '--disable-features=IsolateSandboxedIframes',
     ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
     `--user-data-dir=${profileDir}`,
   ];
@@ -430,13 +439,17 @@ function scanPng(png: Uint8Array, onRow: (y: number, row: Uint8Array, up: Uint8A
  * Draws the page and returns the PNG bytes. Everything it wrote to disk is removed again.
  * Animations are shown finished; see drawBest for what happens when the picture comes out empty.
  */
-export function browserRenderer(bin: string | undefined = findBrowser()): Renderer {
+/**
+ * `warm`: a browser kept running (src/warm-browser.ts). Each drawing is then a picture taken by it, in well under a
+ * second, in place of a browser started for that one drawing. A drawing it cannot make is made the old way.
+ */
+export function browserRenderer(bin: string | undefined = findBrowser(), warm?: WarmBrowser, note?: (line: string) => void): Renderer {
   return async (html, width, height, signal) => {
     if (!bin) throw new NoBrowser();
     if (html.length > HTML_MAX) throw new Error('the page is too long to draw');
     const size = clampSize(width, height);
     const kind = pageKind(html);
-    const at = (s: { width: number; height: number }) => drawBest((motion) => drawOnce(bin, wrapHtml(html, s, motion), s, signal), kind);
+    const at = (s: { width: number; height: number }) => drawBest((motion) => drawOnce(bin, wrapHtml(html, s, motion), s, signal, warm, note), kind);
     const first = await at(size);
     if (size.height >= PICTURE_MAX.height) return first;
     // The brain guesses the height of its page. A page longer than the guess was cut off at the bottom:
@@ -445,7 +458,8 @@ export function browserRenderer(bin: string | undefined = findBrowser()): Render
     let fit: number | undefined;
     let long: Uint8Array | undefined;
     try {
-      long = await drawOnce(bin, wrapHtml(html, tall, 'end'), tall, signal);
+      // Taken again while the browser had not drawn the frame yet: an empty tall sheet would pass a cut-off page as fitting.
+      [long] = await drawPainted(() => drawOnce(bin, wrapHtml(html, tall, 'end'), tall, signal, warm), PAINT_TRIES);
       fit = fitHeight(first, long, size.height);
     } catch (e) {
       if (signal?.aborted) throw e;
@@ -454,12 +468,33 @@ export function browserRenderer(bin: string | undefined = findBrowser()): Render
     if (fit === undefined) return first;
     if (fit >= tall.height && long) return long;
     try {
-      return await at({ width: size.width, height: fit });
+      // Now and then the browser takes the picture with the lower part of the page not drawn yet (seen 1 in 9 on the
+      // owner's PC). The long sheet shows what belongs there: a fitted picture that does not match it is drawn again.
+      let best: Uint8Array | undefined;
+      let bestShare = -1;
+      for (let i = 0; i < 3; i++) {
+        const png = await at({ width: size.width, height: fit });
+        const share = long ? sameShare(png, long) : 1;
+        if (share > bestShare) [best, bestShare] = [png, share];
+        if (share >= 0.8) break;
+      }
+      return best ?? first;
     } catch (e) {
       if (signal?.aborted) throw e;
       return first;
     }
   };
+}
+
+/** The share of the rows of `a` that are the same in `b`, from the top. 1 when it cannot be told. */
+export function sameShare(a: Uint8Array, b: Uint8Array): number {
+  const x = rowMarks(a);
+  const y = rowMarks(b);
+  if (!x || !y || x.width !== y.width) return 1;
+  const n = Math.min(x.height, y.height);
+  let same = 0;
+  for (let i = 0; i < n; i++) if (x.marks[i] === y.marks[i]) same++;
+  return n ? same / n : 1;
 }
 
 /** Room left under the last thing on a page that was made taller to fit. */
@@ -506,10 +541,14 @@ export function fitHeight(first: Uint8Array, long: Uint8Array, asked: number): n
   if (!Number.isInteger(scale) || scale < 1) return undefined;
   let same = 0;
   for (let y = 0; y < a.height; y++) if (a.marks[y] === b.marks[y]) same++;
-  if (same < a.height * 0.97) return undefined;
   const last = b.marks[b.height - 1];
   let end = b.height;
   while (end > 0 && b.marks[end - 1] === last) end--;
+  // Two drawings of one page are not always the same to the pixel (letters can come out a shade apart), so a page
+  // that ends well inside the long sheet only has to look much the same at the top. One that reaches the bottom of
+  // the long sheet may be a page that stretches (a pinned footer moves, the rest stays): there the top must match.
+  const reachesBottom = end >= b.height * 0.94;
+  if (same < a.height * (reachesBottom ? 0.97 : 0.8)) return undefined;
   // Nothing but one repeated row: there is no end to find.
   if (end === 0) return undefined;
   if (end <= a.height + FIT_SLACK * scale) return undefined;
@@ -589,11 +628,89 @@ async function drawTurn(signal: AbortSignal | undefined): Promise<() => void> {
 }
 
 /** One start of the browser: the wrapped page in, the PNG out. */
-async function drawOnce(bin: string, page: string, size: { width: number; height: number }, signal?: AbortSignal): Promise<Uint8Array> {
-  const png = await browserOnce(bin, { name: 'page.html', text: page }, 'page.png', (html, out, profile) => browserArgs(html, out, profile, size), signal);
-  if (!png) throw new Error('the browser made no picture');
-  if (png.length < 100) throw new Error('the browser made an empty picture');
-  return png;
+async function drawOnce(bin: string, page: string, size: { width: number; height: number }, signal?: AbortSignal, warm?: WarmBrowser, note?: (line: string) => void): Promise<Uint8Array> {
+  const done = await drawTurn(signal);
+  try {
+    if (warm && !warm.broken) {
+      const began = Date.now();
+      try {
+        const png = await drawWarm(warm, page, size, signal);
+        note?.(`drawing by the kept browser in ${Date.now() - began} ms`);
+        return png;
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        note?.(`the kept browser could not draw after ${Date.now() - began} ms${warm.broken ? ' and is given up for this run' : ''}: a browser is started for this drawing`);
+        // The kept browser could not: this drawing is made by a browser started for it, as before.
+      }
+    }
+    const began = Date.now();
+    const png = await drawNow(bin, page, size, signal);
+    note?.(`drawing by a browser started for it in ${Date.now() - began} ms`);
+    return png;
+  } finally {
+    done();
+  }
+}
+
+/** One drawing by the kept browser: the wrapped page is written to a folder of its own and opened from there. */
+async function drawWarm(warm: WarmBrowser, page: string, size: { width: number; height: number }, signal?: AbortSignal): Promise<Uint8Array> {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-picture-'));
+  try {
+    const htmlPath = join(dir, 'page.html');
+    writeFileSync(htmlPath, page);
+    return await warm.shot(pathToFileURL(htmlPath).href, size, signal);
+  } finally {
+    removeDirLater(dir);
+  }
+}
+
+async function drawNow(bin: string, page: string, size: { width: number; height: number }, signal?: AbortSignal): Promise<Uint8Array> {
+  if (signal?.aborted) throw new Error('stopped');
+  const dir = mkdtempSync(join(tmpdir(), 'agent-picture-'));
+  try {
+    const htmlPath = join(dir, 'page.html');
+    const pngPath = join(dir, 'page.png');
+    writeFileSync(htmlPath, page);
+    const began = Date.now();
+    await new Promise<void>((done, fail) => {
+      // Started and ended beside the bot (src/agent/off-thread.ts): on his PC either step can take 10 s, and the bot must keep moving.
+      const child = spawnOff(bin, browserArgs(htmlPath, pngPath, join(dir, 'profile'), size), { cwd: process.cwd(), env: process.env });
+      child.end('');
+      // On Windows the launcher's children hold the profile folder; the whole tree is ended.
+      const stop = () => child.kill();
+      const onAbort = () => (stop(), fail(new Error('stopped')));
+      const timer = setTimeout(() => (stop(), fail(new BrowserSlow())), RENDER_MS);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      const end = () => (clearTimeout(timer), signal?.removeEventListener('abort', onAbort));
+      child.onEnd = (e) => (end(), e ? fail(new Error('the browser did not start')) : done());
+    });
+    // Some browser versions end the process that was started a second or two in and hand the work to another one,
+    // which writes the picture seconds later (seen with Edge 159: 3 to 26 s). So the file is waited for, whole.
+    const ended = Date.now();
+    let png = readWhole(pngPath);
+    while (!png) {
+      if (signal?.aborted) throw new Error('stopped');
+      if (Date.now() - began > RENDER_MS || Date.now() - ended > AFTER_EXIT_MS) throw new Error(existsSync(pngPath) ? 'the browser made an empty picture' : 'the browser made no picture');
+      await new Promise((r) => setTimeout(r, 150));
+      png = readWhole(pngPath);
+    }
+    return new Uint8Array(png);
+  } finally {
+    // A browser process still going holds its profile folder for a moment: the removal waits for it in the background.
+    removeDirLater(dir);
+  }
+}
+
+/** The PNG at this path when it is there and complete (it ends with the PNG end mark), otherwise undefined. */
+function readWhole(path: string): Buffer | undefined {
+  try {
+    if (!existsSync(path)) return undefined;
+    const png = readFileSync(path);
+    if (png.length < 100) return undefined;
+    return png.subarray(png.length - 8, png.length - 4).toString('latin1') === 'IEND' ? png : undefined;
+  } catch {
+    return undefined; // still being written
+  }
 }
 
 /** The browser did not finish in time and was ended. */

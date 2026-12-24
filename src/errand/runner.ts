@@ -123,7 +123,7 @@ export class ErrandRunner implements RunnerLike {
     const config = join(cwd, 'errand.json');
     const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, HANDS_TOOLS: more.mailTools ? 'errand-mail' : 'errand', HANDS_CALL_MS: String(RUNNER_CALL_MS) } };
     writeFileSync(config, JSON.stringify({ mcpServers: { [ERRAND_SERVER]: server } }), { mode: 0o600 });
-    const proc = new ClaudeProc(this.bin, () => ({ args: [...this.pre, ...this.args(config, more.mailTools === true)], tag: token, ended: () => rmSync(config, { force: true }) }), cwd, 'the errand runner', false, { MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS) }, () => runnerEnv());
+    const proc = new ClaudeProc(this.bin, () => ({ args: [...this.pre, ...this.args(config, more.mailTools === true)], tag: token, ended: () => rmSync(config, { force: true }) }), cwd, 'the errand runner', false, 1, { MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS) }, () => runnerEnv());
     try {
       const out = await proc.run(this.input(task, site, more.mail), signal, timeoutMs, [], undefined, (tag) => host.begin(call, tag));
       const parsed = resultOf(out);

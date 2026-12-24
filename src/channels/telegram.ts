@@ -2,7 +2,25 @@ import type { Button, Channel, ChannelAdapter, InboundFile, InboundMessage, Outb
 import { FileTooBig, LIMITS, declaredKind, plainName } from '../media.js';
 import { namedSources } from '../links.js';
 
-const API = 'https://api.telegram.org';
+const TELEGRAM_API = 'https://api.telegram.org';
+
+/**
+ * Where the Bot API is. Always Telegram itself, except for the golden-chat player (tests/golden/play.ts), which runs
+ * the whole real bot against a recorder on this same computer. Only a loopback address is ever taken, so no setting
+ * can send the bot token to another machine.
+ */
+/** Marks an upload that must not be sent a second time. */
+class NoRetry extends Error {}
+
+/** The wait before the one second try of an upload whose connection dropped. */
+const UPLOAD_RETRY_MS = 700;
+
+export function telegramApi(raw: string | undefined): string {
+  const v = raw?.trim();
+  if (!v) return TELEGRAM_API;
+  if (!/^http:\/\/127\.0\.0\.1:\d{2,5}$/.test(v)) throw new Error('AGENT_TELEGRAM_API may only be http://127.0.0.1:<port> (the golden-chat recorder on this computer). Leave it out for the real Telegram.');
+  return v;
+}
 const POLL_SECONDS = 30;
 const MAX_MESSAGE = 4096;
 /** Telegram bots download files up to 20 MB [unverified]; a bigger one is refused before download. */
@@ -166,6 +184,8 @@ const WITH_REACTIONS = [...UPDATES, 'message_reaction'];
 export interface TelegramOptions {
   /** S5-F5: his reactions on messages reach the app. Off unless set; on in src/main.ts. */
   reactions?: boolean;
+  /** Where the Bot API is (see telegramApi). Left out: Telegram itself. */
+  api?: string;
 }
 
 /** Cuts text into pieces Telegram accepts, at a line or word break where one is near, never inside an emoji. */
@@ -196,16 +216,22 @@ export class TelegramAdapter implements ChannelAdapter {
   private retryAfter = 1;
 
   private log: (line: string) => void;
+  private opts: TelegramOptions;
+  /** Telegram itself unless the golden-chat player gave a recorder on this computer (see telegramApi). */
+  private api: string;
 
   constructor(
     private token: string,
     log: (line: string) => void = () => {},
     /** Writes a `drop` audit row (S3-V12). Never given the text. */
     private drop: (detail: string) => void = () => {},
-    private opts: TelegramOptions = {},
+    /** Its settings; or, from the golden-chat player's tests, the recorder's address alone. */
+    how: TelegramOptions | string = {},
   ) {
     // The token is part of every Telegram URL. Whatever an error carries, it never reaches the log.
     this.log = (line) => log(token ? line.split(token).join('<token>') : line);
+    this.opts = typeof how === 'string' ? {} : how;
+    this.api = typeof how === 'string' ? how : (how.api ?? TELEGRAM_API);
   }
 
   private readonly groupDrops = new Map<string, number>();
@@ -284,6 +310,26 @@ export class TelegramAdapter implements ChannelAdapter {
   async react(to: string, messageId: string, emoji: string): Promise<void> {
     if (!TELEGRAM_REACTIONS.has(emoji) || !/^\d{1,15}$/.test(messageId)) return;
     await this.call('setMessageReaction', { chat_id: to, message_id: Number(messageId), reaction: [{ type: 'emoji', emoji }] });
+  }
+
+  /** M11: takes the bot's own reaction off a message again (the "seen" eyes, once the answer is there). */
+  async unreact(to: string, messageId: string): Promise<void> {
+    if (!/^\d{1,15}$/.test(messageId)) return;
+    await this.call('setMessageReaction', { chat_id: to, message_id: Number(messageId), reaction: [] });
+  }
+
+  /** M11: live writing (core.telegram.org/bots/api#sendmessagedraft, Bot API 9.5). Plain text, private chats only. */
+  private noDraft = false;
+  async draft(to: string, draftId: number, text: string): Promise<void> {
+    if (this.noDraft || draftId === 0 || !text.trim() || !/^\d{1,15}$/.test(to)) return;
+    try {
+      await this.call('sendMessageDraft', { chat_id: Number(to), draft_id: draftId, text: text.slice(0, 4096) });
+    } catch (e) {
+      // A server or chat that does not know the method (400, 404): not tried again in this run of the app. The answer goes out the usual way.
+      // A busy moment or a network slip (429, 5xx, no answer) switches nothing off.
+      if (e instanceof TelegramError && (e.code === 400 || e.code === 404)) this.noDraft = true;
+      throw e;
+    }
   }
 
   /** "typing" for 5 seconds or until a message goes out (core.telegram.org/bots/api#sendchataction). */
@@ -486,7 +532,7 @@ export class TelegramAdapter implements ChannelAdapter {
     else form.append('document', new Blob([new Uint8Array(ogg)], { type: 'audio/wav' }), 'answer.wav');
     let json: TgReply;
     try {
-      const res = await fetch(`${API}/bot${this.token}/${method}`, {
+      const res = await fetch(`${this.api}/bot${this.token}/${method}`, {
         method: 'POST',
         body: form,
         signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(DOWNLOAD_MS)]),
@@ -525,23 +571,35 @@ export class TelegramAdapter implements ChannelAdapter {
 
   /** One multipart upload. Errors carry Telegram's text only, never the address with the token. */
   private async upload(method: string, field: string, to: string, blob: Blob, name: string, caption?: string, replyTo?: string): Promise<string | undefined> {
-    const form = new FormData();
-    form.append('chat_id', to);
-    if (caption) form.append('caption', caption.slice(0, 1000));
-    // S4-T1: a picture or file quotes the message it answers, as a text does (see send); if that message is gone it is sent plain.
-    if (replyTo && /^\d{1,15}$/.test(replyTo)) form.append('reply_parameters', JSON.stringify({ message_id: Number(replyTo), allow_sending_without_reply: true }));
-    form.append(field, blob, name);
-    let json: TgReply;
-    try {
-      const res = await fetch(`${API}/bot${this.token}/${method}`, {
-        method: 'POST',
-        body: form,
-        signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(DOWNLOAD_MS)]),
-      });
-      json = (await res.json()) as TgReply;
-    } catch {
-      throw new Error(`telegram ${method} failed`);
+    let json: TgReply | undefined;
+    // A connection that dropped is tried once more: a picture that took a minute to make is not lost to one failed send.
+    for (let attempt = 0; attempt < 2 && !json; attempt++) {
+      const form = new FormData();
+      form.append('chat_id', to);
+      if (caption) form.append('caption', caption.slice(0, 1000));
+      // S4-T1: a picture or file quotes the message it answers, as a text does (see send); if that message is gone it is sent plain.
+      if (replyTo && /^\d{1,15}$/.test(replyTo)) form.append('reply_parameters', JSON.stringify({ message_id: Number(replyTo), allow_sending_without_reply: true }));
+      form.append(field, blob, name);
+      try {
+        const res = await fetch(`${this.api}/bot${this.token}/${method}`, {
+          method: 'POST',
+          body: form,
+          signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(DOWNLOAD_MS)]),
+        });
+        try {
+          json = (await res.json()) as TgReply;
+        } catch {
+          // An answer came but could not be read: the upload may have gone through, so it is not sent again.
+          throw new NoRetry();
+        }
+      } catch (e) {
+        // Only a connection that failed is tried again. After a timeout the chat app may already hold the picture.
+        const timedOut = e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError');
+        if (attempt === 1 || e instanceof NoRetry || timedOut || this.abort.signal.aborted) throw new Error(`telegram ${method} failed`);
+        await new Promise((r) => setTimeout(r, UPLOAD_RETRY_MS));
+      }
     }
+    if (!json) throw new Error(`telegram ${method} failed`);
     if (!json.ok) throw new TelegramError(`telegram ${method}: ${json.description ?? 'failed'}`, json.error_code);
     const id = (json.result as { message_id?: unknown } | undefined)?.message_id;
     return typeof id === 'number' ? String(id) : undefined;
@@ -565,7 +623,7 @@ export class TelegramAdapter implements ChannelAdapter {
     if (!/^[\w\-./]{1,256}$/.test(path) || path.includes('..')) throw failed();
     const signals = [this.abort.signal, AbortSignal.timeout(DOWNLOAD_MS), ...(signal ? [signal] : [])];
     try {
-      const res = await fetch(`${API}/file/bot${this.token}/${path}`, { signal: AbortSignal.any(signals) });
+      const res = await fetch(`${this.api}/file/bot${this.token}/${path}`, { signal: AbortSignal.any(signals) });
       if (!res.ok || !res.body) throw failed();
       if (Number(res.headers.get('content-length') ?? 0) > limit) {
         await res.body.cancel().catch(() => undefined);
@@ -598,7 +656,7 @@ export class TelegramAdapter implements ChannelAdapter {
   }
 
   private async call(method: string, body: unknown): Promise<unknown> {
-    const res = await fetch(`${API}/bot${this.token}/${method}`, {
+    const res = await fetch(`${this.api}/bot${this.token}/${method}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),

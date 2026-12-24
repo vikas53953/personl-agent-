@@ -219,7 +219,7 @@ test('D-7 sentRow, sentSays: the delivery line holds what was sent, the time of 
   assert.ok(row.startsWith('[file sent') && sentRow('picture', '', long, T0, at, TZ).startsWith('[picture sent'));
   assert.match(sentSays('file', T0, at), /^The file is in the chat now, 6 minutes after he asked\./);
   assert.match(sentSays('file', T0, at), /need not be said again/);
-  assert.match(sentSays('picture', T0, at), /^The picture is in the chat now, 6 minutes after he asked\. He sees it with your caption\. Beside it your final message is a line or two at most/);
+  assert.match(sentSays('picture', T0, at), /^The picture is in the chat now, 6 minutes after he asked\. He sees it with your caption: what it shows need not be said again\. At most one more line of about ten words from you, or nothing\.$/);
 });
 
 test('D-8: after a slow job, the run for his next line reads in the chat what was delivered, when, and how long he waited; the tool answer told the job the same', async () => {

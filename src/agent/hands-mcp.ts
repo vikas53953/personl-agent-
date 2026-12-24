@@ -37,7 +37,7 @@ export function toolsFor(set: string | undefined): HandTool[] {
   // Sprint 6, milestone 4: "errand-mail" and "jigri" are the same sets with its own mail address in them (read_my_mail
   // for the runner, read_mail's box for the brain). Without them the lists are exactly as before that feature.
   if (set === 'errand' || set === 'errand-mail') return errandTools({ mail: set === 'errand-mail' });
-  return handTools([...TELEGRAM_REACTIONS], { jigri: set === 'jigri' });
+  return handTools([...TELEGRAM_REACTIONS], { jigri: set === 'jigri', poke: process.env.HANDS_POKE === '1', lead: process.env.HANDS_LEAD === '1' });
 }
 
 /** Answers one MCP message. Undefined for a notification, which gets no answer. */

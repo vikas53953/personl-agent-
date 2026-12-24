@@ -7,3 +7,14 @@ export function errText(e: unknown): string {
   const known = SAFE_ERRORS.exec(e.message)?.[0];
   return known ? `${e.name}: ${known}` : e.name;
 }
+
+/** Where in the agent's own code an error came from, as " at file.js:line". File name and line only: never the message, never a folder. */
+export function errAt(e: unknown): string {
+  if (!(e instanceof Error) || typeof e.stack !== 'string') return '';
+  for (const line of e.stack.split('\n').slice(1, 12)) {
+    if (line.includes('node_modules') || line.includes('node:')) continue;
+    const hit = /([\w.-]+\.js):(\d+):\d+\)?\s*$/.exec(line);
+    if (hit) return ` at ${hit[1]}:${hit[2]}`;
+  }
+  return '';
+}
