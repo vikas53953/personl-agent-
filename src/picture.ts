@@ -319,8 +319,8 @@ export function browserRenderer(bin: string | undefined = findBrowser(), warm?: 
     const drawTall = () => drawPainted(() => drawOnce(bin, wrapHtml(html, tall, 'end'), tall, signal, warm), PAINT_TRIES);
     // 25 Dec 2026: both sheets are drawn side by side (two browsers may draw at once, DRAWING_MAX). On his PC one start
     // of the browser took 2 to 18 s, and the two one after the other were the largest part of a picture's wait.
-    // AGENT_DRAW_TOGETHER=0: one after the other, as before.
-    const together = process.env.AGENT_DRAW_TOGETHER?.trim() !== '0';
+    // Only with AGENT_DRAW_TOGETHER=1, until a run on his PC shows it is no worse: without it, one after the other as before.
+    const together = process.env.AGENT_DRAW_TOGETHER?.trim() === '1';
     const ahead = together ? drawTall().then((r) => ({ r }), (e: unknown) => ({ e })) : undefined;
     let first: Uint8Array;
     try {
