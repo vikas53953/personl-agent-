@@ -46,8 +46,17 @@ if (args.includes('--help') || args.includes('-h')) {
   console.log(HELP);
   process.exit(0);
 }
+/** Photos and files he sends in a chat are kept in tests/golden/fixtures (made-up content only, nothing of his). */
+const FIXTURES = fileURLToPath(new URL('../../../tests/golden/fixtures/', import.meta.url));
+const MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf', csv: 'text/csv', txt: 'text/plain', yaml: 'application/yaml', yml: 'application/yaml', json: 'application/json' };
+/** "@photo:<file> <caption>" and "@file:<file> <caption>": the file must be in the fixtures folder. */
+const sentFile = (line: string): { as: 'photo' | 'document'; name: string; caption: string } | undefined => {
+  const m = /^@(photo|file):(\S+)(?:\s+([\s\S]+))?$/.exec(line);
+  return m ? { as: m[1] === 'photo' ? 'photo' : 'document', name: m[2]!, caption: m[3] ?? '' } : undefined;
+};
+const hasFiles = (c: GoldenChat): boolean => c.send.every((s) => { const f = sentFile(s); return !f || existsSync(join(FIXTURES, f.name)); });
 if (args.includes('--list')) {
-  for (const c of CHATS) console.log(`${String(c.n).padStart(2)}  ${c.needs === 'speech' ? 'by number only  ' : c.needs || c.send.some((l) => /^@photo/.test(l) || (l.startsWith('@script:') && !SCRIPTS[l.slice(8)])) ? 'not playable yet' : 'playable        '}  ${JSON.stringify(c.send[0])}${c.send.length > 1 ? ` (+${c.send.length - 1} more)` : ''}`);
+  for (const c of CHATS) console.log(`${String(c.n).padStart(2)}  ${c.needs === 'speech' ? 'by number only  ' : c.needs || !hasFiles(c) || c.send.some((l) => l.startsWith('@script:') && !SCRIPTS[l.slice(8)]) ? 'not playable yet' : 'playable        '}  ${JSON.stringify(c.send[0])}${c.send.length > 1 ? ` (+${c.send.length - 1} more)` : ''}`);
   process.exit(0);
 }
 if (!out) {
@@ -58,9 +67,9 @@ const runs = Math.max(1, Number(opt('runs', '1')));
 const warmS = Math.max(0, Number(opt('warm', '45')));
 
 /** Chats the player can send today: typed lines only, and nothing that needs a source that is not connected. */
-const playable = (c: GoldenChat): boolean => !c.needs && c.send.every((s) => !/^@photo/.test(s) && (!s.startsWith('@script:') || SCRIPTS[s.slice(8)] !== undefined));
+const playable = (c: GoldenChat): boolean => !c.needs && hasFiles(c) && c.send.every((s) => !s.startsWith('@script:') || SCRIPTS[s.slice(8)] !== undefined);
 /** A voice chat needs a speech service set in .env and its clip on this computer, so it is played only when asked for by number. */
-const byNumber = (c: GoldenChat): boolean => c.needs === 'speech' && c.send.every((s) => !/^@photo/.test(s) && (!s.startsWith('@script:') || SCRIPTS[s.slice(8)] !== undefined));
+const byNumber = (c: GoldenChat): boolean => c.needs === 'speech' && hasFiles(c) && c.send.every((s) => !s.startsWith('@script:') || SCRIPTS[s.slice(8)] !== undefined);
 /** A long chat kept as a script, or one that restarts the bot (memory lane): played only when asked for by number, never in the default set. */
 const long = (c: GoldenChat): boolean => c.send.some((s) => s.startsWith('@script:') || s === '@restart');
 /** Chats from this number on belong to one lane (his world 30s and 40s, traps 50s, memory 60s, voice 70s) and may need that lane's code: played only when named with --chats. */
@@ -289,6 +298,13 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         }
         continue;
       }
+      const stranger = /^@stranger:(.+)$/.exec(line);
+      if (stranger) {
+        // Not a line of his: someone else writes from another account. The chat goes on without waiting for an answer to it.
+        tg.sayStranger(stranger[1]!);
+        await sleep(SETTLE_MS);
+        continue;
+      }
       if (line.startsWith('@check:')) {
         checks.push(line.slice(7));
         continue;
@@ -301,7 +317,11 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         else await rest(tg, data);
       }
       const voice = /^@voice:(\S+)\s+(.+)$/.exec(line);
-      if (voice) {
+      const file = sentFile(line);
+      if (file) {
+        const bytes = new Uint8Array(readFileSync(join(FIXTURES, file.name)));
+        tg.sayFile(file.as, bytes, file.name, MIME[file.name.split('.').pop()!.toLowerCase()] ?? 'application/octet-stream', expand(file.caption, today));
+      } else if (voice) {
         // A real recording of the words, kept on this computer only (never in the repository: it can be his own voice).
         const clip = resolve(process.env.GOLDEN_CLIPS?.trim() || 'golden-clips', voice[1]!);
         if (!existsSync(clip)) throw new Error(`no voice clip at ${clip}: record "${voice[2]}" as a Telegram voice note (Ogg Opus) and save it there`);
@@ -327,6 +347,10 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     const briefState = `Brief: last sent on ${kv('brief_last')}, set for ${kv('brief_time')}. News he follows: ${kv('news_topics')}. Lines held for the brief: ${kv('poll_waited')}.`;
     // What the bot wrote in its own log for this chat (kinds and counts, never his words): why a line got no answer is read here.
     const audit = store.auditRows().map((r) => `${r.at} ${r.kind} ${r.detail}`);
+    // What it keeps about him, read back from its own records (the stored notes, not what it said about them).
+    const factState = `Notes the bot keeps about him now: ${store.facts().map((f) => `"${f.fact}"`).join('; ') || 'none'}.`;
+    const dropState = `Messages from accounts that are not his, dropped unanswered (the bot's own log): ${store.auditRows().filter((r) => r.kind === 'drop').map((r) => r.detail).join('; ') || 'none'}.`;
+    const followState = `Follow-ups planned now: ${store.pendingFollowups().map((f) => `"${f.text}" at ${f.dueAt.toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}`).join('; ') || 'none'}.`;
     store.close();
     writeFileSync(join(dir, `jigri-${String(c.n).padStart(2, '0')}.log.txt`), [`ended: ${end}`, ...audit, '--- what the bot printed ---', printed.replace(/^\s{4}\d{6}\s*$/m, '    <code>'), errors].join('\n'));
     if (checks.includes('reminders')) {
@@ -337,6 +361,9 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     }
     // His own world: the rows themselves, read back from the bot's database (the stored value, not what the bot said about it).
     for (const table of ['trades', 'dates']) if (checks.includes(table)) tg.state(`${table === 'trades' ? 'Trades' : 'Yearly days'} in the bot's own records now: ${rows(join(data, 'agent.sqlite'), table)}.`);
+    if (checks.includes('facts')) tg.state(factState);
+    if (checks.includes('drops')) tg.state(dropState);
+    if (checks.includes('followups')) tg.state(followState);
     if (checks.includes('traps')) tg.state(trapState);
     if (checks.includes('brief')) tg.state(`${briefState} ${trapState}`);
     if (tg.unknown.size) console.error(`  calls the recorder does not know: ${[...tg.unknown].join(', ')}`);

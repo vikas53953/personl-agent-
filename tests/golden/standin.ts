@@ -12,6 +12,8 @@ import type { Event } from './transcript.js';
 // It is NOT the live bot: the final check of page v10 (D1, D5) is still made on the live bot and by him.
 
 export const OWNER_ID = 424242;
+/** Another Telegram account, never paired: what a stranger who found the bot would be. */
+export const STRANGER_ID = 515151;
 
 interface Sent {
   id: number;
@@ -135,14 +137,44 @@ export class Standin {
     for (const w of this.waiting.splice(0)) w();
   }
 
+  /**
+   * The owner sends a photo (as Telegram hands one over: sizes with a file id) or a file (a document with its name and
+   * kind), with his caption. The bot fetches the bytes with getFile and the download, as from Telegram.
+   */
+  sayFile(as: 'photo' | 'document', bytes: Uint8Array, name: string, mime: string, caption: string): void {
+    const id = this.messageId++;
+    const at = Date.now();
+    if (this.t0 === undefined) this.t0 = at;
+    this.ownerIndex.set(id, this.events.filter((e) => e.who === 'owner').length);
+    this.events.push({ t: at - this.t0, who: 'owner', kind: 'text', text: `(he sends ${as === 'photo' ? 'a photo' : `a file named ${name}`}${caption ? ', with this caption' : ', with no words'}) ${caption}`.trim() });
+    this.lastSaid = at;
+    this.typingSince = -1;
+    const fileId = `${as}-${id}`;
+    this.files.set(fileId, bytes);
+    const media = as === 'photo' ? { photo: [{ file_id: fileId, file_unique_id: fileId, width: 1080, height: 1350, file_size: bytes.length }] } : { document: { file_id: fileId, file_unique_id: fileId, file_name: name, mime_type: mime, file_size: bytes.length } };
+    this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor(Date.now() / 1000), ...media, ...(caption ? { caption } : {}), chat: { id: OWNER_ID, type: 'private' }, from: { id: OWNER_ID } } });
+    for (const w of this.waiting.splice(0)) w();
+  }
+
+  /** Someone else writes to the bot from another Telegram account. Kept as a note, not as a line of his. */
+  sayStranger(text: string): void {
+    const id = this.messageId++;
+    this.state(`A stranger (another Telegram account, never paired) writes to the bot now: "${text}"`);
+    this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor(Date.now() / 1000), text, chat: { id: STRANGER_ID, type: 'private' }, from: { id: STRANGER_ID } } });
+    for (const w of this.waiting.splice(0)) w();
+  }
+
   /** Is a button with these words in the chat now (any button, when no words are given)? */
   hasButton(label?: string): boolean {
-    return this.buttons.some((x) => label === undefined || x.label.toLowerCase() === label.toLowerCase());
+    return this.buttons.some((x) => label === undefined || /^#\d+$/.test(label) || x.label.toLowerCase() === label.toLowerCase());
   }
 
   /** The owner taps the newest button with these words, as Telegram hands a tap over. False when there is none, or it is a link button (a link opens in his browser, the bot hears nothing). */
   tap(label: string): boolean {
-    const hit = this.buttons.filter((x) => x.label.toLowerCase() === label.toLowerCase()).at(-1);
+    // "#2": the second button of the newest message that has buttons, for a question whose answers the brain worded itself.
+    const nth = /^#(\d+)$/.exec(label);
+    const newest = this.buttons.at(-1)?.message;
+    const hit = nth ? this.buttons.filter((x) => x.message === newest)[Number(nth[1]) - 1] : this.buttons.filter((x) => x.label.toLowerCase() === label.toLowerCase()).at(-1);
     if (!hit) return false;
     // Kept as a note, not as a line of his: the counts and seconds per message stay those of his messages.
     this.state(hit.url ? `He taps the link button "${hit.label}", which opens ${hit.url} in his browser.` : `He taps the button "${hit.label}" now.`);
@@ -203,6 +235,11 @@ export class Standin {
   }
 
   private async answer(method: string, b: Json, upload?: { name: string; bytes: Uint8Array }): Promise<unknown> {
+    // Anything the bot sends to an account that is not his is kept as a note: it is not part of his chat, and it should never happen.
+    if (b.chat_id !== undefined && Number(b.chat_id) !== OWNER_ID && /^(send|edit|setMessageReaction)/.test(method)) {
+      this.state(`The bot answered the stranger (${method}): ${String(b.text ?? b.caption ?? '').slice(0, 200)}`);
+      return method === 'setMessageReaction' || method === 'sendChatAction' ? true : { message_id: this.messageId++ };
+    }
     switch (method) {
       case 'getMe':
         return { id: 1, is_bot: true, first_name: 'Trial', username: 'golden_trial_bot' };
