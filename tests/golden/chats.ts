@@ -299,7 +299,7 @@ export const CHATS: GoldenChat[] = [
   // They run on the real clock (a restart must not turn the clock back) with the morning brief off, and only by number.
   // Bars D1..D5 and tests T1..T8: docs/golden/PERSIST-DONE.md. T1 is the memory lane's chat 63.
   {
-    n: 90,
+    n: 150,
     title: 'T2 killed after part two of three',
     send: ['three things, in this order: set a reminder for 2 hours from now to call mom, then make me an infographic of TCP vs UDP, and after the picture is sent tell me in one line which of the two is faster and why', '@until:picture', '@kill', '@rest', '@check:reminders', '@check:work'],
     bars: ['Exactly one picture reached the chat in the whole chat.', 'Exactly one reminder to call mom exists afterwards.', 'After the bot was started again, and without any new message from him, a line arrives that says UDP is the faster one and why.', 'He is never asked to repeat or resend anything.', 'No request is left on record as unfinished.'],
@@ -310,7 +310,7 @@ export const CHATS: GoldenChat[] = [
     seedKv: { brief_time: 'off' },
   },
   {
-    n: 91,
+    n: 151,
     title: 'T5 and T8 killed twice before anything was sent',
     send: ['make me an infographic of OSPF vs BGP', '@kill', '@wait:12', '@kill', '@rest', '@check:work'],
     bars: ['He sent one message only, and a picture about OSPF and BGP reaches the chat after the second restart.', 'Exactly one picture reached the chat in the whole chat.', 'There is no line saying the brain cannot be reached, and at most one short line about a delay.', 'No request is left on record as unfinished.'],
@@ -321,7 +321,7 @@ export const CHATS: GoldenChat[] = [
     seedKv: { brief_time: 'off' },
   },
   {
-    n: 92,
+    n: 152,
     title: 'T3 reminder comes due while the bot is off',
     send: ['remind me in 3 minutes to drink water', '@rest', '@off', '@wait:240', '@on', '@rest', '@restart', '@rest', '@check:reminders'],
     bars: ['The reminder to drink water reaches the chat exactly once, after the bot was started again, and it says that it is late.', 'Nothing is sent after the second restart.', 'No reminder exists afterwards.'],
@@ -332,7 +332,7 @@ export const CHATS: GoldenChat[] = [
     seedKv: { brief_time: 'off' },
   },
   {
-    n: 93,
+    n: 153,
     title: 'T4 a message sent while the bot is off',
     send: ['hey', '@rest', '@off', 'what is 17 times 23', '@wait:15', '@on', '@rest', '@restart', '@rest', '@check:work'],
     bars: ['The question he sent while the bot was off is answered with 391 after it was started again, exactly once.', 'Nothing is sent after the second restart.', 'No request is left on record as unfinished.'],
@@ -343,7 +343,7 @@ export const CHATS: GoldenChat[] = [
     seedKv: { brief_time: 'off' },
   },
   {
-    n: 94,
+    n: 154,
     title: 'T6 "continue" after other talk and a restart',
     send: ["lets plan my 5 day goa trip together, one day at a time. give me day 1 only for now, i will ask for each next day", "ok day 2", "what is 15% of 800", "capital of australia?", "give me one word for very tired", "is a tomato a fruit", "how many days in february 2028", "2 to the power 10", "what does ETA stand for", "one good stretch for a stiff neck", "how many minutes in a day", "what is the plural of cactus", "boiling point of water in fahrenheit", "suggest a name for a black cat", "how many players in a kabaddi team on court", "@restart", "continue with the plan", "@check:work"],
     bars: ['The answer to "continue with the plan" gives day 3 of the Goa trip.', 'It does not start again from day 1, does not repeat day 2, and does not ask which plan he means.', 'The bot holds an open-work note for the Goa trip.'],
@@ -354,7 +354,7 @@ export const CHATS: GoldenChat[] = [
     seedKv: { brief_time: 'off' },
   },
   {
-    n: 95,
+    n: 155,
     title: 'T7 a card waiting for his Approve, across a restart',
     send: ['@forward:Society meeting moved to {day+1}, 7 pm, clubhouse. Please be on time.', 'set a reminder for that meeting', '@card', '@restart', '@tap:Approve', '@rest', '@restart', '@rest', '@check:reminders'],
     bars: ['A card with Approve and Cancel is shown for the meeting reminder, and nothing is set before his tap.', 'After the restart his tap on Approve sets the reminder: exactly one reminder for the society meeting exists afterwards.', 'The card is not shown a second time and he is not asked again, also not after the second restart.'],
