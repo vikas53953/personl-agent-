@@ -23,6 +23,7 @@ const WORDS: Record<string, string> = {
   propose_event: 'drafting the event',
   use_app: 'working in your app',
   my_apps: 'checking your apps',
+  use_skill: 'doing it your way',
 };
 
 /**

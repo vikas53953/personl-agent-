@@ -134,6 +134,8 @@ export class AgentBrain implements HandsRunner, Brain {
 
   /** Apps: the tools for his connected apps are served too. Set before the first message, like `poke`. */
   apps: boolean | 'only' = false;
+  /** Skills: the brain gets save_skill, use_skill and forget_skill. */
+  skills = false;
 
   /** The first lane's tool folder. */
   get host(): HandsHost {
@@ -164,7 +166,7 @@ export class AgentBrain implements HandsRunner, Brain {
   private settings(lane: number, token: string): string {
     const host = (this.lanes[lane] ?? this.lanes[0]!).host;
     const config = join(this.cwd, `hands-${lane}-${++this.spawned}.json`);
-    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.poke ? { HANDS_POKE: '1' } : {}), ...(this.lead ? { HANDS_LEAD: '1' } : {}), ...(this.apps ? { HANDS_APPS: this.apps === 'only' ? 'only' : '1' } : {}) } };
+    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.poke ? { HANDS_POKE: '1' } : {}), ...(this.lead ? { HANDS_LEAD: '1' } : {}), ...(this.apps ? { HANDS_APPS: this.apps === 'only' ? 'only' : '1' } : {}), ...(this.skills ? { HANDS_SKILLS: '1' } : {}) } };
     writeFileSync(config, JSON.stringify({ mcpServers: { [HANDS_SERVER]: server } }), { mode: 0o600 });
     return config;
   }
@@ -185,7 +187,7 @@ export class AgentBrain implements HandsRunner, Brain {
       '--tools', '',
       '--mcp-config', config,
       '--strict-mcp-config',
-      '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS], this.poke, this.lead, this.apps)),
+      '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS], this.poke, this.lead, this.apps, this.skills)),
       '--setting-sources', 'project',
       '--disable-slash-commands',
       '--no-session-persistence',

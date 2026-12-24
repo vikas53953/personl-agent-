@@ -39,7 +39,29 @@ export function appTools(): HandTool[] {
 }
 
 /** `lead`: the reaction is the first line of the reply (src/feel.ts), so there is no react tool to spend a step on. `apps`: his connected apps. */
-export function handTools(reactions: readonly string[], poke = false, lead = false, apps: boolean | 'only' = false): HandTool[] {
+/** Skills: what he taught Jigri once. Served only when skills are on. */
+export function skillTools(): HandTool[] {
+  return [
+    {
+      name: 'save_skill',
+      description:
+        'He tells you how he wants something done from now on ("when I say X, do Y", "always do it this way"). Keep it as a skill: a short name (the word or words he will say), when it applies, and the steps in plain words, complete enough to follow later without this chat. Saving one with a name that exists changes it. Only on his own ask; never for a one-off request.',
+      inputSchema: { type: 'object', properties: { name: str('Short name, the words he will say for it'), when: str('When it applies, one line'), steps: str('What to do, in plain words, complete') }, required: ['name', 'steps'] },
+    },
+    {
+      name: 'use_skill',
+      description: 'Get the steps of one skill he taught you, by its name from the list in <context>. Call it first whenever his message asks for that skill, then do exactly those steps with your normal tools.',
+      inputSchema: { type: 'object', properties: { name: str('The skill, by its name') }, required: ['name'] },
+    },
+    {
+      name: 'forget_skill',
+      description: 'Drop one skill he taught you, by its name, when he asks you to forget or stop doing it.',
+      inputSchema: { type: 'object', properties: { name: str('The skill, by its name') }, required: ['name'] },
+    },
+  ];
+}
+
+export function handTools(reactions: readonly string[], poke = false, lead = false, apps: boolean | 'only' = false, skills = false): HandTool[] {
   const all: HandTool[] = [
     {
       name: 'react',
@@ -170,7 +192,7 @@ export function handTools(reactions: readonly string[], poke = false, lead = fal
   // 'only': his mail and calendar are reached through his apps alone, so the tools of the old Google link are not offered
   // (seen on his PC: the brain tried read_mail first and lost a step each time).
   const OLD_GOOGLE = ['read_mail', 'read_calendar', 'propose_mail', 'propose_event'];
-  return [...all.filter((t) => !(lead && t.name === 'react') && !(apps === 'only' && OLD_GOOGLE.includes(t.name))), ...(apps ? appTools() : [])];
+  return [...all.filter((t) => !(lead && t.name === 'react') && !(apps === 'only' && OLD_GOOGLE.includes(t.name))), ...(apps ? appTools() : []), ...(skills ? skillTools() : [])];
 }
 
 /** The names as Claude Code shows them to the model. */

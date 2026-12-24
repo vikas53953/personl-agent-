@@ -113,6 +113,9 @@ async function main(): Promise<void> {
   // Apps: the apps connected to his Claude account, used through a second Claude Code process with an Approve card before
   // anything is sent or changed there. Off unless AGENT_APPS=1 until it has passed its real tests on his PC.
   // AGENT_APPS=look: the first slice, lookups only (nothing saved, sent or changed, no card). AGENT_APPS=1: with cards.
+  // Skills: what he teaches Jigri once (docs/skills/goal-and-done.md). Off unless AGENT_SKILLS=1 until it has passed its real tests.
+  const skills = hands !== undefined && process.env.AGENT_SKILLS?.trim() === '1';
+  if (hands && skills) hands.skills = true;
   const appsMode = process.env.AGENT_APPS?.trim();
   const apps = hands && (appsMode === '1' || appsMode === 'look') ? new ClaudeAppRunner(config.model) : undefined;
   // With the old Google link not made, mail and calendar go through his apps alone.
@@ -178,6 +181,7 @@ async function main(): Promise<void> {
     picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`)) : undefined,
     apps,
     appsLookOnly: appsMode === 'look',
+    skills,
     // The check of his own words is asked for beside every message of his, so a reminder does not wait for it (one more small model call per message).
     // AGENT_EARLY_CHECK=0 asks for it only when a reminder or memory change is on its way: fewer calls on his plan, a few seconds slower then.
     earlyCheck: process.env.AGENT_EARLY_CHECK?.trim() !== '0',
