@@ -1,3 +1,4 @@
+import type { Extra } from '../extras.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
 
@@ -133,8 +134,30 @@ const swapAll = (prompt: string, swaps: [string, string][]): string => {
 const LEAD_PROMPT = swapAll(AGENT_PROMPT, LEAD_SWAPS);
 const POKE_LEAD_PROMPT = swapAll(POKE_PROMPT, LEAD_SWAPS);
 
-/** The prompt the brain is started with. */
-export function agentPrompt(poke = false, lead = false): string {
-  if (lead) return poke ? POKE_LEAD_PROMPT : LEAD_PROMPT;
-  return poke ? POKE_PROMPT : AGENT_PROMPT;
+/**
+ * What the prompt reads without an extra of Sprints 4 and 5 (src/extras.ts): the words as they were before it.
+ * Each pair is taken out of whichever prompt is in use, so every one must be found in all four.
+ */
+const WITHOUT: Partial<Record<Extra, [string, string][]>> = {
+  pdf: [
+    ['- A web page, notes, code or data he would save and use: send_file. Something long to read, keep or print: send_pdf. Never paste', '- A web page, notes, code or anything long he would save: send_file. Never paste'],
+    ['- A result he will keep or look at (a comparison, an itinerary, a schedule, a multi-day plan, a long how-to) that would run longer than a phone screen goes as a picture or a PDF with a line or two beside it. A short answer, and anything he will copy and paste (a post, a mail, a message), stays in the chat.\n', ''],
+  ],
+  watch: [
+    ['- When he keeps asking you for the same check, you may offer once to watch it for him. If he says no, keep that as a fact and never offer again.\n', ''],
+    ['/followups, /watchers, /brief', '/followups, /brief'],
+  ],
+  receipts: [
+    ['"Card result: ...", "Correction: ...", ', '"Card result: ...", '],
+    ['ever say something is sent, added, set or done without the tool\'s answer or an app line ("Card result: ...") to show for it; a figure or fact you did not look up just now is said as not checked live, never as fresh.', 'ever say something is sent, added or set before the tool\'s answer or a "Card result" line says so.'],
+  ],
+};
+
+for (const p of [AGENT_PROMPT, POKE_PROMPT, LEAD_PROMPT, POKE_LEAD_PROMPT]) for (const swaps of Object.values(WITHOUT)) swapAll(p, swaps);
+
+/** The prompt the brain is started with. `without`: the extras that are switched off (src/extras.ts). */
+export function agentPrompt(poke = false, lead = false, without: readonly Extra[] = []): string {
+  let p = lead ? (poke ? POKE_LEAD_PROMPT : LEAD_PROMPT) : poke ? POKE_PROMPT : AGENT_PROMPT;
+  for (const e of without) p = swapAll(p, WITHOUT[e] ?? []);
+  return p;
 }

@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataPaths, loadConfig, loadEnv, vaultPage } from './config.js';
 import { Vault } from './vault.js';
+import { extrasFrom, leftOut } from './extras.js';
 import { Store } from './store.js';
 import { App } from './app.js';
 import { ALIVE_ON, FEEL_ON, POKE_ON } from './feel.js';
@@ -61,6 +62,10 @@ async function main(): Promise<void> {
   process.on('exit', lock.release);
   const config = loadConfig();
   const store = new Store(config.dbPath);
+  // The chat-feel features of Sprints 4 and 5 are off unless AGENT_EXTRAS in .env names them (src/extras.ts): the owner's
+  // locked chat style was set on the build without them. Errands, logins and Jigri's own mail address are not among them.
+  const { on: extras, unknown: unknownExtras } = extrasFrom(process.env.AGENT_EXTRAS);
+  if (unknownExtras.length) console.error(`AGENT_EXTRAS names something this build does not have: ${unknownExtras.join(', ')}. It was left out.`);
   // S3-V10: a voice note's WAV left by a crash is deleted at every start.
   const tmpDir = voiceTmpDir(config.dataDir);
   sweepVoiceTemp(tmpDir);
@@ -73,8 +78,8 @@ async function main(): Promise<void> {
       watch?.onTelegramLog(line);
     },
     (detail) => store.audit('drop', detail),
-    // Sprint 5 (S5-F5): his reactions reach the app, so a thumbs-down on a line sent on its own means fewer of that kind.
-    { reactions: true, api: telegramApi(process.env.AGENT_TELEGRAM_API) },
+    // Sprint 5 (S5-F5), with the extra "nudge": his reactions reach the app, so a thumbs-down on a line sent on its own means fewer of that kind.
+    { reactions: extras.nudge, api: telegramApi(process.env.AGENT_TELEGRAM_API) },
   );
   const brain =
     config.brain === 'api'
@@ -117,6 +122,7 @@ async function main(): Promise<void> {
   const feel = process.env.AGENT_POKE?.trim() === '0' ? FEEL_ON : process.env.AGENT_ALIVE?.trim() === '0' ? POKE_ON : ALIVE_ON;
   if (hands) hands.poke = feel.poke === true;
   if (hands) hands.lead = feel.lead === true;
+  if (hands) hands.without = leftOut(extras);
   // 18 Dec (page v10, G5): 2 to 4 s sooner per answer. AGENT_EARLY_END=0 waits for Claude Code's own closing line, as before.
   if (hands) hands.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
   if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
@@ -147,11 +153,11 @@ async function main(): Promise<void> {
   // Sprint 5, milestone 2 (CR-9): watchers and calendar clash flags. Only with the plan brain, like web search and
   // Google: its checks read the web and his mail, and the judge of what came back is the brain with its tools off.
   // The app and the scheduler share the one object. AGENT_WATCHERS=0 in .env leaves them out.
-  const watchers = config.brain === 'plan' && process.env.AGENT_WATCHERS?.trim() !== '0' ? new Watchers(store, config.timeZone, clock, writer, { reader, google }) : undefined;
+  const watchers = extras.watch && config.brain === 'plan' && process.env.AGENT_WATCHERS?.trim() !== '0' ? new Watchers(store, config.timeZone, clock, writer, { reader, google }) : undefined;
   // Sprint 5, milestone 3 (CR-10, S5-R2): after a mail he approved went out, his inbox is looked at five times in the next day
   // for Gmail's own failure notice in the mail's thread, read only, and a correction in fixed words goes out once per address. Needs Google, so only with the plan
   // brain. The app and the scheduler share the one object. AGENT_RECEIPTS=0 in .env leaves the checks out.
-  const receipts = google && process.env.AGENT_RECEIPTS?.trim() !== '0' ? new Receipts(store, config.timeZone, clock, google) : undefined;
+  const receipts = extras.receipts && google && process.env.AGENT_RECEIPTS?.trim() !== '0' ? new Receipts(store, config.timeZone, clock, google) : undefined;
   // Switched off (or no Google): mails left waiting by an earlier start are forgotten, so their addresses do not stay.
   if (!receipts) forgetReceipts(store);
   // Working folders left in the temp folder by earlier starts are cleared, a little after start so it never slows the first message.
@@ -214,14 +220,16 @@ async function main(): Promise<void> {
     hands,
     picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`)) : undefined,
     // Sprint 5, milestone 4 (CR-11): a long result as a PDF, printed by the same browser under the same lock as a picture.
-    pdf: browser ? browserPrinter(browser) : undefined,
+    pdf: extras.pdf && browser ? browserPrinter(browser) : undefined,
     // The check of his own words is asked for beside every message of his, so a reminder does not wait for it (one more small model call per message).
     // AGENT_EARLY_CHECK=0 asks for it only when a reminder or memory change is on its way: fewer calls on his plan, a few seconds slower then.
     earlyCheck: process.env.AGENT_EARLY_CHECK?.trim() !== '0',
     // Sprint 4: a welcome after pairing, and one nudge the next day if he has not written.
-    welcome: true,
+    welcome: extras.welcome,
+    // What of Sprints 4 and 5 is switched off changes nothing that was there before it.
+    without: leftOut(extras),
     // Sprint 5, milestone 1: one line the next day about a question or card he left open, and his thumbs on such lines.
-    leftOpen: true,
+    leftOpen: extras.nudge,
     // Sprint 5, milestone 2: "tell me when ..." watchers, checked every few hours, and a heads-up when two events overlap.
     watchers,
     // Sprint 5, milestone 3: a mail that comes back undelivered gets one correction, by itself.

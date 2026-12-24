@@ -889,7 +889,8 @@ test('L2: the working notes hold the one line on long results and name send_pdf;
 test('L2: PDFs are switched on where pictures are, with the same browser', () => {
   const main = readFileSync(join('src', 'main.ts'), 'utf8');
   assert.match(main, /picture: browser \? browserRenderer\(browser[,)]/);
-  assert.match(main, /pdf: browser \? browserPrinter\(browser\) : undefined,/);
+  // With the extra "pdf" (src/extras.ts), and then by the same browser.
+  assert.match(main, /pdf: extras\.pdf && browser \? browserPrinter\(browser\) : undefined,/);
   // No listening socket in the print path (law 2); the test's own listener above is only ever in this file.
   const src = readFileSync(join('src', 'pdf.ts'), 'utf8');
   for (const re of [/\.listen\s*\(/, /createServer\s*\(/, /from ['"]node:(http|https|net|dgram|http2)['"]/, /WebSocketServer/, /remote-debugging/]) assert.ok(!re.test(src), String(re));

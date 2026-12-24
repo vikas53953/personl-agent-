@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { handTools, type HandTool } from './hands-tools.js';
 import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
 import { errandTools } from '../errand/runner-tools.js';
+import { EXTRAS, type Extra } from '../extras.js';
 
 /**
  * Hands: the tool server Claude Code starts beside the brain (MCP over stdin and stdout).
@@ -37,7 +38,9 @@ export function toolsFor(set: string | undefined): HandTool[] {
   // Sprint 6, milestone 4: "errand-mail" and "jigri" are the same sets with its own mail address in them (read_my_mail
   // for the runner, read_mail's box for the brain). Without them the lists are exactly as before that feature.
   if (set === 'errand' || set === 'errand-mail') return errandTools({ mail: set === 'errand-mail' });
-  return handTools([...TELEGRAM_REACTIONS], { jigri: set === 'jigri', poke: process.env.HANDS_POKE === '1', lead: process.env.HANDS_LEAD === '1' });
+  // HANDS_WITHOUT: the extras that are switched off (src/extras.ts), written by the app like the rest.
+  const without = (process.env.HANDS_WITHOUT ?? '').split(',').filter((e): e is Extra => (EXTRAS as readonly string[]).includes(e));
+  return handTools([...TELEGRAM_REACTIONS], { jigri: set === 'jigri', poke: process.env.HANDS_POKE === '1', lead: process.env.HANDS_LEAD === '1', without });
 }
 
 /** Answers one MCP message. Undefined for a notification, which gets no answer. */

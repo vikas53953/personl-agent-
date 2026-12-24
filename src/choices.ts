@@ -85,12 +85,12 @@ export function withElse(options: string[]): string[] {
  * The brain's options, up to three short ones in one row, otherwise two per row. Then "Something else" on a row
  * of its own, with the index after the last option (see withElse: the set is kept with it at that place).
  */
-export function choiceRows(token: string, options: string[]): Button[][] {
+export function choiceRows(token: string, options: string[], plusElse = true): Button[][] {
   const buttons = options.map((label, i) => ({ label, data: `ch:${token}:${i}` }));
   const rows: Button[][] = [];
   if (buttons.length <= 3 && options.every((o) => [...o].length <= 12)) rows.push(buttons);
   else for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
-  if (withElse(options).length > options.length) rows.push([{ label: SOMETHING_ELSE, data: `ch:${token}:${options.length}` }]);
+  if (plusElse && withElse(options).length > options.length) rows.push([{ label: SOMETHING_ELSE, data: `ch:${token}:${options.length}` }]);
   return rows;
 }
 
@@ -124,6 +124,9 @@ export class Choices {
   private seen = new WeakMap<InboundMessage, number>();
   /** S5-F1: told of each question that went out with buttons. Set by the app; never throws back here. */
   onAsked: ((q: { token: string; question: string; options: string[]; at: number; liveMs: number }) => void) | undefined;
+
+  /** S4-T3: the app's own "Something else" button goes under every question. Off: the brain's answers alone, as before it (src/extras.ts). */
+  plusElse = true;
 
   constructor(
     private store: Store,
@@ -206,11 +209,11 @@ export class Choices {
     }
     const token = randomBytes(4).toString('hex');
     // Kept with "Something else" in its place, so its tap is found by its index like any other.
-    sets.push({ token, question, options: withElse(options), channel: m.channel, to: m.senderId, at: this.now().getTime() });
+    sets.push({ token, question, options: this.plusElse ? withElse(options) : options, channel: m.channel, to: m.senderId, at: this.now().getTime() });
     this.save(sets);
     let id: string | undefined;
     try {
-      id = await this.channel.send({ channel: m.channel, to: m.senderId, text: question, buttonRows: choiceRows(token, options), ...quote });
+      id = await this.channel.send({ channel: m.channel, to: m.senderId, text: question, buttonRows: choiceRows(token, options, this.plusElse), ...quote });
     } catch (e) {
       // The buttons must never cost him the question: it goes once more as plain text, and the set is over.
       this.store.audit('error', `choices not sent with buttons: ${errText(e)}`);

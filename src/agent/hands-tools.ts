@@ -6,6 +6,8 @@
  * the descriptions only tell the model what each one is for.
  */
 
+import type { Extra } from '../extras.js';
+
 export interface HandTool {
   name: string;
   description: string;
@@ -13,6 +15,13 @@ export interface HandTool {
 }
 
 export const HANDS_SERVER = 'hands';
+
+/** A tool's words without an extra (src/extras.ts): as they were before it. Extra, tool, the words with it, the words without. */
+const PLAIN_WORDS: [Extra, string, string, string][] = [
+  ['else', 'ask_choice', ' short answers he can tap, the likeliest first. Use it', ' short answers he can tap. Use it'],
+  ['else', 'ask_choice', ' The app adds a last button "Something else" itself, so do not give one; when he picks it, ask him in plain words.', ''],
+  ['thread', 'stop_job', 'when he asks to cancel it, corrects what he asked for, or wants something else instead of it', 'when he asks to cancel it or wants something else instead of it'],
+];
 
 const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: 'string', description, ...extra });
 
@@ -22,10 +31,12 @@ const str = (description: string, extra: Record<string, unknown> = {}) => ({ typ
  * out (AGENT_ERRAND_MAIL=0, or no Google): read_mail is exactly as before that feature.
  * The second value is `poke` itself, or the settings as one object.
  */
-export function handTools(reactions: readonly string[], how: boolean | { poke?: boolean; lead?: boolean; jigri?: boolean } = false, leadToo = false): HandTool[] {
+export function handTools(reactions: readonly string[], how: boolean | { poke?: boolean; lead?: boolean; jigri?: boolean; without?: readonly Extra[] } = false, leadToo = false): HandTool[] {
   const o = typeof how === 'object' ? how : { poke: how, lead: leadToo };
   const poke = o.poke === true;
   const lead = o.lead === true;
+  /** The extras of Sprints 4 and 5 that are switched off (src/extras.ts): their tools are left out and their words in other tools are as before them. */
+  const off = new Set<Extra>('without' in o ? (o.without ?? []) : []);
   const all: HandTool[] = [
     {
       name: 'react',
@@ -213,7 +224,21 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
       inputSchema: { type: 'object', properties: { title: str('Title'), start: str('YYYY-MM-DDTHH:MM'), end: str('YYYY-MM-DDTHH:MM'), where: str('Optional place') }, required: ['title', 'start', 'end'] },
     },
   ];
-  return lead ? all.filter((t) => t.name !== 'react') : all;
+  const gone = new Set<string>([...(lead ? ['react'] : []), ...(off.has('pdf') ? ['send_pdf'] : []), ...(off.has('watch') ? ['watch', 'stop_watch'] : [])]);
+  return all
+    .filter((t) => !gone.has(t.name))
+    .map((t) => {
+      let description = t.description;
+      for (const [extra, name, from, to] of PLAIN_WORDS) {
+        if (!off.has(extra) || t.name !== name) continue;
+        if (!description.includes(from)) throw new Error(`the tool ${name} no longer has the words: ${from.slice(0, 40)}`);
+        description = description.replace(from, to);
+      }
+      if (description === t.description) return t;
+      // The same words in the list of answers.
+      const schema = JSON.parse(JSON.stringify(t.inputSchema).replace('The answers, the likeliest first, each', 'The answers, each')) as HandTool['inputSchema'];
+      return { ...t, description, inputSchema: schema };
+    });
 }
 
 /** The names as Claude Code shows them to the model. */

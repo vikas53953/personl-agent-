@@ -44,11 +44,11 @@ export function sentRow(kind: 'picture' | 'file', label: string, what: string, s
 const BESIDE = 'Beside it your final message is a line or two at most: the detail is in what he just got.';
 
 /** The tool's answer after a picture or file went out: that he has it, and how long he waited for it. */
-export function sentSays(kind: 'picture' | 'file', startedAt: Date, now: Date): string {
+export function sentSays(kind: 'picture' | 'file', startedAt: Date, now: Date, beside = true): string {
   const waited = `${span(now.getTime() - startedAt.getTime())} after he asked`;
   return kind === 'picture'
     ? `The picture is in the chat now, ${waited}. He sees it with your caption: what it shows need not be said again. At most one more line of about ten words from you, or nothing.`
-    : `The file is in the chat now, ${waited}. He has it with your caption: what is in it need not be said again in your final message. ${BESIDE}`;
+    : `The file is in the chat now, ${waited}. He has it with your caption: what is in it need not be said again in your final message.${beside ? ` ${BESIDE}` : ''}`;
 }
 
 /**
@@ -58,12 +58,14 @@ export function sentSays(kind: 'picture' | 'file', startedAt: Date, now: Date): 
  * cannot be changed while it runs: it is ended, and the run that got the correction does the corrected thing.
  * `startedAts`: when each piece of that work began.
  */
-export function waitNote(startedAts: readonly Date[], now: Date): string {
+export function waitNote(startedAts: readonly Date[], now: Date, corrects = true): string {
   const longest = Math.max(0, ...startedAts.map((t) => now.getTime() - t.getTime()));
   const waiting = `${startedAts.length > 1 ? 'up to ' : ''}${span(longest)} so far`;
   return [
     'That work goes on by itself as he first asked for it, and its result arrives in this chat on its own when it is ready. It cannot be changed from here. Do not do it again here and do not send its result from here.',
     `He is the one waiting, on you: ${waiting}. What that work has already sent him, if anything, stands in the chat as a "[... sent ...]" line. His new message came during this wait, so a short or impatient line from him is most likely about the wait itself.`,
-    'Answer his new message now, and keep your words brief. If he asks how it is going, tell him from the lines above. If he wants that work cancelled or corrected, or something else instead of it, call stop_job first; what he now wants is then yours to do here.',
+    corrects
+      ? 'Answer his new message now, and keep your words brief. If he asks how it is going, tell him from the lines above. If he wants that work cancelled or corrected, or something else instead of it, call stop_job first; what he now wants is then yours to do here.'
+      : 'Answer his new message now, and keep your words brief. If he asks how it is going, tell him from the lines above. If he wants that work cancelled, or something else instead of it, call stop_job first.',
   ].join(' ');
 }
