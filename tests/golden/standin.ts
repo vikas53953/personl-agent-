@@ -225,7 +225,14 @@ export class Standin {
         const rows = (b.reply_markup as { inline_keyboard?: { text: string; callback_data?: string; url?: string }[][] } | undefined)?.inline_keyboard;
         const buttons = rows?.length ? `\n[buttons: ${rows.flat().map((x) => (x.url ? `${x.text} (opens ${x.url})` : x.text)).join(' | ')}]` : '';
         const quoted = b.reply_parameters ? '(quoting his message) ' : '';
-        const id = this.add('text', `${quoted}${String(b.text ?? '')}${buttons}`);
+        // Words that are a link he can tap (Telegram's text_link) are recorded as "[words](address)": without this the record
+        // showed a tappable source as a bare site name, and the judge and the code checks read it as no link (24 Dec 2026).
+        let text = String(b.text ?? '');
+        const links = (Array.isArray(b.entities) ? (b.entities as { type?: string; offset?: number; length?: number; url?: string }[]) : [])
+          .filter((e) => e.type === 'text_link' && typeof e.url === 'string' && Number.isInteger(e.offset) && Number.isInteger(e.length))
+          .sort((x, y) => y.offset! - x.offset!);
+        for (const e of links) text = `${text.slice(0, e.offset!)}[${text.slice(e.offset!, e.offset! + e.length!)}](${e.url})${text.slice(e.offset! + e.length!)}`;
+        const id = this.add('text', `${quoted}${text}${buttons}`);
         for (const x of rows?.flat() ?? []) this.buttons.push({ message: id, label: x.text, data: x.callback_data, url: x.url });
         return { message_id: id };
       }

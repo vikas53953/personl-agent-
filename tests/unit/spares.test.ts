@@ -9,13 +9,19 @@ import { ClaudeProc } from '../../src/agent/claude-proc.js';
 const dir = mkdtempSync(join(tmpdir(), 'spares-'));
 const script = join(dir, 'fake.mjs');
 writeFileSync(script, `process.stdin.resume(); process.stdin.on('end', () => { console.log(JSON.stringify({ type: 'result', result: String(process.pid) })); });`);
+// A process is started on a thread of its own (src/agent/off-thread.ts), so its id is known a moment after it is asked for.
+const started = async (proc: ClaudeProc): Promise<{ child: { pid: number }; startedAt: number }[]> => {
+  const spares = (proc as unknown as { spares: { child: { pid: number | undefined }; startedAt: number }[] }).spares;
+  for (let i = 0; i < 200 && spares.some((r) => r.child.pid === undefined); i++) await new Promise((r) => setTimeout(r, 25));
+  return spares as { child: { pid: number }; startedAt: number }[];
+};
 const pidOf = (out: string): number => Number((JSON.parse(out.trim().split('\n').pop()!) as { result: string }).result);
 
 test('SP-1: with two kept, two requests in a row are both served by a process that was already waiting', async () => {
   const proc = new ClaudeProc(process.execPath, () => [script], dir, 'fake', true, 2);
   try {
     proc.warmUp();
-    const waiting = new Set((proc as unknown as { spares: { child: { pid: number } }[] }).spares.map((r) => r.child.pid));
+    const waiting = new Set((await started(proc)).map((r) => r.child.pid));
     assert.equal(waiting.size, 2);
     const [a, b] = await Promise.all([proc.run('x', undefined, 10_000), proc.run('y', undefined, 10_000)]);
     assert.ok(waiting.has(pidOf(a)) && waiting.has(pidOf(b)) && pidOf(a) !== pidOf(b));
@@ -28,11 +34,21 @@ test('SP-2 (review, 20 Dec): a spare that waited too long is passed over for the
   const proc = new ClaudeProc(process.execPath, () => [script], dir, 'fake', true, 2);
   try {
     proc.warmUp();
-    const spares = (proc as unknown as { spares: { child: { pid: number }; startedAt: number }[] }).spares;
+    const spares = await started(proc);
     const fresh = spares[1]!.child.pid;
-    spares[0]!.startedAt = Date.now() - 10 * 60_000; // as after a sleep of the PC
+    spares[0]!.startedAt = Date.now() - 30 * 60_000; // as after a sleep of the PC
     assert.equal(pidOf(await proc.run('x', undefined, 10_000)), fresh);
   } finally {
     proc.close();
   }
+});
+
+test('SP-3 (21 Dec): how many processes wait ready: fewer on Windows by default, and AGENT_SPARES sets it', async () => {
+  const { spareCounts } = await import('../../src/agent/claude-proc.js');
+  assert.deepEqual(spareCounts(undefined, 'win32'), { lanes: 1, deep: 1, text: 1, reader: 1 });
+  assert.deepEqual(spareCounts(undefined, 'linux'), { lanes: 2, deep: 2, text: 2, reader: 2 });
+  assert.deepEqual(spareCounts('2,2,2,2', 'win32'), { lanes: 2, deep: 2, text: 2, reader: 2 });
+  assert.deepEqual(spareCounts('1, 0, 1, 0', 'linux'), { lanes: 1, deep: 0, text: 1, reader: 0 });
+  assert.deepEqual(spareCounts('9,9', 'win32'), { lanes: 1, deep: 1, text: 1, reader: 1 }, 'not understood: the default');
+  assert.deepEqual(spareCounts(',,,', 'linux'), { lanes: 2, deep: 2, text: 2, reader: 2 }, 'empty fields are not zeros');
 });
