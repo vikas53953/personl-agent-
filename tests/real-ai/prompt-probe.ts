@@ -40,7 +40,7 @@ for (const [what, prompt] of prompts) {
 type Inner = { argsWith: (effort: string, config: string) => string[]; close: () => void };
 for (const [what, prompt] of prompts) {
   const brain = new AgentBrain(model);
-  Object.assign(brain, { poke: true, lead: true, leadDot: true, apps: 'only', without: leftOut(extrasFrom(process.env)) });
+  Object.assign(brain, { poke: true, lead: true, leadDot: true, apps: 'only', without: leftOut(extrasFrom(process.env.AGENT_EXTRAS).on) });
   const inner = brain as unknown as Inner;
   const plain = inner.argsWith.bind(brain);
   inner.argsWith = (effort, config) => plain(effort, config).map((a, i, all) => (all[i - 1] === '--system-prompt' ? prompt : a));
