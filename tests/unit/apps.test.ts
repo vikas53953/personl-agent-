@@ -282,7 +282,7 @@ test('AP-12: the brain is told which apps it has, and the app tools exist only w
   assert.match(hands.notes[1]!, /His apps: Connected now: Gmail, Google Drive\. Need him to sign in again: Canva\./);
   assert.equal(runner.looked, 1);
   assert.match(appsNote([GMAIL]), /waits for his tap/);
-  const names = (apps: boolean) => handTools(['👍'], true, false, apps).map((t) => t.name);
+  const names = (apps: boolean) => handTools(['👍'], { poke: true, apps }).map((t) => t.name);
   assert.equal(names(false).includes('use_app'), false);
   assert.deepEqual(names(true).slice(-3), ['use_app', 'my_apps', 'connect_app']);
 });
@@ -488,7 +488,7 @@ test('AP-23: a second lookup in the same app needs no tap; a lookup in another a
 });
 
 test('AP-24: with the old Google link not made, the brain is not offered its mail and calendar tools beside the apps', () => {
-  const names = (apps: boolean | 'only') => handTools(['👍'], true, false, apps).map((t) => t.name);
+  const names = (apps: boolean | 'only') => handTools(['👍'], { poke: true, apps }).map((t) => t.name);
   for (const t of ['read_mail', 'read_calendar', 'propose_mail', 'propose_event']) {
     assert.equal(names('only').includes(t), false, t);
     assert.equal(names(true).includes(t), true, t);

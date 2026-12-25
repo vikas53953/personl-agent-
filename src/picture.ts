@@ -1,6 +1,8 @@
+import { spawn, type ChildProcess } from 'node:child_process';
 import { WarmBrowser } from './warm-browser.js';
 import { spawnOff } from './agent/off-thread.js';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,7 +19,8 @@ import { removeDirLater } from './temp-sweep.js';
 
 export const PICTURE_MAX = { width: 2000, height: 4000 } as const;
 export const PICTURE_DEFAULT = { width: 1080, height: 1350 } as const;
-const HTML_MAX = 400_000;
+/** The longest page that is drawn or printed, in characters. */
+export const HTML_MAX = 400_000;
 const RENDER_MS = 45_000;
 /** How long the picture file is waited for after the started browser process has ended. */
 export const AFTER_EXIT_MS = 30_000;
@@ -65,17 +68,13 @@ export function clampSize(width?: unknown, height?: unknown): { width: number; h
   return { width: n(width, PICTURE_DEFAULT.width, PICTURE_MAX.width), height: n(height, PICTURE_DEFAULT.height, PICTURE_MAX.height) };
 }
 
-/** The arguments the browser is started with. No shell is used, so nothing in the page can become a command. */
-export function browserArgs(htmlPath: string, pngPath: string, profileDir: string, size: { width: number; height: number }): string[] {
+/**
+ * The flags every start of the browser gets, whatever it is to make (a picture here, a PDF in pdf.ts):
+ * no window, a profile folder of its own, and the lock. No shell is used, so nothing in the page can become a command.
+ */
+export function lockedArgs(profileDir: string): string[] {
   return [
-    '--headless=new',
-    '--disable-gpu',
-    '--hide-scrollbars',
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--disable-extensions',
-    '--disable-background-networking',
-    '--disable-sync',
+    ...QUIET_ARGS,
     // No name resolves and no proxy is used: the page cannot reach the network at all.
     '--host-resolver-rules=MAP * ~NOTFOUND',
     '--no-proxy-server',
@@ -88,10 +87,37 @@ export function browserArgs(htmlPath: string, pngPath: string, profileDir: strin
     '--disable-features=IsolateSandboxedIframes',
     ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
     `--user-data-dir=${profileDir}`,
+  ];
+}
+
+/**
+ * The flags that keep the browser quiet and on its own, for every start (a picture, a PDF, an errand in errand/driver.ts):
+ * no window, no first-run pages, no extensions, no background calls home, no sync.
+ */
+export const QUIET_ARGS: readonly string[] = [
+  '--headless=new',
+  '--disable-gpu',
+  '--hide-scrollbars',
+  '--no-first-run',
+  '--no-default-browser-check',
+  '--disable-extensions',
+  '--disable-background-networking',
+  '--disable-sync',
+];
+
+/**
+ * How long the browser lets the page's own clock run before it takes the picture or prints.
+ * Measured on the owner's PC: with 3000 the picture was often taken before the page's frame was drawn.
+ */
+export const VIRTUAL_MS = 10_000;
+
+/** The arguments the browser is started with for a picture. */
+export function browserArgs(htmlPath: string, pngPath: string, profileDir: string, size: { width: number; height: number }): string[] {
+  return [
+    ...lockedArgs(profileDir),
     `--window-size=${size.width},${size.height}`,
     '--force-device-scale-factor=2',
-    // Measured on the owner's PC: with 3000 the picture was often taken before the page's frame was drawn.
-    '--virtual-time-budget=10000',
+    `--virtual-time-budget=${VIRTUAL_MS}`,
     `--screenshot=${pngPath}`,
     pathToFileURL(htmlPath).href,
   ];
@@ -107,10 +133,16 @@ export function browserArgs(htmlPath: string, pngPath: string, profileDir: strin
  */
 export type Motion = 'end' | 'off';
 const ALL = ':is(#a#a#a,*),:is(#a#a#a,*)::before,:is(#a#a#a,*)::after';
-const MOTION: Record<Motion, string> = {
+export const MOTION: Record<Motion, string> = {
   end: `${ALL}{animation-delay:0s!important;animation-duration:0s!important;animation-fill-mode:forwards!important;animation-play-state:running!important;transition-delay:0s!important;transition-duration:0s!important}`,
   off: `${ALL}{animation:none!important;transition:none!important}`,
 };
+
+/**
+ * The policy that stands in front of everything the model wrote, in a picture and in a print: no script,
+ * nothing loaded from anywhere; only the page's own inline styles, and images and fonts written into the page itself.
+ */
+export const POLICY = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">`;
 
 /**
  * The page the browser opens. It is fixed and written by the app; the model's page sits inside
@@ -120,14 +152,13 @@ const MOTION: Record<Motion, string> = {
  * The app's motion style is put in front of the model's page, never inside it.
  */
 export function wrapHtml(html: string, size: { width: number; height: number }, motion: Motion = 'end'): string {
-  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">`;
   // A fragment gets a plain page around it. A whole page is used as it is.
   const page = /<html[\s>]/i.test(html) ? html : `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0}</style></head><body>${html}</body></html>`;
   // The doctype first keeps the page in standards mode; the page's own doctype and <html>/<head> tags after it are taken as before.
   const inner = `<!doctype html><style>${MOTION[motion]}</style>${page}`;
   const escaped = inner.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   const box = `width:${size.width}px;height:${size.height}px`;
-  return `<!doctype html><html><head><meta charset="utf-8">${policy}<style>html,body{margin:0;padding:0;${box};overflow:hidden;background:${UNPAINTED_CSS}}iframe{display:block;border:0;${box}}</style></head><body><iframe sandbox srcdoc="${escaped}"></iframe></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8">${POLICY}<style>html,body{margin:0;padding:0;${box};overflow:hidden;background:${UNPAINTED_CSS}}iframe{display:block;border:0;${box}}</style></head><body><iframe sandbox srcdoc="${escaped}"></iframe></body></html>`;
 }
 
 /**
@@ -231,10 +262,118 @@ export interface PageKind {
 /** Reads the model's page for the two things above. Only read, never changed. */
 export function pageKind(html: string): PageKind {
   const moving = /animation|transition|@keyframes/i.test(html);
-  const shown = html.replace(/<!--[\s\S]*?-->/g, ' ').replace(/<(script|style|title|template|head)\b[\s\S]*?<\/\1\s*>/gi, ' ');
-  const media = /<(img|svg|canvas|video|picture|object|embed|math|input|button|select|textarea|progress|meter)\b/i.test(shown);
-  const words = /\S/.test(shown.replace(/<[^>]*>/g, ' ').replace(/&(nbsp|#160|#xa0);/gi, ' '));
+  const { text, media } = shown(html);
+  const words = /\S/.test(text.replace(/&(nbsp|#160|#xa0);/gi, ' '));
   return { moving, content: media || words };
+}
+
+/**
+ * The words of the model's page as plain text, one line per block of the page (lines joined with `between`),
+ * at most `max` characters. Only read, never changed.
+ */
+export function pageText(html: string, max: number, between = '\n'): string {
+  const text = shown(html, true)
+    .text.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,8});/gi, (all, e: string) => entity(e.toLowerCase()) ?? all)
+    // Nothing that is not a letter, a mark or a space of its own: no control or direction-override characters.
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/ ?\n[ \n]*/g, '\n')
+    .trim()
+    .replace(/\n/g, between);
+  if (text.length <= max) return text;
+  // Never half of a character that takes two places.
+  return `${text.slice(0, max).replace(/[\ud800-\udbff]$/, '').trimEnd()}...`;
+}
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '-', mdash: '-', hellip: '...', rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', middot: '·', bull: '·', times: 'x', deg: '°', rarr: '->' };
+function entity(e: string): string | undefined {
+  if (!e.startsWith('#')) return ENTITIES[e];
+  const code = e[1] === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+  return Number.isFinite(code) && code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : undefined;
+}
+
+const UNSHOWN = /<(script|style|title|template|head)\b/iy;
+const MEDIA = /<(img|svg|canvas|video|picture|object|embed|math|input|button|select|textarea|progress|meter)\b/iy;
+/** A tag inside a line of words: taking it out leaves no gap ("<b>LMB</b>," reads "LMB,"). */
+const INLINE = /<\/?(a|b|i|u|s|em|strong|span|small|sub|sup|mark|code|font|abbr|cite|q|kbd|var|time|label|del|ins|bdi|bdo|wbr)\b/iy;
+/** A tag that starts or ends a line of the page. */
+const BREAKS = /<\/?(br|p|div|li|tr|h[1-6]|section|article|header|footer|main|aside|nav|table|ul|ol|dl|dt|dd|blockquote|pre|hr|figure|figcaption|caption|title|body)\b/iy;
+
+/**
+ * The page with its comments, its unshown blocks (script, style, title, template, head) and its tags taken out,
+ * and whether it holds an image or a control (`words`: as text to read, so a tag inside a line leaves no gap).
+ * One walk from left to right: every ending (`-->`, `>`, `</style>`)
+ * is searched forwards only, and one that is not found once is never searched for again, so the time grows with
+ * the page's length and nothing more. (LA3: the patterns this replaces searched to the end of the page again
+ * for every tag left open; a page of 400,000 characters held the whole app for 16 s.)
+ */
+function shown(html: string, words = false): { text: string; media: boolean } {
+  const out: string[] = [];
+  let media = false;
+  const endOfComment = finder(html, () => /-->/g);
+  const endOfTag = finder(html, () => />/g);
+  const endOf = new Map<string, (from: number) => { start: number; end: number } | undefined>();
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf('<', i);
+    if (lt < 0) break;
+    out.push(html.slice(i, lt));
+    i = lt;
+    if (html.startsWith('<!--', lt)) {
+      const end = endOfComment(lt + 4);
+      // A comment that never ends: the tag reading below takes it as far as the next ">", as before.
+      if (end) {
+        out.push(' ');
+        i = end.end;
+        continue;
+      }
+    }
+    UNSHOWN.lastIndex = lt;
+    const block = UNSHOWN.exec(html)?.[1]?.toLowerCase();
+    if (block) {
+      let find = endOf.get(block);
+      if (!find) endOf.set(block, (find = finder(html, () => new RegExp(`</${block}\\s*>`, 'gi'))));
+      const end = find(lt);
+      if (end) {
+        out.push(block === 'head' || block === 'title' ? '\n' : ' ');
+        i = end.end;
+        continue;
+      }
+    }
+    MEDIA.lastIndex = lt;
+    if (MEDIA.test(html)) media = true;
+    const end = endOfTag(lt);
+    // A "<" with no ">" after it anywhere: the rest of the page is text.
+    if (!end) break;
+    BREAKS.lastIndex = lt;
+    INLINE.lastIndex = lt;
+    out.push(BREAKS.test(html) ? '\n' : words && INLINE.test(html) ? '' : ' ');
+    i = end.end;
+  }
+  out.push(html.slice(i));
+  return { text: out.join(''), media };
+}
+
+/**
+ * Finds the next match at or after a place, for places that only ever move forwards. A match found is kept until
+ * the place has passed it; once nothing is found, nothing is searched again. Every character is read once at most.
+ */
+function finder(text: string, pattern: () => RegExp): (from: number) => { start: number; end: number } | undefined {
+  let re: RegExp | undefined;
+  let hit: { start: number; end: number } | undefined;
+  let none = false;
+  return (from) => {
+    if (none) return undefined;
+    if (hit && hit.start >= from) return hit;
+    re ??= pattern();
+    re.lastIndex = from;
+    const m = re.exec(text);
+    if (!m) {
+      none = true;
+      return undefined;
+    }
+    return (hit = { start: m.index, end: m.index + m[0].length });
+  };
 }
 
 /**
@@ -311,16 +450,32 @@ export function browserRenderer(bin: string | undefined = findBrowser(), warm?: 
     const size = clampSize(width, height);
     const kind = pageKind(html);
     const at = (s: { width: number; height: number }) => drawBest((motion) => drawOnce(bin, wrapHtml(html, s, motion), s, signal, warm, note), kind);
-    const first = await at(size);
-    if (size.height >= PICTURE_MAX.height) return first;
+    if (size.height >= PICTURE_MAX.height) return await at(size);
     // The brain guesses the height of its page. A page longer than the guess was cut off at the bottom:
     // it is drawn once more on a taller sheet to see where it really ends, and then at that height.
     const tall = { width: size.width, height: Math.min(PICTURE_MAX.height, Math.max(size.height * 2, size.height + 1200)) };
+    // Taken again while the browser had not drawn the frame yet: an empty tall sheet would pass a cut-off page as fitting.
+    const drawTall = () => drawPainted(() => drawOnce(bin, wrapHtml(html, tall, 'end'), tall, signal, warm), PAINT_TRIES);
+    // 25 Dec 2026: both sheets are drawn side by side (two browsers may draw at once, DRAWING_MAX). On his PC one start
+    // of the browser took 2 to 18 s, and the two one after the other were the largest part of a picture's wait.
+    // Only with AGENT_DRAW_TOGETHER=1, until a run on his PC shows it is no worse: without it, one after the other as before.
+    const together = process.env.AGENT_DRAW_TOGETHER?.trim() === '1';
+    const ahead = together ? drawTall().then((r) => ({ r }), (e: unknown) => ({ e })) : undefined;
+    let first: Uint8Array;
+    try {
+      first = await at(size);
+    } catch (e) {
+      await ahead; // never left running behind a failed picture
+      throw e;
+    }
     let fit: number | undefined;
     let long: Uint8Array | undefined;
     try {
-      // Taken again while the browser had not drawn the frame yet: an empty tall sheet would pass a cut-off page as fitting.
-      [long] = await drawPainted(() => drawOnce(bin, wrapHtml(html, tall, 'end'), tall, signal, warm), PAINT_TRIES);
+      if (ahead) {
+        const got = await ahead;
+        if ('e' in got) throw got.e;
+        [long] = got.r;
+      } else [long] = await drawTall();
       fit = fitHeight(first, long, size.height);
     } catch (e) {
       if (signal?.aborted) throw e;
@@ -540,7 +695,7 @@ async function drawNow(bin: string, page: string, size: { width: number; height:
       // On Windows the launcher's children hold the profile folder; the whole tree is ended.
       const stop = () => child.kill();
       const onAbort = () => (stop(), fail(new Error('stopped')));
-      const timer = setTimeout(() => (stop(), fail(new Error('drawing the picture took too long'))), RENDER_MS);
+      const timer = setTimeout(() => (stop(), fail(new BrowserSlow())), RENDER_MS);
       signal?.addEventListener('abort', onAbort, { once: true });
       const end = () => (clearTimeout(timer), signal?.removeEventListener('abort', onAbort));
       child.onEnd = (e) => (end(), e ? fail(new Error('the browser did not start')) : done());
@@ -571,5 +726,139 @@ function readWhole(path: string): Buffer | undefined {
     return png.subarray(png.length - 8, png.length - 4).toString('latin1') === 'IEND' ? png : undefined;
   } catch {
     return undefined; // still being written
+  }
+}
+
+/** The browser did not finish in time and was ended. */
+export class BrowserSlow extends Error {
+  constructor() {
+    super('drawing the picture took too long');
+  }
+}
+
+/** The file the browser wrote is bigger than the caller takes. It is not read. */
+export class TooBig extends Error {
+  constructor(readonly bytes: number) {
+    super('the browser made a file that is too big');
+  }
+}
+
+/**
+ * One start of the locked browser, for a picture or a print: it waits for a free place, writes the page into a
+ * working folder of its own, starts the browser on it with the arguments `args` gives, and reads back the file
+ * the browser was to make (undefined when it made none). Everything it wrote to disk is removed again.
+ * A file over `maxBytes` is not read: TooBig.
+ */
+export async function browserOnce(
+  bin: string,
+  page: { name: string; text: string },
+  made: string,
+  args: (pagePath: string, madePath: string, profileDir: string) => string[],
+  signal?: AbortSignal,
+  maxBytes?: number,
+): Promise<Uint8Array | undefined> {
+  const done = await drawTurn(signal);
+  try {
+    return await browserNow(bin, page, made, args, signal, maxBytes);
+  } finally {
+    done();
+  }
+}
+
+async function browserNow(
+  bin: string,
+  page: { name: string; text: string },
+  made: string,
+  args: (pagePath: string, madePath: string, profileDir: string) => string[],
+  signal?: AbortSignal,
+  maxBytes?: number,
+): Promise<Uint8Array | undefined> {
+  if (signal?.aborted) throw new Error('stopped');
+  const dir = mkdtempSync(join(tmpdir(), 'agent-picture-'));
+  /** The browser did not end by itself: it was stopped, ran out of time or never started. */
+  let ended = false;
+  try {
+    const pagePath = join(dir, page.name);
+    const madePath = join(dir, made);
+    writeFileSync(pagePath, page.text);
+    await new Promise<void>((done, fail) => {
+      const child = spawn(bin, args(pagePath, madePath, join(dir, 'profile')), { shell: false, windowsHide: true, stdio: 'ignore' });
+      const exited = new Promise<void>((gone) => (child.once('exit', () => gone()), child.once('error', () => gone())));
+      let ending = false;
+      /**
+       * Ends the browser and fails with `why` only once it is gone (LA2). A browser that is still alive holds its
+       * profile folder and goes on writing into it: removing the folder then leaves it behind, and handing the
+       * place in the line to the next drawing puts three browsers on the PC at once.
+       */
+      const stop = (why: Error): void => {
+        if (ending) return;
+        ending = true;
+        end();
+        void endTree(child, exited).then(() => fail(why));
+      };
+      const onAbort = () => stop(new Error('stopped'));
+      const timer = setTimeout(() => stop(new BrowserSlow()), RENDER_MS);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      const end = () => (clearTimeout(timer), signal?.removeEventListener('abort', onAbort));
+      child.on('error', () => (end(), ending || fail(new Error('the browser did not start'))));
+      child.on('exit', () => (end(), ending || done()));
+    });
+    if (!existsSync(madePath)) return undefined;
+    if (maxBytes !== undefined) {
+      const bytes = statSync(madePath).size;
+      if (bytes > maxBytes) throw new TooBig(bytes);
+    }
+    return new Uint8Array(readFileSync(madePath));
+  } catch (e) {
+    ended = true;
+    throw e;
+  } finally {
+    await removeWork(dir, ended);
+  }
+}
+
+/** How long an ended browser is waited for before its place is given up anyway. */
+const KILL_MS = 5000;
+
+/**
+ * Ends a browser and its whole process tree, and resolves once it is gone, or after `capMs` at most
+ * (a browser that cannot be ended must not hold anything for ever). `exited` resolves when the child exits.
+ */
+export function endTree(child: ChildProcess, exited: Promise<void>, capMs = KILL_MS): Promise<void> {
+  const waits: Promise<void>[] = [exited];
+  if (process.platform === 'win32' && child.pid) {
+    // On Windows the launcher's children hold the profile folder; the whole tree is ended, and that is waited for too.
+    const kill = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
+    waits.push(new Promise<void>((gone) => (kill.once('error', () => gone()), kill.once('exit', () => gone()))));
+  } else {
+    child.kill();
+    // A browser that does not end when asked is ended without asking.
+    const hard = setTimeout(() => child.kill('SIGKILL'), capMs / 2);
+    void exited.then(() => clearTimeout(hard));
+  }
+  let cap: NodeJS.Timeout | undefined;
+  const capped = new Promise<void>((gone) => (cap = setTimeout(gone, capMs)));
+  return Promise.race([Promise.all(waits).then(() => undefined), capped]).then(() => clearTimeout(cap));
+}
+
+/**
+ * Removes a working folder. The browser's helper processes end a moment after the browser itself and may still
+ * write into the profile meanwhile, and Windows keeps a folder busy for a moment after its process is gone: so
+ * the removal is tried again a few times, without holding the app (`ended`: the browser did not end by itself).
+ * What is still left is taken by the sweep of a later start (temp-sweep.ts).
+ */
+async function removeWork(dir: string, ended: boolean): Promise<void> {
+  for (let i = 0; i <= 8; i++) {
+    if (i > 0) await new Promise((r) => setTimeout(r, 150 * i));
+    try {
+      if (i === 0) rmSync(dir, { recursive: true, force: true });
+      else await rm(dir, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
+    } catch {
+      continue; // once more
+    }
+    // A browser that was ended may have a helper that writes its profile once more as it goes: looked at again a moment later.
+    if (!ended) return;
+    await new Promise((r) => setTimeout(r, 250));
+    if (!existsSync(dir)) return;
   }
 }

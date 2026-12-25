@@ -8,9 +8,17 @@ import {
   checkMail,
   countSend,
   insertBody,
+  calendarLink,
   rememberAddresses,
   sendBody,
 } from './google-write.js';
+
+/**
+ * S5-R2: told of each mail that went out, so its bounce checks can start. Never throws back.
+ * `id` and `threadId`: Gmail's, from its answer, when it gave them. `card`: the card's own id. `tainted`: the card was
+ * made with text he did not write in view, so a correction naming its address is kept marked (RA7).
+ */
+export type OnMailSent = (sent: { to: string[]; at: Date; id?: string; threadId?: string; card: string; tainted: boolean }) => void;
 
 /**
  * What runs a proposal once the owner tapped Approve. The approval module calls it
@@ -21,8 +29,11 @@ import {
  * through `GoogleAuth.write`, which itself checks the address and the proposal's status.
  */
 export type ExecResult =
-  /** It went out. `at` is when, for the done text. */
-  | { ok: true; at: Date }
+  /**
+   * It went out. `at` is when, for the done text. `line`: the app's own line the whole card becomes (a watcher's "Watching: ...").
+   * `link`: an added event's own Google Calendar link, already checked (S5-R1).
+   */
+  | { ok: true; at: Date; line?: string; link?: string }
   /** Refused or failed; nothing went out. `google` gives the failure text, `not-connected` the reconnect text. */
   | { ok: false; why: 'google' | 'not-connected' | 'cap' | 'unknown' };
 
@@ -56,14 +67,19 @@ abstract class GoogleWrite implements Executor {
     protected tz: string,
   ) {}
 
-  protected abstract request(payload: Record<string, unknown>, now: Date): { url: string; body: unknown; after?: () => void } | undefined;
+  /** `after` runs once it went out, with what Google answered (undefined when that could not be read); it may give back the event's link. */
+  protected abstract request(
+    payload: Record<string, unknown>,
+    now: Date,
+    p: Proposal,
+  ): { url: string; body: unknown; after?: (reply: Record<string, unknown> | undefined) => string | undefined } | undefined;
 
   async run(p: Proposal, payload: unknown, now: Date): Promise<ExecResult> {
     if (!this.google.writeAllowed()) return { ok: false, why: 'not-connected' };
-    const req = payload && typeof payload === 'object' ? this.request(payload as Record<string, unknown>, now) : undefined;
+    const req = payload && typeof payload === 'object' ? this.request(payload as Record<string, unknown>, now, p) : undefined;
     if (!req) return { ok: false, why: 'google' };
     if (capReached(this.store, this.kind, now, this.tz)) return { ok: false, why: 'cap' };
-    let res: { ok: boolean; status: number };
+    let res: { ok: boolean; status: number; reply?: unknown };
     try {
       res = await this.google.write(req.url, req.body, p.id);
     } catch (e) {
@@ -82,17 +98,36 @@ abstract class GoogleWrite implements Executor {
       this.store.audit('error', `${this.kind} ${p.id}: google said ${res.status}`);
       return { ok: false, why: 'google' };
     }
-    req.after?.();
-    return { ok: true, at: now };
+    const reply = res.reply && typeof res.reply === 'object' && !Array.isArray(res.reply) ? (res.reply as Record<string, unknown>) : undefined;
+    let link: string | undefined;
+    try {
+      link = req.after?.(reply);
+    } catch (e) {
+      // It went out: what is kept after a send must not make it read as failed.
+      this.store.audit('error', `${this.kind} ${p.id}: after the send: ${errText(e)}`);
+    }
+    return { ok: true, at: now, ...(link ? { link } : {}) };
   }
 }
 
 export class MailExecutor extends GoogleWrite {
   readonly kind = 'mail' as const;
-  protected request(payload: Record<string, unknown>) {
+  constructor(google: GoogleAuth, store: Store, tz: string, private onSent?: OnMailSent) {
+    super(google, store, tz);
+  }
+  protected request(payload: Record<string, unknown>, now: Date, p: Proposal) {
     const mail = checkMail(payload);
     if (!mail) return undefined;
-    return { url: MAIL_SEND_URL, body: sendBody(mail), after: () => rememberAddresses(this.store, mail.to) };
+    const after = (reply: Record<string, unknown> | undefined): undefined => {
+      rememberAddresses(this.store, mail.to);
+      // Gmail's ids for the mail and its thread when it gave them: a notice counts only in that thread (S5-R2).
+      const gmail = (v: unknown) => (typeof v === 'string' && /^[\w-]{1,100}$/.test(v) ? v : undefined);
+      const id = gmail(reply?.id);
+      const threadId = gmail(reply?.threadId);
+      this.onSent?.({ to: mail.to, at: now, card: p.id, tainted: p.tainted, ...(id ? { id } : {}), ...(threadId ? { threadId } : {}) });
+      return undefined;
+    };
+    return { url: MAIL_SEND_URL, body: sendBody(mail), after };
   }
 }
 
@@ -101,7 +136,8 @@ export class EventExecutor extends GoogleWrite {
   protected request(payload: Record<string, unknown>, now: Date) {
     // Approve comes within the card's life, so the event may have started a few minutes ago by then.
     const event = checkEvent(payload, new Date(now.getTime() - APPROVAL_TTL_MS));
-    return event ? { url: EVENT_INSERT_URL, body: insertBody(event) } : undefined;
+    // S5-R1: Google's own link to the event, shown only when it is on Google Calendar.
+    return event ? { url: EVENT_INSERT_URL, body: insertBody(event), after: (reply: Record<string, unknown> | undefined) => calendarLink(reply?.htmlLink) } : undefined;
   }
 }
 

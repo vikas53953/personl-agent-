@@ -133,7 +133,7 @@ test('SK-5: limits hold: a name and steps are needed, steps have a longest lengt
 });
 
 test('SK-6 (way back): with skills off the brain has no skill tools, no line about skills and no /skills command', async () => {
-  const names = (on: boolean) => handTools(['👍'], true, false, false, on).map((t) => t.name);
+  const names = (on: boolean) => handTools(['👍'], { poke: true, skills: on }).map((t) => t.name);
   assert.deepEqual(names(false), handTools(['👍'], true).map((t) => t.name));
   for (const t of ['save_skill', 'use_skill', 'forget_skill']) assert.ok(names(true).includes(t) && !names(false).includes(t));
   const { app, hands, store } = await paired(false);

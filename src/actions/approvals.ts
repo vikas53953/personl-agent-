@@ -4,7 +4,9 @@ import type { ReminderRequest } from '../reminders.js';
 import { formatTime, formatWhen } from '../time.js';
 import { errText } from '../errors.js';
 import { Executors } from './execute.js';
-import { capOf, eventCard, firstTimeAddresses, mailCard, writeShown, type WriteRequest } from './google-write.js';
+import { capOf, eventCard, eventShort, firstTimeAddresses, mailCard, writeShown, type EventPayload, type MailPayload, type WriteRequest } from './google-write.js';
+import { WATCH_CARD, watchCard, watchShown, type WatchRequest } from '../watchers.js';
+import { ERRAND_CARD, errandCard, errandShown, type ErrandRequest } from '../errand/texts.js';
 import {
   APPROVAL_TTL_MS,
   CARD,
@@ -42,9 +44,14 @@ export function isTypedApproval(text: string): boolean {
 }
 
 /** What the model sees once a card is finished: one word, never a way to approve. */
-type Result = 'sent' | 'added' | 'set' | 'cancelled' | 'expired' | 'replaced' | 'stopped' | 'failed' | 'unknown';
+type Result = 'sent' | 'added' | 'set' | 'started' | 'cancelled' | 'expired' | 'replaced' | 'stopped' | 'failed' | 'unknown';
 
-const DONE_RESULT: Record<ProposalKind, Result> = { mail: 'sent', event: 'added', reminder: 'set' };
+const DONE_RESULT: Record<ProposalKind, Result> = { mail: 'sent', event: 'added', reminder: 'set', watch: 'set', errand: 'started' };
+
+/** What he is told when it is not known whether an approved card was carried out. */
+function unknownLine(kind: ProposalKind): string {
+  return kind === 'mail' ? CARD.unknownMail : kind === 'event' ? CARD.unknownEvent : kind === 'watch' ? WATCH_CARD.unknown : kind === 'errand' ? ERRAND_CARD.unknown : CARD.unknownReminder;
+}
 
 /**
  * The approval engine (S2 laws 5 and 5a). The model writes a directive; this stores it as a
@@ -57,6 +64,8 @@ export class Approvals {
    * he sent them. In memory only. A card from before a restart has no place and counts as older than any.
    */
   private places = new Map<string, number>();
+  /** S5-F1: told of each card that reached him and still waits for his tap. Set by the app; never throws back here. */
+  onCard: ((p: Proposal) => void) | undefined;
 
   constructor(
     private store: Store,
@@ -102,8 +111,12 @@ export class Approvals {
     live: () => boolean = () => true,
     /** The place of the message this reply answers, among his messages in the order he sent them. Without one the reply counts as the newest. */
     place?: number,
+    /** Sprint 5 (S5-W3): watchers asked for while text he did not write was in view. One card each, after the others. */
+    watches: WatchRequest[] = [],
+    /** Sprint 6 (S6-E2): an errand asked for while text he did not write was in view, with no clear yes from his own words. */
+    errands: ErrandRequest[] = [],
   ): Promise<void> {
-    if (requests.length === 0 && !write) return;
+    if (requests.length === 0 && !write && watches.length === 0 && errands.length === 0) return;
     const turn = newProposalId();
     const replaced = this.replaceOlder(turn, place);
     if (write?.kind === 'mail') {
@@ -116,6 +129,14 @@ export class Approvals {
       if (!live()) break;
       const payload: ReminderPayload = { at: r.at.toISOString(), repeat: r.repeat, text: r.text, urgent: r.urgent };
       await this.propose(channel, to, 'reminder', payload, turn, tainted, (expires) => reminderCard(payload, expires, this.tz, tainted), reminderShown(payload, this.tz));
+    }
+    for (const w of watches) {
+      if (!live()) break;
+      await this.propose(channel, to, 'watch', w, turn, tainted, (expires) => watchCard(w, expires, this.tz, tainted), watchShown(w));
+    }
+    for (const e of errands) {
+      if (!live()) break;
+      await this.propose(channel, to, 'errand', e, turn, tainted, (expires) => errandCard(e, expires, this.tz, tainted), errandShown(e));
     }
     for (const r of replaced) await this.finish(r.p, r.result, r.line);
   }
@@ -163,6 +184,13 @@ export class Approvals {
     this.store.audit('approval', `card ${kind} ${id}${tainted ? ' tainted' : ''}`);
     this.store.audit('send', `${channel} card ${id}`);
     this.store.addMessage(channel, { role: 'assistant', text: shown, ...(tainted ? { tainted: true } : {}) }, this.now());
+    if (nowP) {
+      try {
+        this.onCard?.(nowP);
+      } catch {
+        // a nicety: the card is out and works whatever this did
+      }
+    }
   }
 
   /**
@@ -260,10 +288,12 @@ export class Approvals {
     }
     if (!res.ok && res.why === 'unknown') {
       this.store.moveProposal(p.id, 'executing', 'unknown');
-      return this.finish(p, 'unknown', p.kind === 'mail' ? CARD.unknownMail : p.kind === 'event' ? CARD.unknownEvent : CARD.unknownReminder);
+      return this.finish(p, 'unknown', unknownLine(p.kind));
     }
     if (!res.ok) {
       this.store.moveProposal(p.id, 'executing', 'failed');
+      if (p.kind === 'watch') return this.finish(p, 'failed', res.why === 'not-connected' ? WATCH_CARD.notConnected : res.why === 'cap' ? WATCH_CARD.full : WATCH_CARD.failed);
+      if (p.kind === 'errand') return this.finish(p, 'failed', res.why === 'cap' ? ERRAND_CARD.busy : ERRAND_CARD.failed);
       const line =
         res.why === 'not-connected' ? CARD.notConnected : res.why === 'cap' && p.kind !== 'reminder' ? CARD.capReached(capOf(p.kind)) : CARD.failed;
       return this.finish(p, 'failed', line);
@@ -275,7 +305,17 @@ export class Approvals {
       // The question and the warning go: an approved reminder card reads as one plain line.
       return this.finish(p, 'set', CARD.reminderDone, reminderSetLine(payload as ReminderPayload, this.tz));
     }
-    const done = p.kind === 'mail' ? CARD.mailDone(time) : CARD.eventDone(time);
+    // A watcher's card becomes the app's own "Watching: ..." line (S5-W2), as an approved reminder card becomes "Reminder set: ...".
+    if (p.kind === 'watch') return this.finish(p, 'set', WATCH_CARD.done, res.line);
+    // S6-E3: an errand's card becomes the app's own "On it: ..." line.
+    if (p.kind === 'errand') return this.finish(p, 'started', ERRAND_CARD.done, res.line);
+    // S5-R1: the receipt says what is known and no more: a mail names its addresses and that its arrival is not known.
+    let done: string;
+    try {
+      done = p.kind === 'mail' ? CARD.mailDone(time, (payload as MailPayload).to) : CARD.eventDone(time, eventShort(payload as EventPayload), res.link);
+    } catch {
+      done = p.kind === 'mail' ? CARD.mailDone(time) : CARD.eventDone(time);
+    }
     await this.finish(p, DONE_RESULT[p.kind], done);
   }
 
@@ -312,7 +352,7 @@ export class Approvals {
       if (!this.store.moveProposal(p.id, 'executing', 'unknown')) continue;
       this.store.audit('approval', `unknown ${p.kind} ${p.id}`);
       this.result(p, 'unknown');
-      await tell(p, p.kind === 'mail' ? CARD.unknownMail : p.kind === 'event' ? CARD.unknownEvent : CARD.unknownReminder);
+      await tell(p, unknownLine(p.kind));
     }
     let gone: Proposal | undefined;
     for (const p of this.store.proposalsWith('pending')) {
@@ -336,6 +376,8 @@ export class Approvals {
       const o = JSON.parse(p.payload) as Record<string, unknown>;
       if (p.kind === 'reminder') return `Reminder ${formatWhen(new Date(String(o.at)), this.tz)}: ${String(o.text)}`;
       if (p.kind === 'mail') return `Email to ${(o.to as string[]).join(', ')}, subject ${String(o.subject)}`;
+      if (p.kind === 'watch') return `Watcher: ${String(o.tellIf)}`;
+      if (p.kind === 'errand') return `Errand: ${String(o.task).slice(0, 120)}`;
       return `Event ${String(o.title)}`;
     } catch {
       return `A ${p.kind} card`;
@@ -348,9 +390,13 @@ export class Approvals {
     await this.editCard(p, line, whole);
   }
 
-  /** The chat keeps the outcome as an app line, so the model can say what happened, never how to approve. */
+  /**
+   * The chat keeps the outcome as an app line, so the model can say what happened, never how to approve.
+   * S5-R1: a sent mail's line says, as his receipt does, that whether it arrived is not known.
+   */
   private result(p: Proposal, result: Result): void {
-    this.store.addMessage(p.channel, { role: 'assistant', text: `Card result: ${result}` }, this.now());
+    const known = p.kind === 'mail' && result === 'sent' ? ' (Gmail took it; whether it arrived is not known)' : '';
+    this.store.addMessage(p.channel, { role: 'assistant', text: `Card result: ${result}${known}` }, this.now());
   }
 
   /** `whole`, when given, replaces the entire card instead of only its last line. */

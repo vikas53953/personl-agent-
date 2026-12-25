@@ -39,6 +39,9 @@ export function extractReminders(reply: string, tz: string, now: Date): Extracte
   return { text, requests, rejected };
 }
 
+/** The longest "in N minutes" taken as a count from now: a week. Anything longer is given as a clock time. */
+const MAX_IN_MIN = 7 * 24 * 60;
+
 function parseOne(json: string, tz: string, now: Date): ReminderRequest | undefined {
   let raw: unknown;
   try {
@@ -51,7 +54,11 @@ function parseOne(json: string, tz: string, now: Date): ReminderRequest | undefi
   const local = typeof o.at === 'string' ? parseLocal(o.at) : undefined;
   const repeat = (o.repeat ?? 'none') as Repeat;
   const text = typeof o.text === 'string' ? o.text.replace(/[\u0000-\u001f]/g, ' ').trim().replace(/\s+/g, ' ') : '';
-  if (!local || !REPEATS.includes(repeat) || !text || text.length > MAX_TEXT) return undefined;
+  if (!REPEATS.includes(repeat) || !text || text.length > MAX_TEXT) return undefined;
+  // "in 2 minutes": counted from this second, not from the clock's whole minute, so it never comes up to a minute early.
+  const within = typeof o.in_minutes === 'number' && Number.isFinite(o.in_minutes) && o.in_minutes > 0 && o.in_minutes <= MAX_IN_MIN ? o.in_minutes : undefined;
+  if (within !== undefined && repeat === 'none') return { at: new Date(now.getTime() + Math.round(within * 60_000)), repeat, text, urgent: o.urgent === true };
+  if (!local) return undefined;
   let at = wallToUtc(local, tz);
   if (at.getTime() <= now.getTime()) {
     if (repeat === 'none') return undefined;

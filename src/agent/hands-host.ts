@@ -22,6 +22,18 @@ import { join } from 'node:path';
 
 export type ToolCall = (name: string, args: Record<string, unknown>) => Promise<string>;
 
+/**
+ * Sprint 6 (the errand's runner): an answer that also carries a picture, given to the model as an image tool
+ * result (`see`). The brain's tools answer with words only, as before.
+ */
+export interface ToolAnswer {
+  text: string;
+  image?: { data: string; mimeType: 'image/png' | 'image/jpeg' };
+}
+
+/** What a turn's handler may answer: words, or words with a picture. A ToolCall is one. */
+export type HostCall = (name: string, args: Record<string, unknown>) => Promise<string | ToolAnswer>;
+
 /** A tool answer that says the call was refused or failed. The model reads it and tells him. */
 export class ToolRefused extends Error {}
 
@@ -37,18 +49,20 @@ export function writeWhole(path: string, text: string): void {
 
 export class HandsHost {
   readonly dir = mkdtempSync(join(tmpdir(), 'agent-hands-calls-'));
-  private handler: ToolCall | undefined;
+  private handler: HostCall | undefined;
   /** The token of the process serving the open turn. */
   private token: Buffer | undefined;
   private timer: NodeJS.Timeout | undefined;
   private busy = new Set<string>();
 
   /** One tool call, answered in words for the model. Never throws. */
-  async call(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+  async call(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean; image?: ToolAnswer['image'] }> {
     const handler = this.handler;
     if (!handler) return { text: 'No message is being answered right now, so nothing was done.', isError: true };
     try {
-      return { text: await handler(name, args), isError: false };
+      const r = await handler(name, args);
+      if (typeof r === 'string') return { text: r, isError: false };
+      return { text: r.text, isError: false, ...(r.image ? { image: r.image } : {}) };
     } catch (e) {
       // Only a refusal written for the model is passed on. Any other failure is one fixed phrase: no path, no key.
       return { text: e instanceof ToolRefused ? e.message : 'That did not work (an error inside the app). Tell him plainly; do not pretend it worked.', isError: true };
@@ -59,7 +73,7 @@ export class HandsHost {
    * Opens a turn: until end(), tool calls that carry `token` go to this handler. Calls left from
    * before are dropped unanswered, and so is every call with another token. No token: no call is taken.
    */
-  begin(handler: ToolCall, token: string | undefined): void {
+  begin(handler: HostCall, token: string | undefined): void {
     this.end();
     for (const f of this.list()) this.remove(f);
     this.handler = handler;
