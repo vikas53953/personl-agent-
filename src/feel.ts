@@ -105,6 +105,21 @@ export function leadReaction(text: string, whole: boolean): { emoji: string; res
 }
 
 /**
+ * `lead`: the reply ends with its reaction line, after other words, where it cannot be told apart from the words around it
+ * ("Conversation ender. React only." and then the emoji, seen on Opus 25 Dec; an honest "ok" and then the emoji looks the same).
+ * No guess is made about the words: the app asks for the reply once more (src/app.ts). `rest`: the reply without that line, for
+ * when it cannot ask again: the emoji is then tapped and not sent as a message, and no word is lost. Only the last line counts:
+ * a dash or an emoji further up can be part of what he asked for (a mail's signature line, a poem).
+ */
+export function strayLead(text: string): { emoji: string; rest: string } | undefined {
+  if (leadReaction(text, true)) return undefined;
+  const t = text.trim();
+  const nl = t.lastIndexOf('\n');
+  const last = nl < 0 ? undefined : loneEmoji(t.slice(nl + 1), true);
+  return last ? { emoji: last.emoji, rest: t.slice(0, nl).trimEnd() } : undefined;
+}
+
+/**
  * `lead`, while a reply is being written: true once it is known where the answer starts. That is when the second line
  * is there and is not an emoji line, or has grown longer than an emoji line can be. A second line that is an emoji
  * with nothing after it yet is not settled: the words that make it the reaction may still be on their way.
