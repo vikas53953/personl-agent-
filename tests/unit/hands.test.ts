@@ -17,6 +17,8 @@ import { answer } from '../../src/agent/hands-mcp.js';
 import { allowedToolNames, handTools } from '../../src/agent/hands-tools.js';
 import { browserArgs, clampSize, findBrowser, wrapHtml, NoBrowser } from '../../src/picture.js';
 import { Friend } from '../../src/followups.js';
+import { Scheduler } from '../../src/scheduler.js';
+import { aboutKey } from '../../src/reminder-taps.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
 // M8: the brain has real tools ("hands"). Rows H-1.. in docs/feel/M8-hands.md.
@@ -74,7 +76,7 @@ const tryCall = async (call: ToolCall, name: string, args: Record<string, unknow
 
 const PNG = new Uint8Array(400).fill(7);
 
-async function paired(opts: { reader?: WebReader; picture?: boolean } = {}) {
+async function paired(opts: { reader?: WebReader; picture?: boolean; feel?: Partial<Feel> } = {}) {
   const store = new Store(':memory:');
   const brain = new FakeBrain();
   brain.delayMs = 1;
@@ -83,7 +85,7 @@ async function paired(opts: { reader?: WebReader; picture?: boolean } = {}) {
   const drawn: string[] = [];
   const app = new App(store, brain, channel, () => T0, {
     timeZone: TZ,
-    feel: LIVE,
+    feel: { ...LIVE, ...opts.feel },
     hands,
     friend: new Friend(store, TZ, () => T0),
     ...(opts.reader ? { reader: opts.reader } : {}),
@@ -666,4 +668,37 @@ test('H-38: the same search asked twice for one message goes out once: the secon
   assert.equal(got.length, 2);
   assert.deepEqual(web.asked, ['Azure Front Door status', 'm365 status']);
   assert.ok(texts().some((t) => t.startsWith('all up')));
+});
+
+test('H-photo-reminder: a reminder set with a photo answers that photo when it comes, also after a snooze; one set in plain words answers nothing', async () => {
+  const { app, hands, brain, store, channel } = await paired({ feel: { reminderButtons: true } });
+  const at = '2026-12-15T19:00';
+  const ask = async (m: InboundMessage) => {
+    hands.steps.push(async (call) => (await call('set_reminder', { at, text: 'claim this' }), 'done, 7pm'));
+    brain.script.push(`[[REMIND {"at":"${at}","repeat":"none","text":"claim the thing from the photo"}]]`);
+    await app.enqueue(m);
+    await app.idle();
+  };
+  await ask(say('remind me to claim this at 7pm', { files: [photo()], messageId: '77' }));
+  const [job] = store.pendingJobs();
+  assert.ok(job);
+  assert.equal(store.getKv(aboutKey(job.id)), '77');
+  let now = job.dueAt;
+  const sched = new Scheduler(store, channel, 'Asia/Kolkata', () => now, undefined, undefined, { buttons: true });
+  await sched.tick();
+  assert.equal(channel.sent.at(-1)!.text, 'Reminder: claim the thing from the photo');
+  assert.equal(channel.sent.at(-1)!.replyTo, '77');
+  assert.equal(store.getKv(aboutKey(job.id)), undefined, 'nothing is left behind');
+  const snooze = channel.sent.at(-1)!.buttonRows![0]![1]!.data;
+  await app.enqueue(say('', { chatId: OWNER, tap: { proposalId: '', choice: 'cancel', data: snooze, ackId: 'q1', messageId: '90' } }));
+  await app.idle();
+  const [again] = store.pendingJobs();
+  assert.ok(again, 'snoozed');
+  assert.equal(store.getKv(aboutKey(again.id)), '77', 'the snoozed one answers the same photo');
+  store.deleteJob(again.id);
+  const plain = store.addJob(now, 'none', 'pay rent', false);
+  await sched.tick();
+  assert.equal(store.getJob(plain), undefined);
+  assert.equal(channel.sent.at(-1)!.text, 'Reminder: pay rent');
+  assert.equal(channel.sent.at(-1)!.replyTo, undefined);
 });
