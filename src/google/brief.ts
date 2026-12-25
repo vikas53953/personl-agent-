@@ -23,12 +23,13 @@ export async function googleBrief(auth: GoogleAuth, now: Date, tz: string, signa
     listEvents(auth, today, today, tz, signal),
     countMail(auth, UNREAD_QUERY, signal),
   ]);
-  return googleBriefOf(events, unread, tz)!;
+  return googleBriefOf(events, unread, tz) ?? { text: '', kept: '' };
 }
 
 /**
  * The plain-code lines from what was read. Either part may be missing when its
- * read failed; with neither there is nothing to say.
+ * read failed. A part with nothing in it is left out too (no "No meetings today.", no count of 0: his word of 18 Dec),
+ * and with neither there is nothing to say.
  */
 export function googleBriefOf(
   events: CalEvent[] | undefined,
@@ -39,14 +40,13 @@ export function googleBriefOf(
   if (events) {
     const meetings = events.filter((e) => !e.allDay);
     const first = meetings[0];
-    if (!first) parts.push({ text: 'No meetings today.', kept: 'No meetings today.' });
-    else {
+    if (first) {
       const head = `Meetings today: ${meetings.length}, first at ${formatTime(first.start, tz)}`;
       const title = first.title.replaceAll('[[', '[ [').split(' ').slice(0, TITLE_WORDS).join(' ');
       parts.push({ text: `${head}, ${title}.`, kept: `${head}.` });
     }
   }
-  if (unread) {
+  if (unread && (unread.count > 0 || unread.more)) {
     const mail = `Unread mail since yesterday: ${unread.count}${unread.more ? ' or more' : ''}.`;
     parts.push({ text: mail, kept: mail });
   }

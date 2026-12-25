@@ -303,3 +303,14 @@ test('F3-5: /brief city sets the weather city, validated, and /brief shows it; /
   assert.equal(await s.say('/brief city off'), 'Weather is off in the morning brief.');
   assert.equal(s.store.getKv('brief_city'), undefined);
 });
+
+test('25 Dec: Google read, everything empty: no model call, nothing sent, the day is marked, and /brief says so', async () => {
+  const s = await setup({ city: null });
+  s.g.events = [];
+  s.g.mails = [];
+  for (const j of s.store.pendingJobs()) s.store.deleteJob(j.id);
+  assert.deepEqual(await s.morning(), []);
+  assert.equal(s.brain.calls.length, 0, 'the model is not asked to write about nothing');
+  assert.equal(s.store.getKv('brief_last'), '2026-12-10');
+  assert.match(await s.say('/brief'), /Nothing to tell you right now\.$/);
+});

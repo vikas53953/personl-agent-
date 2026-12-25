@@ -201,14 +201,12 @@ export function dueToday(jobs: Job[], now: Date, tz: string): Job[] {
 /**
  * The morning brief. `extra` is the mail and calendar part, when there is one.
  * The whole thing stays under 120 words: if it runs long, later reminders are counted, not listed.
+ * Empty when there is nothing to tell. His word, 18 Dec 2026: no "Good morning. No reminders today.", so the caller sends nothing.
  */
-/** The plain brief of a day with nothing in it. His word, 18 Dec 2026: this line must never reach him (see Scheduler.emptyDay). */
-export const EMPTY_BRIEF = 'Good morning. No reminders today.';
-
 export function briefText(jobs: Job[], now: Date, tz: string, extra = ''): string {
   const due = dueToday(jobs, now, tz);
   const tail = extra ? ` ${extra}` : '';
-  if (due.length === 0) return `${EMPTY_BRIEF}${tail}`;
+  if (due.length === 0) return extra ? `Good morning.${tail}` : '';
   const items = due.map((j) => `${formatTime(j.dueAt, tz)} ${j.text}`);
   for (let shown = items.length; ; shown--) {
     const more = items.length - shown;

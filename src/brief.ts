@@ -130,6 +130,8 @@ export class BriefWriter {
 
     // Reminders and counts alone need no judgement, so no model call is spent on them.
     if (!google.events && !google.mails && weather === undefined) return plain('no mail, calendar or weather to read');
+    // Everything was read and all of it is empty: the model is not asked to write a good morning about nothing.
+    if (dueToday(jobs, now, this.tz).length === 0 && !google.events?.length && !google.mails?.length && !google.unread?.count && weather === undefined) return plain('nothing to tell');
     if (signal.aborted) return plain('stopped');
 
     const note = this.note(now, dueToday(jobs, now, this.tz), google.events, google.mails, city, weather);

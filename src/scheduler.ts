@@ -1,6 +1,6 @@
 import type { Button, Channel, ChannelAdapter } from './types.js';
 import type { Job, Store } from './store.js';
-import { briefText, EMPTY_BRIEF, nextDue } from './reminders.js';
+import { briefText, nextDue } from './reminders.js';
 import { dayKey, formatWhen, inQuietHours, wall } from './time.js';
 import type { GoogleAuth } from './google/oauth.js';
 import { googleBrief, type GoogleBrief } from './google/brief.js';
@@ -323,12 +323,12 @@ export class Scheduler {
   }
 
   /**
-   * 25 Dec 2026 (his word of 18 Dec: no empty "Good morning. No reminders today."): a brief that is only that line is not sent,
+   * 25 Dec 2026 (his word of 18 Dec: no empty "Good morning. No reminders today."): a brief with nothing in it is not sent,
    * from whichever path it came, the plain fallback included. The day is marked, so nothing is tried again and a reminder
    * he sets later today does not bring a late brief. Nothing to show means nothing is sent.
    */
   private emptyDay(text: string, today: string): boolean {
-    if (text.trim() !== EMPTY_BRIEF) return false;
+    if (text.trim() !== '') return false;
     this.store.setKv('brief_last', today);
     this.store.audit('job', 'brief: nothing to show today, nothing sent');
     return true;

@@ -3999,7 +3999,7 @@ export class App {
           const b = await this.briefWriter.compose(ctl.signal);
           if (epoch !== this.epoch) return undefined;
           // A command reply is not kept in the chat history, so neither is this brief.
-          return `${when}${weather} Here it is now:\n${b.text}`;
+          return b.text ? `${when}${weather} Here it is now:\n${b.text}` : `${when}${weather} Nothing to tell you right now.`;
         } finally {
           clearTimeout(slow);
           this.landed(ctl);
@@ -4010,7 +4010,8 @@ export class App {
         // Plain code, no model. Without Google the brief still shows the reminders.
         extra = await googleBrief(this.google, this.now(), this.tz).then((b) => b.text, () => undefined);
       }
-      return `${when} Here it is now:\n${briefText(this.store.pendingJobs(), this.now(), this.tz, extra)}`;
+      const now = briefText(this.store.pendingJobs(), this.now(), this.tz, extra);
+      return now ? `${when} Here it is now:\n${now}` : `${when} Nothing to tell you right now.`;
     }
     if (arg === 'city') return this.briefCityCommand(text);
     if (arg === 'off') {

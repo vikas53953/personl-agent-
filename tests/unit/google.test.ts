@@ -11,6 +11,9 @@ import { FakeBrain, FakeChannel, ageOutTaint, msg } from './helpers.js';
 import { CARD } from '../../src/actions/proposal.js';
 import { FakeGoogle, HOSTILE_MAIL, INBOX, TODAY_EVENTS } from './google-fake.js';
 import type { WebReader, WebResult } from '../../src/types.js';
+import { googleBriefOf } from '../../src/google/brief.js';
+import type { CalEvent } from '../../src/google/calendar.js';
+import { briefText } from '../../src/reminders.js';
 
 // Pre-checks only, with a scripted brain and a fake Google. Proof needs the real-AI run.
 const OWNER = '1001';
@@ -460,9 +463,22 @@ test('F3-5: when Google fails, the brief still goes out with the reminders', asy
   assert.match(await s.say('/brief'), /Here it is now:\nGood morning\. Reminders today: 6:00 pm call Sharma ji\.$/);
 });
 
-test('F3-5: with no meetings and nothing due, the brief says so', async () => {
+test('F3-5: with Google connected and nothing in it, no brief is sent, and /brief says there is nothing to tell (his word, 18 Dec)', async () => {
   const s = await connected();
   s.clock.set(new Date('2026-12-11T02:00:30Z'));
+  const before = s.channel.sent.length;
   await s.scheduler.tick();
-  assert.equal(s.channel.sent.at(-1)?.text, 'Good morning. No reminders today. No meetings today. Unread mail since yesterday: 0.');
+  assert.equal(s.channel.sent.length, before, 'nothing is sent');
+  assert.equal(s.store.getKv('brief_last'), '2026-12-11', 'the day is marked');
+  assert.equal(await s.say('/brief'), 'The morning brief comes at 07:30. Nothing to tell you right now.');
+});
+
+test('25 Dec: a brief holds only the parts that have something, with no "No reminders" or "No meetings" sentence', () => {
+  const meeting: CalEvent = { title: 'Standup', start: new Date('2026-12-11T04:00:00Z'), end: new Date('2026-12-11T04:30:00Z'), allDay: false, location: '' };
+  const none = { count: 0, more: false };
+  const now = new Date('2026-12-11T02:00:30Z');
+  const brief = (events: CalEvent[], unread: { count: number; more: boolean }) => briefText([], now, 'Asia/Kolkata', googleBriefOf(events, unread, 'Asia/Kolkata')?.text);
+  assert.equal(brief([meeting], none), 'Good morning. Meetings today: 1, first at 9:30 am, Standup.');
+  assert.equal(brief([], { count: 3, more: false }), 'Good morning. Unread mail since yesterday: 3.');
+  assert.equal(brief([], none), '');
 });
