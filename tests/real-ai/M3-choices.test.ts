@@ -90,10 +90,13 @@ function checkChoices(m: OutboundMessage): Button[] {
   const b = buttonsOf(m);
   if (b.length === 0) return b;
   assert.equal(m.buttons, undefined, 'choices must come as buttonRows');
-  assert.ok(b.length >= 2 && b.length <= 4, `wrong number of choices: ${JSON.stringify(b)}`);
+  // Sprint 4 (S4-T3): the app adds "Something else" as the last button, unless the brain gave that answer itself.
+  // The brain's own answers are still 2 to 4, so there are 2 to 5 buttons and exactly one of them is "Something else".
+  const own = b.filter((x) => x.label.toLowerCase() !== 'something else');
+  assert.ok(b.length >= 2 && own.length <= 4 && b.length - own.length === 1, `wrong number of choices: ${JSON.stringify(b)}`);
   for (const x of b) {
     assert.ok([...x.label].length >= 1 && [...x.label].length <= MAX_OPTION_CHARS, `choice too long: ${x.label}`);
-    assert.match(x.data, /^ch:[0-9a-f]{8}:[0-3]$/);
+    assert.match(x.data, /^ch:[0-9a-f]{8}:[0-4]$/);
     assert.ok(!/\n/.test(x.label));
   }
   assert.ok(!/\[\[|CHOICES/.test(m.text), `the directive leaked: ${m.text}`);

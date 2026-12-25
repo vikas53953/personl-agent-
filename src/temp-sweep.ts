@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /** The working folders the agent makes in the temp folder. Each is made new at every start. */
-const OURS = /^agent-(brain|hands|hands-calls|reader|reactor|picture|grader|measure|spike)-[A-Za-z0-9_]{4,12}$/;
+/** The errand's runner folder (agent-errand-*) too: on Windows it can stay busy at its removal (S6-E8). */
+const OURS = /^agent-(brain|hands|hands-calls|reader|reactor|picture|grader|measure|spike|errand)-[A-Za-z0-9_]{4,12}$/;
 const DAY_MS = 24 * 60 * 60_000;
 
 /**

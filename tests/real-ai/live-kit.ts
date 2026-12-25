@@ -1,5 +1,5 @@
 import { inflateSync } from 'node:zlib';
-import type { Button, OutboundMessage } from '../../src/types.js';
+import type { Button, Channel, OutboundMessage } from '../../src/types.js';
 import { FakeChannel } from '../unit/helpers.js';
 
 /**
@@ -104,19 +104,20 @@ export class LiveChannel extends FakeChannel {
     this.drafts.push({ at: this.clock(), id, text });
   }
 
-  async sendPhoto(_to: string, image: Uint8Array, caption?: string): Promise<string | undefined> {
+  // Sprint 4 (S4-T1): a picture or file can quote the message it answers; the id is kept on the record as for a text.
+  async sendPhoto(_to: string, image: Uint8Array, caption?: string, _channel?: Channel, replyTo?: string): Promise<string | undefined> {
     const id = `p${this.photos.length + 1}`;
     const at = this.note({ kind: 'photo', id, ...(caption ? { text: caption } : {}) });
     this.photos.push({ at, bytes: image, caption });
-    this.shown.set(id, { id, kind: 'photo', sentAt: at, texts: [{ at, text: caption ?? '' }], buttons: 0 });
+    this.shown.set(id, { id, kind: 'photo', sentAt: at, texts: [{ at, text: caption ?? '' }], buttons: 0, ...(replyTo !== undefined ? { replyTo } : {}) });
     return id;
   }
 
-  async sendFile(_to: string, name: string, bytes: Uint8Array, caption?: string): Promise<string | undefined> {
+  async sendFile(_to: string, name: string, bytes: Uint8Array, caption?: string, _channel?: Channel, replyTo?: string): Promise<string | undefined> {
     const id = `f${this.files.length + 1}`;
     const at = this.note({ kind: 'file', id, ...(caption ? { text: caption } : {}) });
     this.files.push({ at, name, text: new TextDecoder().decode(bytes), caption });
-    this.shown.set(id, { id, kind: 'file', sentAt: at, texts: [{ at, text: caption ?? '' }], buttons: 0, name });
+    this.shown.set(id, { id, kind: 'file', sentAt: at, texts: [{ at, text: caption ?? '' }], buttons: 0, name, ...(replyTo !== undefined ? { replyTo } : {}) });
     return id;
   }
 

@@ -12,7 +12,12 @@ export interface Mail {
   date: Date | undefined;
   /** Gmail's own one-line preview. The body is never fetched. */
   snippet: string;
+  /** Sprint 5 (S5-R2): the Gmail thread it sits in, when Gmail gave one. */
+  threadId?: string;
 }
+
+/** Gmail's ids are short runs of letters and digits; anything else is not taken. */
+const gmailId = (v: unknown): string | undefined => (typeof v === 'string' && /^[\w-]{1,100}$/.test(v) ? v : undefined);
 
 interface ListReply {
   messages?: { id?: unknown }[];
@@ -38,16 +43,19 @@ export async function listMail(auth: GoogleAuth, query: string, max = MAX_LIST, 
       const m = (await auth.get(`${BASE}/${id}?${fields}`, signal)) as {
         snippet?: unknown;
         internalDate?: unknown;
+        threadId?: unknown;
         payload?: { headers?: { name?: unknown; value?: unknown }[] };
       };
       const header = (name: string) =>
         m.payload?.headers?.find((h) => typeof h.name === 'string' && h.name.toLowerCase() === name)?.value;
       const ms = Number(m.internalDate) || Date.parse(oneLine(header('date'), 80));
+      const thread = gmailId(m.threadId);
       return {
         from: oneLine(header('from'), 120),
         subject: oneLine(header('subject'), 200),
         date: Number.isFinite(ms) ? new Date(ms) : undefined,
         snippet: oneLine(unescaped(m.snippet), 300),
+        ...(thread ? { threadId: thread } : {}),
       };
     }),
   );
@@ -62,6 +70,37 @@ export async function listMail(auth: GoogleAuth, query: string, max = MAX_LIST, 
 export async function countMail(auth: GoogleAuth, query: string, signal?: AbortSignal): Promise<{ count: number; more: boolean }> {
   const found = await ids(auth, query, COUNT_UP_TO, signal);
   return { count: found.ids.length, more: found.more };
+}
+
+/** Sprint 5 (watchers): the ids of the mail that matches, newest first, in one request. No mail is opened. */
+export function mailIds(auth: GoogleAuth, query: string, max: number, signal?: AbortSignal): Promise<{ ids: string[]; more: boolean }> {
+  return ids(auth, query, max, signal);
+}
+
+/**
+ * Sprint 5 (watchers): one mail by its id, as listMail gives it, with its id. Its date here is only ever the
+ * time Google itself took the mail in, never the Date line its sender wrote.
+ */
+export async function mailById(auth: GoogleAuth, id: string, signal?: AbortSignal): Promise<Mail & { id: string }> {
+  const m = (await auth.get(`${BASE}/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`, signal)) as {
+    snippet?: unknown;
+    internalDate?: unknown;
+    payload?: { headers?: { name?: unknown; value?: unknown }[] };
+  };
+  const header = (name: string) => m.payload?.headers?.find((h) => typeof h.name === 'string' && h.name.toLowerCase() === name)?.value;
+  const ms = Number(m.internalDate);
+  return { id, from: oneLine(header('from'), 120), subject: oneLine(header('subject'), 200), date: Number.isFinite(ms) && ms > 0 ? new Date(ms) : undefined, snippet: oneLine(unescaped(m.snippet), 300) };
+}
+
+/**
+ * Sprint 5 (S5-R2): a mail the app sent, read back once: its thread and the time Google itself took it. Read only,
+ * in Gmail's smallest form (ids and labels, no headers, no words).
+ */
+export async function sentMail(auth: GoogleAuth, id: string, signal?: AbortSignal): Promise<{ threadId?: string; at?: number }> {
+  const m = (await auth.get(`${BASE}/${id}?format=minimal`, signal)) as { threadId?: unknown; internalDate?: unknown };
+  const thread = gmailId(m.threadId);
+  const ms = Number(m.internalDate);
+  return { ...(thread ? { threadId: thread } : {}), ...(Number.isFinite(ms) && ms > 0 ? { at: ms } : {}) };
 }
 
 /** Gmail sends the preview line HTML-escaped. */
