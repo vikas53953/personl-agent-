@@ -53,6 +53,59 @@ export function removeDir(path: string): void {
 }
 
 /**
+ * One pass at removing a folder, off the bot's own thread. True when it is gone. No waiting for a file still held: Node's
+ * own retries wait again at every folder level (one busy file two levels down made one call take over a minute).
+ */
+export async function tryRemove(path: string): Promise<boolean> {
+  try {
+    await rm(path, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** When a folder that could not be removed is tried again: a browser's last process can hold it for a while on his PC. */
+const AGAIN_MS = [500, 1000, 2000, 5000, 15_000, 60_000, 300_000, 900_000];
+/** The longest a caller is held up by the first try. */
+const FIRST_MS = 1000;
+
+/**
+ * Removes a folder that may hold what a page showed (an errand's browser profile). Resolves within a second, true when it
+ * is gone; if not, it goes on in the background, then tries again later (seen on his PC, 25 Dec: 3 of 7 folders were
+ * still held after the browser had ended). What is left even then is taken by sweepFolders, at the next errand or start.
+ */
+export async function removeSurely(path: string, again: readonly number[] = AGAIN_MS, remove: (path: string) => Promise<boolean> = tryRemove): Promise<boolean> {
+  const first = remove(path);
+  let cap: NodeJS.Timeout | undefined;
+  const gone = await Promise.race([first, new Promise<false>((r) => (cap = setTimeout(() => r(false), FIRST_MS)))]);
+  clearTimeout(cap);
+  if (gone) return true;
+  void (async () => {
+    if (await first) return;
+    for (const ms of again) {
+      await new Promise<void>((r) => setTimeout(r, ms).unref());
+      if (await remove(path)) return;
+    }
+  })();
+  return false;
+}
+
+/**
+ * Removes every folder in `dir` whose name starts with `prefix`, whatever its age: only for a place nothing else uses now.
+ * The names are read before this returns, so a folder made after the call is never touched, and nobody has to wait for it.
+ */
+export async function sweepFolders(dir: string, prefix: string): Promise<void> {
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((n) => n.startsWith(prefix));
+  } catch {
+    return;
+  }
+  await Promise.all(names.map((name) => removeSurely(join(dir, name))));
+}
+
+/**
  * The same for a big folder (a browser's profile: thousands of files), never in one go on the bot's own thread.
  * On his PC removing one held the whole bot for up to 53 s while a picture was drawn (run 21, 21 Dec).
  */

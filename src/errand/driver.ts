@@ -91,6 +91,9 @@ export function errandArgs(profileDir: string): string[] {
  */
 export function errandEnv(profileDir: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const tmp = join(profileDir, 'tmp');
+  // Off Windows the browser puts a socket in its temp folder ("/org.chromium.Chromium.XXXXXX/SingletonSocket"), whose whole
+  // path may be 107 characters: with a longer folder it ends at once. Then the system's own temp folder is used.
+  if (process.platform !== 'win32' && tmp.length > 60) return { ...base };
   mkdirSync(tmp, { recursive: true });
   return { ...base, TMP: tmp, TEMP: tmp, TMPDIR: tmp };
 }
@@ -151,6 +154,8 @@ export class BrowserGone extends Error {
   constructor() {
     super('the browser is closed');
   }
+  /** The first command it was asked and did not answer. */
+  command?: string;
 }
 
 export class CdpError extends Error {
@@ -173,6 +178,8 @@ export class Driver {
   private readonly waiting = new Map<number, { ok: (v: Record<string, unknown>) => void; fail: (e: Error) => void; method: string; timer: NodeJS.Timeout }>();
   private readonly listeners = new Set<(e: CdpEvent) => void>();
   private gone = false;
+  /** The system's code when the program could not be run at all (ENOENT, EACCES). */
+  private notRun: string | undefined;
   readonly exited: Promise<void>;
 
   private constructor(
@@ -182,7 +189,10 @@ export class Driver {
   ) {
     this.exited = new Promise<void>((done) => {
       child.once('exit', () => done());
-      child.once('error', () => done());
+      child.once('error', (e: NodeJS.ErrnoException) => {
+        this.notRun ??= e.code;
+        done();
+      });
     });
     void this.exited.then(() => this.lost());
     const reader = new PipeReader((text) => this.receive(text));
@@ -211,6 +221,19 @@ export class Driver {
     return this.gone;
   }
 
+  /** How the process stands, for the log: its exit code, the signal that ended it, or that it still runs. */
+  get standing(): string {
+    if (this.child.pid === undefined) return `never ran${this.notRun ? ` (${this.notRun})` : ''}`;
+    if (this.child.exitCode !== null) return `exit code ${this.child.exitCode}`;
+    if (this.child.signalCode !== null) return `ended by ${this.child.signalCode}`;
+    return 'process still running';
+  }
+
+  /** The command that has waited longest for its answer. */
+  get asked(): string | undefined {
+    return [...this.waiting.values()][0]?.method;
+  }
+
   /** Every event the browser sends. Returns the way to stop listening. */
   on(fn: (e: CdpEvent) => void): () => void {
     this.listeners.add(fn);
@@ -219,7 +242,7 @@ export class Driver {
 
   /** One command. Fails when the browser answers with an error, is gone, or takes longer than `ms` (20 s). */
   send<T = Record<string, unknown>>(method: string, params: Record<string, unknown> = {}, sessionId?: string, ms = SEND_MS): Promise<T> {
-    if (this.gone) return Promise.reject(new BrowserGone());
+    if (this.gone) return Promise.reject(Object.assign(new BrowserGone(), { command: method }));
     const id = ++this.next;
     return new Promise<T>((ok, fail) => {
       const timer = setTimeout(() => {
@@ -264,7 +287,7 @@ export class Driver {
     this.gone = true;
     for (const [, w] of this.waiting) {
       clearTimeout(w.timer);
-      w.fail(new BrowserGone());
+      w.fail(Object.assign(new BrowserGone(), { command: w.method }));
     }
     this.waiting.clear();
   }

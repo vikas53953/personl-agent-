@@ -16,6 +16,7 @@ import { ALIVE_ON, FEEL_ON, POKE_ON } from './feel.js';
 import { ClaudeBrain } from './agent/brain.js';
 import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
 import { ClaudeCodeReader } from './agent/reader.js';
+import { NewsFeedReader } from './news-feed.js';
 import { ClaudeCodeReactor } from './agent/reactor.js';
 import { Scheduler } from './scheduler.js';
 import { TelegramAdapter, telegramApi } from './channels/telegram.js';
@@ -34,7 +35,8 @@ import { imessageRoute } from './channels/imessage/backend.js';
 import { Friend } from './followups.js';
 import { Watchers } from './watchers.js';
 import { Receipts, forgetReceipts } from './receipts.js';
-import { sweepTemp } from './temp-sweep.js';
+import { sweepFolders, sweepTemp } from './temp-sweep.js';
+import { PROFILE_PREFIX } from './errand/session.js';
 import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
 import { browserPrinter } from './pdf.js';
@@ -180,6 +182,9 @@ async function main(): Promise<void> {
   const writer = hands ?? brain;
   const reader = new ClaudeCodeReader(config.model, undefined, config.brain === 'plan', config.timeZone);
   reader.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
+  // 25 Dec, off unless switched on (his choice: the subject of a news question then goes to the feed's site): a news
+  // lookup in the chat is read from a public news feed by the app itself; everything else, and every failure, goes the usual way.
+  const chatReader = process.env.AGENT_NEWS_FEED?.trim() === 'google' ? new NewsFeedReader(reader, { tz: config.timeZone, now: clock, audit: (line) => store.audit('web', line) }) : reader;
   // The model-written brief reads mail, calendar and the web, so it is on only with the plan
   // brain too. With the API brain the brief stays plain code: reminders and counts.
   const brief =
@@ -224,6 +229,8 @@ async function main(): Promise<void> {
     hands && browser && errandsSwitch
       ? { browser: errandBrowser({ profileDir: join(config.dataDir, 'errand-profile'), bin: browser }), runner: new ErrandRunner(config.model, config.effort, undefined, undefined, [], config.timeZone), writer }
       : undefined;
+  // A browser folder an errand before could not remove (still in use, or the PC went down) can hold page data: gone now.
+  void sweepFolders(join(config.dataDir, 'errand-profile'), PROFILE_PREFIX);
   const errandsOff = errands ? undefined : !errandsSwitch ? 'errands are switched off in this setup' : !browser ? 'no browser was found on the PC' : 'errands need the brain with tools';
   // Sprint 6, milestone 3 (CR-13): saved logins. The vault's key file is made only when the first login is saved.
   // AGENT_VAULT_PAGE is the published secure page (docs/SETUP-VAULT.md); without it logins are typed at the PC
@@ -251,7 +258,7 @@ async function main(): Promise<void> {
   const app = new App(store, brain, channels, clock, {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.
-    reader: config.brain === 'plan' ? reader : undefined,
+    reader: config.brain === 'plan' ? chatReader : undefined,
     google,
     brief,
     host: {

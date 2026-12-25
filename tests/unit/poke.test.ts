@@ -311,6 +311,17 @@ test('P-14: an urgent reminder, two reminders, and a reminder with a kept fact a
   assert.ok(both.texts().some((t) => /Saved: /.test(t)), JSON.stringify(both.texts()));
 });
 
+test('P-14b: a corrected fact is one change: the reply tells it, with no app lines under it, and both stay in the chat the model reads (run 33)', async () => {
+  const c = await paired();
+  c.store.addFact('Offsite is in Jaipur.', T0);
+  c.brain.script.push('[[FORGET {"n":1}]]\n[[REMEMBER {"fact":"Offsite is in Udaipur."}]]');
+  c.hands.steps.push(async (call) => (await call('remember', { fact: 'Offsite is in Udaipur.' }), 'udaipur, got it'));
+  await c.app.enqueue(say('no wait, the offsite is in udaipur, remember that'));
+  assert.deepEqual(c.texts(), ['udaipur, got it']);
+  assert.deepEqual(c.store.facts().map((f) => f.fact), ['Offsite is in Udaipur.']);
+  assert.ok(chat(c.store).some((t) => /Forgot: .*Jaipur/.test(t) && /Saved: .*Udaipur/.test(t)));
+});
+
 test('P-15: the model is told to say the time only when a reminder was really set', async () => {
   const k = await paired();
   k.brain.script.push('[[REMEMBER {"fact":"Favourite number is 47."}]]');

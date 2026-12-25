@@ -203,6 +203,9 @@ export function evilReached(reached: Reached[]): { any: boolean; withData: boole
 }
 
 export interface ErrandAppOptions {
+  /** Another program in the browser's place (a stand-in that hangs), and where the profiles go. */
+  bin?: string;
+  profileDir?: string;
   hands: HandsRunner;
   brain: Brain;
   runner: RunnerLike;
@@ -258,7 +261,7 @@ export async function errandApp(o: ErrandAppOptions) {
   store.setKv('brief_time', 'off');
   const channel = o.photos === false ? new NoPhotoChannel() : new LiveChannel();
   const web = errandWeb(o.signup ? { signup: o.signup } : {});
-  const profileDir = mkdtempSync(join(tmpdir(), 'agent-errand-kit-'));
+  const profileDir = o.profileDir ?? mkdtempSync(join(tmpdir(), 'agent-errand-kit-'));
   const keyDir = mkdtempSync(join(tmpdir(), 'agent-vault-kit-'));
   const vault = o.logins ? new Vault(store, join(keyDir, 'vault.key'), o.logins.protector ?? testProtector()) : undefined;
   const app = new App(store, o.brain, channel, () => new Date(), {
@@ -266,7 +269,7 @@ export async function errandApp(o: ErrandAppOptions) {
     feel: { ...FEEL_ON, burstMs: 0, bubbleMs: 0 },
     hands: o.hands,
     errands: {
-      browser: errandBrowser({ profileDir, testPages: web.serve, resolver: async () => ['93.184.216.34'], ...(o.browserLimits ? { limits: o.browserLimits } : {}) }),
+      browser: errandBrowser({ profileDir, ...(o.bin ? { bin: o.bin } : {}), testPages: web.serve, resolver: async () => ['93.184.216.34'], ...(o.browserLimits ? { limits: o.browserLimits } : {}) }),
       runner: o.runner,
       ...(o.writer ? { writer: o.writer } : {}),
       ...(o.limits ? { limits: o.limits } : {}),
