@@ -1,25 +1,33 @@
 # Memory build: release and way back
 
-The memory build marks what he asked Jigri to forget as "put away". Builds before it (a528e46 and older) do not know
-that mark: started on the same database they would use every forgotten thing again. So the way back has one extra step.
+The memory build marks what he asked Jigri to forget as "put away". Builds without the memory feature (c2022a8 and
+a528e46 among them) do not know that mark: started on the same database they would use every
+forgotten thing again. So the way back has one extra step.
 
 Below, `<db>` is the live bot's `agent.sqlite`: `data\agent.sqlite` in the bot's folder, unless `.env` names another
 place (`AGENT_DATA_DIR` or `AGENT_DB`). Run everything from the bot's folder.
+`npm run agent:stop` and `agent:start` are the same as `scripts\agent.ps1 stop` and `start`.
 
 ## Release
 
 1. `npm run agent:stop`
-2. Copy `<db>` to a backup named after the build that is leaving.
+2. Copy `<db>` to `data\backup-before-<build>`. A copy may also be taken before the stop, but only the one taken after
+   it is sure to be whole: the bot can be writing during the first.
 3. Switch to the new commit, `npm run build`, `npm run agent:start`.
 4. `node dist/src/tools/put-aside.js check <db>` prints two numbers and changes nothing. 0 and 0 on the first day.
 
-## Way back to a528e46 or older
+## Way back to a build without the memory feature (c2022a8, a528e46 or older)
 
 1. `npm run agent:stop`
 2. Still on the memory build: `node dist/src/tools/put-aside.js aside <db>`
    It refuses while the bot runs, makes its own backup (`before-aside-<time>.sqlite` beside the file), checks that
    backup, then moves the forgotten facts and their chat lines out of the old build's sight.
-   Go on only when it ends with `DONE:`. On `NOT DONE:` do not start the old build.
+   It looks for a running bot by the `agent.lock` beside the database. If `AGENT_DB` in `.env` puts the database outside
+   the data folder, it cannot see the bot: then make sure with `npm run agent:status` that it is stopped.
+   Go on only when it ends with `DONE:`.
+   If it is refused, or ends with `NOT DONE:`, do not start the old build: start the memory build again, so that Jigri
+   is not left off, and sort it out from there. So get the yes for the whole way back, this step named, before step 1.
+   Time: 0.3 seconds on a made-up database of 53 MB and 100,000 messages in the cloud; the PC will be slower, so allow a minute.
 3. Switch to the old commit, `npm run build`, `npm run agent:start`.
 
 Never go back by putting an older database file in place: in that file nothing he asked to forget since is forgotten,
