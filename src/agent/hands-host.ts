@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
+import { readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { removeDir } from '../temp-sweep.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -41,19 +42,18 @@ export const POLL_MS = 30;
 const REQ_MAX = 8_000_000;
 const NAME = /^[a-z0-9]{8,40}\.req$/;
 
-/** Writes a file so that a reader never sees half of it. */
-export function writeWhole(path: string, text: string): void {
-  writeFileSync(`${path}.tmp`, text, { mode: 0o600 });
-  renameSync(`${path}.tmp`, path);
-}
-
 export class HandsHost {
   readonly dir = mkdtempSync(join(tmpdir(), 'agent-hands-calls-'));
   private handler: HostCall | undefined;
   /** The token of the process serving the open turn. */
   private token: Buffer | undefined;
   private timer: NodeJS.Timeout | undefined;
-  private busy = new Set<string>();
+  /** Counts the turns: what was begun for one turn is never carried out in another. */
+  private turn = 0;
+  /** When the open turn began. A file written before it is left from an earlier one. */
+  private began = 0;
+  /** The look into the folder that is going on, if any: never two at once. */
+  private looking = false;
 
   /** One tool call, answered in words for the model. Never throws. */
   async call(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean; image?: ToolAnswer['image'] }> {
@@ -75,15 +75,16 @@ export class HandsHost {
    */
   begin(handler: HostCall, token: string | undefined): void {
     this.end();
-    for (const f of this.list()) this.remove(f);
+    this.began = Date.now();
     this.handler = handler;
     this.token = token ? Buffer.from(token) : undefined;
-    this.timer = setInterval(() => this.sweep(), POLL_MS);
+    this.timer = setInterval(() => void this.sweep(), POLL_MS);
     this.timer.unref();
   }
 
   /** Closes the turn. From here no call is taken, from that process or any other, until the next begin(). */
   end(): void {
+    this.turn++;
     this.handler = undefined;
     this.token = undefined;
     clearInterval(this.timer);
@@ -95,62 +96,69 @@ export class HandsHost {
     removeDir(this.dir);
   }
 
-  private list(): string[] {
-    try {
-      return readdirSync(this.dir);
-    } catch {
-      return [];
-    }
-  }
-
-  private remove(file: string): void {
-    try {
-      rmSync(join(this.dir, file), { force: true });
-    } catch {
-      // gone already
-    }
-  }
-
   private ours(token: unknown): boolean {
     if (typeof token !== 'string' || !this.token) return false;
     const given = Buffer.from(token);
     return given.length === this.token.length && timingSafeEqual(given, this.token);
   }
 
-  /** Takes every call waiting in the folder. Each is read once, answered once and removed. A call that is not ours is removed unanswered. */
-  private sweep(): void {
-    for (const f of this.list()) {
-      if (!NAME.test(f) || this.busy.has(f)) continue;
-      this.busy.add(f);
-      const id = f.slice(0, -4);
-      let name = '';
-      let args: Record<string, unknown> = {};
-      let ours = false;
-      try {
-        const raw = readFileSync(join(this.dir, f), 'utf8');
-        const o = JSON.parse(raw) as { name?: unknown; args?: unknown; token?: unknown };
-        ours = this.ours(o.token);
-        if (raw.length > REQ_MAX) throw new Error('too big');
-        name = typeof o.name === 'string' ? o.name : '';
-        if (o.args && typeof o.args === 'object' && !Array.isArray(o.args)) args = o.args as Record<string, unknown>;
-      } catch {
-        name = '';
-      }
-      this.remove(f);
-      if (!ours) {
-        // From a process that does not serve this turn (or unreadable, so not shown to be ours): never carried out, never answered.
-        this.busy.delete(f);
-        continue;
-      }
-      const done = name ? this.call(name, args) : Promise.resolve({ text: 'That call could not be read.', isError: true });
-      void done.then((r) => {
+  /**
+   * Takes every call waiting in the folder. Each is read once, answered once and removed. A call that is not ours is removed unanswered.
+   * Off the bot's own thread (JIG-117): on 25 Dec the PC held a small file for 44 s, and a read here would hold the whole bot with it.
+   */
+  private async sweep(): Promise<void> {
+    if (this.looking) return;
+    this.looking = true;
+    const turn = this.turn;
+    try {
+      for (const f of await readdir(this.dir)) {
+        if (turn !== this.turn) return; // the next turn looks for itself
         try {
-          writeWhole(join(this.dir, `${id}.res`), JSON.stringify(r));
+          await this.take(f, turn);
         } catch {
-          // the folder is gone: the agent is stopping
+          // gone already, or it cannot be read now: the next look tries again
         }
-        this.busy.delete(f);
-      });
+      }
+    } catch {
+      // the folder is gone: the agent is stopping
+    } finally {
+      this.looking = false;
     }
+  }
+
+  private async take(f: string, turn: number): Promise<void> {
+    const path = join(this.dir, f);
+    if ((await stat(path)).mtimeMs < this.began) {
+      if (turn === this.turn) await rm(path, { force: true });
+      return;
+    }
+    if (!NAME.test(f)) return;
+    const raw = await readFile(path, 'utf8');
+    let name = '';
+    let args: Record<string, unknown> = {};
+    let ours = false;
+    try {
+      const o = JSON.parse(raw) as { name?: unknown; args?: unknown; token?: unknown };
+      ours = this.ours(o.token);
+      if (raw.length > REQ_MAX) throw new Error('too big');
+      name = typeof o.name === 'string' ? o.name : '';
+      if (o.args && typeof o.args === 'object' && !Array.isArray(o.args)) args = o.args as Record<string, unknown>;
+    } catch {
+      name = '';
+    }
+    await rm(path, { force: true }); // before it is carried out: a call still in the folder would be carried out again
+    // From a process that does not serve this turn (or unreadable, so not shown to be ours), or the turn ended meanwhile: never carried out, never answered.
+    if (!ours || turn !== this.turn) return;
+    const done = name ? this.call(name, args) : Promise.resolve({ text: 'That call could not be read.', isError: true });
+    void done.then(async (r) => {
+      const res = join(this.dir, `${f.slice(0, -4)}.res`);
+      try {
+        // Never half an answer under the name the tool server looks for.
+        await writeFile(`${res}.tmp`, JSON.stringify(r), { mode: 0o600 });
+        await rename(`${res}.tmp`, res);
+      } catch {
+        // the folder is gone: the agent is stopping
+      }
+    });
   }
 }
