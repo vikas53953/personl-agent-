@@ -843,9 +843,11 @@ test('M5 check-in: the six quiet hours are counted from 9:00, so it never starts
   assert.deepEqual(await at(ist(11, '07:10'), ist(11, '15:00')), [[CHECKIN], 1], 'no check-in at 15:00 after an early message');
 
   // One whole morning, a tick every minute: the brief goes out alone, at its own time, and the check-in waits for 3 pm.
-  const BRIEF = 'Good morning. No reminders today.';
+  // 25 Dec: a brief with nothing in it is not sent, so this morning has one thing due tonight.
+  const BRIEF = 'Good morning. Reminders today: 9:00 pm pay rent.';
   for (const briefAt of ['07:30', '09:30']) {
     const s = await setup({ checkin: true, brief: true });
+    s.store.addJob(ist(11, '21:00'), 'none', 'pay rent', false);
     if (briefAt !== '07:30') s.store.setKv('brief_time', briefAt); // 7:30 is the brief's own default
     s.wrote(evening);
     s.brain.script.push(CHECKIN);
@@ -1275,11 +1277,12 @@ test('M5 off: without the switch nothing is planned, noted or hidden, and a FOLL
 test('M5 scheduler: reminders and the brief still go out when the follow-up part fails', async () => {
   const s = await setup({ brief: true });
   s.store.addJob(ist(11, '08:00'), 'none', 'call the plumber', false);
+  s.store.addJob(ist(11, '21:00'), 'none', 'pay rent', false);
   s.store.pendingFollowups = () => {
     throw new Error('database is locked');
   };
   const sent = await s.tickAt(ist(11, '08:00'));
-  assert.deepEqual(sent, ['Reminder: call the plumber', 'Good morning. No reminders today.']);
+  assert.deepEqual(sent, ['Reminder: call the plumber', 'Good morning. Reminders today: 9:00 pm pay rent.']);
   assert.deepEqual(s.audit('error'), ['follow-ups: Error']);
 
   // Even a Friend whose tick throws outright cannot take a reminder with it.
@@ -2156,4 +2159,15 @@ test('M5-7 prompt: the friend persona, follow-ups and the safety rules are all t
     /\/followups/,
     /There is no spend limit\./,
   ]) assert.match(SYSTEM_PROMPT, piece);
+});
+
+test('25 Dec: on a day with nothing due the empty "Good morning. No reminders today." line is never sent, and the day is not tried again', async () => {
+  const s = await setup({ brief: true });
+  assert.deepEqual(await s.tickAt(ist(11, '07:30')), []);
+  assert.deepEqual(await s.tickAt(ist(11, '07:31')), []);
+  assert.ok(s.store.getKv('brief_last'), 'the day is marked');
+  assert.ok(s.audit('job').some((l) => l.includes('nothing to show today')));
+  // A reminder set later the same morning does not bring a late brief.
+  s.store.addJob(ist(11, '21:00'), 'none', 'pay rent', false);
+  assert.deepEqual(await s.tickAt(ist(11, '08:00')), []);
 });

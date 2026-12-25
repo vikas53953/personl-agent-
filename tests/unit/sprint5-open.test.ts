@@ -797,6 +797,7 @@ test('F5-e a reaction on a reminder, the brief, a normal answer or a message of 
   s.store.addJob(ist(17, '08:00'), 'none', 'take the pills', false);
   await s.tickAt(ist(17, '08:00'));
   const reminder = s.sentId('Reminder: take the pills');
+  s.store.addJob(ist(17, '21:00'), 'none', 'pay rent', false); // a brief with nothing in it is not sent (25 Dec)
   await s.tickAt(ist(17, '09:00'));
   const brief = String(s.channel.sent.length);
   assert.notEqual(brief, reminder, 'the brief went out');
