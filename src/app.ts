@@ -1818,6 +1818,8 @@ export class App {
     viaTool = false,
     /** Hands: the chat as the run saw it. Lines he sent after its message are another run's. */
     seen?: ChatTurn[],
+    /** When his message was taken up: "in 2 minutes" counts from there. */
+    askedAt?: Date,
   ): { text: string; lines: string[]; set: ReminderRequest[]; ids: number[] } {
     const now = this.now();
     // M5 law 4: with outside text anywhere in the chat the model read, or a forwarded message, nothing is planned or saved unseen.
@@ -1825,7 +1827,7 @@ export class App {
     // M5: the one place a FOLLOWUP line is acted on. Nothing is shown for it, planned or not.
     // Hands: a follow-up is planned by its own tool call, so the list the model was shown is not used up here.
     const fu = viaTool ? undefined : this.friend?.take(replyText, !outside);
-    const found = extractReminders(fu?.text ?? replyText, this.tz, now);
+    const found = extractReminders(fu?.text ?? replyText, this.tz, now, askedAt);
     const ids = addAll(this.store, found.requests);
     const facts = this.store.facts();
     const mem = extractMemory(found.text, facts);
@@ -2284,7 +2286,7 @@ export class App {
         // What this run already did from his words before the outside text came into view is not done a second time.
         const have = new Set(this.store.facts().map((f) => f.fact));
         const again = (l: string): boolean => {
-          const r = extractReminders(l, this.tz, this.now()).requests[0];
+          const r = extractReminders(l, this.tz, this.now(), job.startedAt).requests[0];
           // Also not what a run beside this one has set from the same words of his.
           if (r) return [own.set, ...[...job.peers].map((j) => j.set)].some((set) => set.some((o) => sameDue(o.at, r.at) && o.text === r.text));
           return extractMemory(l, this.store.facts()).remember.some((f) => have.has(f));
@@ -2296,7 +2298,7 @@ export class App {
           .map((x) => sameFact(x.d, x.raw))
           .join('\n');
         if (!lines) return [];
-        const r = this.applyOwnDirectives(lines, false, ownerText, typed, true, history);
+        const r = this.applyOwnDirectives(lines, false, ownerText, typed, true, history, job.startedAt);
         own.lines.push(...r.lines);
         own.set.push(...r.set);
         own.ids.push(...r.ids);
@@ -2331,7 +2333,7 @@ export class App {
         return `Text he did not write is in view, so the app went by his own words alone and did this: ${done.join(' | ') || 'what he asked, already done or kept quietly'}. Nothing else was changed. ${this.feel.poke && done.length > 0 && done.every((l) => MEMORY_LINE.test(l) && !holdsSecret(l)) ? 'Tell him so in a word or two of your own' : 'The app shows him those lines; do not repeat them'}.`;
       }
       if (kind === 'REMIND') {
-        const found = extractReminders(line, this.tz, this.now());
+        const found = extractReminders(line, this.tz, this.now(), job.startedAt);
         if (found.requests.length === 0) throw new ToolRefused(TEXT.reminderRejected);
         cards.push(...found.requests.filter((r) => !cards.some((c) => sameDue(c.at, r.at) && c.text === r.text)));
         return outside
