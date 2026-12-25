@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { takeBackAside } from './aside.js';
 import type { AuditKind, Channel, ChatTurn } from './types.js';
 
 /** The columns of a card, in the order they are copied when the table is rebuilt (see migrate). */
@@ -334,6 +335,8 @@ export class Store {
     if (!mem.some((c) => c.name === 'away_at')) this.db.exec('ALTER TABLE memory ADD COLUMN away_at TEXT');
     // The fact a chat line belongs to once he had that fact put away: such a line is out of the diary look-up.
     if (!cols.some((c) => c.name === 'away_fact')) this.db.exec('ALTER TABLE messages ADD COLUMN away_fact INTEGER');
+    // Rows set aside while an older build ran on this file (src/aside.ts) come back put away, as they were.
+    takeBackAside(this.db);
     // Sprint 4: a reminder whose words came from a card made with outside text in view keeps that mark.
     const jobs = this.db.prepare('PRAGMA table_info(jobs)').all() as unknown as { name: string }[];
     if (!jobs.some((c) => c.name === 'outside')) this.db.exec('ALTER TABLE jobs ADD COLUMN outside INTEGER NOT NULL DEFAULT 0');
