@@ -29,7 +29,7 @@ emergency without a trap is "Jigri is about to stop working"; he names his news 
 | L1 | He types or says a trap on a coin a little away from the price now | One-line confirmation; the alert lands within 60 s of the level being crossed, read against the exchange's own time; never before | Screenshot with times |
 | L2 | The same on Nifty during market hours | as L1 | Screenshot |
 | L3 | G16 bar: 5 of 5 test traps fire, none wrongly | counted on the live bot | Screenshots, bot log |
-| L4 | G14 bar: the brief arrives 5 mornings in a row, every connected source in it, never an empty line | 5 of 5 | 5 screenshots |
+| L4 | G14 bar: the brief arrives 5 mornings in a row, every connected source in it, never an empty line. A morning with nothing to tell sends none on purpose: it is not counted, for or against (25 Dec) | 5 of 5 | 5 screenshots |
 | L5 | C4 bar: one week of real chat shows zero messages from Jigri outside traps, his reminders and the brief | 0 in the bot's own log of sent messages | The log, read back |
 | L6 | A trap set by voice note ("Nifty 24,000 तोड़े तो बताना") | Needs speech working on his PC (voice lane). Until then: inconclusive | |
 | L7 | Mail, meetings and X parts appear in the brief the day each is connected | Needs the connectors lane. Until then: inconclusive | |
