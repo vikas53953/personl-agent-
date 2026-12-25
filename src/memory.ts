@@ -294,8 +294,8 @@ const IT = /\b(it|that|this|them|everything)\b(?=\s*($|[,.!?;:]|for\b|from\b|too
 /** "what i said about pune", "the thing i told you". */
 const SAID = /\b(what|thing|stuff|anything|everything)\b.*\b(i|we)\s+(just\s+)?(said|told|asked|mentioned|wrote|shared)\b|\b(your\s+)?memory\b/i;
 /** Things of the app's or of his that are erased in another way than a memory. */
-const OTHER_THING = /\b(reminders?|alarms?|alerts?|lists?|events?|meetings?|mails?|emails?|photos?|pictures?|pics?|images?|files?|pdfs?|brief|code|branch|repo|folder|app|calendar|todo|sheet|cart|watch\w*)\b|\bfrom\s+(my|the)\b/i;
-const HOW = /\b(how|kaise|later|if\s+(i|you))\b|^\s*(so\s+|ok\s+|and\s+|but\s+|wait\s+)*(did|do\s+you|does|have|has|had|is|are|was|were|if|when|why|what\s+happen\w*|kya(?!\s+(tum|tu|aap)\b))\b/i;
+const OTHER_THING = /\b(reminders?|alarms?|alerts?|lists?|events?|meetings?|mails?|emails?|photos?|pictures?|pics?|images?|files?|pdfs?|brief|code|branch|repo|folder|app|calendar|todo|sheet|cart|watch\w*)\b|\bfrom\s+(?!(your\s+)?(memory|mind|head|notes?)\b|there\b|here\b|you\b)/i;
+const HOW = /\b(how|kaise|later|if\s+(i|you)|should\s+i|help\s+me|i\s+(will|need\s+to|want\s+to|have\s+to|wanna))\b|^\s*(so\s+|ok\s+|and\s+|but\s+|wait\s+)*(did|do\s+you|does|have|has|had|is|are|was|were|if|when|why|what\s+happen\w*|kya(?!\s+(tum|tu|aap)\b))\b/i;
 /** "do not erase it", "no need to delete it". */
 const NOT_ERASE = /\b(don'?t|do\s+not|never|no\s+need|not|without|won'?t|mat|nahi+n?)\b/i;
 /** "forget that i left delhi for good": what is for good is the leaving. */
@@ -319,8 +319,14 @@ export function erasesFor(ownerText: string | undefined): 'all' | 'some' | 'none
   return plain < first && parts.some((x, i) => i > plain && wipes(x) && (IT.test(x) || JUST_WIPE.test(x))) ? 'all' : 'some';
 }
 
-/** He asks to have something erased from what Jigri remembers: a reply that says it is done must be true. */
-export const asksToEraseIt = (ownerText: string | undefined): boolean => erasesFor(ownerText) !== 'none';
+/**
+ * He asks to have something erased from what Jigri remembers: a reply that says it is done must be true. A bare "remove
+ * that" can be about the draft on his screen, so it takes "for good", "erase" or "what i said".
+ */
+export function asksToEraseIt(ownerText: string | undefined): boolean {
+  const t = ownerText ?? '';
+  return erasesFor(t) !== 'none' && (FOR_GOOD.test(t) || SAID.test(t) || /\berase\b/i.test(t));
+}
 /** A reply that tells him something is now erased. "already gone" and "nothing to erase" are not that. */
 export function saysErased(reply: string): boolean {
   const none = /\b(already|nothing|not|never|can'?t|couldn'?t|didn'?t)\b/i;

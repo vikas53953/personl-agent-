@@ -59,7 +59,7 @@ import { checkSkill, dropSkill, findSkill, readSkills, saveSkill, skillSaid, ski
 import { readerClock } from './agent/reader.js';
 import { BlankPicture, BrowserSlow, NoBrowser, pageText } from './picture.js';
 import { BlankPdf, PDF_MAX, PdfCut, PdfNotA4, PdfTooBig, pdfFits, unlinked, type Printer } from './pdf.js';
-import { ERASE_ASKED, NO_WORDS, alsoGone, eraseCopies, holdsMost, isSourceOf, leftOf, matterOf, names, sameEntries, type Matter } from './erase.js';
+import { ERASE_ASKED, NO_WORDS, alsoGone, eraseCopies, holdsMost, isSourceOf, leftOf, matterOf, names, namesNothing, sameEntries, type Matter } from './erase.js';
 import { carries, echoes, linesToForget, recallNote, recallWithAfter, withoutMatter } from './recall.js';
 import { asksToBringBack, asksToEraseIt, asksToForget, erasesFor, holdsSecret, saysErased, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
@@ -1978,7 +1978,7 @@ export class App {
     const named = [...mem.erase, ...sentences];
     if (named.length > 0) {
       const everything = [...this.store.facts(), ...this.store.awayFacts()];
-      const { gone, unsure } = sameEntries(named, everything, by);
+      const { gone, unsure } = sameEntries(named, everything, by, namesNothing(ownerText ?? ''));
       let matter = matterOf(gone, (id) => this.store.linesOf(id));
       try {
         this.store.atOnce(() => {

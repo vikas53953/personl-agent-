@@ -451,6 +451,59 @@ test('REV2-9: more asks to have it back, and more that are none', () => {
     assert.equal(asksToBringBack(no), false, no);
 });
 
+// ---- What a third fresh reviewer broke: five matters, each with days of other chat around it. -----------------------------
+
+for (const [line, a, b, ask] of [
+  ['got a job at google in bangalore with 45 lakh salary', 'Works at Google in Bangalore.', 'Salary is 45 lakh.', 'erase my salary for good'],
+  ['my wife priya is pregnant', 'Wife is Priya.', 'Wife is pregnant.', 'erase the pregnancy thing for good'],
+  ['i have diabetes plus a penicillin allergy', 'Is allergic to penicillin.', 'Has diabetes.', 'erase the diabetes for good'],
+] as const)
+  test(`REV3-1: "${ask}" leaves "${a}" from the same sentence, and he is told that a note is left`, async () => {
+    const k = await paired();
+    wrote(k, line);
+    noted(k, a, line);
+    noted(k, b, line);
+    await turn(k, ask, [['erase', { n: 2, known: true }]], '[[FORGET {"n":2,"erase":true}]]', 'erased');
+    assert.deepEqual(inUse(k), [a]);
+    assert.match(shown(k), /aybe not all of it is gone.*a note about you/);
+  });
+
+test('REV3-2: what he wrote about it in the talk after stays, and he is told', async () => {
+  const k = await paired();
+  await turn(k, 'rohit owes me 40,000 since diwali', [['remember', { fact: 'x' }]], '[[REMEMBER {"fact":"Rohit owes him 40,000 since Diwali.","quiet":true}]]', 'did he say when?');
+  await plainTurn(k, 'rohit said he will pay by march');
+  await plainTurn(k, 'the car i want costs 18 lakh');
+  await turn(k, 'erase it for good', erase1, ERASE, 'erased');
+  assert.ok(chatHas(k, 'pay by march') && chatHas(k, '18 lakh'));
+  assert.match(shown(k), /aybe not all of it is gone.*a line in our chat/);
+});
+
+test('REV3-3: a check-in planned about it goes, a reminder about it is named', async () => {
+  const k = await paired();
+  await turn(k, 'they found a lump on my thyroid, biopsy on friday', [['remember', { fact: 'x' }]], '[[REMEMBER {"fact":"Has a thyroid lump; biopsy scheduled for Friday.","quiet":true}]]', 'how are you holding up?');
+  k.store.addFollowup(new Date(T0.getTime() + 86_400_000), 'how did the biopsy go?', new Date(Date.now() + 3_600_000));
+  k.store.addFollowup(new Date(T0.getTime() + 86_400_000), 'did the parcel come?', new Date(Date.now() + 3_600_000));
+  k.store.addJob(new Date(T0.getTime() + 86_400_000), 'none', 'go for the biopsy, fasting', false);
+  await turn(k, 'erase that for good', erase1, ERASE, 'erased');
+  assert.deepEqual(k.store.pendingFollowups().map((f) => f.text), ['did the parcel come?']);
+  assert.match(shown(k), /aybe not all of it is gone.*a reminder/);
+});
+
+test('REV3-4: "remove that" about something on the screen gets no line of the app', async () => {
+  const k = await paired();
+  for (const [t, a] of [['remove that, it sounds rude', 'removed. here is the new one'], ['delete that, too long', 'deleted it. shorter:'], ['can you remove that', 'removed the last line'], ['should i delete it?', 'yes, get it deleted'], ['i want to delete it from instagram', 'it is gone after 30 days'], ['help me remove it', 'the stain should be gone in an hour']] as const) await turn(k, t, [], '', a);
+  assert.doesNotMatch(shown(k), /Nothing was erased just now/);
+});
+
+test('REV3-5: a note in English of a Hinglish message: the model is not handed the erased message as something to keep', async () => {
+  const k = await paired();
+  const line = 'yaar naukri chhod raha hoon, aur ghar pe kisi ko nahi bataya';
+  await turn(k, line, [['remember', { fact: 'x' }]], '[[REMEMBER {"fact":"Quitting the job, family does not know.","quiet":true}]]');
+  const [told] = await turn(k, 'isko hamesha ke liye mita do', erase1, ERASE, 'mita diya');
+  assert.doesNotMatch(told!, /also said/);
+  assert.ok(!chatHas(k, 'naukri'));
+});
+
 test('BACK-1: only a message of his that asks for it brings something back', () => {
   for (const yes of ['ok bring back that thing i told you to forget', 'bring that back', 'bring it back', 'can you bring it back?', 'i want it back', 'woh wapas yaad rakh', 'remember that again', 'undo that forget', 'actually no. bring it back', 'us baat ko wapas la', '\u0935\u094b \u0935\u093e\u092a\u0938 \u0932\u093e\u0913'])
     assert.equal(asksToBringBack(yes), true, yes);

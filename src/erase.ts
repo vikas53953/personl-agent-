@@ -47,10 +47,16 @@ export const isSourceOf = (line: string, note: string): boolean => {
   return s.n >= 3 && s.n >= s.of * 0.6;
 };
 
+/** The text holds a word of the matter that is not a number: "18 lakh" alone is in many things. */
+const named1 = (text: string, matter: string): boolean => {
+  const have = words(text);
+  return words(matter).some((t) => !/^(\d.*|lakh|crore|rupe\w*|rs|inr)$/.test(t) && have.some((w) => same(w, t)));
+};
+
 /** Alike enough to tell him of it, though not to erase it unasked: as `enough`, and two words when the matter has only three. */
 const near = (text: string, matter: string): boolean => {
   const s = share(text, matter);
-  return enough(text, matter) || (s.of === 3 && s.n === 2);
+  return named1(text, matter) && (enough(text, matter) || (s.of === 3 && s.n === 2));
 };
 
 /** Two notes are one matter when they have the same words, both ways. "40 lakh from HDFC" and "15 lakh from HDFC" are two. */
@@ -79,6 +85,8 @@ export interface Matter {
   all: string[];
   /** The first of his chat lines it was in: an answer of Jigri's soon after it is about it on one word. */
   from?: number;
+  /** When he wrote it. */
+  at?: string;
 }
 
 /** The parts of a message that can be matters of their own: "i am quitting, and my flat number is B-204" has two. */
@@ -95,9 +103,10 @@ function clauseOf(message: string, text: string): number | undefined {
 /**
  * Every entry, in use or put away, that is the same matter as one he had erased: with the same words, or made from the
  * same part of the same message of his. One message can hold two matters, and the other one stays. `by`: the words his
- * line was named by. `unsure`: notes from the same message whose part of it cannot be told; they stay, and he is told.
+ * line was named by. `whole`: his ask names nothing ("now erase it for good"), so it means all that this part of his message
+ * said; when it does ("erase my salary for good") another note of that part stays. `unsure`: notes from the same message whose part of it cannot be told; they stay, and he is told.
  */
-export function sameEntries(named: readonly Fact[], all: readonly Fact[], by: readonly string[] = []): { gone: Fact[]; unsure: Fact[] } {
+export function sameEntries(named: readonly Fact[], all: readonly Fact[], by: readonly string[] = [], whole = true): { gone: Fact[]; unsure: Fact[] } {
   const out = new Map(named.map((f) => [f.id, f] as const));
   const unsure = new Map<number, Fact>();
   for (const f of named) {
@@ -108,8 +117,8 @@ export function sameEntries(named: readonly Fact[], all: readonly Fact[], by: re
       if (sameNote(o.fact, f.fact)) out.set(o.id, o);
       else if (sameSaid(o, f)) {
         const other = isSentence(o) ? part : clauseOf(f.said!, o.fact);
-        if (isSentence(o) || (part !== undefined && part === other)) out.set(o.id, o);
-        else if (part === undefined || other === undefined) unsure.set(o.id, o);
+        if (isSentence(o) || (part !== undefined && part === other && (isSentence(f) ? by.length === 0 || by.some((b) => enough(b, o.fact) || share(o.fact, b).n > 0) || whole : whole))) out.set(o.id, o);
+        else if (part === undefined || other === undefined || part === other) unsure.set(o.id, o);
       }
     }
   }
@@ -117,14 +126,14 @@ export function sameEntries(named: readonly Fact[], all: readonly Fact[], by: re
 }
 
 /** `lines`: his chat lines out under an entry. */
-export function matterOf(entries: readonly Fact[], lines: (id: number) => { id: number; text: string }[]): Matter {
+export function matterOf(entries: readonly Fact[], lines: (id: number) => { id: number; text: string; at: string }[]): Matter {
   const text = (f: Fact): string[] => (f.fact === NO_WORDS ? lines(f.id).map((l) => l.text) : [f.fact]);
   const notes = entries.filter((f) => !isSentence(f));
-  const ids = entries.flatMap((f) => lines(f.id).map((l) => l.id));
+  const first = entries.flatMap((f) => lines(f.id)).sort((a, b) => a.id - b.id)[0];
   return {
     named: (notes.length > 0 ? notes : entries).flatMap(text),
     all: [...new Set(entries.flatMap((f) => [...text(f), ...(f.said === undefined ? [] : [f.said])]))],
-    ...(ids.length > 0 ? { from: Math.min(...ids) } : {}),
+    ...(first ? { from: first.id, at: first.at } : {}),
   };
 }
 
@@ -134,7 +143,8 @@ export function alsoGone(gone: readonly Fact[], m: Matter, stays: readonly Fact[
   return said.flatMap((message) => {
     const matter = [...by, ...m.named.filter((x) => !sameNote(x, message))];
     const parts = clauses(message);
-    if (matter.length === 0 || parts.length < 2) return [];
+    // Note and message in two languages: which part was erased cannot be told, so nothing is said of the rest.
+    if (matter.length === 0 || parts.length < 2 || !parts.some((c) => matter.some((x) => share(c, x).n > 0))) return [];
     return parts.filter((c) => words(c).length >= 2 && !matter.some((x) => share(c, x).n > 0) && !stays.some((f) => enough(c, f.fact) || enough(f.fact, c))).map((c) => c.trim());
   });
 }
@@ -167,6 +177,10 @@ function without(v: unknown, about: (text: string) => boolean): unknown {
   }
   return typeof v === 'string' && about(v) ? undefined : v;
 }
+
+/** His ask names nothing of its own: "now erase it for good". */
+export const namesNothing = (ask: string): boolean => words(ask).every((w) => ASK_WORDS.has(w));
+const ASK_WORDS = new Set('erase delete remove wipe forget rid clear forever permanently completely properly memory message copy copies everything anything actually again bro yaar isko usko ise use woh yeh hamesha liye mita mitao hata hatao bhool dena kar karo'.split(' ').map(stem));
 
 /** What is kept of his message when it named what he wanted erased. In brackets: a look-up in his own lines never finds it. */
 export const ERASE_ASKED = '[He asked you to erase something for good.]';
@@ -201,6 +215,8 @@ export function eraseCopies(store: Store, m: Matter, spare?: number): void {
   }
   // A note that stays (one sentence, two matters) no longer carries the sentence with the erased one in it.
   for (const f of [...store.facts(), ...store.awayFacts()]) if (f.said !== undefined && (m.all.includes(f.said) || (!enough(f.fact, m.named[0] ?? '') && m.named.some((x) => words(x).length > 1 && holdsAll(f.said!, x))))) store.clearSaid(f.id);
+  // A check-in planned in the days after it, on one word of it: it would ask him about what he had erased.
+  if (m.at !== undefined) store.eraseFollowupsBetween(m.at, new Date(Date.parse(m.at) + 3 * 86_400_000).toISOString(), (t) => m.all.some((x) => named1(t, x)));
   for (const key of COPIES) {
     const raw = store.getKv(key);
     if (raw === undefined || !leaves(parsed(raw)).some(side)) continue;
@@ -232,11 +248,19 @@ export function leftOf(store: Store, m: Matter, spare?: number, ask?: string): s
     if (t.table === 'messages' && t.rowid === spare) continue;
     for (const text of leaves(parsed(t.text))) {
       if (t.table === 'work' && ask !== undefined && text.trim() === ask.trim()) continue;
-      if (!m.all.some((x) => holdsAll(text, x)) && !m.named.some((x) => (t.table === 'memory' ? enough(text, x) : near(text, x)))) continue;
+      if (!m.all.some((x) => holdsAll(text, x)) && !m.named.some((x) => (t.table === 'memory' ? enough(text, x) : t.table === 'jobs' ? named1(text, x) : near(text, x)))) continue;
       if (t.table === 'memory') out.add(t.away ? 'something else you told me to forget' : 'a note about you');
       else if (t.table === 'kv') out.add(PLACE_KV[t.key ?? ''] ?? 'a setting');
       else out.add(PLACE[t.table] ?? 'my records');
     }
+  }
+  // What he wrote in the talk after it, on one word of it ("rohit said he will pay by march"), and a note made from that. Not
+  // deleted, as it can hold something new; a question of his ("what was i planning about my job?") holds nothing.
+  if (m.from !== undefined) {
+    const later = store.rowsWith([]).filter((r) => r.role === 'user' && r.id > m.from! && r.id <= m.from! + RECENT && r.id !== spare && r.text !== ERASE_ASKED && !/\?\s*$/.test(r.text) && m.all.some((x) => named1(r.text, x)));
+    if (later.length > 0) out.add(PLACE.messages!);
+    const notes = [...store.facts(), ...store.awayFacts()].filter((f) => f.said !== undefined && later.some((r) => r.text.replace(/\s+/g, ' ').trim() === f.said));
+    if (notes.length > 0) out.add('a note about you');
   }
   return [...out];
 }

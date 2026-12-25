@@ -552,6 +552,12 @@ export class Store {
     this.db.prepare('UPDATE memory SET said = NULL WHERE id = ?').run(id);
   }
 
+  /** Follow-ups planned between these two times that are about something he had erased are deleted. */
+  eraseFollowupsBetween(after: string, until: string, about: (text: string) => boolean): void {
+    const rows = this.db.prepare('SELECT id, text FROM followups WHERE created > ? AND created <= ?').all(after, until) as unknown as { id: number; text: string }[];
+    for (const r of rows) if (about(r.text)) this.db.prepare('DELETE FROM followups WHERE id = ?').run(r.id);
+  }
+
   /** Follow-ups (planned, sent or dropped) and log lines about something he had erased are deleted. */
   eraseSideTexts(about: (text: string) => boolean, pieces: readonly string[]): void {
     for (const [table, column] of [['followups', 'text'], ['audit', 'detail']] as const)
@@ -602,9 +608,9 @@ export class Store {
   }
 
   /** His own lines out under this fact. */
-  linesOf(factId: number): { id: number; text: string }[] {
-    const rows = this.db.prepare("SELECT id, text FROM messages WHERE away_fact = ? AND role = 'user' ORDER BY id").all(factId) as unknown as { id: number; text: string }[];
-    return rows.map((r) => ({ id: Number(r.id), text: r.text }));
+  linesOf(factId: number): { id: number; text: string; at: string }[] {
+    const rows = this.db.prepare("SELECT id, text, at FROM messages WHERE away_fact = ? AND role = 'user' ORDER BY id").all(factId) as unknown as { id: number; text: string; at: string }[];
+    return rows.map((r) => ({ id: Number(r.id), text: r.text, at: r.at }));
   }
 
   /** "Erase it for good": its lines are deleted. */
