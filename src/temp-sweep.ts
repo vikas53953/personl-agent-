@@ -2,6 +2,7 @@ import { readdirSync, rmSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
 /** The working folders the agent makes in the temp folder. Each is made new at every start. */
 /** The errand's runner folder (agent-errand-*) too: on Windows it can stay busy at its removal (S6-E8). */
@@ -38,6 +39,24 @@ export function sweepTemp(dir: string = tmpdir(), now: number = Date.now()): num
 }
 
 /**
+ * sweepTemp() on a thread of its own, for the running bot. One folder of a browser holds thousands of files, and on his PC
+ * removing one takes up to 53 s: done on the bot's own thread, the whole bot stands still for that long. Never throws.
+ */
+export function sweepTempOff(dir: string = tmpdir()): Promise<number> {
+  return new Promise((done) => {
+    try {
+      const w = new Worker(new URL(import.meta.url), { workerData: { sweepTemp: dir }, execArgv: [] });
+      w.unref();
+      w.once('message', (n: number) => done(n));
+      w.once('error', () => done(0));
+      w.once('exit', () => done(0));
+    } catch {
+      done(0);
+    }
+  });
+}
+
+/**
  * Removes a working folder at close. On Windows a folder stays in use for a moment after its
  * process is ended and the plain removal gives up at once there, so a second try goes on in
  * the background and waits. What is still left is taken by the sweep of a later start.
@@ -59,3 +78,6 @@ export function removeDir(path: string): void {
 export function removeDirLater(path: string): void {
   rm(path, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }).catch(() => undefined);
 }
+
+const sweepIn = (workerData as { sweepTemp?: string } | null)?.sweepTemp;
+if (!isMainThread && typeof sweepIn === 'string') parentPort?.postMessage(sweepTemp(sweepIn));
