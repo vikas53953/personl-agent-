@@ -607,6 +607,13 @@ export class Store {
     return rows.map((r) => ({ rowid: Number(r.rowid_), text: r.text }));
   }
 
+  /** The last answer of Jigri's, also one that left the chat with a forgotten matter; undefined when he has written two lines since. */
+  answerBefore(): (ChatTurn & { away?: number }) | undefined {
+    const rows = this.db.prepare('SELECT role, text, tainted, away_fact FROM messages ORDER BY id DESC LIMIT 2').all() as unknown as { role: string; text: string; tainted: number; away_fact: number | null }[];
+    const r = rows.find((x) => x.role === 'assistant');
+    return r ? { role: 'assistant', text: r.text, ...(r.tainted ? { tainted: true } : {}), ...(r.away_fact === null ? {} : { away: Number(r.away_fact) }) } : undefined;
+  }
+
   /** His own lines out under this fact. */
   linesOf(factId: number): { id: number; text: string; at: string }[] {
     const rows = this.db.prepare("SELECT id, text, at FROM messages WHERE away_fact = ? AND role = 'user' ORDER BY id").all(factId) as unknown as { id: number; text: string; at: string }[];
