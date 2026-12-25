@@ -163,7 +163,7 @@ async function main(): Promise<void> {
   // AGENT_APPS_MODEL: another model for the worker that reaches his apps (it only carries out one task; every call still goes
   // through the gate). Not set: the same model as the chat.
   const appsMode = process.env.AGENT_APPS?.trim() || '0';
-  const apps = hands && (appsMode === '1' || appsMode === 'look') ? new ClaudeAppRunner(process.env.AGENT_APPS_MODEL?.trim() || config.model) : undefined;
+  const apps = hands && (appsMode === '1' || appsMode === 'look') ? new ClaudeAppRunner(process.env.AGENT_APPS_MODEL?.trim() || config.model, undefined, undefined, undefined, undefined, join(config.dataDir, 'apps-seen.json')) : undefined;
   // With the old Google link not made, mail and calendar go through his apps alone.
   if (hands && apps) hands.appsNow = () => (google?.connected() ? true : 'only');
   // The first look at his apps takes 11 to 19 s on his PC: made once here, so his first ask does not wait for it and the brain knows their names.

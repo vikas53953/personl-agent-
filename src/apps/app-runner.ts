@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from '../agent/find-claude.js';
@@ -199,6 +199,30 @@ export function pickApp(apps: AppInfo[], asked: string): AppInfo | undefined {
   return part.length === 1 ? part[0] : undefined;
 }
 
+/** The names under `key` in a small JSON file: its keys, or its entries when it is a list. Nothing else of the file is kept. */
+function namesIn(file: string, key: string): string[] {
+  try {
+    const part = (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown> | null)?.[key];
+    const names = Array.isArray(part) ? part : part && typeof part === 'object' ? Object.keys(part) : [];
+    return names.filter((n): n is string => typeof n === 'string' && n.length > 0 && n.length < 200);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The names of the plugins and local tool servers in his own Claude Code setup, so that a process of ours starts none of
+ * them. Names only: no setting, address or key of them is kept or logged.
+ */
+export function hisSetup(env: NodeJS.ProcessEnv = process.env): { servers: string[]; plugins: string[] } {
+  const own = env.CLAUDE_CONFIG_DIR;
+  const dir = own || join(homedir(), '.claude');
+  return {
+    servers: namesIn(own ? join(own, '.claude.json') : join(homedir(), '.claude.json'), 'mcpServers'),
+    plugins: [...new Set([...namesIn(join(dir, 'settings.json'), 'enabledPlugins'), ...namesIn(join(dir, 'plugins', 'installed_plugins.json'), 'plugins')])],
+  };
+}
+
 /**
  * The app runner: a second Claude Code process on the owner's plan, apart from the brain.
  * It is the only part that loads the connectors of his Claude account. It gets the task and
@@ -211,6 +235,8 @@ export function pickApp(apps: AppInfo[], asked: string): AppInfo | undefined {
  */
 export class ClaudeAppRunner implements AppRunner {
   private cwd = mkdtempSync(join(tmpdir(), 'agent-apps-'));
+  /** What was loaded beside his connectors at any earlier look, also before this start of the bot. Names only. */
+  private extras = { servers: new Set<string>(), plugins: new Set<string>() };
   private host = new HandsHost();
   private known_: { at: number; apps: AppInfo[]; servers: string[]; plugins: string[] } | undefined;
   private procs = new Set<ClaudeProc>();
@@ -225,7 +251,28 @@ export class ClaudeAppRunner implements AppRunner {
     /** Arguments put before the runner's own. Tests run a script in place of Claude Code with it. */
     private pre: string[] = [],
     private now: () => number = () => Date.now(),
-  ) {}
+    /** Where the names of his plugins and local servers are kept between starts. */
+    private seenFile?: string,
+  ) {
+    if (seenFile) this.addExtras(namesIn(seenFile, 'servers'), namesIn(seenFile, 'plugins'));
+  }
+
+  private addExtras(servers: string[], plugins: string[]): boolean {
+    const before = this.extras.servers.size + this.extras.plugins.size;
+    for (const n of servers) if (n !== GATE_SERVER && !CONNECTOR.test(n)) this.extras.servers.add(n);
+    for (const n of plugins) this.extras.plugins.add(n);
+    return this.extras.servers.size + this.extras.plugins.size > before;
+  }
+
+  /** Kept for the next start. Not kept is no harm: his own settings are read again then. */
+  private keepExtras(): void {
+    if (!this.seenFile) return;
+    try {
+      writeFileSync(this.seenFile, JSON.stringify({ servers: [...this.extras.servers], plugins: [...this.extras.plugins] }), { mode: 0o600 });
+    } catch {
+      // read-only or busy: the next look tries again
+    }
+  }
 
   /**
    * The arguments of one process. `only`: the one connector this task may load; every other known
@@ -243,10 +290,14 @@ export class ClaudeAppRunner implements AppRunner {
     // Every tool server seen at the last look is left out, his own plugins and local servers too: all but the gate and this task's app.
     // A look at the list (`only` undefined) must still load every connector of his account, or it would see none: there only
     // what is not a connector of his account (a local or plugin server) is left out.
-    const others = (this.known_?.servers ?? [])
+    // Before the first look nothing is known, and that look loaded all of them (25 Dec: 30 processes of his Telegram plugin
+    // left on his PC). So their names are read from his own setup too, new for every process: he may have added one since.
+    const his = hisSetup();
+    this.addExtras(his.servers, his.plugins);
+    const others = [...new Set([...(this.known_?.servers ?? []), ...this.extras.servers])]
       .filter((n) => n !== GATE_SERVER && n !== only?.name && (only !== undefined || !CONNECTOR.test(n)))
       .map((n) => ({ serverName: n }));
-    const plugins = this.known_?.plugins ?? [];
+    const plugins = [...this.extras.plugins];
     writeFileSync(
       settings,
       JSON.stringify({
@@ -348,6 +399,7 @@ export class ClaudeAppRunner implements AppRunner {
       // minutes after another one had them all. An empty look is taken once more, and it never wipes a list seen before.
       let seen = await this.look(signal);
       if (seen.apps.length === 0 && !signal?.aborted) seen = await this.look(signal);
+      if (this.addExtras(seen.servers, seen.plugins)) this.keepExtras();
       const before = this.known_;
       if (seen.apps.length === 0 && before && before.apps.length > 0 && this.now() - before.at < APPS_FRESH_MS) return before.apps;
       this.known_ = { at: this.now(), ...seen };
