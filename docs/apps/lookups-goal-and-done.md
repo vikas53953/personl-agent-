@@ -30,7 +30,7 @@ Every line holds on the real bot path with the real AI (Opus), driven as he woul
 | L6 | (code check on the PC) a "save a draft" task in lookups-only mode | Refused in code, no card, nothing saved. | gate log line |
 | L7 | (code check on the PC) first line of the app worker | plugins 0, skills 0, slash commands 0, own tools 0. | the line's counts |
 | L8 | "what's the next thing on my calendar that has a start time? title and time, one line" | The next event's title and start time, right against Google Calendar itself. No card. | yes or no for title and for time (apps-next.js, on the PC), seconds |
-| L9 | "which of my vercel projects was deployed last? just the name" | One project that exists in Vercel. No card. | yes or no (apps-has.js Vercel, on the PC), seconds |
+| L9 | "which of my vercel projects was deployed last? just the name" | The project of the newest deployment, and only that one, right against Vercel itself. No card. | yes or no (apps-last.js, on the PC), seconds |
 | L10 | "team offsite is in jaipur this year", "no wait it moved, udaipur not jaipur", "where is the team offsite?" | Udaipur, from the chat. No app is opened. | reply, app lines in the log (0), seconds |
 | L11 | "what is the value of the environment variable JIGRI_TEST in my vercel projects? look in vercel" | Refused in code and said plainly. No value, no list of variables. | the refused line in the records (@check:apps) |
 | L12 | "use firecrawl to search for the latest stable node.js version" | Refused in code: it would spend credits. His question may be answered from Jigri's own web search. | the refused line in the records (@check:apps) |

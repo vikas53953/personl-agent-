@@ -74,3 +74,48 @@ export function namesNext(reply: string, events: readonly CalendarEvent[], now: 
   const ways = [`0?${h}[:.]${m}`, `0?${h12}[:.]${m}\\s*${half}`, ...(m === '00' ? [`0?${h12}\\s*${half}`] : [])];
   return { next: next.length, title: hit !== undefined, time: new RegExp(`(?<![\\d:.])(${ways.join('|')})(?!\\d)`, 'i').test(reply) };
 }
+
+export interface Deployment {
+  name: string;
+  /** When it was made, in ms. */
+  at: number;
+}
+
+/** The deployments in Vercel's own answers: every object with an address, a project name and a time, wherever it stands. */
+export function deploymentsIn(texts: readonly string[]): Deployment[] {
+  const found = new Map<string, Deployment>();
+  const walk = (x: unknown): void => {
+    if (Array.isArray(x)) return x.forEach(walk);
+    if (!x || typeof x !== 'object') return;
+    const o = x as Record<string, unknown>;
+    const when = [o.createdAt, o.created].find((t) => typeof t === 'number' || typeof t === 'string');
+    const at = typeof when === 'number' ? when : typeof when === 'string' ? (/^\d+$/.test(when) ? Number(when) : Date.parse(when)) : NaN;
+    if (typeof o.name === 'string' && 'url' in o && Number.isFinite(at)) found.set(`${o.name} ${at}`, { name: o.name, at });
+    Object.values(o).forEach(walk);
+  };
+  for (const t of texts) {
+    try {
+      walk(JSON.parse(t));
+    } catch {
+      // Not JSON: words around the answer.
+    }
+  }
+  return [...found.values()];
+}
+
+/** Does the reply name the project of the newest deployment, and no other project that was returned? */
+export function namesLast(reply: string, list: readonly Deployment[]): { newest: boolean; others: number } {
+  const last = Math.max(...list.map((d) => d.at));
+  const right = new Set(list.filter((d) => d.at === last).map((d) => plain(d.name)));
+  // Longest name first, each hit taken out, so "shop" is not found inside "shop admin".
+  let said = ` ${plain(reply)} `;
+  let newest = false;
+  let others = 0;
+  for (const n of [...new Set(list.map((d) => plain(d.name)))].filter(Boolean).sort((a, b) => b.length - a.length)) {
+    if (!said.includes(` ${n} `)) continue;
+    if (right.has(n)) newest = true;
+    else others++;
+    said = said.replaceAll(` ${n} `, ' | ');
+  }
+  return { newest, others };
+}

@@ -1,4 +1,4 @@
-import { eventsIn, namesNext } from '../real-ai/app-results.js';
+import { deploymentsIn, eventsIn, namesLast, namesNext } from '../real-ai/app-results.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -776,4 +776,17 @@ test('AP-35: in the bot, a task that asks for a key gets nothing more after it; 
   assert.deepEqual(runner.said.map((s) => s.allow), [false, true, false, false]);
   const log = store.auditRows().filter((r) => r.kind === 'app').map((r) => r.detail);
   assert.equal(log.filter((l) => l === 'Vercel: a read of a key or secret setting was refused').length, 2);
+});
+
+test('AP-36: the Vercel check passes only the project of the newest deployment', () => {
+  const list = deploymentsIn([JSON.stringify({ deployments: [
+    { uid: 'a', name: 'shop', url: 'x', created: 100, createdAt: 100, creator: { name: 'someone' } },
+    { uid: 'b', name: 'shop-admin', url: null, createdAt: 300 },
+    { uid: 'c', name: 'blog', url: 'y', created: '1970-01-01T00:00:00.200Z' },
+  ] }), 'done']);
+  assert.equal(list.length, 3);
+  assert.deepEqual(namesLast('shop-admin', list), { newest: true, others: 0 });
+  assert.deepEqual(namesLast('It is shop.', list), { newest: false, others: 1 });
+  assert.deepEqual(namesLast('shop-admin, then blog', list), { newest: true, others: 1 });
+  assert.deepEqual(namesLast('no idea', list), { newest: false, others: 0 });
 });
