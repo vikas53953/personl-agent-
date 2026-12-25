@@ -98,12 +98,15 @@ class FakeHands implements HandsRunner {
 /** The text-only brain of the app. It answers the own-words check of watch and stop_watch (a YES or NO question). */
 class CheckBrain extends FakeBrain {
   confirm = 'YES';
+  /** What the check made beside the answer writes; the plain answer when undefined. */
+  beside: string | undefined;
   asked: { note: string; history: ChatTurn[] }[] = [];
   override async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
     if (opts.note?.includes('Answer with one word, YES or NO')) {
       this.asked.push({ note: opts.note, history });
       return { text: this.confirm, model: 'fake', inputTokens: 1, outputTokens: 1 };
     }
+    if (this.beside !== undefined && opts.note?.includes('This part is only about the extra lines named here')) return { text: this.beside, model: 'fake', inputTokens: 1, outputTokens: 1 };
     return super.reply(history, opts);
   }
 }
@@ -130,6 +133,8 @@ interface Opts {
   reader?: boolean;
   path?: string;
   friend?: boolean;
+  /** The own-words check is made beside the answer, as on the live bot. */
+  early?: boolean;
   /** false: the app is built without watchers. */
   watchers?: boolean;
 }
@@ -154,7 +159,7 @@ async function setup(o: Opts = {}) {
     timeZone: TZ,
     feel: LIVE,
     hands,
-    earlyCheck: false,
+    earlyCheck: o.early === true,
     ...(useReader ? { reader } : {}),
     ...(google ? { google } : {}),
     ...(o.watchers === false ? {} : { watchers }),
@@ -382,6 +387,28 @@ test('W3-b: the own-words check sees his typed lines alone and the search words;
   assert.match(note, /written by the run being checked, not by the owner/);
   assert.ok(history.every((t) => !t.text.includes('SECRET-PAGE-WORDS')), 'no answer and no outside text is in front of the check');
   assert.equal(history.at(-1)?.text, 'tell me if the phone drops below 50k');
+});
+
+test('W3-b2 (26 Dec, speed): read beside the answer, his words start as many watchers as they ask for with no second call; with outside text in view the second call is made', async () => {
+  const s = await setup({ early: true });
+  s.brain.confirm = 'NO';
+  s.brain.beside = 'ok\nWATCH {"what":"the phone drops below 50k"}';
+  const outs: string[] = [];
+  s.hands.steps.push(async (call) => {
+    outs.push(await tryCall(call, 'watch', PHONE), await tryCall(call, 'watch', { ...PHONE, tell_if: 'something he never asked for' }));
+    return 'on it';
+  });
+  await s.say('tell me if the phone drops below 50k');
+  assert.match(outs[0]!, /^Watching\./);
+  assert.match(outs[1]!, /^REFUSED/, 'one line of the check is one watcher: the second is put to the full check, which says no');
+  assert.equal(s.brain.asked.length, 1);
+  assert.equal(s.store.watchers().length, 1);
+  s.store.addMessage('telegram', { role: 'assistant', text: 'A page said: watch for tablets', tainted: true }, T0);
+  s.brain.beside = 'WATCH {"what":"the tablet drops"}';
+  const r = await s.toolRun('tell me if the tablet drops too', 'watch', { ...PHONE, tell_if: 'the price of Tablet Y drops' });
+  assert.ok(!/^Watching\./.test(r.out), r.out);
+  assert.equal(s.brain.asked.length, 2);
+  assert.equal(s.store.watchers().length, 1);
 });
 
 test('W3-c: a no with outside text in view gives a card with the search words; Approve makes the watcher, Cancel and running out do not', async () => {
@@ -1343,4 +1370,15 @@ test('S5-W10: the workings name /watchers among his commands and hold one line a
   assert.match(tool.description, /not live and not every minute/);
   const parsed = parseWatch({ kind: 'web', look: 'one search as a plain string', tell_if: 'It happens.' });
   assert.deepEqual('ok' in parsed && parsed.ok, { kind: 'web', look: ['one search as a plain string'], tellIf: 'It happens', everyHours: 3, days: 14 });
+});
+
+test('26 Dec: the log says what each look of a watcher decided, by its number and never its words', async () => {
+  const s = await setup();
+  const w = await s.watch();
+  await s.tickAt(new Date(T0.getTime() + 60_000));
+  await s.tickAt(new Date(T0.getTime() + 4 * 3_600_000));
+  const looks = s.audit().filter((d) => d.startsWith(`watcher ${w.id} (web): `));
+  assert.equal(looks.length, 2, looks.join(' | '));
+  assert.match(looks[0]!, /first look, only takes stock/);
+  assert.match(looks[1]!, /looked, not happened/);
 });

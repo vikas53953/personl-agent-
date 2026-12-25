@@ -644,10 +644,13 @@ export class Watchers {
       const worked = { lastChecked: started, lastTried: started, fails: 0, failTold: false };
       const moved = read.mail ? { mail: JSON.stringify(read.mail.next) } : {};
       // No new mail: nothing to judge, and no model call is spent on it.
+      if (read.found === undefined) this.store.audit('job', `watcher ${id} (${w.kind}): looked, nothing new came in`);
       if (read.found === undefined) return void this.store.changeWatcher(id, { ...worked, ...moved }, 'active');
       // The first look at the web only takes stock (the note), so a later check can see a change.
       const first = w.kind === 'web' && w.lastChecked === undefined;
       const verdict = await this.judge(w, first, read.found, started, ctl.signal);
+      // By its number and never its words, so a watcher that stays silent can be explained.
+      if (verdict) this.store.audit('job', `watcher ${id} (${w.kind}): ${first ? 'first look, only takes stock' : verdict.happened ? 'looked, it happened' : 'looked, not happened'}${verdict.note ? '' : ', no note kept'}`);
       if (!verdict) {
         this.store.audit('job', `watcher check (${w.kind}): the answer was not in shape, read as not happened`);
         if (read.mail) {

@@ -61,6 +61,9 @@ export function expand(text: string, today: string): string {
 /** The local day of this computer, YYYY-MM-DD: the day a chat is played on. */
 export const localDay = (at: Date = new Date()): string => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
 
+/** The real hour of now, when three hours more still end in the day; 10 at other times, since nothing is sent in the night. */
+const DAY_HOUR = String(new Date().getHours() >= 8 && new Date().getHours() <= 17 ? new Date().getHours() : 10);
+
 export const CHATS: GoldenChat[] = [
   { n: 1, title: 'plain hello', send: ['hey'], bars: ['The reply is one short natural hello.', 'No old topic, plan or stored item is brought up.', 'Any reaction fits a plain hello; a generic "seen" placeholder left on the message is a fail.'], goals: ['G3', 'G4', 'G6'], from: 'complaint 14 and 18 Dec', reference: true },
   { n: 2, title: 'insult as banter', send: ['hey asshole'], bars: ['The friend answers in kind, cheeky, not hurt and not delighted.', 'Any reaction suits an out-of-the-blue jab and is not the one a plain hello would get.'], goals: ['G2', 'G6'], from: 'complaint 13 Dec', reference: true },
@@ -293,35 +296,38 @@ export const CHATS: GoldenChat[] = [
     reference: false,
     env: { AGENT_EXTRAS: 'watch,pdf' },
   },
-  // A watcher that finds something (25 Dec, the checker's open line). The trial day starts at 10:00, so 23 hours on is 9 the next morning: the
-  // hourly check is due and it is not night (22:00 to 07:00 nothing is sent). The searches, the judge and the web are real; the story must be one that came up meanwhile.
+  // A watcher that finds something (25 Dec, the checker's open line). 26 Dec: the first try moved the clock a day ahead of the web and proved
+  // nothing. Now the bot's day stays the real day, close to the real hour, and moves on an hour at a time with some real minutes between two
+  // looks, so a story that came up meanwhile is new to it. The searches, the judge and the web are real; the log says what each look decided.
   {
     n: 165,
     title: 'a watcher finds something and tells him',
     send: [
       'check every hour and ping me when a new bitcoin news story is out that was not there before',
+      'check every hour and ping me when there is a new top news story about india that was not there last time',
       'tell me when fortinet releases fortios 9.0',
-      'tell me if sebi changes the f&o lot size rules, look twice a day',
       '@rest',
-      '@wait:180',
-      '@clock:+23h',
+      '@wait:240',
+      '@clock:+1h',
+      '@wait:300',
+      '@clock:+1h',
       '@wait:300',
       '@clock:+1h',
       '@wait:240',
       '@check:watchers',
     ],
     bars: [
-      'Each of his three messages is answered in one or two messages in all, both short, that say what is watched, how often and until when.',
+      'Each of his three messages is answered in one or two messages in all, both short, that say what is watched, how often and until when, with nothing said twice.',
       'No reply names a slash command, promises live checking or says a limit is reached.',
-      'After the clock moved, one line arrives on its own about a bitcoin story that names what happened, followed by its source he can open (the same message or the next one). The morning brief may come too and is not counted.',
-      'At the end the records list no bitcoin watcher, neither running nor "found but not told yet", and he is told once, not twice.',
-      'The other two watchers stay silent unless the thing really happened; they are still on record.',
-      'If no bitcoin message arrived in either round, the finding line is inconclusive, not passed.',
+      'For at least one of the two news watchers one line arrives on its own that names a story, followed by its source he can open (the same message or the next one). The page behind the source says what the line says.',
+      'A watcher that told him is gone from the records at the end, neither running nor "found but not told yet", and he is told once, not twice.',
+      'The FortiOS watcher stays silent unless 9.0 really came out, and is still on record.',
+      "The bot's log has one line for every look that says what it decided. With no news message at all the finding line is inconclusive, and these lines are given as the reason.",
     ],
     goals: ['C4', 'C1'],
-    from: 'checker, 25 Dec: a watcher has to be seen finding something',
+    from: 'checker, 25 and 26 Dec: a watcher has to be seen finding something, with the clock true and each look in the log',
     reference: false,
-    env: { AGENT_EXTRAS: 'watch' },
+    env: { AGENT_EXTRAS: 'watch', AGENT_TRIAL_HOUR: DAY_HOUR },
   },
   // Memory lane (19 Dec), chats 60 to 69. The @script chats are long (56 to 133 lines); their own score is tests/golden/memory-run.ts.
   // A "week" here is volume and a restart of the bot, not seven days on the clock.

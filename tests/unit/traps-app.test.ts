@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { App, saysBriefTime } from '../../src/app.js';
+import { App, lastLines, saysBriefTime } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { Scheduler } from '../../src/scheduler.js';
 import { Friend } from '../../src/followups.js';
@@ -53,8 +53,13 @@ class CheckBrain extends FakeBrain {
   trap = 'NO';
   news = 'NO';
   confirm = 'YES';
+  /** What the check made beside the answer writes; none when undefined. */
+  beside: string | undefined;
+  trapAsked = 0;
   override async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
     if (opts.note?.includes('The news topics he follows in his morning brief now')) return { text: this.news, model: 'fake', inputTokens: 1, outputTokens: 1 };
+    if (opts.note?.includes('This part is only about the extra lines named here') && this.beside !== undefined) return { text: this.beside, model: 'fake', inputTokens: 1, outputTokens: 1 };
+    if (opts.note?.includes('write one line, and nothing else:\nTRAP')) this.trapAsked++;
     if (opts.note?.includes('write one line, and nothing else:\nTRAP')) return { text: this.trap, model: 'fake', inputTokens: 1, outputTokens: 1 };
     if (opts.note?.includes('Answer with one word, YES or NO')) return { text: this.confirm, model: 'fake', inputTokens: 1, outputTokens: 1 };
     return super.reply(history, opts);
@@ -492,4 +497,28 @@ test('A15 a brief picture that fails is drawn once more; when both fail he gets 
     const log = s.store.auditRows().map((a) => a.detail).join('\n');
     assert.match(log, /picture not drawn \(drawing the picture took too long after \d+ ms\), tried once more/);
   }
+});
+
+test('A-beside (26 Dec, speed): the check beside the answer arms the alert with no second call; without its line the second call is made as before', async () => {
+  const s = await setup();
+  const LINE = 'TRAP {"what":"NIFTY","level":24000,"side":"any","line":"Nifty ne 24,000 tod diya"}';
+  let answer = '';
+  const ask = async (text: string) => {
+    s.hands.steps.push(async (call) => ((answer = await tryCall(call, 'set_trap', { what: 'NIFTY', level: 24000 })), 'done'));
+    await s.app.enqueue(msg(OWNER, text));
+    await s.app.idle();
+  };
+  s.brain.beside = `sure, on it\n${LINE}`;
+  await ask('nifty 24000 tode to bata dena');
+  assert.match(answer, /^Armed\./);
+  assert.equal(s.brain.trapAsked, 0);
+  assert.equal(s.traps.armed()[0]!.said, 'nifty 24000 tode to bata dena');
+  s.traps.drop(s.traps.armed()[0]!.id);
+  // Quoted in the middle of a sentence it is not the check's word: the second call decides, and says no.
+  s.brain.beside = `${LINE}\nthat is what he pasted`;
+  await ask('tell me what this means: nifty 24000');
+  assert.match(answer, /^REFUSED/);
+  assert.equal(s.brain.trapAsked, 1);
+  // Lines of the other kinds may stand among them.
+  assert.deepEqual(lastLines(`ok\nCANCEL 2\n${LINE}\nBRIEF 08:15`), ['BRIEF 08:15', LINE, 'CANCEL 2']);
 });
