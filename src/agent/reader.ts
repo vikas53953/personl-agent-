@@ -3,7 +3,7 @@ import { removeDir } from '../temp-sweep.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
-import { ClaudeProc, STREAM_ARGS, resultOf, spareCounts } from './claude-proc.js';
+import { ClaudeProc, STREAM_ARGS, resultOf, whyFailed, spareCounts } from './claude-proc.js';
 import { EndWatch, stepOf } from './steps.js';
 import type { WebReader, WebResult } from '../types.js';
 
@@ -112,7 +112,7 @@ export class ClaudeCodeReader implements WebReader {
     const parsed = resultOf(out);
     if (!parsed) throw new Error('web reader returned something that is not JSON');
     const text = (parsed.result ?? '').trim();
-    if (parsed.is_error || !text) throw new Error('web reader failed');
+    if (parsed.is_error || !text) throw new Error(`web reader failed${whyFailed(parsed)}`);
     return { text: text.slice(0, MAX_CHARS), costUsd: parsed.total_cost_usd, ...(marks.length > 0 ? { trace: marks.join(', ') } : {}) };
   }
 

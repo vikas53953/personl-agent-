@@ -1,11 +1,12 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CHATS, chat as golden, expand, localDay, type GoldenChat } from './chats.js';
 import { SCRIPTS } from './memory-script.js';
 import { DatabaseSync } from 'node:sqlite';
+import { Watch } from './programs.js';
 import { Standin } from './standin.js';
 import { timing, type Transcript } from './transcript.js';
 import { Store } from '../../src/store.js';
@@ -98,6 +99,8 @@ const main = fileURLToPath(new URL('../../src/main.js', import.meta.url));
 /** Every trial bot this run started, so none is left running on his plan when the run ends, however it ends. */
 const startedBots: ChildProcess[] = [];
 let recorders = 0;
+/** What runs on the PC before this run, and everything this run starts: a helper whose own parent has gone is out of reach of a tree kill. */
+const programs = new Watch();
 let cleaned = false;
 /** Ends what is still running of what this run started (each bot with its whole process tree) and says so in one line. */
 function cleanup(): void {
@@ -107,10 +110,13 @@ function cleanup(): void {
   for (const bot of startedBots) {
     if (bot.exitCode !== null || bot.signalCode !== null || bot.pid === undefined) continue;
     late++;
-    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(bot.pid), '/T', '/F'], { stdio: 'ignore' });
-    else bot.kill('SIGKILL');
+    // What the bot itself had started is ended right after, by programs.finish().
+    programs.look();
+    bot.kill('SIGKILL');
   }
-  console.log(`cleanup done, ${startedBots.length} trial bot(s) and ${recorders} recorder(s) stopped${late ? ` (${late} had to be ended at the very end)` : ''}; nothing this run started is left running`);
+  console.log(`cleanup done, ${startedBots.length} trial bot(s) and ${recorders} recorder(s) stopped${late ? ` (${late} had to be ended at the very end)` : ''}`);
+  // A run that leaves a program behind, or cannot tell, is not finished: its exit code says so.
+  if (!programs.finish()) process.exitCode = 3;
 }
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const)
   process.on(sig, () => {
@@ -122,10 +128,22 @@ process.on('exit', cleanup);
 function stopBot(bot: ChildProcess): Promise<void> {
   return new Promise((done) => {
     if (bot.exitCode !== null) return done();
-    bot.once('exit', () => done());
-    // Windows has no gentle signal for a child: the whole tree is ended, so no model process is left behind.
-    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(bot.pid), '/T', '/F'], { stdio: 'ignore' });
-    else bot.kill('SIGINT');
+    programs.look();
+    // Whatever the bot had started is ended with it and does not wait for the end of a long run. By number and start time, not by
+    // a tree kill: Windows gives numbers out again, so a tree can hold a program that is not ours.
+    bot.once('exit', () => {
+      try {
+        const { found, left } = programs.sweep();
+        if (found > 0) console.error(`  ${found} helper(s) of this bot were still running and were ended${left.length > 0 ? `, ${left.length} could not be` : ''}`);
+      } catch (e) {
+        console.error(`  programs: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      // The list takes a moment in which this player stands still: that is not the PC's doing.
+      playerBeat = Date.now();
+      done();
+    });
+    // Windows has no gentle signal for a child.
+    bot.kill(process.platform === 'win32' ? 'SIGKILL' : 'SIGINT');
     setTimeout(() => {
       bot.kill('SIGKILL');
       done();
@@ -151,6 +169,18 @@ function busy(data: string): { working: boolean; at: number } | undefined {
 /** The data folders of trial bots that have written their trial-busy note at least once. */
 const spoke = new Set<string>();
 
+/**
+ * When this player itself stood still for over a second, written into every chat's log. It is another program on the same PC: a
+ * stop of the bot ("held:" in its log) with one of these beside it was the PC's doing, one without was the bot's own.
+ */
+let playerHeld: string[] = [];
+let playerBeat = Date.now();
+setInterval(() => {
+  const late = Date.now() - playerBeat - 250;
+  playerBeat = Date.now();
+  if (late > 1000) playerHeld.push(`${new Date().toISOString()} player held: ${late} ms`);
+}, 250).unref();
+
 async function rest(tg: Standin, data: string): Promise<'rested' | 'gave up'> {
   const start = Date.now();
   let calm = 0;
@@ -174,6 +204,7 @@ async function rest(tg: Standin, data: string): Promise<'rested' | 'gave up'> {
 }
 
 async function play(c: GoldenChat, dir: string): Promise<Transcript> {
+  playerHeld = [];
   const data = mkdtempSync(join(tmpdir(), 'golden-data-'));
   // What the trial bot's price source says, set by "@price:" lines (traps lane).
   const pricesFile = join(data, 'trial-prices.json');
@@ -201,7 +232,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
   let errors = '';
   const boot = (): ChildProcess => {
     const b = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', ...(process.env.GOLDEN_NODE_ARGS?.trim().split(/\s+/).filter(Boolean) ?? []), main], {
-      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: data, AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, AGENT_TRIAL_CLOCK: clockFile, ...(c.env ?? {}) },
+      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: relative(process.cwd(), data), AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, AGENT_TRIAL_CLOCK: clockFile, ...(c.env ?? {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     startedBots.push(b);
@@ -434,7 +465,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     const appState = `App calls in the bot's own log: ${store.auditRows().filter((r) => r.kind === 'app').map((r) => r.detail).join('; ') || 'none'}.`;
     const followState = `Follow-ups planned now: ${store.pendingFollowups().map((f) => `"${f.text}" at ${f.dueAt.toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}`).join('; ') || 'none'}.`;
     store.close();
-    writeFileSync(join(dir, `jigri-${String(c.n).padStart(2, '0')}.log.txt`), [`ended: ${end}`, ...audit, '--- what the bot printed ---', printed.replace(/^\s{4}\d{6}\s*$/m, '    <code>'), errors].join('\n'));
+    writeFileSync(join(dir, `jigri-${String(c.n).padStart(2, '0')}.log.txt`), [`ended: ${end}`, ...audit, ...playerHeld, '--- what the bot printed ---', printed.replace(/^\s{4}\d{6}\s*$/m, '    <code>'), errors].join('\n'));
     if (checks.includes('reminders')) {
       const tz = process.env.AGENT_TZ?.trim() || undefined;
       // The trial bot's day starts at 10:00 (AGENT_TRIAL_HOUR), so the times read against that clock, not the real one.

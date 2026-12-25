@@ -55,7 +55,31 @@ function treeKill(pid: number): void {
   spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => undefined);
 }
 
-const alive = new Set<OffChild>();
+const alive = new Set<Pick<OffChild, 'pid' | 'kill' | 'killNow'>>();
+
+/** Counts a process started on another thread of its own (browser-proc.ts) among those waited for when leaving. Returns the way to take it off. */
+export function untilGone(c: Pick<OffChild, 'pid' | 'kill'>): () => void {
+  const held = {
+    get pid() {
+      return c.pid;
+    },
+    kill: () => c.kill(),
+    killNow: () => endNow(c.pid),
+  };
+  alive.add(held);
+  return () => void alive.delete(held);
+}
+
+/** Last resort: ends a process from the caller's own thread. */
+function endNow(pid: number | undefined): void {
+  if (pid === undefined) return;
+  try {
+    if (process.platform === 'win32') treeKill(pid);
+    else process.kill(pid, 'SIGKILL');
+  } catch {
+    // already gone
+  }
+}
 
 /**
  * For leaving: asks every process still alive to end and waits until all are gone, at most `capMs`. A process whose
@@ -70,6 +94,18 @@ export async function allGone(capMs = 4000, startCapMs = 20_000): Promise<void> 
   const waiting = () => [...alive].some((c) => Date.now() - began < (c.pid === undefined ? startCapMs : capMs));
   while (alive.size > 0 && waiting()) await new Promise((r) => setTimeout(r, 50));
   for (const c of alive) c.killNow();
+}
+
+/**
+ * Leaves the program. A thread that is inside the system's own start of a process cannot be interrupted, and Node's exit
+ * waits for it: then this process is ended from outside, after every other exit step has run. On Windows the processes the
+ * bot started belong to it and end with it. `waited`: allGone has run, so whatever is still listed is stuck.
+ */
+export function leave(waited = false): never {
+  process.on('exit', () => {
+    if ([...alive].some((c) => waited || c.pid === undefined)) process.kill(process.pid, 'SIGKILL');
+  });
+  process.exit(0);
 }
 
 /** Starts `bin` with `argv` on a thread of its own. Never throws: a failure comes through onEnd. */
@@ -99,13 +135,7 @@ export function spawnOff(bin: string, argv: string[], opts: { cwd: string; env: 
       if (!gone) worker?.postMessage({ t: 'kill' } satisfies Down);
     },
     killNow() {
-      if (gone || pid === undefined) return;
-      try {
-        if (process.platform === 'win32') treeKill(pid);
-        else process.kill(pid, 'SIGKILL');
-      } catch {
-        // already gone
-      }
+      if (!gone) endNow(pid);
     },
   };
   alive.add(child);

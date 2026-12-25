@@ -1,8 +1,7 @@
-import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Readable, Writable } from 'node:stream';
-import { QUIET_ARGS, endTree } from '../picture.js';
+import { startBrowser, type BrowserProc } from '../browser-proc.js';
+import { QUIET_ARGS } from '../picture.js';
 import { resolverRules } from './guard.js';
 
 /**
@@ -91,6 +90,9 @@ export function errandArgs(profileDir: string): string[] {
  */
 export function errandEnv(profileDir: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const tmp = join(profileDir, 'tmp');
+  // Off Windows the browser puts a socket in its temp folder ("/org.chromium.Chromium.XXXXXX/SingletonSocket"), whose whole
+  // path may be 107 characters: with a longer folder it ends at once. Then the system's own temp folder is used.
+  if (process.platform !== 'win32' && tmp.length > 60) return { ...base };
   mkdirSync(tmp, { recursive: true });
   return { ...base, TMP: tmp, TEMP: tmp, TMPDIR: tmp };
 }
@@ -151,6 +153,8 @@ export class BrowserGone extends Error {
   constructor() {
     super('the browser is closed');
   }
+  /** The first command it was asked and did not answer. */
+  command?: string;
 }
 
 export class CdpError extends Error {
@@ -174,41 +178,58 @@ export class Driver {
   private readonly listeners = new Set<(e: CdpEvent) => void>();
   private gone = false;
   readonly exited: Promise<void>;
+  private readonly startedAt = Date.now();
+  private answeredMs: number | undefined;
 
-  private constructor(
-    private readonly child: ChildProcess,
-    private readonly out: Writable,
-    input: Readable,
-  ) {
-    this.exited = new Promise<void>((done) => {
-      child.once('exit', () => done());
-      child.once('error', () => done());
-    });
+  private constructor(private readonly proc: BrowserProc) {
+    this.exited = proc.exited;
     void this.exited.then(() => this.lost());
     const reader = new PipeReader((text) => this.receive(text));
-    input.on('data', (d: Buffer) => reader.push(d));
-    input.on('error', () => undefined);
-    out.on('error', () => undefined);
+    proc.onData = (d) => {
+      this.answeredMs ??= Date.now() - this.startedAt;
+      reader.push(d);
+    };
   }
 
   /**
-   * Starts the browser at `bin` with `args` (errandArgs). No shell; stdin, stdout ignored; stderr read and dropped.
-   * `env`: the process's environment (errandEnv), else the app's own.
+   * Starts the browser at `bin` with `args` (errandArgs), on a thread of its own: the bot keeps moving however long the
+   * system takes over it. No shell; stdin, stdout and stderr ignored. `env`: the process's environment (errandEnv), else the app's own.
    */
   static start(bin: string, args: string[], env?: NodeJS.ProcessEnv): Driver {
-    const child = spawn(bin, args, { shell: false, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], ...(env ? { env } : {}) });
-    child.stderr?.on('data', () => undefined);
-    const out = child.stdio[3] as Writable;
-    const input = child.stdio[4] as Readable;
-    return new Driver(child, out, input);
+    return new Driver(startBrowser(bin, args, { pipes: true, ...(env ? { env } : {}) }));
   }
 
   get pid(): number | undefined {
-    return this.child.pid;
+    return this.proc.pid;
+  }
+
+  /** Resolves once its processes are gone, or after a minute. */
+  whenGone(): Promise<void> {
+    return this.proc.whenGone();
   }
 
   get closed(): boolean {
     return this.gone;
+  }
+
+  /** How the process stands, for the log: its exit code, the signal that ended it, or that it still runs. */
+  get standing(): string {
+    const p = this.proc;
+    if (p.pid === undefined) return p.gone ? `never ran${p.notRun ? ` (${p.notRun})` : ''}` : 'the system was still starting it';
+    if (p.exitCode !== null) return `exit code ${p.exitCode}`;
+    if (p.signalCode !== null) return `ended by ${p.signalCode}`;
+    return 'process still running';
+  }
+
+  /** Where the start's time went, for the log: the system's own start of the program, and the browser's first answer (from the ask). */
+  get timing(): string {
+    const ms = (n: number | undefined): string => (n === undefined ? 'none' : `${n} ms`);
+    return `system start ${ms(this.proc.spawnMs)}, first answer ${ms(this.answeredMs)}`;
+  }
+
+  /** The command that has waited longest for its answer. */
+  get asked(): string | undefined {
+    return [...this.waiting.values()][0]?.method;
   }
 
   /** Every event the browser sends. Returns the way to stop listening. */
@@ -219,7 +240,7 @@ export class Driver {
 
   /** One command. Fails when the browser answers with an error, is gone, or takes longer than `ms` (20 s). */
   send<T = Record<string, unknown>>(method: string, params: Record<string, unknown> = {}, sessionId?: string, ms = SEND_MS): Promise<T> {
-    if (this.gone) return Promise.reject(new BrowserGone());
+    if (this.gone) return Promise.reject(Object.assign(new BrowserGone(), { command: method }));
     const id = ++this.next;
     return new Promise<T>((ok, fail) => {
       const timer = setTimeout(() => {
@@ -227,7 +248,7 @@ export class Driver {
         fail(new CdpTimeout(method));
       }, ms);
       this.waiting.set(id, { ok: ok as (v: Record<string, unknown>) => void, fail, method, timer });
-      this.out.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
+      this.proc.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
     });
   }
 
@@ -264,25 +285,24 @@ export class Driver {
     this.gone = true;
     for (const [, w] of this.waiting) {
       clearTimeout(w.timer);
-      w.fail(new BrowserGone());
+      w.fail(Object.assign(new BrowserGone(), { command: w.method }));
     }
     this.waiting.clear();
   }
 
   /**
    * Closes the browser: asked first (it writes its profile as it goes), for a short while, then its whole process
-   * tree is ended as pictures do it, always, also when the browser itself has already gone (on Windows its helper
-   * processes can outlive it and hold the profile folder). Resolves once it is gone (about 7 s at most, also for a
-   * browser that answers nothing).
+   * tree is ended as pictures do it. Resolves with true once it is gone, or with false after about 7 s (see whenGone).
    */
-  async close(): Promise<void> {
+  async close(): Promise<boolean> {
     if (!this.gone) {
       void this.send('Browser.close', {}, undefined, CLOSE_MS).catch(() => undefined);
       let timer: NodeJS.Timeout | undefined;
       await Promise.race([this.exited, new Promise<void>((r) => (timer = setTimeout(r, CLOSE_MS)))]);
       clearTimeout(timer);
     }
-    await endTree(this.child, this.exited);
+    const gone = await this.proc.end();
     this.lost();
+    return gone;
   }
 }

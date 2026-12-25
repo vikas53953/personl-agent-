@@ -16,9 +16,13 @@ import type { TrapWatch } from './trap-watch.js';
 import { addWaited, clearWaited } from './poll.js';
 
 const TICK_MS = 20_000;
+const SECOND_MS = 1_000;
+const ON_TIME_MS = TICK_MS + 5_000;
 const LATE_MS = 120_000;
 const BRIEF_LATEST_H = 12;
 export const DEFAULT_BRIEF = '07:30';
+/** The last day whose brief had nothing in it, so none was sent. `brief_last` holds that day too: nothing is tried again. */
+export const BRIEF_EMPTY = 'brief_empty';
 
 export interface SchedulerOptions {
   /** M3: a reminder that goes out on Telegram carries [Done] [10 min] [1 hour]. Off by default, on in src/main.ts. */
@@ -35,6 +39,9 @@ export interface SchedulerOptions {
   /** The dashboard is started this long before its time, so it is drawn when the time comes. */
   dashAheadMs?: number;
 }
+
+/** One firing of one job: a repeating job fires many times. */
+const jobKey = (j: Job): string => `${j.id}:${j.dueAt.getTime()}`;
 
 const DASH_AHEAD_MS = 6 * 60_000;
 
@@ -59,6 +66,11 @@ export class Scheduler {
   private dashFails = 0;
   /** Reminders that went out but whose store update failed, so they are not sent twice. */
   private sent = new Set<string>();
+  /** Reminders whose send failed: the next try is the 20 s tick's, not the next second's. */
+  private tried = new Set<string>();
+  /** The pass over the due reminders going on now. */
+  private reminding: Promise<void> | undefined;
+  private second: NodeJS.Timeout | undefined;
 
   constructor(
     private store: Store,
@@ -84,10 +96,13 @@ export class Scheduler {
     void this.tick();
     this.timer = setInterval(() => void this.tick(), TICK_MS);
     this.timer.unref();
+    this.second = setInterval(() => void this.onTheDot(), SECOND_MS);
+    this.second.unref();
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
+    if (this.second) clearInterval(this.second);
   }
 
   /** Resolves when no brief is being written or sent. For tests and shutdown. */
@@ -104,29 +119,7 @@ export class Scheduler {
       const now = this.now();
       const quiet = inQuietHours(now, this.tz);
 
-      for (const job of this.store.dueJobs(now)) {
-        // Every reminder is at a time the owner chose himself, one-off or repeating, so it goes out
-        // on time, even at night. Nothing is held for quiet hours any more.
-        const lateBy = now.getTime() - job.dueAt.getTime();
-        let text = `Reminder: ${job.text}`;
-        if (lateBy > LATE_MS) text = `Reminder (late, was due ${formatWhen(job.dueAt, this.tz)}): ${job.text}`;
-        const sentKey = `${job.id}:${job.dueAt.getTime()}`;
-        if (!this.sent.has(sentKey)) {
-          try {
-            await this.remind(owner, text, job, now);
-          } catch (e) {
-            // It stays pending and is tried again next tick. Other jobs still go out.
-            this.noteFailure(e);
-            continue;
-          }
-          this.sent.add(sentKey);
-        }
-        // Left by a version that held repeating reminders at night. Harmless when there is none.
-        this.store.deleteKv(`held:${job.id}`);
-        if (job.repeat === 'none') this.store.deleteJob(job.id);
-        else this.store.setJobDue(job.id, nextDue(job.dueAt, job.repeat, this.tz, now));
-        this.sent.delete(sentKey);
-      }
+      await this.remindDue(owner, true);
 
       if (this.opts.buttons) await this.expireButtons(owner, now);
       // A trap he set goes out the moment it fires. Not waited for: a slow price page must not hold a reminder.
@@ -165,6 +158,61 @@ export class Scheduler {
       this.store.audit('error', `scheduler: ${e instanceof Error ? e.name : 'error'}`);
     } finally {
       this.running = false;
+    }
+  }
+
+  /**
+   * Looked at every second, so a reminder goes out in the second it is due and not up to 20 s later. It only reads the
+   * store, and it leaves anything that could not be sent, or has been due for longer than a tick, to the 20 s tick.
+   */
+  async onTheDot(): Promise<void> {
+    if (this.reminding) return;
+    try {
+      const now = this.now();
+      if (!this.store.dueJobs(now).some((j) => now.getTime() - j.dueAt.getTime() < ON_TIME_MS && !this.tried.has(jobKey(j)))) return;
+      const owner = this.store.getOwner(this.channel.channel);
+      if (owner) await this.remindDue(owner, false);
+    } catch (e) {
+      this.noteFailure(e);
+    }
+  }
+
+  /** The reminders that are due go out. One pass at a time: a second caller waits for the one under way, so none goes out twice. */
+  private remindDue(owner: string, retry: boolean): Promise<void> {
+    this.reminding ??= this.sendReminders(owner, retry).finally(() => (this.reminding = undefined));
+    return this.reminding;
+  }
+
+  private async sendReminders(owner: string, retry: boolean): Promise<void> {
+    const now = this.now();
+    for (const job of this.store.dueJobs(now)) {
+      // One that could not be sent waits for the tick, also when a new one comes due in between.
+      if (!retry && this.tried.has(jobKey(job))) continue;
+      // He may have cancelled or moved it while the one before it was being sent.
+      if (!this.store.dueJobs(now).some((j) => jobKey(j) === jobKey(job))) continue;
+      // Every reminder is at a time the owner chose himself, one-off or repeating, so it goes out
+      // on time, even at night. Nothing is held for quiet hours any more.
+      const lateBy = now.getTime() - job.dueAt.getTime();
+      let text = `Reminder: ${job.text}`;
+      if (lateBy > LATE_MS) text = `Reminder (late, was due ${formatWhen(job.dueAt, this.tz)}): ${job.text}`;
+      const sentKey = jobKey(job);
+      if (!this.sent.has(sentKey)) {
+        try {
+          await this.remind(owner, text, job, now);
+        } catch (e) {
+          // It stays pending and is tried again next tick. Other jobs still go out.
+          this.tried.add(sentKey);
+          this.noteFailure(e);
+          continue;
+        }
+        this.sent.add(sentKey);
+      }
+      // Left by a version that held repeating reminders at night. Harmless when there is none.
+      this.store.deleteKv(`held:${job.id}`);
+      if (job.repeat === 'none') this.store.deleteJob(job.id);
+      else this.store.setJobDue(job.id, nextDue(job.dueAt, job.repeat, this.tz, now));
+      this.sent.delete(sentKey);
+      this.tried.delete(sentKey);
     }
   }
 
@@ -287,6 +335,7 @@ export class Scheduler {
     const made = this.dash.made;
     try {
       if (made) await this.sendDash(owner, made);
+      else this.store.setKv(BRIEF_EMPTY, today);
       this.store.setKv('brief_last', today); // only after it really went out, or when there was nothing to send
       board.sent(this.dash.from);
       clearWaited(this.store, this.dash.from);
@@ -330,6 +379,7 @@ export class Scheduler {
   private emptyDay(text: string, today: string): boolean {
     if (text.trim() !== '') return false;
     this.store.setKv('brief_last', today);
+    this.store.setKv(BRIEF_EMPTY, today);
     this.store.audit('job', 'brief: nothing to show today, nothing sent');
     return true;
   }

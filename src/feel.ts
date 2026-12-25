@@ -119,6 +119,34 @@ export function leadSettled(text: string): boolean {
   return loneEmoji(r, false) === undefined;
 }
 
+/**
+ * 25 Dec 2026: the brain's own workings have a place of their own, <mynote>...</mynote>, so they need not go out as bubbles
+ * (the prompt does not ask for them any more: Opus may refuse a request to write its own workings out). The text without them. From a note that was never closed on nothing can be told apart
+ * from his answer, so all of it stays unsent. While the reply is still being written (`whole` false) a half-written tag waits too.
+ */
+export function withoutNotes(text: string, whole: boolean): string {
+  if (!text.includes('<')) return text;
+  let out = '';
+  let depth = 0;
+  let at = 0;
+  for (const tag of text.matchAll(/<\s*(\/?)\s*mynote\s*>/gi)) {
+    const piece = text.slice(at, tag.index);
+    if (depth === 0) out = joined(out, piece);
+    depth = tag[1] ? Math.max(0, depth - 1) : depth + 1;
+    at = tag.index + tag[0].length;
+  }
+  if (depth === 0) out = at === 0 ? text : joined(out, text.slice(at));
+  if (whole || depth > 0) return out;
+  const tail = out.lastIndexOf('<');
+  return tail >= 0 && /^<\/?m?y?n?o?t?e?$/i.test(out.slice(tail).replace(/\s+/g, '')) ? out.slice(0, tail) : out;
+}
+
+/** Two pieces with a note taken out between them: one line break or one space is left where there were two. */
+function joined(a: string, b: string): string {
+  if (a === '' || /\n[ \t]*$/.test(a)) return a + b.replace(/^[ \t]*(?:\r?\n)?/, '');
+  return /^[ \t]*\r?\n/.test(b) ? a.replace(/[ \t]+$/, '') + b.replace(/^[ \t]+/, '') : /\s$/.test(a) ? a + b.replace(/^[ \t]+/, '') : a + b;
+}
+
 /** The reaction line that says "none": one dot or dash, alone. */
 const NO_TAP = /^[.·\-–—]$/u;
 

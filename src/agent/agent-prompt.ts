@@ -182,7 +182,8 @@ const WORKINGS_HEAD = '\n\nWhat you can do\n';
  * reaction line: the emoji, or one dot when no tap fits. The app never sends that line (src/feel.ts).
  */
 const DOT_FROM = 'alone on its line, before anything else you write or do. It is tapped on his message the moment you write it and is not sent as text.';
-const DOT_TO = 'alone on its line, before anything else you write or do. It is tapped on his message the moment you write it and is not sent as text. When no tap fits, that first line is a single dot instead: every reply of yours opens with that one line, the emoji or the dot, and your words start on the line after it.';
+/** Never ask here for notes, workings or reasoning in the reply: Opus 5.5 declines such a prompt (refusal category reasoning_extraction; 25 Dec: every answer of the test bot failed). */
+const DOT_TO = 'alone on its line, before anything else you write or do. It is tapped on his message the moment you write it and is not sent as text. When no tap fits, that first line is a single dot instead: every reply of yours opens with that one line, the emoji or the dot, and your words start on the line after it. Everything after it is sent to him as it stands, so write only what you say to him.';
 
 /** The prompt the brain is started with. `style` 'd' adds the chat style he picked on 24 Dec. `without`: the extras that are switched off (src/extras.ts). `dot`: see DOT_TO. */
 export function agentPrompt(poke = false, lead = false, style?: string, without: readonly Extra[] = [], dot = false): string {

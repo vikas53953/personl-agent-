@@ -818,8 +818,8 @@ test('W5-d: after the alert his own "set a reminder" still works, and a reply wr
   });
   await s.say('ok');
   assert.match(tried[0]!, /Not changed/);
-  assert.match(tried[1]!, /^REFUSED: Nothing was changed: text he did not write is in view/);
-  assert.match(tried[2]!, /^REFUSED: Nothing was changed: text he did not write is in view/);
+  assert.match(tried[1]!, /^REFUSED: Nothing was changed: the app did not find him asking/);
+  assert.match(tried[2]!, /^REFUSED: Nothing was changed: the app did not find him asking/);
   assert.match(tried[3]!, /nothing is watched yet: the app shows him a card/, 'a watcher asked for from the alert is at most a card');
   assert.match(tried[4]!, /Not planned/);
   assert.match(tried[5]!, /^REFUSED/);

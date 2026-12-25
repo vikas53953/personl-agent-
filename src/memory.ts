@@ -121,9 +121,12 @@ export function asksToKeep(ownerText: string): boolean {
 /** M5: a fact with one of these in it is never saved without the owner seeing it. */
 const SECRET = /\b(pins?|otps?|passwords?|passcodes?|cvv|aadhaa?r|pan|card\s+number|account\s+number)\b|\d{6,}/i;
 
-/** A line about a fact that holds a secret (a PIN, an OTP, a card or account number). Such a save is never left unseen. */
+/**
+ * A line about a fact that may hold a secret: a PIN, an OTP, a code with digits, a card or account number, also in Hindi letters.
+ * Such a change is never left unseen. Wider than SECRET on purpose: at worst one line too many is shown.
+ */
 export function holdsSecret(line: string): boolean {
-  return SECRET.test(line);
+  return SECRET.test(line) || (/\bcodes?\b/i.test(line) && /\d{3,}/.test(line)) || /पिन|पासवर्ड|पासकोड|ओटीपी|सीवीवी|आधार|पैन|खाता|कोड/.test(line);
 }
 
 /** The app's own line for a memory change: "Saved: ..." or "Forgot: ...". */
@@ -171,7 +174,7 @@ export function quietSaves(mem: MemoryChanges, stored: Fact[], on: boolean, aske
   const unasked = !asked;
   return {
     remember,
-    hidden: mem.forget.length > 0 ? [] : remember.filter((f) => quiet.has(f) || (unasked && !SECRET.test(f))),
+    hidden: mem.forget.length > 0 ? [] : remember.filter((f) => (quiet.has(f) || unasked) && !holdsSecret(f)),
     silent: quietLine,
     rejected: mem.rejected - mem.rejectedQuiet,
   };

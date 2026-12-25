@@ -3,7 +3,7 @@ import { Traps } from './traps.js';
 import { FileFeed, FreeFeed, shownSymbol } from './price-feed.js';
 import { TrapWatch } from './trap-watch.js';
 import { Dashboard } from './dashboard.js';
-import { allGone } from './agent/off-thread.js';
+import { allGone, leave } from './agent/off-thread.js';
 import { procNotes, spareCounts, stopWarming } from './agent/claude-proc.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,11 +11,13 @@ import { dataPaths, loadConfig, loadEnv, vaultPage } from './config.js';
 import { Vault } from './vault.js';
 import { extrasFrom, leftOut } from './extras.js';
 import { Store } from './store.js';
+import { watchHolds } from './hold-watch.js';
 import { App } from './app.js';
 import { ALIVE_ON, FEEL_ON, POKE_ON } from './feel.js';
 import { ClaudeBrain } from './agent/brain.js';
 import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
 import { ClaudeCodeReader } from './agent/reader.js';
+import { NewsFeedReader } from './news-feed.js';
 import { ClaudeCodeReactor } from './agent/reactor.js';
 import { Scheduler } from './scheduler.js';
 import { TelegramAdapter, telegramApi } from './channels/telegram.js';
@@ -34,7 +36,8 @@ import { imessageRoute } from './channels/imessage/backend.js';
 import { Friend } from './followups.js';
 import { Watchers } from './watchers.js';
 import { Receipts, forgetReceipts } from './receipts.js';
-import { sweepTemp } from './temp-sweep.js';
+import { sweepFolders, sweepTempOff } from './temp-sweep.js';
+import { PROFILE_PREFIX } from './errand/session.js';
 import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
 import { browserPrinter } from './pdf.js';
@@ -160,25 +163,25 @@ async function main(): Promise<void> {
   // AGENT_APPS_MODEL: another model for the worker that reaches his apps (it only carries out one task; every call still goes
   // through the gate). Not set: the same model as the chat.
   const appsMode = process.env.AGENT_APPS?.trim() || '0';
-  const apps = hands && (appsMode === '1' || appsMode === 'look') ? new ClaudeAppRunner(process.env.AGENT_APPS_MODEL?.trim() || config.model) : undefined;
+  const apps = hands && (appsMode === '1' || appsMode === 'look') ? new ClaudeAppRunner(process.env.AGENT_APPS_MODEL?.trim() || config.model, undefined, undefined, undefined, undefined, join(config.dataDir, 'apps-seen.json')) : undefined;
   // With the old Google link not made, mail and calendar go through his apps alone.
   if (hands && apps) hands.appsNow = () => (google?.connected() ? true : 'only');
   // The first look at his apps takes 11 to 19 s on his PC: made once here, so his first ask does not wait for it and the brain knows their names.
+  if (apps) apps.timing = (line) => store.audit('job', `app process: ${line}`);
   void apps?.apps().catch(() => undefined);
   if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
   procNotes.note = (line) => store.audit('job', `process: ${line}`);
   // A bot that cannot move (its own work, or the PC holding it) shows him nothing and reads no answer. Said in the log, numbers only.
-  let beatAt = Date.now();
-  setInterval(() => {
-    const late = Date.now() - beatAt - 500;
-    beatAt = Date.now();
-    if (late > 2000) store.audit('job', `held: the bot itself could not move for ${late} ms`);
-  }, 500).unref();
+  let working = (): number => 0;
+  watchHolds((line) => store.audit('job', line), undefined, () => working());
   if (hands) await hands.start();
   // M9 (his choice, 15 Dec): what Jigri writes on its own (the check-in, the morning brief) comes from the same brain, with its tools off.
   const writer = hands ?? brain;
   const reader = new ClaudeCodeReader(config.model, undefined, config.brain === 'plan', config.timeZone);
   reader.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
+  // 25 Dec, off unless switched on (his choice: the subject of a news question then goes to the feed's site): a news
+  // lookup in the chat is read from a public news feed by the app itself; everything else, and every failure, goes the usual way.
+  const chatReader = process.env.AGENT_NEWS_FEED?.trim() === 'google' ? new NewsFeedReader(reader, { tz: config.timeZone, now: clock, audit: (line) => store.audit('web', line) }) : reader;
   // The model-written brief reads mail, calendar and the web, so it is on only with the plan
   // brain too. With the API brain the brief stays plain code: reminders and counts.
   const brief =
@@ -210,8 +213,11 @@ async function main(): Promise<void> {
   if (trapsOn) friend.checkins = false;
   // Working folders left in the temp folder by earlier starts are cleared, a little after start so it never slows the first message.
   setTimeout(() => {
-    const n = sweepTemp();
-    if (n > 0) store.audit('job', `temp: ${n} old working folder(s) removed`);
+    void sweepTempOff()
+      .then((n) => {
+        if (n > 0) store.audit('job', `temp: ${n} old working folder(s) removed`);
+      })
+      .catch(() => undefined);
   }, 30_000).unref();
   const browser = findBrowser();
   if (hands && !browser) console.error('No Edge or Chrome found: pictures and PDFs are off. Set AGENT_BROWSER in .env to the browser program to turn them on.');
@@ -223,6 +229,8 @@ async function main(): Promise<void> {
     hands && browser && errandsSwitch
       ? { browser: errandBrowser({ profileDir: join(config.dataDir, 'errand-profile'), bin: browser }), runner: new ErrandRunner(config.model, config.effort, undefined, undefined, [], config.timeZone), writer }
       : undefined;
+  // A browser folder an errand before could not remove (still in use, or the PC went down) can hold page data: gone now.
+  void sweepFolders(join(config.dataDir, 'errand-profile'), PROFILE_PREFIX);
   const errandsOff = errands ? undefined : !errandsSwitch ? 'errands are switched off in this setup' : !browser ? 'no browser was found on the PC' : 'errands need the brain with tools';
   // Sprint 6, milestone 3 (CR-13): saved logins. The vault's key file is made only when the first login is saved.
   // AGENT_VAULT_PAGE is the published secure page (docs/SETUP-VAULT.md); without it logins are typed at the PC
@@ -250,7 +258,7 @@ async function main(): Promise<void> {
   const app = new App(store, brain, channels, clock, {
     timeZone: config.timeZone,
     // Web search runs through the owner's Claude Code. With the API brain it is off for now.
-    reader: config.brain === 'plan' ? reader : undefined,
+    reader: config.brain === 'plan' ? chatReader : undefined,
     google,
     brief,
     host: {
@@ -296,6 +304,7 @@ async function main(): Promise<void> {
     // Sprint 6, milestone 4: its own mail address (/errandmail, /connect errands, read_my_mail in an errand).
     errandMail,
   });
+  working = () => app.workingOn;
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,
     authStatus: config.brain === 'plan' ? () => runAuthStatus(findClaude()) : undefined,
@@ -353,7 +362,7 @@ async function main(): Promise<void> {
 
   let stopping = false;
   const shutdown = () => {
-    if (stopping) process.exit(0); // a second Ctrl+C does not wait
+    if (stopping) leave(); // a second Ctrl+C does not wait
     stopping = true;
     stopWarming();
     channels.stop(); // take no new messages, on Telegram or WhatsApp
@@ -378,7 +387,7 @@ async function main(): Promise<void> {
       apps?.close();
       store.close();
       // A process whose start was still under way would be left behind: wait, briefly, until all are gone.
-      void allGone().finally(() => process.exit(0));
+      void allGone().finally(() => leave(true));
     });
   };
   process.on('SIGINT', shutdown);
