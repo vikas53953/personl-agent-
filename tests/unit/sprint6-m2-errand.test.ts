@@ -205,7 +205,7 @@ test('E2-c outside text in view: always a card of kind "errand" with the whole t
     assert.equal(p.length, 1);
     assert.equal(p[0]!.kind, 'errand');
     assert.ok(p[0]!.tainted);
-    assert.match(card!.text, /^A web page, mail, photo or file I read is still part of this chat, so I ask before starting an errand\. Check the task/);
+    assert.match(card!.text, /^This chat still holds text from outside \(such as a page, a mail or a forwarded message\) or from an earlier errand, so I ask before I start this one\. Check the task/);
     assert.ok(card!.text.includes(`Task: ${long}`), 'the whole task, word for word');
     assert.match(card!.text, /Nothing is opened until you tap Approve\. This expires at /);
     assert.equal(k.web.reached.length, 0, 'nothing opened before his tap');

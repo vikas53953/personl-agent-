@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { clean } from '../agent/directives.js';
 import { escapeTags } from '../agent/claude-code-brain.js';
 import { NoBrowser, findBrowser } from '../picture.js';
-import { removeDir } from '../temp-sweep.js';
+import { removeSurely, sweepFolders } from '../temp-sweep.js';
 import { BrowserGone, CdpError, CdpTimeout, Driver, VIEW, accountEntries, errandArgs, errandEnv, type CdpEvent } from './driver.js';
 import { Guard, REFUSED, onSite, parseAddress, plainHost, type Refusal, type Resolver } from './guard.js';
 import { baseSite, loginSiteOf, siteName } from './site.js';
@@ -78,13 +78,19 @@ export interface ErrandOptions {
   now?: () => number;
   /** See TestPages. */
   testPages?: TestPages;
-  /** How long the browser's first answer is waited for (START_MS). */
+  /** How long the whole start may take (START_MS). */
   startMs?: number;
+  /** Aborted: the start is given up at once and its browser ended (/stop, shutdown). */
+  signal?: AbortSignal;
 }
 
+/** The name every errand's profile folder starts with. */
+export const PROFILE_PREFIX = 'errand-';
+
 /**
- * How long the browser's first answer is waited for. It has to load itself and make a new profile first: 3 to 5 s on his
- * PC when quiet, up to 26 s when busy (measured 18 Dec), so the 20 s of an ordinary command is too short.
+ * How long the whole start may take, from the first command to an empty page that is ready. The browser has to load itself
+ * and make a new profile first: 1 to 7 s on his PC (25 Dec), but a browser start took up to 26 s there when it was busy
+ * (18 Dec), so the 20 s of an ordinary command is too short.
  */
 export const START_MS = 40_000;
 
@@ -214,6 +220,8 @@ interface Tab {
 }
 
 let active: ErrandBrowser | undefined;
+/** A start is making its profile folder: a second one is refused meanwhile. */
+let claiming = false;
 
 /** The app's own empty page, served only while the browser starts (to read its client hints). */
 const START_URL = 'https://errand-start.invalid/';
@@ -238,6 +246,8 @@ type InPageError = { error: string; by?: string };
 /** What failed at the start: the command and a kind of fault, or a system error code. Never a path or the browser's own words. */
 export function startFault(e: unknown): string {
   if (e instanceof NoStart) return e.fault;
+  if (e instanceof ErrandBusy) return 'the one before was still open';
+  if (e instanceof NoBrowser) return 'no browser found';
   if (e instanceof BrowserGone) return `ended before it answered ${e.command ?? 'anything'}`;
   if (e instanceof CdpTimeout) return `no answer in time to ${/^[A-Za-z.]{3,60}/.exec(e.message)?.[0] ?? 'a command'}`;
   if (e instanceof CdpError) return `refused ${/^[A-Za-z.]{3,60}/.exec(e.message)?.[0] ?? 'a command'}`;
@@ -315,31 +325,55 @@ export class ErrandBrowser {
 
   /** Starts the errand's browser (S6-B1). One at a time: a second start while one is open fails with ErrandBusy. */
   static async start(opts: ErrandOptions): Promise<ErrandBrowser> {
-    if (active) throw new ErrandBusy();
+    if (active || claiming) throw new ErrandBusy();
+    if (opts.signal?.aborted) throw new NoStart('given up before it started');
     const bin = opts.bin ?? findBrowser();
     if (!bin) throw new NoBrowser();
-    // A whole path, always: the browser is another program and does not work from the bot's folder (Edge on Windows moves to
-    // its own at the start). The live bot's data folder is "./data", so a path as given would point somewhere else (25 Dec).
+    // A whole path, always: the browser is another program and does not work from the bot's folder (Edge and Chrome on
+    // Windows move to their own at the start). The live bot's data folder is "./data", so a path as given points somewhere
+    // else: 6 of 6 starts failed that way on his PC, 8 of 8 worked with the whole path (25 Dec).
     const under = resolve(opts.profileDir);
-    mkdirSync(under, { recursive: true });
-    const profile = mkdtempSync(join(under, 'errand-'));
+    // One errand at a time, and this place is only theirs: a folder still here is a leftover, and it can hold page data.
+    claiming = true;
+    let profile: string;
+    try {
+      mkdirSync(under, { recursive: true });
+      await sweepFolders(under, PROFILE_PREFIX);
+      profile = mkdtempSync(join(under, PROFILE_PREFIX));
+    } finally {
+      claiming = false;
+    }
     let driver: Driver;
     try {
       driver = Driver.start(bin, errandArgs(profile), errandEnv(profile));
     } catch (e) {
-      removeDir(profile);
+      await removeSurely(profile);
       throw new NoStart(startFault(e));
     }
     const b = new ErrandBrowser(driver, opts, profile);
     active = b;
+    // One limit on the whole start, and a stop reaches it: a browser that goes mute at any step holds him no longer than this.
+    let limit: NodeJS.Timeout | undefined;
+    let onStop: (() => void) | undefined;
     try {
-      await b.setUp();
+      await Promise.race([
+        b.setUp(),
+        new Promise<never>((_, fail) => {
+          limit = setTimeout(() => fail(new CdpTimeout(driver.asked ?? 'a page')), opts.startMs ?? START_MS);
+          onStop = () => fail(new NoStart('given up while it started'));
+          opts.signal?.addEventListener('abort', onStop, { once: true });
+          if (opts.signal?.aborted) onStop();
+        }),
+      ]);
     } catch (e) {
       const fault = `${startFault(e)}, ${driver.standing}`; // read before the close ends the process
-      active = undefined;
       await driver.close().catch(() => undefined);
-      removeDir(profile);
+      if (active === b) active = undefined;
+      await removeSurely(profile);
       throw new NoStart(fault);
+    } finally {
+      clearTimeout(limit);
+      if (onStop) opts.signal?.removeEventListener('abort', onStop);
     }
     return b;
   }
@@ -771,7 +805,7 @@ export class ErrandBrowser {
       if (active === this) active = undefined;
       if (this.closedAccounts === undefined) {
         this.closedAccounts = accountEntries(this.profilePath);
-        removeDir(this.profilePath);
+        if (!(await removeSurely(this.profilePath))) this.audit('errand: its browser folder is still in use; removed later');
       }
     }
   }

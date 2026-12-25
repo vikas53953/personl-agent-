@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
-import { ErrandBrowser, ErrandBusy, NoStart, startFault } from '../../src/errand/session.js';
-import { Errand } from '../../src/errand/errand.js';
+import { ErrandBrowser, ErrandBusy, NoStart, START_MS, errandOpen, startFault } from '../../src/errand/session.js';
+import { Errand, errandBrowser } from '../../src/errand/errand.js';
+import { removeSurely, tryRemove } from '../../src/temp-sweep.js';
 import { CdpTimeout } from '../../src/errand/driver.js';
 import { dataPaths } from '../../src/config.js';
 import { findBrowser } from '../../src/picture.js';
@@ -55,7 +56,7 @@ test('LS-2: the log says what failed at the start and how the process stood, in 
   try {
     assert.equal(await fault(script('quits', 'exit 21')), 'ended before it answered Browser.getVersion, exit code 21');
     assert.equal(await fault(script('silent', 'exec sleep 20'), 200), 'no answer in time to Browser.getVersion, process still running');
-    assert.match(await fault(join(dir, 'not-there')), /^ended before it answered Browser\.getVersion, never ran$/);
+    assert.match(await fault(join(dir, 'not-there')), /^ended before it answered Browser\.getVersion, never ran \(ENOENT\)$/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -114,7 +115,7 @@ test('LS-3: the start check says yes from a folder set up like the live one, lea
     const ok = spawnSync(process.execPath, [check], { cwd: live, env, encoding: 'utf8', timeout: 45_000 });
     assert.equal(ok.status, 0, ok.stdout + ok.stderr);
     assert.match(ok.stdout, /^errand browser: started and answered in \d+ ms/);
-    assert.ok(!existsSync(join(live, 'data', 'errand-profile')) || readdirSync(join(live, 'data', 'errand-profile')).length === 0);
+    assert.ok(!existsSync(join(live, 'data', 'errand-check')) && !existsSync(join(live, 'data', 'errand-profile')));
     const no = spawnSync(process.execPath, [check], { cwd: live, env: { ...env, AGENT_BROWSER: '/bin/false' }, encoding: 'utf8', timeout: 45_000 });
     assert.equal(no.status, 1);
     assert.match(no.stdout, /^errand browser: DID NOT START after \d+ ms \(ended before it answered Browser\.getVersion, exit code 1\)/);
@@ -125,4 +126,92 @@ test('LS-3: the start check says yes from a folder set up like the live one, lea
 
 test('LS-4: the test player gives the bot a data folder written as the live one is, not a whole path', () => {
   assert.match(readFileSync(join(process.cwd(), 'tests', 'golden', 'play.ts'), 'utf8'), /AGENT_DATA_DIR: relative\(process\.cwd\(\), data\)/);
+});
+
+/** A stand-in browser that answers the first `answers` commands and then nothing; its process id is written to `pid`. */
+function mute(dir: string, answers: number): string {
+  const f = join(dir, `mute-${answers}`);
+  writeFileSync(f, `#!${process.execPath}
+const fs = require('fs');
+fs.writeFileSync(${JSON.stringify(join(dir, 'pid'))}, String(process.pid));
+let left = ${answers};
+fs.createReadStream(null, { fd: 3 }).on('data', (d) => {
+  for (const t of d.toString().split('\0').filter(Boolean)) if (left-- > 0) fs.writeSync(4, JSON.stringify({ id: JSON.parse(t).id, result: { userAgent: 'x' } }) + '\0');
+});
+setInterval(() => {}, 1000);
+`);
+  chmodSync(f, 0o755);
+  return f;
+}
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+for (const answers of [0, 1]) {
+  test(`LS-7: /stop and a shutdown reach a start that hangs (mute after ${answers} answers): over in seconds, no process, folder or lock left`, { skip: UNIX }, async () => {
+    for (const how of [{ fast: true }, { quiet: true }]) {
+      const dir = mkdtempSync(join(tmpdir(), 'ls-'));
+      const profiles = join(dir, 'p');
+      const sent: string[] = [];
+      const io = { send: async (t: string) => void sent.push(t), photo: async () => undefined, card: async () => 'm', edit: async () => {}, keep: () => {}, status: () => {}, statusEnd: async () => {}, write: async () => '', audit: () => {}, save: () => {} };
+      const e = new Errand({ task: 'Find a price', outside: false, tz: 'UTC', io: io as never, runner: { run: async () => assert.fail('the runner started') } as never, browser: errandBrowser({ profileDir: profiles, bin: mute(dir, answers) }) });
+      try {
+        const done = e.start();
+        for (let i = 0; i < 100 && !existsSync(join(dir, 'pid')); i++) await new Promise((r) => setTimeout(r, 50));
+        await new Promise((r) => setTimeout(r, 200));
+        const at = Date.now();
+        await e.stop('you sent /stop', how);
+        await done;
+        assert.ok(Date.now() - at < 9_000, `took ${Date.now() - at} ms`);
+        assert.equal(alive(Number(readFileSync(join(dir, 'pid'), 'utf8'))), false, 'the browser still runs');
+        assert.deepEqual(readdirSync(profiles), []);
+        assert.equal(errandOpen(), false);
+        if ('fast' in how) assert.match(sent.join('\n'), /you sent \/stop/);
+        else assert.deepEqual(sent, []);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+}
+
+test('LS-8: one limit holds for the whole start, also when the browser goes mute after its first answer, and the log names the step', { skip: UNIX }, async () => {
+  assert.ok(START_MS >= 30_000, 'a busy PC took up to 26 s');
+  const dir = mkdtempSync(join(tmpdir(), 'ls-'));
+  try {
+    const at = Date.now();
+    const e = await ErrandBrowser.start({ profileDir: join(dir, 'p'), bin: mute(dir, 1), startMs: 1000 }).then(() => undefined, (x: unknown) => x);
+    assert.ok(e instanceof NoStart);
+    assert.equal(e.fault, 'no answer in time to Browser.setDownloadBehavior, process still running');
+    assert.ok(Date.now() - at < 9_000);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('LS-9: a browser folder still held after the browser has ended is tried again later until it is gone', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ls-'));
+  let tries = 0;
+  const held = async (path: string): Promise<boolean> => ++tries >= 3 && tryRemove(path); // as Windows, twice busy
+  assert.equal(await removeSurely(dir, [20, 20, 20], held), false, 'the errand is not held up by it');
+  for (let i = 0; i < 40 && existsSync(dir); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(existsSync(dir), false);
+  assert.equal(tries, 3);
+});
+
+test('LS-10: the next errand removes a browser folder left by an errand before', { skip: UNIX }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ls-'));
+  mkdirSync(join(dir, 'errand-old'));
+  writeFileSync(join(dir, 'errand-old', 'page'), 'x');
+  try {
+    await ErrandBrowser.start({ profileDir: dir, bin: '/bin/false' }).catch(() => undefined);
+    assert.deepEqual(readdirSync(dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

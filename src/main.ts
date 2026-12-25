@@ -35,7 +35,8 @@ import { imessageRoute } from './channels/imessage/backend.js';
 import { Friend } from './followups.js';
 import { Watchers } from './watchers.js';
 import { Receipts, forgetReceipts } from './receipts.js';
-import { sweepTemp } from './temp-sweep.js';
+import { sweepFolders, sweepTemp } from './temp-sweep.js';
+import { PROFILE_PREFIX } from './errand/session.js';
 import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
 import { browserPrinter } from './pdf.js';
@@ -208,6 +209,8 @@ async function main(): Promise<void> {
     hands && browser && errandsSwitch
       ? { browser: errandBrowser({ profileDir: join(config.dataDir, 'errand-profile'), bin: browser }), runner: new ErrandRunner(config.model, config.effort, undefined, undefined, [], config.timeZone), writer }
       : undefined;
+  // A browser folder an errand before could not remove (still in use, or the PC went down) can hold page data: gone now.
+  void sweepFolders(join(config.dataDir, 'errand-profile'), PROFILE_PREFIX);
   const errandsOff = errands ? undefined : !errandsSwitch ? 'errands are switched off in this setup' : !browser ? 'no browser was found on the PC' : 'errands need the brain with tools';
   // Sprint 6, milestone 3 (CR-13): saved logins. The vault's key file is made only when the first login is saved.
   // AGENT_VAULT_PAGE is the published secure page (docs/SETUP-VAULT.md); without it logins are typed at the PC

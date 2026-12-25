@@ -138,8 +138,8 @@ export const CARD_LINES = {
 
 /** The start card (S6-E2, kind "errand"). */
 export const ERRAND_CARD = {
-  // True both when the task came from such text and when he typed every word himself while it was still in view (25 Dec).
-  warning: 'A web page, mail, photo or file I read is still part of this chat, so I ask before starting an errand. Check the task before you approve.',
+  // True whenever the card carries it: the task may be his own words with such text still in view, and an errand's own lines count too.
+  warning: 'This chat still holds text from outside (such as a page, a mail or a forwarded message) or from an earlier errand, so I ask before I start this one. Check the task before you approve.',
   done: 'Started.',
   busy: 'Another errand is still running, so this one was not started. Send /stop to end it first.',
   failed: 'I could not start this errand, so nothing was opened. Ask me again.',
@@ -259,6 +259,8 @@ function fixedLines(): string[] {
   // The start card's own lines, and starts of lines the app used before (a line written now may still read like them).
   out.push(...errandCard({ task: P, site: P }, new Date(0), 'UTC', true).split('\n'), errandShown({ task: P }));
   out.push('Submitted: ' + P, 'Nothing was submitted.', 'Nothing was pressed.', "Jigri's note: " + P, 'The site sent a code to your phone.', 'Type the letters you see.', 'Approved ' + P, 'Started.', 'Card shown: ' + P);
+  // The start card's reason as it was before 25 Dec.
+  out.push('This errand came out of a web page, mail, photo or file I just read, not only from your words.');
   return out;
 }
 

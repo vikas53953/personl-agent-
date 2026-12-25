@@ -52,6 +52,48 @@ export function removeDir(path: string): void {
   rm(path, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }).catch(() => undefined);
 }
 
+/** One try at removing a folder, off the bot's own thread, with short waits for a file still held. True when it is gone. */
+export async function tryRemove(path: string): Promise<boolean> {
+  try {
+    await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** When a folder that could not be removed is tried again: a browser's last process can hold it for a while on his PC. */
+const AGAIN_MS = [2_000, 5_000, 15_000, 60_000, 300_000, 900_000];
+
+/**
+ * Removes a folder that may hold what a page showed (an errand's browser profile). Resolves after the first try, true when
+ * it is gone; if not, it is tried again later in the background (seen on his PC, 25 Dec: 3 of 7 folders were still held
+ * after the browser had ended). What is left even then is taken by sweepFolders at the next start.
+ */
+export async function removeSurely(path: string, again: readonly number[] = AGAIN_MS, remove: (path: string) => Promise<boolean> = tryRemove): Promise<boolean> {
+  if (await remove(path)) return true;
+  void (async () => {
+    for (const ms of again) {
+      await new Promise<void>((r) => setTimeout(r, ms).unref());
+      if (await remove(path)) return;
+    }
+  })();
+  return false;
+}
+
+/** Removes every folder in `dir` whose name starts with `prefix`, whatever its age: only for a place nothing else uses now. */
+export async function sweepFolders(dir: string, prefix: string): Promise<number> {
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((n) => n.startsWith(prefix));
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const name of names) if (await tryRemove(join(dir, name))) removed++;
+  return removed;
+}
+
 /**
  * The same for a big folder (a browser's profile: thousands of files), never in one go on the bot's own thread.
  * On his PC removing one held the whole bot for up to 53 s while a picture was drawn (run 21, 21 Dec).

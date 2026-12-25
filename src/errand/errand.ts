@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
 import type { Brain, Button } from '../types.js';
 import type { Proposal } from '../store.js';
 import type { ExecResult, Executor } from '../actions/execute.js';
@@ -75,7 +74,7 @@ export type ErrandLimits = typeof ERRAND_LIMITS;
 /** What the app is given to run errands (src/main.ts). Tests give a scripted runner and a browser on test pages. */
 export interface ErrandSetup {
   /** Starts one errand's browser: errandBrowser() under the data folder. */
-  browser: (audit: (line: string) => void) => Promise<ErrandSession>;
+  browser: (audit: (line: string) => void, signal?: AbortSignal) => Promise<ErrandSession>;
   runner: RunnerLike;
   /** Writes Jigri's line at the end: the brain with its tools off. Default: the app's text brain. */
   writer?: Brain;
@@ -123,7 +122,7 @@ export interface ErrandParams extends ErrandRequest {
   io: ErrandIO;
   runner: RunnerLike;
   /** Starts this errand's browser. */
-  browser: (audit: (line: string) => void) => Promise<ErrandSession>;
+  browser: (audit: (line: string) => void, signal?: AbortSignal) => Promise<ErrandSession>;
   tz: string;
   now?: () => Date;
   limits?: Partial<ErrandLimits>;
@@ -168,10 +167,9 @@ const PHASE: Record<string, string> = {
 };
 
 /** The production browser of an errand: a new profile under the data folder. `testPages` is for tests only; src/main.ts never sets it. */
-export function errandBrowser(o: { profileDir: string; bin?: string; testPages?: TestPages; resolver?: (host: string) => Promise<string[]>; limits?: Partial<Limits> }): (audit: (line: string) => void) => Promise<ErrandSession> {
-  return (audit) => {
-    mkdirSync(o.profileDir, { recursive: true });
-    return ErrandBrowser.start({ profileDir: o.profileDir, audit, ...(o.bin ? { bin: o.bin } : {}), ...(o.testPages ? { testPages: o.testPages } : {}), ...(o.resolver ? { resolver: o.resolver } : {}), ...(o.limits ? { limits: o.limits } : {}) });
+export function errandBrowser(o: { profileDir: string; bin?: string; testPages?: TestPages; resolver?: (host: string) => Promise<string[]>; limits?: Partial<Limits> }): (audit: (line: string) => void, signal?: AbortSignal) => Promise<ErrandSession> {
+  return (audit, signal) => {
+    return ErrandBrowser.start({ profileDir: o.profileDir, audit, ...(signal ? { signal } : {}), ...(o.bin ? { bin: o.bin } : {}), ...(o.testPages ? { testPages: o.testPages } : {}), ...(o.resolver ? { resolver: o.resolver } : {}), ...(o.limits ? { limits: o.limits } : {}) });
   };
 }
 
@@ -309,10 +307,14 @@ export class Errand {
     for (let attempt = 1; !this.session && !this.why; attempt++) {
       const began = Date.now();
       try {
-        this.session = await this.o.browser((l) => this.o.io.audit(l));
+        this.session = await this.o.browser((l) => this.o.io.audit(l), this.ctl.signal);
       } catch (e) {
+        if (this.why) {
+          this.o.io.audit(`errand: the start was given up after ${Date.now() - began} ms`);
+          break;
+        }
         this.o.io.audit(`errand: the browser did not start, try ${attempt}, after ${Date.now() - began} ms (${startFault(e)})`);
-        if (attempt === 1 && e instanceof NoStart && !this.why) {
+        if (attempt === 1 && e instanceof NoStart) {
           this.status('starting the browser a second time');
           continue;
         }

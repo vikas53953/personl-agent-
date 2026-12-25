@@ -1,7 +1,8 @@
 import { cpus, tmpdir } from 'node:os';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
+import { tryRemove } from '../../src/temp-sweep.js';
 import { Driver, errandArgs, errandEnv } from '../../src/errand/driver.js';
 import { startFault } from '../../src/errand/session.js';
 
@@ -14,7 +15,8 @@ import { startFault } from '../../src/errand/session.js';
  *
  * --path dotted: the profile is given as the live bot gave it, relative to this process's folder. --load: every core is kept
  * busy while it starts. One line per try: how long the first answer took, or what failed, how the process stood, and whether
- * the browser wrote into the profile it was given.
+ * the browser wrote into the profile it was given. It asks the first command only: whether the whole start works is what
+ * src/errand/start-check.ts answers.
  */
 const arg = (name: string, or: string): string => {
   const i = process.argv.indexOf(`--${name}`);
@@ -44,24 +46,22 @@ for (let n = 1; n <= times; n++) {
   mkdirSync(whole, { recursive: true });
   const profile = dotted ? relative(home, whole) : whole;
   const began = Date.now();
-  const d = Driver.start(bin, errandArgs(profile), errandEnv(profile));
+  let d: Driver | undefined;
   let line: string;
   try {
+    d = Driver.start(bin, errandArgs(profile), errandEnv(profile));
     await d.send('Browser.getVersion', {}, undefined, WAIT_MS);
     line = `answered in ${Date.now() - began} ms`;
   } catch (e) {
     failed++;
-    line = `FAILED after ${Date.now() - began} ms (${startFault(e)}, ${d.standing})`;
+    line = `FAILED after ${Date.now() - began} ms (${startFault(e)}${d ? `, ${d.standing}` : ''})`;
   }
   const wrote = existsSync(join(whole, 'Local State')) || existsSync(join(whole, 'Default'));
-  await d.close().catch(() => undefined);
+  await d?.close().catch(() => undefined);
   console.log(`${label}, try ${n}: ${line}; wrote into its profile: ${wrote || existsSync(join(whole, 'Local State')) ? 'yes' : 'no'}`);
 }
 await Promise.all(busy.map((w) => w.terminate()));
 process.chdir(tmpdir());
-try {
-  rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
-} catch {
-  console.log('its folder "probe-..." in the temp folder could not be removed');
-}
+for (let i = 0; i < 20 && !(await tryRemove(home)); i++) await new Promise((r) => setTimeout(r, 1000));
+if (existsSync(home)) console.log('its folder "probe-..." in the temp folder is still in use; delete it by hand');
 process.exit(failed ? 1 : 0);
