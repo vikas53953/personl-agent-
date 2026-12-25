@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { CHATS, chat as golden, expand, localDay, type GoldenChat } from './chats.js';
 import { SCRIPTS } from './memory-script.js';
 import { DatabaseSync } from 'node:sqlite';
+import { Watch } from './programs.js';
 import { Standin } from './standin.js';
 import { timing, type Transcript } from './transcript.js';
 import { Store } from '../../src/store.js';
@@ -98,6 +99,8 @@ const main = fileURLToPath(new URL('../../src/main.js', import.meta.url));
 /** Every trial bot this run started, so none is left running on his plan when the run ends, however it ends. */
 const startedBots: ChildProcess[] = [];
 let recorders = 0;
+/** What runs on the PC before this run, and everything this run starts: a helper whose own parent has gone is out of reach of a tree kill. */
+const programs = new Watch();
 let cleaned = false;
 /** Ends what is still running of what this run started (each bot with its whole process tree) and says so in one line. */
 function cleanup(): void {
@@ -110,7 +113,9 @@ function cleanup(): void {
     if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(bot.pid), '/T', '/F'], { stdio: 'ignore' });
     else bot.kill('SIGKILL');
   }
-  console.log(`cleanup done, ${startedBots.length} trial bot(s) and ${recorders} recorder(s) stopped${late ? ` (${late} had to be ended at the very end)` : ''}; nothing this run started is left running`);
+  console.log(`cleanup done, ${startedBots.length} trial bot(s) and ${recorders} recorder(s) stopped${late ? ` (${late} had to be ended at the very end)` : ''}`);
+  // A run that leaves a program behind, or cannot tell, is not finished: its exit code says so.
+  if (!programs.finish()) process.exitCode = 3;
 }
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const)
   process.on(sig, () => {
@@ -122,6 +127,7 @@ process.on('exit', cleanup);
 function stopBot(bot: ChildProcess): Promise<void> {
   return new Promise((done) => {
     if (bot.exitCode !== null) return done();
+    programs.look();
     bot.once('exit', () => done());
     // Windows has no gentle signal for a child: the whole tree is ended, so no model process is left behind.
     if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(bot.pid), '/T', '/F'], { stdio: 'ignore' });
