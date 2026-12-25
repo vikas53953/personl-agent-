@@ -288,6 +288,25 @@ test('A7 after a brief time change the tool answer states when today\'s brief co
   assert.match(answer, /comes at 07:20 today/);
 });
 
+test('A7b a morning with nothing to tell sent no brief, and the tool answer says so: he is never told it already went out', async () => {
+  for (const [sent, says] of [[false, /nothing to put in today's brief, so none was sent/], [true, /already gone out/]] as const) {
+    const s = await setup('2026-12-18T02:31:00Z'); // 8:01 am IST
+    s.brain.trap = 'YES';
+    const made = sent ? { text: 'BTC armed.', caption: '', png: undefined } : undefined;
+    const board = { compose: async () => made, sent: () => undefined } as unknown as Dashboard;
+    const sched = new Scheduler(s.store, s.channel, TZ, s.now, undefined, undefined, { dashboard: board });
+    await sched.tick();
+    await sched.briefDone();
+    await sched.tick();
+    let answer = '';
+    s.hands.steps.push(async (call) => ((answer = await tryCall(call, 'set_brief', { time: '08:15' })), 'done'));
+    await s.app.enqueue(msg(OWNER, 'send my morning brief at 8:15 from now on'));
+    await s.app.idle();
+    assert.match(answer, says);
+    assert.match(answer, /starts tomorrow/);
+  }
+});
+
 test('A8 "24,000 तोड़े" with the price under it arms a rising alert even when the check reads it as falling; a way he did say is kept', async () => {
   const s = await setup();
   // The check's wrong reading of the 25 Dec real run: "below", with no word of his behind it.

@@ -64,7 +64,11 @@ expertise alone and the scorecard shows "Equal to Claude's own answer" (8 of 10 
 
 ## Cleanup
 
-The player ends every trial bot it started, with its model processes, and its recorder, also when it is interrupted, and prints
-`cleanup done, N trial bot(s) and M recorder(s) stopped` as its last line: put that line in your report (his rule, 20 Dec, to save plan
-usage). Anything else you started for a run (a judge, a helper) you stop yourself, by process id. The player ends the trial bot and its model processes itself (the whole process tree on Windows) and removes its data
-folder. The out folder is yours: keep it as the evidence or delete it. Delete the lock.
+The player counts the programs on the PC before and after the run and ends every one the run started, also when the run fails or
+is interrupted (his rule, 25 Dec 2026). Its last lines say `programs before the run`, `programs after the run`, how many it
+started, and `CLEAN` or `NOT CLEAN`: put them in your report. NOT CLEAN also ends with an error code, and that run is not finished.
+It only ends what is surely its own; anything it cannot trace is named and left alone. A run that is itself ended by force
+cannot clean up: look by hand then. For any other test command use the same guard:
+`node dist/tests/golden/programs.js -- node dist/tests/real-ai/gate-rules.js`
+
+It also removes the trial bot's data folder. The out folder is yours: keep it as the evidence or delete it. Delete the lock.

@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
 import type { Brain, Button } from '../types.js';
 import type { Proposal } from '../store.js';
 import type { ExecResult, Executor } from '../actions/execute.js';
@@ -8,7 +7,7 @@ import { escapeTags } from '../agent/claude-code-brain.js';
 import { withLastLine } from '../actions/proposal.js';
 import { formatTime } from '../time.js';
 import { plain } from '../followups.js';
-import { ErrandBrowser, ErrandBusy, LIMITS, outsideText, type ActResult, type Limits, type PressResult, type TestPages } from './session.js';
+import { ErrandBrowser, ErrandBusy, LIMITS, NoStart, startFault, outsideText, type ActResult, type Limits, type PressResult, type TestPages } from './session.js';
 import { baseSite, siteName } from './site.js';
 import type { RunnerLike } from './runner.js';
 import { ERRAND_MAIL_LIMITS, NoErrandAddress, type ErrandLetter, type ErrandMailAccess } from '../errand-mail.js';
@@ -75,7 +74,7 @@ export type ErrandLimits = typeof ERRAND_LIMITS;
 /** What the app is given to run errands (src/main.ts). Tests give a scripted runner and a browser on test pages. */
 export interface ErrandSetup {
   /** Starts one errand's browser: errandBrowser() under the data folder. */
-  browser: (audit: (line: string) => void) => Promise<ErrandSession>;
+  browser: (audit: (line: string) => void, signal?: AbortSignal) => Promise<ErrandSession>;
   runner: RunnerLike;
   /** Writes Jigri's line at the end: the brain with its tools off. Default: the app's text brain. */
   writer?: Brain;
@@ -125,7 +124,7 @@ export interface ErrandParams extends ErrandRequest {
   io: ErrandIO;
   runner: RunnerLike;
   /** Starts this errand's browser. */
-  browser: (audit: (line: string) => void) => Promise<ErrandSession>;
+  browser: (audit: (line: string) => void, signal?: AbortSignal) => Promise<ErrandSession>;
   tz: string;
   now?: () => Date;
   limits?: Partial<ErrandLimits>;
@@ -159,6 +158,7 @@ const TRIES = 3;
 /** What the brain is shown of a running errand (S6-A7): fixed words only, never a host or page words. */
 const PHASE: Record<string, string> = {
   'starting the browser': 'starting',
+  'starting the browser a second time': 'starting',
   'opening a page': 'reading a page',
   'reading the page': 'reading a page',
   'clicking through': 'reading a page',
@@ -171,10 +171,9 @@ const PHASE: Record<string, string> = {
 };
 
 /** The production browser of an errand: a new profile under the data folder. `testPages` is for tests only; src/main.ts never sets it. */
-export function errandBrowser(o: { profileDir: string; bin?: string; testPages?: TestPages; resolver?: (host: string) => Promise<string[]>; limits?: Partial<Limits> }): (audit: (line: string) => void) => Promise<ErrandSession> {
-  return (audit) => {
-    mkdirSync(o.profileDir, { recursive: true });
-    return ErrandBrowser.start({ profileDir: o.profileDir, audit, ...(o.bin ? { bin: o.bin } : {}), ...(o.testPages ? { testPages: o.testPages } : {}), ...(o.resolver ? { resolver: o.resolver } : {}), ...(o.limits ? { limits: o.limits } : {}) });
+export function errandBrowser(o: { profileDir: string; bin?: string; testPages?: TestPages; resolver?: (host: string) => Promise<string[]>; limits?: Partial<Limits> }): (audit: (line: string) => void, signal?: AbortSignal) => Promise<ErrandSession> {
+  return (audit, signal) => {
+    return ErrandBrowser.start({ profileDir: o.profileDir, audit, ...(signal ? { signal } : {}), ...(o.bin ? { bin: o.bin } : {}), ...(o.testPages ? { testPages: o.testPages } : {}), ...(o.resolver ? { resolver: o.resolver } : {}), ...(o.limits ? { limits: o.limits } : {}) });
   };
 }
 
@@ -308,11 +307,26 @@ export class Errand {
   private async main(): Promise<void> {
     this.o.io.save(this.record());
     this.status('starting the browser');
-    try {
-      this.session = await this.o.browser((l) => this.o.io.audit(l));
-    } catch (e) {
-      this.why ??= e instanceof ErrandBusy ? 'the browser of the errand before was still closing; ask me again in a moment' : 'the browser did not start';
-      return this.close();
+    // Two tries at most, each with a new profile: on a busy PC the first can take too long, and nothing was opened yet.
+    for (let attempt = 1; !this.session && !this.why; attempt++) {
+      const began = Date.now();
+      try {
+        this.session = await this.o.browser((l) => this.o.io.audit(l), this.ctl.signal);
+      } catch (e) {
+        if (this.why) {
+          this.o.io.audit(`errand: the start was given up after ${Date.now() - began} ms`);
+          break;
+        }
+        this.o.io.audit(`errand: the browser did not start, try ${attempt}, after ${Date.now() - began} ms (${startFault(e)})`);
+        if (attempt === 1 && e instanceof NoStart) {
+          // The first one may still be ending, or the system still starting it: one browser at a time. A stop ends the wait.
+          await Promise.race([e.cleared, new Promise<void>((go) => (this.ctl.signal.aborted ? go() : this.ctl.signal.addEventListener('abort', () => go(), { once: true })))]);
+          if (this.why) break;
+          this.status('starting the browser a second time');
+          continue;
+        }
+        this.why ??= e instanceof ErrandBusy && attempt === 1 ? 'the browser of the errand before was still closing; ask me again in a moment' : attempt > 1 ? 'the browser on the PC did not start, and a second try did not work either' : 'the browser did not start';
+      }
     }
     if (this.why) return this.close();
     const watch = setInterval(() => this.watch(), 2000);
