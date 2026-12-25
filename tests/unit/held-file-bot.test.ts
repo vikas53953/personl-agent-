@@ -1,0 +1,137 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { Store } from '../../src/store.js';
+
+// JIG-117 with the whole bot as it is started for him: its database file is held for 8 s while he writes and a reminder comes due.
+// HELD_ASIDE=0 plays it with the way of before (it then fails: that is the freeze). No model is asked: commands and reminders only.
+
+const MAIN = fileURLToPath(new URL('../../src/main.js', import.meta.url));
+
+test('JIG-117 h: with its file held for 8 s the whole bot answers, reminds on time, and killed then it loses no message', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'held-'));
+  const path = join(dir, 'agent.sqlite');
+  const began = Date.now();
+  const now = (): number => Date.now() - began;
+  const sent: { at: number; text: string }[] = [];
+  let there: { update_id: number }[] = [];
+  let next = 100;
+  const write = (text: string): number => {
+    const id = next++;
+    there.push({ update_id: id, message: { message_id: id, date: Math.floor(Date.now() / 1000), text, chat: { id: 5, type: 'private' }, from: { id: 5 } } } as { update_id: number });
+    return now();
+  };
+  const server = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (d) => (raw += d));
+    req.on('end', () => {
+      const method = req.url!.split('/').pop();
+      const body = (raw.startsWith('{') ? JSON.parse(raw) : {}) as { offset?: number; timeout?: number; text?: string };
+      const say = (result: unknown): void => void res.end(JSON.stringify({ ok: true, result }));
+      if (method === 'sendMessage') {
+        sent.push({ at: now(), text: body.text ?? '' });
+        return say({ message_id: 1000 + sent.length });
+      }
+      if (method !== 'getUpdates') return say(true);
+      there = there.filter((u) => u.update_id >= (body.offset ?? 0));
+      const end = Date.now() + Math.min(body.timeout ?? 0, 25) * 1000;
+      const look = (): void => {
+        if (there.length > 0 || Date.now() >= end || res.destroyed) return say(there);
+        setTimeout(look, 30);
+      };
+      look();
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const store = new Store(path);
+  store.setOwner('telegram', '5', new Date());
+  store.close();
+  let bot: ChildProcess | undefined;
+  const start = (): ChildProcess =>
+    spawn(process.execPath, ['--disable-warning=ExperimentalWarning', MAIN], {
+      cwd: dir,
+      env: {
+        PATH: '', // no Claude Code is found or started
+        HOME: dir,
+        TEMP: dir,
+        TMPDIR: dir,
+        ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+        CLAUDE_BIN: join(dir, 'none'),
+        AGENT_BRAIN: 'api',
+        ANTHROPIC_API_KEY: 'none',
+        TELEGRAM_BOT_TOKEN: '1:held-test',
+        AGENT_TELEGRAM_API: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+        AGENT_DATA_DIR: dir,
+        AGENT_TZ: 'Asia/Kolkata',
+        ...(process.env.HELD_ASIDE ? { AGENT_DB_ASIDE: process.env.HELD_ASIDE } : {}),
+      },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+  t.after(async () => {
+    bot?.kill('SIGKILL');
+    server.closeAllConnections();
+    server.close();
+    await sleep(200);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  /** When a line that fits came after `from`, or fails after `ms`. */
+  const reply = async (fits: RegExp, from: number, ms: number): Promise<number> => {
+    for (const end = now() + ms; now() < end; await sleep(20)) {
+      const hit = sent.find((s) => s.at >= from && fits.test(s.text));
+      if (hit) return hit.at - from;
+    }
+    assert.fail(`no line like ${fits} within ${ms} ms; sent: ${JSON.stringify(sent)}`);
+  };
+  const hold = (): (() => void) => {
+    const other = new DatabaseSync(path);
+    other.exec('PRAGMA busy_timeout = 5000');
+    other.exec('BEGIN EXCLUSIVE');
+    return () => (other.exec('ROLLBACK'), other.close());
+  };
+
+  // A reminder due 6 s from the start of the hold, set while the bot is not running.
+  bot = start();
+  await reply(/remind/i, write('/reminders'), 20_000);
+  bot.kill('SIGKILL');
+  await sleep(300);
+  const set = new Store(path);
+  const due = Date.now() + 9000;
+  set.addJob(new Date(due), 'none', 'drink water', false);
+  set.close();
+  bot = start();
+  await reply(/drink water/, write('/reminders'), 8000);
+  await sleep(Math.max(0, due - 3000 - Date.now()));
+
+  let release = hold();
+  await sleep(500);
+  const first = await reply(/drink water/, write('/reminders'), 6000);
+  await sleep(Math.max(0, due - Date.now()));
+  const dueAt = due - began;
+  const reminder = await reply(/^Reminder: drink water/, dueAt - 50, 6000);
+  await sleep(Math.max(0, due + 5000 - Date.now()));
+  release();
+  t.diagnostic(`file held 8 s: his line answered after ${first} ms, the reminder ${reminder - 50} ms after its time`);
+  assert.ok(first < 4000 && reminder < 4000);
+  await sleep(1500);
+  assert.equal(sent.filter((s) => /^Reminder/.test(s.text)).length, 1);
+
+  // Killed while the file is held: his line is still with Telegram, and the next start answers it.
+  release = hold();
+  const at = write('/reminders');
+  await reply(/reminder/i, at, 6000);
+  bot.kill('SIGKILL');
+  await sleep(300);
+  release();
+  const again = now();
+  bot = start();
+  await reply(/reminder/i, again, 15_000);
+  assert.equal(sent.filter((s) => /^Reminder/.test(s.text)).length, 1, 'the reminder is not sent twice');
+});

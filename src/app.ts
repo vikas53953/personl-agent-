@@ -3219,7 +3219,7 @@ export class App {
                   if (v.kind === 'look') read = true;
                   else {
                     // On record before it is let through, or not let through: a restart must never do it twice unseen.
-                    if (!this.work.appStep(m, step, 'approved')) return { allow: false, message: 'The app could not note his tap, so it was not done. Stop and say that he can ask again.' };
+                    if (!this.work.appStep(m, step, 'approved') || !(await this.store.saved(30_000))) return { allow: false, message: 'The app could not note his tap, so it was not done. Stop and say that he can ask again.' };
                     appsApproved.push(step);
                   }
                   approved.push(step);

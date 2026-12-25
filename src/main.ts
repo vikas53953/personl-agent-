@@ -89,7 +89,18 @@ async function main(): Promise<void> {
   }
   process.on('exit', lock.release);
   const config = loadConfig();
-  const store = new Store(config.dbPath);
+  // JIG-117: a database file held by the PC (43 s on 25 Dec) no longer holds the bot. AGENT_DB_ASIDE=0 = as before; the file is the same either way.
+  const store: Store =
+    process.env.AGENT_DB_ASIDE?.trim() === '0'
+      ? new Store(config.dbPath)
+      : new Store(config.dbPath, {
+          note: (line) => store.audit('job', line),
+          broken: (why) => {
+            // Going on would lose everything from here at the next start. The keep-running check starts it again from the file.
+            console.error(`database: ${why}. Stopping, so that nothing more is lost.`);
+            process.exit(1);
+          },
+        });
   // The chat-feel features of Sprints 4 and 5 are off unless AGENT_EXTRAS in .env names them (src/extras.ts): the owner's
   // locked chat style was set on the build without them. Errands, logins and Jigri's own mail address are not among them.
   const { on: extras, unknown: unknownExtras } = extrasFrom(process.env.AGENT_EXTRAS);
@@ -108,7 +119,7 @@ async function main(): Promise<void> {
     (detail) => store.audit('drop', detail),
     // Sprint 5 (S5-F5), with the extra "nudge": his reactions reach the app, so a thumbs-down on a line sent on its own means fewer of that kind.
     // Persistence: where reading stood is kept, so an update handed on before a stop is not handed on again after it.
-    { reactions: extras.nudge, api: telegramApi(process.env.AGENT_TELEGRAM_API), position: telegramPosition(store, undefined, config.telegramToken) },
+    { reactions: extras.nudge, api: telegramApi(process.env.AGENT_TELEGRAM_API), position: telegramPosition(store, undefined, config.telegramToken), saved: (maxMs) => store.saved(maxMs) },
   );
   const brain =
     config.brain === 'api'
@@ -389,9 +400,12 @@ async function main(): Promise<void> {
       warmBrowser?.close();
       reader.close();
       apps?.close();
-      store.close();
-      // A process whose start was still under way would be left behind: wait, briefly, until all are gone.
-      void allGone().finally(() => leave(true));
+      // What was noted last is on disk before leaving. A file held longer than this is not waited for: Telegram hands the messages over again.
+      void store.saved(15_000).finally(() => {
+        store.close();
+        // A process whose start was still under way would be left behind: wait, briefly, until all are gone.
+        void allGone().finally(() => leave(true));
+      });
     });
   };
   process.on('SIGINT', shutdown);

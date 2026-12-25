@@ -87,6 +87,7 @@ One per line. Lines starting with `#` are switched off.
 - `AGENT_MODEL`: which Claude model to use, for example `sonnet`. Optional; Claude Code's default if empty.
 - `AGENT_EFFORT`: how hard it thinks: `low` (default), `medium`, `high`, `xhigh` or `max`. Higher is slower and costs more.
 - `AGENT_DATA_DIR`: the folder for its database, its lock file and (later) the WhatsApp link. Default `./data`. On a server the service sets it to `/var/lib/saathi`.
+- `AGENT_DB_ASIDE`: set to `0`, the agent works straight on its database file, as before 25 Dec 2026. Left out, it works on a copy in memory and a thread of its own keeps the file, so a file held by the computer does not hold the agent. The file is the same either way.
 - `AGENT_DB`: where its database file is kept, used only when `AGENT_DATA_DIR` is not set. Default `agent.sqlite` inside the data folder.
 - `AGENT_HOST_LABEL`: your own short name for the machine it runs on, shown by `/status`. Optional.
 - `AGENT_DEADMAN_URL`: optional, off when empty. An `https://` address from an uptime check service you signed up for. The agent opens it every 5 minutes, so the service can warn you when the whole machine is down.

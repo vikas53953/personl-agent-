@@ -58,6 +58,9 @@ function unknownLine(kind: ProposalKind): string {
  * proposal, renders the card itself, and runs the stored payload only on a tap on Approve,
  * once, within the card's life, and only while its hash still matches.
  */
+/** How long an approved action waits for its tap to be on disk. */
+const NOTED_MS = 60_000;
+
 export class Approvals {
   /**
    * For each turn with a card still waiting: the place of the owner's message it answers, in the order
@@ -319,6 +322,12 @@ export class Approvals {
     }
     const executor = this.executors.get(p.kind);
     if (!executor) {
+      this.store.moveProposal(p.id, 'executing', 'failed');
+      return this.finish(p, 'failed', CARD.failed);
+    }
+    // His tap is on disk before anything is done with it, so a stop in between can never have the card ask, and act, a second time.
+    if (!(await this.store.saved(NOTED_MS))) {
+      this.store.audit('error', `${p.kind} ${p.id}: his tap could not be put on disk, so it was not done`);
       this.store.moveProposal(p.id, 'executing', 'failed');
       return this.finish(p, 'failed', CARD.failed);
     }

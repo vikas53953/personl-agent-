@@ -188,7 +188,14 @@ export interface TelegramOptions {
   api?: string;
   /** Where reading stood, kept across restarts (src/work.ts), so an update handed on before a stop is not handed on again after it. */
   position?: { get(): number; set(next: number): void };
+  /** Resolves true once all the bot has noted is on disk, false when not within `maxMs` (src/aside-db.ts). Left out: each note is written at once. */
+  saved?: (maxMs?: number) => Promise<boolean>;
 }
+
+/** A line waits this long at most for what was noted before it to be on disk: he does not wait for a held file. */
+const SEND_WAIT_MS = 1500;
+/** While the file is held, Telegram is asked this often for new messages. */
+const HELD_POLL_MS = 1000;
 
 /** Cuts text into pieces Telegram accepts, at a line or word break where one is near, never inside an emoji. */
 export function chunks(text: string, max = MAX_MESSAGE): string[] {
@@ -212,7 +219,10 @@ export function chunks(text: string, max = MAX_MESSAGE): string[] {
  */
 export class TelegramAdapter implements ChannelAdapter {
   readonly channel = 'telegram' as const;
+  /** The next update to hand on. */
   private offset = 0;
+  /** Up to here the updates are on the bot's record on disk, so Telegram may forget them. */
+  private ticked = 0;
   private running = false;
   private abort = new AbortController();
   private retryAfter = 1;
@@ -254,6 +264,7 @@ export class TelegramAdapter implements ChannelAdapter {
     }
     this.running = true;
     this.offset = this.position?.get() ?? 0;
+    this.ticked = this.offset;
     void this.loop(onMessage);
   }
 
@@ -262,8 +273,16 @@ export class TelegramAdapter implements ChannelAdapter {
     this.abort.abort();
   }
 
+  private lateSave = false;
+  /** What was noted before a line goes out is on disk first, so a stop right after it does not send it again. Never long: once the file is held, the lines go on. */
+  private async noted(): Promise<void> {
+    if (!this.opts.saved) return;
+    this.lateSave = !(await this.opts.saved(this.lateSave ? 0 : SEND_WAIT_MS));
+  }
+
   /** Resolves to the id of the last piece sent; buttons go under that last piece. */
   async send(m: OutboundMessage): Promise<string | undefined> {
+    await this.noted();
     const pieces = chunks(m.text);
     // A card must be one message: split in two, its buttons would sit under text that may not show who it goes to.
     const rows = m.buttonRows?.some((r) => r.length > 0) ? m.buttonRows : m.buttons?.length ? [m.buttons] : [];
@@ -415,12 +434,17 @@ export class TelegramAdapter implements ChannelAdapter {
   private async loop(onMessage: (m: InboundMessage) => Promise<void>): Promise<void> {
     while (this.running) {
       try {
-        const updates = (await this.call('getUpdates', {
-          offset: this.offset,
-          timeout: POLL_SECONDS,
+        // Asking for the next updates makes Telegram forget the ones before them. So that is done only once those are on disk; while
+        // the file is held it is asked again from the old place, and what was handed on already is passed over.
+        if (this.ticked < this.offset && (!this.opts.saved || (await this.opts.saved(HELD_POLL_MS)))) this.ticked = this.offset;
+        const held = this.ticked < this.offset;
+        const got = (await this.call('getUpdates', {
+          offset: this.ticked,
+          timeout: held ? 0 : POLL_SECONDS,
           // Telegram keeps the last list when this is left out, so it names all of them every time.
           allowed_updates: this.opts.reactions ? WITH_REACTIONS : UPDATES,
         })) as TgUpdate[];
+        const updates = held ? got.filter((u) => u.update_id >= this.offset) : got;
         // An album is one message per photo; photos of one album in this batch are passed on as one message.
         let album: { group: string; m: InboundMessage } | undefined;
         const flush = () => {
@@ -566,6 +590,7 @@ export class TelegramAdapter implements ChannelAdapter {
    * not kept. Errors carry Telegram's text only, never the address with the token.
    */
   async sendVoice(to: string, ogg: Uint8Array): Promise<void> {
+    await this.noted();
     const form = new FormData();
     form.append('chat_id', to);
     // Telegram shows a voice bubble only for Ogg Opus. Anything else (a WAV from the cloud voice
@@ -615,6 +640,7 @@ export class TelegramAdapter implements ChannelAdapter {
 
   /** One multipart upload. Errors carry Telegram's text only, never the address with the token. */
   private async upload(method: string, field: string, to: string, blob: Blob, name: string, caption?: string, replyTo?: string): Promise<string | undefined> {
+    await this.noted();
     let json: TgReply | undefined;
     // A connection that dropped is tried once more: a picture that took a minute to make is not lost to one failed send.
     for (let attempt = 0; attempt < 2 && !json; attempt++) {
