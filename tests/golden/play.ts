@@ -154,7 +154,9 @@ async function rest(tg: Standin, data: string): Promise<'rested' | 'gave up'> {
     if (b !== undefined) spoke.add(data);
     // The bot's word counts only when it is fresh and was written well after his last line: a bot whose
     // process is too busy to write (a loaded PC) is still working, whatever its last note said.
-    const atRest = b !== undefined && !b.working && now - b.at < 1500 && b.at - tg.lastSaid >= SETTLE_MS && quiet >= QUIET_MS;
+    // A line the bot has not collected yet is not answered, however calm the bot looks: after a 53 s freeze it said "not
+    // working" before it had fetched his last question, and the chat was closed on it (memory run 7, 25 Dec 2026).
+    const atRest = tg.unfetched === 0 && b !== undefined && !b.working && now - b.at < 1500 && b.at - tg.lastSaid >= SETTLE_MS && quiet >= QUIET_MS;
     calm = atRest ? calm + 1 : 0;
     if (calm >= 4) return 'rested';
     if (b === undefined && !spoke.has(data) && tg.answered() && quiet >= REST_MS) return 'rested';
