@@ -188,7 +188,7 @@ export class Dashboard {
       reminders: this.store.pendingJobs().slice(0, 12).map((j) => `${formatWhen(j.dueAt, this.tz)}${j.repeat === 'none' ? '' : ` (${j.repeat})`}: ${j.outside ? '(a reminder set from a card)' : j.text}`),
       waited: readWaited(this.store, now),
       days: days.map((d) => d.line.replace(/\s+/g, ' ').slice(0, 200)),
-      armed: (traps?.armed() ?? []).map((t) => `${shown(t.symbol)} ${t.side === 'below' ? 'below' : t.side === 'above' ? 'above' : 'crossing'} ${showPrice(t.level)}${t.lastPrice !== undefined ? `, last seen ${showPrice(t.lastPrice)}` : ''}${blindIds.has(t.id) ? ' (BLIND: no live price right now)' : ''}`),
+      armed: (traps?.armed() ?? []).map((t) => `${shown(t.symbol)} ${t.side === 'below' ? 'below' : t.side === 'above' ? 'above' : 'crossing'} ${showPrice(t.level)}${t.lastPrice !== undefined ? `, live price ${showPrice(t.lastPrice)}${t.lastAt ? ` read at ${formatTime(new Date(t.lastAt), this.tz)}` : ''}` : ''}${blindIds.has(t.id) ? ' (BLIND: no live price right now)' : ''}`),
       fired: (traps?.firedSince(since) ?? []).map((t) => `${shown(t.symbol)} ${t.side} ${showPrice(t.level)} fired ${formatWhen(new Date(t.firedAt ?? 0), this.tz)} at ${showPrice(t.firedPrice ?? 0)}`),
       blind: (traps?.blind() ?? []).map((t) => shown(t.symbol)),
       news: news.filter((n): n is { topic: string; text: string } => n.text !== undefined),
@@ -272,7 +272,7 @@ export class Dashboard {
     block('Chat between you and him since the last brief (oldest first, his time):', p.chat);
     block('Days of his own he asked to be told about (say each one, with the name, near the top):', p.days);
     block('Price traps that FIRED since the last brief (he was told at that moment):', p.fired);
-    block('Price traps still armed:', p.armed);
+    block('Price traps still armed (the price beside each is the app\'s own live read, the same one that fires the trap: where a figure in the news below differs, the live read is the newer one, so never call it wrong on the strength of the news):', p.armed);
     block('His reminders that are still to come:', p.reminders);
     block('Things you had planned to ask him and held back for this brief (ask them here, in your own words, at most two):', p.waited.map((w) => w.text));
 
