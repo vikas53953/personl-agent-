@@ -2,7 +2,7 @@ import type { Extra } from './extras.js';
 import type { Attachment, Brain, BrainReply, Channel, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, OutboundMessage, WebReader } from './types.js';
 import type { Store, Watcher } from './store.js';
 import { Gate } from './gate.js';
-import { SEEN, TYPING_EVERY_MS, leadReaction, leadSettled, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
+import { SEEN, TYPING_EVERY_MS, leadReaction, leadSettled, strayLead, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
 import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
 import { Burst } from './burst.js';
@@ -569,6 +569,9 @@ const APART_NOTE = 'Earlier messages of his above that show no answer are being 
 /** Hands: said to a run that was started again because it asked for more thinking time. */
 export const DEEP_NOTE = 'You asked for more thinking time for this message, and this run has it. There is no need to ask for it again.';
 const DEEP_REACTED_NOTE = 'Your reaction is already on his message.';
+
+/** Hands: said to a run that was started again because the first try's reaction line stood after other words. It asks for no workings: Opus declines that. */
+const STRAY_NOTE = 'Your last try at this reply was not sent: its reaction line stood after other words. The first line is the reaction, one emoji or a single dot; after it comes only what you say to him, and an answer he asked for is always said. When nothing needs saying, that one line is the whole reply.';
 
 /** How many of the latest chat messages are checked for outside text: about three exchanges. */
 const TAINT_CARRY = 6;
@@ -2715,7 +2718,7 @@ export class App {
       // and the line goes on quoting after a picture of this run has carried it.
       const quote = m.messageId && ((t.quoted && !this.off.has('thread')) || (this.waited.has(m.messageId) && !(this.feel.poke && this.under(m)))) ? m.messageId : undefined;
       if (m.channel === 'telegram') this.lastOutFor = m.messageId ?? '';
-      const hold = step.kind === 'tool' && /(^|_)use_app$/.test(step.name) ? Math.min(this.liveStatus.holdMs, APP_STATUS_HOLD_MS) : this.liveStatus.holdMs;
+      const hold = step.kind === 'tool' && /(^|_)(use|my)_apps?$/.test(step.name) ? Math.min(this.liveStatus.holdMs, APP_STATUS_HOLD_MS) : this.liveStatus.holdMs;
       t.status?.step(m, words, quote, Math.max(0, hold - (Date.now() - started)));
     };
     /**
@@ -3422,7 +3425,7 @@ export class App {
             warnedBrief = true;
             throw new ToolRefused('Not changed. Before the restart this same message of his already changed his morning brief: what you were shown is the changed setting. Only if his message asks for something about the brief that is not in it yet, call the tool once more.');
           }
-          await ownAsks(`${at === 'off' ? 'switch his morning brief off' : at ? `have his morning brief come at ${at}` : 'change his morning brief'}${place ? (place === 'off' ? ', with no weather' : `, with the weather for ${place}`) : ''}.`, '/brief and a time from 07:00 to 11:59, /brief off, /brief city and the city, or /brief city off', true, at && !place && !before.brief ? [`BRIEF ${at}`] : []);
+          await ownAsks(`${at === 'off' ? 'switch his morning brief off' : at ? `have his morning brief come at ${at}` : 'change his morning brief'}${place ? (place === 'off' ? ', with no weather' : `, with the weather for ${place}`) : ''}.${before.brief ? ' For this same message the app has already changed his morning brief once: say YES only when it asks for one more change than that.' : ''}`, '/brief and a time from 07:00 to 11:59, /brief off, /brief city and the city, or /brief city off', true, at && !place && !before.brief ? [`BRIEF ${at}`] : []);
           this.storeBrief(at, place);
           this.work.briefSet(m);
           acted = true;
@@ -3883,6 +3886,11 @@ export class App {
         : undefined;
 
     let reply: BrainReply | undefined;
+    /** A complete reply whose reaction line stood after other words: asked for once more, and used as it is when that fails. */
+    let strayed: BrainReply | undefined;
+    /** A run that already sent, set or looked up something is not started again: it would do it twice. */
+    const changed = (): boolean => sending || delivered > 0 || acted || own.lines.length > 0 || cards.length > 0 || watchCards.length > 0 || errandCards.length > 0 || !!write;
+    const didSomething = (): boolean => changed() || lookedUp || !!wanted;
     for (let attempt = 1; attempt <= 2 && !reply; attempt++) {
       const ctl = new AbortController();
       job.flight = ctl;
@@ -3890,12 +3898,19 @@ export class App {
       spoken = undefined;
       tries++;
       drafted = 0;
+      // Carried on after a restart: a try that is started again has not read what the one before it was told, so it is held back once too.
+      warned = warnedCancel = warnedBrief = warnedWatch = warnedApp = false;
       // A run started again for more thinking time is told so: it does not ask for it, or react, a second time.
-      const noteNow = deep ? [note, `${DEEP_NOTE}${reacted ? ` ${DEEP_REACTED_NOTE}` : ''}`].join('\n\n') : note;
+      const noteNow = [note, deep ? `${DEEP_NOTE}${reacted ? ` ${DEEP_REACTED_NOTE}` : ''}` : '', strayed ? STRAY_NOTE : ''].filter(Boolean).join('\n\n');
       runAt = Date.now();
       firstAt = 0;
       try {
         reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), ...(deep && hard ? { hard: true } : {}), call: timed, onStep, ...(onText ? { onText } : {}) });
+        if (lead && attempt === 1 && !reacted && !asked && !spoken && !didSomething() && !stopped() && strayLead(reply.text)) {
+          this.store.audit('job', 'lead: the reaction line came after other words, the reply is asked for once more');
+          strayed = reply;
+          reply = undefined;
+        }
       } catch (e) {
         if (stopped()) return; // halted by /stop
         if (restart) {
@@ -3908,8 +3923,7 @@ export class App {
         }
         this.store.audit('error', `hands attempt ${attempt}: ${errText(e)}`);
         ctl.abort(); // whatever that run still had going (a picture being drawn) is ended
-        // A run that already sent, set or looked up something is not started again: it would do it twice.
-        if (sending || delivered > 0 || acted || lookedUp || wanted || cards.length > 0 || watchCards.length > 0 || errandCards.length > 0 || write) break;
+        if (didSomething()) break;
       } finally {
         if (job.flight === ctl) job.flight = undefined;
         // Any way out of the loop but a further try ends the look at the step.
@@ -3917,6 +3931,12 @@ export class App {
       }
     }
     clearInterval(beat);
+    // The second try failed: the first reply was complete, so he gets that one. Not when the second did something it could not tell of.
+    if (!reply && strayed && !changed()) {
+      reply = strayed;
+      asked = undefined; // the failed try's question and spoken words do not belong to this reply
+      spoken = undefined;
+    }
     // He had this work stopped from another run while it was between two tries.
     if (job.cancelled) return;
     // The run is over. From here a tool call of it that is still on its way is refused, and no further step is shown.
@@ -3947,7 +3967,7 @@ export class App {
     const buttons = question !== undefined && !outside && !fromUntrusted;
 
     // feel.lead: the emoji line the answer opens with is its reaction, not words. Tapped here when the stream did not show it.
-    const opened = lead ? leadReaction(reply.text, true) : undefined;
+    const opened: ReturnType<typeof leadReaction> = lead ? (leadReaction(reply.text, true) ?? strayLead(reply.text)) : undefined;
     if (opened && opened.emoji && !reacted && (m.channel !== 'telegram' || TELEGRAM_REACTIONS.has(opened.emoji))) tap(opened.emoji);
     if (opened?.dropped) this.store.audit('job', `lead: ${opened.dropped.length} chars written before the reaction line were not sent`);
     let text = clean(withoutReact((opened ? opened.rest : reply.text).slice(0, MAX_REPLY))).trim();

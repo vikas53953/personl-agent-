@@ -242,8 +242,9 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
   let printed = '';
   let errors = '';
   const boot = (): ChildProcess => {
+    // His real apps are read only when a run asks for it (AGENT_APPS=look): the bot reads them with nothing set.
     const b = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', ...(process.env.GOLDEN_NODE_ARGS?.trim().split(/\s+/).filter(Boolean) ?? []), main], {
-      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: relative(process.cwd(), data), AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, AGENT_TRIAL_CLOCK: clockFile, ...(c.env ?? {}) },
+      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: relative(process.cwd(), data), AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, AGENT_TRIAL_CLOCK: clockFile, AGENT_APPS: process.env.AGENT_APPS?.trim() || '0', ...(c.env ?? {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     startedBots.push(b);

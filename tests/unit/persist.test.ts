@@ -1447,6 +1447,29 @@ test('P-15ze (D2): a brief moved before the kill is not moved once more for the 
   assert.equal(b.store.getKv('brief_time'), '08:30');
 });
 
+test('P-15zg (D2): a carried-on reply asked for once more (its reaction line stood last) is held back like the first try', async () => {
+  const path = dbFile();
+  const lead = { ...LIVE, lead: true } as Feel;
+  const a = await boot(path, lead);
+  a.brain.script.push('yes');
+  a.hands.steps.push(async (call) => (await call('set_brief', { time: '08:30' }), NEVER));
+  void a.app.enqueue(say('move my brief one hour later'));
+  await until(() => a.store.getKv('brief_time') === '08:30', 'the brief moved');
+  a.app.freeze();
+  const b = await boot(path, lead);
+  b.brain.script.push('yes', 'yes');
+  const said: string[] = [];
+  const once = async (call: ToolCall): Promise<void> => void said.push(await call('set_brief', { time: '09:30' }).catch((e: Error) => e.message));
+  b.hands.steps.push(async (call) => (await once(call), 'Done already. React only.\n👍'), async (call) => (await once(call), '👍\ndone, 8:30 it is'));
+  await b.app.idle();
+  assert.equal(b.hands.runs.length, 2, 'asked for once more');
+  assert.equal(said.length, 2);
+  for (const t of said) assert.match(t, /^Not changed\. Before the restart/);
+  assert.equal(b.store.getKv('brief_time'), '08:30');
+  assert.equal(b.store.openWorkRows().length, 0);
+  assert.equal(b.all().filter((t) => /8:30 it is/.test(t)).length, 1);
+});
+
 test('P-15zf (D1): a reminder refused as passed is not on record as set; a clock time still ahead is asked for again', async () => {
   const path = dbFile();
   const a = await boot(path);

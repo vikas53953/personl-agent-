@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { App } from '../../src/app.js';
 import { Store } from '../../src/store.js';
-import { ALIVE_ON, POKE_ON, leadReaction, leadSettled, type Feel } from '../../src/feel.js';
+import { ALIVE_ON, POKE_ON, leadReaction, leadSettled, strayLead, type Feel } from '../../src/feel.js';
 import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../src/types.js';
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
@@ -151,4 +151,64 @@ test('AL-9: nothing is previewed while the second line is an emoji line with no 
   assert.equal(leadSettled('plan line\n🤗\n\n'), false);
   assert.equal(leadSettled('first line\na second line that is long'), true, 'longer than an emoji line can be');
   assert.equal(leadSettled('first line\nshort'), false);
+});
+
+test('AL-S1: strayLead: a reaction line after other words, and none of the words is lost', () => {
+  assert.deepEqual(strayLead('Conversation ender. React only.\n😁'), { emoji: '😁', rest: 'Conversation ender. React only.' });
+  assert.deepEqual(strayLead('nothing to add\n.'), { emoji: '', rest: 'nothing to add' });
+  for (const t of ['one\ntwo\n🤗\nthree', 'Hi Sam,\nsee you\n—\nVikas', '```\na\n.\n```',
+    '😁', '😁\nhaha', '.\nok', 'ok', 'a\nb', 'plan\n🤗\nwords', 'nice 😁\nyes', '']) assert.equal(strayLead(t), undefined, t);
+});
+
+test('AL-S2: words and then the emoji line: the reply is asked for once more, and only the second one reaches him', async () => {
+  const { app, hands, channel, texts } = await paired();
+  const notes: string[] = [];
+  let n = 0;
+  hands.next = async (o) => {
+    notes.push(o.note ?? '');
+    return ++n === 1 ? 'Conversation ender. React only.\n😁' : '😁';
+  };
+  await app.enqueue(say('lol ok'));
+  assert.equal(n, 2);
+  assert.doesNotMatch(notes[0]!, /was not sent/);
+  assert.match(notes[1]!, /first line is the reaction/);
+  assert.deepEqual(texts(), []);
+  assert.deepEqual(channel.log.filter((l) => l.startsWith('react')).map((l) => l.split(' ')[2]), ['😁']);
+});
+
+test('AL-S3: the same shape twice: asked for once more only; the words go out and the emoji is tapped, not sent', async () => {
+  const { app, hands, channel, texts } = await paired();
+  let n = 0;
+  hands.next = async () => (n++, '391\n👍');
+  await app.enqueue(say('what is 17 times 23'));
+  assert.equal(n, 2);
+  assert.deepEqual(texts(), ['391']);
+  assert.equal(channel.log.filter((l) => l.endsWith('👍')).length, 1);
+});
+
+test('AL-S4: a second try that fails leaves him the first reply, never "brain down"', async () => {
+  const { app, hands, texts } = await paired();
+  let n = 0;
+  hands.next = async () => {
+    if (++n === 1) return 'ok\n👍';
+    throw new Error('claude -p failed');
+  };
+  await app.enqueue(say('ok then'));
+  assert.equal(n, 2);
+  assert.deepEqual(texts(), ['ok']);
+});
+
+test('AL-S5: a run that did something is never started again for its reaction line', async () => {
+  const { app, hands, store, texts } = await paired();
+  let n = 0;
+  hands.next = async (o) => {
+    n++;
+    await o.call('set_reminder', { text: 'call mom', at: '2026-12-18T20:00' });
+    return 'done, 8pm\n👍';
+  };
+  await app.enqueue(say('remind me at 8pm to call mom'));
+  assert.equal(n, 1);
+  assert.ok(!texts().includes('👍'));
+  assert.match(texts().join('|'), /done, 8pm/);
+  assert.ok(store.pendingJobs().length <= 1);
 });
