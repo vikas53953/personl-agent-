@@ -109,6 +109,7 @@ const NOT = /\b(?:not|no|never|nahi|nahin|nai|cannot|can't|couldn't|won't|didn't
 /** Another line that takes the time back: it opens with a "no", or has one beside a number or a word of correction. */
 const NOT_FIRST = /^\W*(?:not|no|never|nahi|nahin|nai|cannot|can't|couldn't|won't|didn't)\b/i;
 const TAKES_BACK = /\d|\b(?:set|wait|galat|wrong|sorry|instead|time)\b/i;
+const NUMBER_NO = /\b(?:receipt|bill|invoice|order|ticket|booking|flight|train|seat|room|gate|token|account|ref|reference|phone|serial|slip|parking)\s+no\b\.?|\bno\.?\s*[#:]?\s*(?=\d{5,})/gi;
 /** Words that move the time beside them: "saade 5 baje" is 5:30, "5 baje se pehle" is before 5. */
 const SHIFTED =
   /\b(?:sa+d+h?e|sawa|sava|pau?ne|half past|quarter)\b|\b(?:before|after|past|till|until)\s+\d|(?:am|pm|baje|\d)\s+(?:se|ke|ki)?\s*(?:pehle|pahle|baad)\b|\b(?:min|mins|minutes?|hours?|ghante)\s+(?:before|after|past|pehle|pahle|baad)\b|\b(?:or|ya)\s+\d/i;
@@ -162,7 +163,8 @@ function clockTimes(text: string): { h: number; mi: number; half: 'am' | 'pm' | 
  */
 export function saysTime(text: string, at: Date, tz: string, now?: Date): boolean {
   if (SHIFTED.test(text)) return false;
-  if (text.split('\n').some((line) => NOT.test(line) && (clockTimes(line).length > 0 || NOT_FIRST.test(line) || TAKES_BACK.test(line)))) return false;
+  // "receipt no. 88213" is a number, not a "no".
+  if (text.replace(NUMBER_NO, ' ').split('\n').some((line) => NOT.test(line) && (clockTimes(line).length > 0 || NOT_FIRST.test(line) || TAKES_BACK.test(line)))) return false;
   const w = wall(at, tz);
   const found = clockTimes(text);
   if (found.length !== 1) return false;
