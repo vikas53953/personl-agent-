@@ -18,7 +18,7 @@ common=(--config "$work/rules.toml" --ignore-gitleaks-allow --redact=100 --no-ba
 # Merges are compared with their first parent: without this, a key added only while merging is missed.
 git log --all --diff-merges=first-parent --format=%H --shortstat > "$work/log.txt"
 # Commits that add text. A rename, a binary file or an empty commit has no text to scan, and gitleaks leaves it out.
-expected=$(grep -cE '[0-9]+ insertions?\(\+\)' "$work/log.txt" || true)
+expected=$(grep -cE ' [1-9][0-9]* insertions?\(\+\)' "$work/log.txt" || true)
 "$bin" git "${common[@]}" --log-opts="--all --diff-merges=first-parent" --report-path "$work/files.json" . 2>&1 | tee "$work/files.log"
 
 git log --all --diff-merges=first-parent --format=%B --name-only > "$work/words.txt"
