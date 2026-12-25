@@ -22,7 +22,8 @@ const DEEP_TIMEOUT_MS = 420_000;
 /** Read when a brain is made, not when this file loads: the settings file is read after the imports. */
 const hardEffort = (): string => process.env.AGENT_EFFORT_HARD?.trim() || 'high';
 /** A model that has not started by then is asked afresh, once: "15% of 800" waited 170.8 s for its start (chat 154, 25 Dec). Usual on his PC: 1 to 5 s after the first line. */
-const STALL: Stall = { lineMs: 25_000, modelMs: 25_000 };
+/** 35 s for the first line: one that came after 23.1 s was good (run 40), and a cold start in its place can take as long again. */
+const STALL: Stall = { lineMs: 35_000, modelMs: 25_000 };
 /**
  * A process that says nothing at all (run 40, "good night": 45 s of silence, 73.3 s in all) is given up sooner when another lane has one
  * past its slow start: that one takes the message over in a second or two. Without one the next is started cold, so it is waited for longer.

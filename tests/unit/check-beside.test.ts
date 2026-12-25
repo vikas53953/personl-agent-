@@ -29,6 +29,7 @@ test('CB-1: a first call that hangs is asked once more beside it, the good answe
   assert.equal(a.flights.size, 0);
   assert.deepEqual(errors(), []);
   assert.ok(store.auditRows().some((x) => x.detail.startsWith('a check beside the answer has said nothing for 40 ms')));
+  assert.ok(store.auditRows().some((x) => /the second call answered, \d+ ms after/.test(x.detail)));
 });
 
 test('CB-2: the first call may still win, slow as it is; there are never more than two', async () => {

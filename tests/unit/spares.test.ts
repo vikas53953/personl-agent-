@@ -99,7 +99,7 @@ test('SP-5 (26 Dec): a request whose model does not start in time ends early; on
   }
 });
 
-test('SP-6 (26 Dec): a process that never speaks is given up after 12 s when another lane has a ready one, after 25 s when none has', async () => {
+test('SP-6 (26 Dec): a process that never speaks is given up after 12 s when another lane has a ready one, after 35 s when none has', async () => {
   const { AgentBrain } = await import('../../src/agent/agent-brain.js');
   const brain = new AgentBrain(undefined, 'low', process.execPath, false, script);
   type P = { run: (...a: unknown[]) => Promise<string>; spareAge: () => number | undefined };
@@ -115,7 +115,7 @@ test('SP-6 (26 Dec): a process that never speaks is given up after 12 s when ano
     lanes[1]!.proc.spareAge = () => 15_000;
     await ask(true);
     await ask(false);
-    assert.deepEqual(seen, [{ lineMs: 25_000, modelMs: 25_000 }, { lineMs: 25_000, modelMs: 25_000 }, { lineMs: 12_000, modelMs: 25_000 }, undefined]);
+    assert.deepEqual(seen, [{ lineMs: 35_000, modelMs: 25_000 }, { lineMs: 35_000, modelMs: 25_000 }, { lineMs: 12_000, modelMs: 25_000 }, undefined]);
   } finally {
     brain.close();
   }

@@ -4107,6 +4107,7 @@ export class App {
       const onAbort = (): void => end();
       const ask = async (): Promise<void> => {
         const attempt = ++asked;
+        const from = Date.now();
         const ctl = this.fly();
         open.add(ctl);
         try {
@@ -4115,6 +4116,7 @@ export class App {
           // A check made beside the answer never picks the voice. The run itself does, when it is over,
           // and a check that comes back after that must not change it.
           reply.text = takeSay(reply.text).text;
+          if (asked > 1) this.store.audit('job', `a check beside the answer: the ${attempt === 1 ? 'first' : 'second'} call answered, ${Date.now() - from} ms after it was asked`);
           end(reply);
         } catch (e) {
           if (over) return;
