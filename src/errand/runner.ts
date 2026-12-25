@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from '../agent/find-claude.js';
-import { ClaudeProc, STREAM_ARGS, resultOf } from '../agent/claude-proc.js';
+import { ClaudeProc, STREAM_ARGS, resultOf, whyFailed } from '../agent/claude-proc.js';
 import { HandsHost, type HostCall } from '../agent/hands-host.js';
 import { removeDir } from '../temp-sweep.js';
 import { ERRAND_SERVER, errandTools } from './runner-tools.js';
@@ -127,7 +127,7 @@ export class ErrandRunner implements RunnerLike {
     try {
       const out = await proc.run(this.input(task, site, more.mail), signal, timeoutMs, [], undefined, (tag) => host.begin(call, tag));
       const parsed = resultOf(out);
-      if (!parsed || parsed.is_error) throw new Error('the errand runner failed'); // never its text in a log
+      if (!parsed || parsed.is_error) throw new Error(`the errand runner failed${parsed ? whyFailed(parsed) : ''}`); // never its text in a log
       return (parsed.result ?? '').trim();
     } finally {
       host.stop();
