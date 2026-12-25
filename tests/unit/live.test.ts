@@ -853,6 +853,8 @@ test('L-20: each run has its own lane: its tool calls reach its own handler only
     brain.close();
     rmSync(scripts, { recursive: true, force: true });
   }
+  // On Windows the folders can go only once the ended processes have let go of them: close() keeps trying (see HT-4).
+  for (let i = 0; i < 100 && [cwd, ...dirs].some((d) => existsSync(d)); i++) await new Promise((r) => setTimeout(r, 50));
   assert.ok(!existsSync(cwd), 'close() removes the settings folder');
   for (const dir of dirs) assert.ok(!existsSync(dir), 'and the folder of every lane');
 });
