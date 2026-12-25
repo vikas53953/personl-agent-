@@ -151,6 +151,7 @@ test('L5 held lines and news topics are kept, cleared up to the brief, and a top
 test('L6 the own-words trap line is read strictly', () => {
   assert.deepEqual(readTrap('TRAP {"what":"NIFTY","level":24000,"side":"any","line":"Nifty ne 24,000 tod diya"}'), { what: 'NIFTY', level: 24000, line: 'Nifty ne 24,000 tod diya' });
   assert.equal(readTrap('TRAP {"what":"BTC","level":"90,000","side":"below","line":"btc under 90k"}')?.side, 'below');
+  assert.equal(readTrap('TRAP {"what":"BTC","level":90000,"side":"below","dir":"drops under","line":"x"}')?.dir, 'drops under');
   assert.equal(readTrap('NO'), undefined);
   assert.equal(readTrap('TRAP {"what":"BTC","level":-1,"side":"below","line":"x"}'), undefined);
   assert.equal(readTrap('TRAP {"what":"BTC","level":90000,"line":"see http://evil.example now"}')?.line, 'see now');
