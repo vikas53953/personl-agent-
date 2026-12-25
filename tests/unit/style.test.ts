@@ -64,7 +64,10 @@ test('ST-7 its own notes are taken out wherever they stand, and never shown whil
   assert.equal(withoutNotes(T, true), 'hey, kya scene\nwhat are you up to');
   assert.equal(withoutNotes('<mynote>no tap fits\nshort hello</mynote>\n.\nhey', true), '.\nhey');
   assert.equal(withoutNotes('one <mynote>x</mynote>\ntwo', true), 'one\ntwo', 'the bubbles stay apart');
-  assert.equal(withoutNotes('one\n<mynote>never closed\ntwo', true), 'one\ntwo');
+  assert.equal(withoutNotes('one\n<mynote>\nnever closed\ntwo', true).trim(), 'one', 'a note never closed takes the rest with it');
+  assert.equal(withoutNotes('<mynote>\nYes he said ok, but to the news.\nNO', true), '', 'and can never turn a NO into a YES');
+  assert.equal(withoutNotes('done <mynote>x</mynote> 7pm', true), 'done 7pm');
+  assert.equal(withoutNotes('< mynote >a<mynote>b</mynote>c</mynote >hey', true), 'hey');
   assert.equal(withoutNotes('a < b and <b>bold</b>', true), 'a < b and <b>bold</b>');
   // Every step of the writing: nothing of the note, or of a tag half written, is ever shown.
   for (let i = 1; i <= T.length; i++) assert.ok(!/my|note|keep it|<|>/.test(withoutNotes(T.slice(0, i), false)), T.slice(0, i));

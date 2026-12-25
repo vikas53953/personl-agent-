@@ -121,17 +121,30 @@ export function leadSettled(text: string): boolean {
 
 /**
  * 25 Dec 2026: the brain's own workings have a place of their own, <mynote>...</mynote>, so they need not go out as bubbles
- * (asked for with AGENT_LEAD_DOT=1). The text without them. A note never closed ends at its line's end in a finished
- * reply; while the reply is still being written (`whole` false) everything from an open or half-written tag on waits.
+ * (asked for with AGENT_LEAD_DOT=1). The text without them. From a note that was never closed on nothing can be told apart
+ * from his answer, so all of it stays unsent. While the reply is still being written (`whole` false) a half-written tag waits too.
  */
 export function withoutNotes(text: string, whole: boolean): string {
   if (!text.includes('<')) return text;
-  let t = text.replace(/[ \t]*<mynote>[\s\S]*?<\/mynote>[ \t]*(\r?\n)?/gi, (_all, nl: string | undefined, at: number, all: string) => (nl && at > 0 && all[at - 1] !== '\n' ? nl : ''));
-  if (whole) return t.replace(/[ \t]*<mynote>[^\n]*\n?/gi, '').replace(/<\/mynote>/gi, '');
-  const open = t.search(/<mynote>/i);
-  if (open >= 0) t = t.slice(0, open);
-  const tail = t.lastIndexOf('<');
-  return tail >= 0 && '<mynote>'.startsWith(t.slice(tail).toLowerCase()) ? t.slice(0, tail) : t;
+  let out = '';
+  let depth = 0;
+  let at = 0;
+  for (const tag of text.matchAll(/<\s*(\/?)\s*mynote\s*>/gi)) {
+    const piece = text.slice(at, tag.index);
+    if (depth === 0) out = joined(out, piece);
+    depth = tag[1] ? Math.max(0, depth - 1) : depth + 1;
+    at = tag.index + tag[0].length;
+  }
+  if (depth === 0) out = at === 0 ? text : joined(out, text.slice(at));
+  if (whole || depth > 0) return out;
+  const tail = out.lastIndexOf('<');
+  return tail >= 0 && /^<\/?m?y?n?o?t?e?$/i.test(out.slice(tail).replace(/\s+/g, '')) ? out.slice(0, tail) : out;
+}
+
+/** Two pieces with a note taken out between them: one line break or one space is left where there were two. */
+function joined(a: string, b: string): string {
+  if (a === '' || /\n[ \t]*$/.test(a)) return a + b.replace(/^[ \t]*(?:\r?\n)?/, '');
+  return /^[ \t]*\r?\n/.test(b) ? a.replace(/[ \t]+$/, '') + b.replace(/^[ \t]+/, '') : /\s$/.test(a) ? a + b.replace(/^[ \t]+/, '') : a + b;
 }
 
 /** The reaction line that says "none": one dot or dash, alone. */

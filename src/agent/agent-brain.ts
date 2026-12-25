@@ -346,7 +346,10 @@ export class AgentBrain implements HandsRunner, Brain {
       if (!parsed) throw new Error('claude -p returned something that is not JSON');
       // A run that used its tools and wrote no closing words is a complete answer (a picture, a reaction).
       if (parsed.is_error) throw new Error('claude -p failed'); // never carry model text into logs
-      return this.asReply(parsed, (parsed.result ?? '').trim());
+      const reply = this.asReply(parsed, (parsed.result ?? '').trim());
+      // Words were written and all of them were a note: a failed try, so he gets a second one and not an empty answer.
+      if (!reply.text && (parsed.result ?? '').trim()) throw new Error('claude -p failed: nothing but a note');
+      return reply;
     } finally {
       // The channel of this run's process is closed here: anything it still sends is dropped, so the lane is free at once.
       lane.host.end();
