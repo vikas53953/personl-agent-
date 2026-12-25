@@ -868,6 +868,7 @@ export class App {
       // Its fixed words go out before the reply to /stop, and nothing of it comes after (S6-E7).
       // E8-c: the errand's status line goes quiet the moment the stop begins; no delayed step goes out after it.
       this.errand?.status?.settle();
+      const errandLive = this.errand !== undefined && !this.errand.e.over;
       const errandStopped = this.errand ? Promise.race([this.errand.e.stop('you sent /stop', { fast: true }), new Promise<void>((go) => setTimeout(go, ERRAND_STOP_MS).unref())]) : undefined;
       this.store.audit('stop', 'owner sent /stop');
       this.react(m, '🫡');
@@ -898,6 +899,7 @@ export class App {
         stopped = named ?? notRead ?? TEXT.stopped;
       }
       if (done.length > 0) stopped = [stopped, ...done].join('\n');
+      const errandOnly = errandLive && stopped === TEXT.stopped && halted.length === 0 && unread === undefined;
       // The halted requests stay in the chat the model reads. Without this line they look unanswered,
       // and the model answers them on the owner's next message (seen on 13 Dec 2026: a stopped search came back on "hi").
       const rows = halted.filter((t) => t.rowIn);
@@ -913,7 +915,9 @@ export class App {
       return this.approvals
         .stopAll()
         .then(() => Promise.all([...this.bubblings]))
-        .then(() => (errandStopped ? errandStopped.then(() => this.send(m, stopped)) : this.send(m, stopped)))
+        // An errand says itself that it stopped and that nothing was sent. With nothing else halted, "Stopped. Nothing is
+        // running now." under it would say the same thing again.
+        .then(() => (errandStopped ? errandStopped.then(() => (errandOnly ? undefined : this.send(m, stopped))) : this.send(m, stopped)))
         .catch((e) => this.store.audit('error', `stop: ${errText(e)}`));
     }
     // S6-E6: while an errand waits for a code, his next plain message is the code. It is typed into the page by the
@@ -3385,8 +3389,9 @@ export class App {
       status: (words) => status?.step(where, words, undefined, this.liveStatus.holdMs),
       statusEnd: async (stopped) => {
         if (!status) return;
-        if (stopped) status.stop();
-        else await status.end();
+        // After his /stop too the line is taken away, not turned into "Stopped.": the errand's own line says it stopped.
+        if (stopped) status.hush();
+        await status.end();
       },
       // Jigri's line: the brain with its tools off (as watchers write), given the task and the report, marked.
       write: async (note, signal) => {

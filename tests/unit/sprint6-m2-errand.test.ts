@@ -241,7 +241,7 @@ test('E3 start: the app\'s own line under the reply, the brain\'s run ends there
     const t0 = Date.now();
     const r = await k.ask('find the phone x price on shop.test', { task: 'Find the price of Phone X on shop.test' });
     assert.ok(Date.now() - t0 < 2500, 'his turn ended before the errand did');
-    assert.ok(r.out.includes('On it.\nOn it: Find the price of Phone X on shop.test. I stop and ask before anything is submitted. /stop ends it.') || r.out.some((t) => t.endsWith('On it: Find the price of Phone X on shop.test. I stop and ask before anything is submitted. /stop ends it.')), JSON.stringify(r.out));
+    assert.ok(r.out.includes('On it.\nOn it: Find the price of Phone X on shop.test. I stop and ask before anything is submitted.') || r.out.some((t) => t.endsWith('On it: Find the price of Phone X on shop.test. I stop and ask before anything is submitted.')), JSON.stringify(r.out));
     await until(() => k.fake.log().some((l) => l.tool === 'look'), 20_000);
     // He writes again while it runs: answered at once, and the run is shown the errand as a numbered job.
     k.hands.steps.push(async () => 'Still on it.');
@@ -333,9 +333,11 @@ test('E5-a press_final: the runner\'s own click is refused; the card shows the s
     const out = sinceText(k, since);
     const i = out.indexOf('Done, the table is yours.');
     assert.ok(i >= 0, JSON.stringify(out));
-    assert.match(out[i + 1]!, /^Pressed "Book now" on book\.test at \d{1,2}:\d{2} (am|pm); it was sent to book\.test\.\nPage: https:\/\/book\.test\/book$/);
+    // 25 Dec: the fact of the press is said once, on its card, in the app's own words; the closing line gives the page only.
+    assert.equal(out[i + 1], 'Page: https://book.test/book');
+    assert.ok(!out.some((t) => /^Pressed "Book now"/m.test(t)), 'not said a second time');
     assert.equal(k.channel.photos.length, photos + 2, 'and the last screenshot');
-    assert.ok(k.channel.edits.some((e) => /Approved and pressed at /.test(e.text)), 'the card says it was pressed');
+    assert.ok(k.channel.edits.some((e) => /Approved and pressed at \d{1,2}:\d{2} (am|pm); it was sent to book\.test\.$/.test(e.text)), 'the card says it was pressed and where it was sent');
     // The writer was given the report marked as others' text, and the task.
     const note = k.writer.notes.at(-1)!;
     assert.match(note, /<report>\nBooked a table for 2 .*BK-48213\.\n<\/report>/);
