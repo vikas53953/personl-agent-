@@ -27,10 +27,11 @@ drop the two `stop = ` lines in `tools/report.mjs`.
 
 **If a key is found:** change the key first, because it is already public. Deleting it in a new commit does not help: it
 stays in the history. Once the key is changed, add a line with the id from the report and the reason to
-`tools/known-secrets.txt`, and the check goes green again. The same goes for a false alarm. Never write the key there.
+`tools/known-secrets.txt`, and the check goes green again. The same goes for a false alarm. A
+squash merge makes a new commit, so a find in it needs its new id. Never write the key there.
 
 **What the secret scan does not see:** lock files, pictures, PDFs and a few other kinds of file that gitleaks skips, the
-messages of tags, and keys of a kind it has no rule for. Green means "none found", not "none there".
+messages of tags, files saved as UTF-16, and keys of a kind it has no rule for. Green means "none found", not "none there".
 
 A pull request from a branch here shows these checks a second time as "skipped": read the ones from the push.
 

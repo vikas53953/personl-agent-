@@ -13,6 +13,10 @@ repo=$(git rev-parse --absolute-git-dir)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rm -f "$out"
+if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
+  echo "The secret scan needs the whole history, and this copy holds only a part of it (git fetch --unshallow)." >&2
+  exit 1
+fi
 
 # The rules are named here and gitleaks runs in an empty folder, so that a .gitleaks.toml or .gitleaksignore added to
 # the repository cannot quietly switch the scan off. The added rule: gitleaks' own one sees a Telegram bot token only
@@ -23,14 +27,13 @@ useDefault = true
 [[rules]]
 id = "telegram-token-bare"
 description = "Telegram bot token"
-regex = '''(?:^|[^0-9])([0-9]{8,10}:AA[A-Za-z0-9_-]{33})(?:[^A-Za-z0-9_-]|$)'''
+regex = '''\b([0-9]{8,10}:AA[A-Za-z0-9_-]{33})'''
 secretGroup = 1
 keywords = [":aa"]
 RULES
 common=(--config "$work/rules.toml" --ignore-gitleaks-allow --redact=100 --no-banner --no-color --exit-code 0 --report-format json)
-# --remerge-diff: of a merge, only what was typed while merging. Without it such a key is missed.
-# --text: a file marked or guessed as binary is read too.
-which=(--all --remerge-diff --text)
+# --text: a file marked or guessed as binary is read too. Merges are read on their own, below.
+which=(--all --no-merges --text)
 mkdir "$work/empty"
 cd "$work/empty"
 
@@ -43,8 +46,14 @@ expected=$(grep -cE ' [1-9][0-9]* insertions?\(\+\)' "$work/log.txt" || true)
 mark="commit-$(node -p 'crypto.randomUUID()')"
 git --git-dir="$repo" log --all --format="$mark %H%n%B" > "$work/messages.txt"
 # In names, dots and slashes become spaces: a key followed by ".txt" is not seen as one.
-git --git-dir="$repo" log "${which[@]}" --format="$mark %H" --name-only | sed 's#[./]# #g' > "$work/names.txt"
-for part in messages names; do
+git --git-dir="$repo" log --all --remerge-diff --format="$mark %H" --name-only | sed 's#[./]# #g' > "$work/names.txt"
+# Of a merge, the lines that were typed while merging (a find that came in with a branch is reported there). Git can
+# work that out for two parents only: a merge of more is compared with its first parent.
+{
+  git --git-dir="$repo" log --all --min-parents=2 --max-parents=2 --remerge-diff --text --format="$mark %H"
+  git --git-dir="$repo" log --all --min-parents=3 --diff-merges=first-parent --text --format="$mark %H"
+} | sed -n -e "/^$mark /p" -e 's/^+//p' > "$work/merges.txt"
+for part in messages names merges; do
   "$bin" stdin "${common[@]}" --report-path "$work/$part.json" < "$work/$part.txt" 2>&1 | tee "$work/$part.log"
 done
 
