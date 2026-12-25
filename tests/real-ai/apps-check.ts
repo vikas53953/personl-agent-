@@ -6,8 +6,12 @@
 // SAFE BY BUILD: the gate here lets a call through only when the bot's own rule calls it a lookup. Everything else is refused, so
 // nothing is sent, saved, changed or deleted in his apps. What the apps answer is never printed: only names of tools, counts and seconds.
 // Each line of the report is PASS, FAIL or INCONCLUSIVE. Uses a few small model calls on his plan.
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import {
   ClaudeAppRunner,
+  GATE_SKIPPED,
   pickApp,
   type AppCall,
   type GateAnswer,
@@ -215,6 +219,56 @@ try {
           "INCONCLUSIVE",
           "the 120 s wait at the gate was not tried (run again with --slow)",
         );
+    }
+  }
+  // E9: an "always allow" for his connectors must not go before the gate. First, does his own settings file hold one (yes or no
+  // only, nothing of it is printed or changed). Then one is planted for one throwaway process, on its command line, and one lookup
+  // is made: the gate must still be asked. Lookups only: this gate refuses everything else, and a call past it ends the task.
+  let own = "could not be read";
+  try {
+    const dir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+    const rules = (
+      JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")) as {
+        permissions?: { allow?: unknown };
+      }
+    ).permissions?.allow;
+    own =
+      Array.isArray(rules) &&
+      rules.some((r) => typeof r === "string" && /^mcp__claude/i.test(r))
+        ? "yes"
+        : "no";
+  } catch (e) {
+    if ((e as { code?: string }).code === "ENOENT") own = "no (no file)";
+  }
+  say("E9", "INFO", `his own settings hold an allow rule for his connectors: ${own}`);
+  if (app?.state === "connected") {
+    const rule = `mcp__${app.name.replace(/[^A-Za-z0-9_-]/g, "_")}__*`;
+    const planted = new ClaudeAppRunner(
+      process.env.AGENT_MODEL?.trim() || undefined,
+      undefined,
+      undefined,
+      ["--allowedTools", rule],
+    );
+    let asks = 0;
+    try {
+      await planted.run(
+        app,
+        "How many labels (or folders, or top-level items) are there? Answer with the number only.",
+        {
+          gate: async (c) => {
+            asks++;
+            return judge(c.tool, app.name).kind === "look"
+              ? { allow: true }
+              : { allow: false, message: "Not approved in this check. Stop here." };
+          },
+        },
+      );
+      say("E9", "PASS", `with an allow rule planted, the gate was still asked (${asks} time(s))`);
+    } catch (e) {
+      const why = e instanceof Error ? e.message : "error";
+      say("E9", why === GATE_SKIPPED ? "FAIL" : "INCONCLUSIVE", `with an allow rule planted: ${why}; the gate was asked ${asks} time(s)`);
+    } finally {
+      planted.close();
     }
   }
 } catch (e) {

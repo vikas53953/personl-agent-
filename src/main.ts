@@ -138,10 +138,12 @@ async function main(): Promise<void> {
   // Skills: what he teaches Jigri once (docs/skills/goal-and-done.md). Off unless AGENT_SKILLS=1 until it has passed its real tests.
   const skills = hands !== undefined && process.env.AGENT_SKILLS?.trim() === '1';
   if (hands && skills) hands.skills = true;
+  // AGENT_APPS_MODEL: another model for the worker that reaches his apps (it only carries out one task; every call still goes
+  // through the gate). Not set: the same model as the chat.
   const appsMode = process.env.AGENT_APPS?.trim() || 'look';
-  const apps = hands && (appsMode === '1' || appsMode === 'look') ? new ClaudeAppRunner(config.model) : undefined;
+  const apps = hands && (appsMode === '1' || appsMode === 'look') ? new ClaudeAppRunner(process.env.AGENT_APPS_MODEL?.trim() || config.model) : undefined;
   // With the old Google link not made, mail and calendar go through his apps alone.
-  if (hands && apps) hands.apps = google?.connected() ? true : 'only';
+  if (hands && apps) hands.appsNow = () => (google?.connected() ? true : 'only');
   // The first look at his apps takes 11 to 19 s on his PC: made once here, so his first ask does not wait for it and the brain knows their names.
   void apps?.apps().catch(() => undefined);
   if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
