@@ -667,6 +667,9 @@ process.stdin.on('end', async () => {
 `;
 
 test('L2-15: a thinking-harder process waits ready on both warm lanes, and a free lane whose process has waited longest is taken first', async (t) => {
+  // The number kept ready is lower on Windows by default (SP-3): this test is about the full number.
+  const spares = process.env.AGENT_SPARES;
+  process.env.AGENT_SPARES = '2,2,2,2';
   const scripts = mkdtempSync(join(tmpdir(), 'fast-fake-claude-'));
   const script = join(scripts, 'fake-claude.cjs');
   writeFileSync(script, FAKE_CLAUDE);
@@ -707,6 +710,8 @@ test('L2-15: a thinking-harder process waits ready on both warm lanes, and a fre
     const b = await run('b');
     assert.equal(b.dir, jobDir, 'right after it the other lane: that one has only just started its next process');
   } finally {
+    if (spares === undefined) delete process.env.AGENT_SPARES;
+    else process.env.AGENT_SPARES = spares;
     brain.close();
     rmSync(scripts, { recursive: true, force: true });
   }

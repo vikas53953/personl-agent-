@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { Store } from '../../src/store.js';
-import { VAULT_ERROR, Vault, VaultError, dpapiProtector, fileProtector, type Protector } from '../../src/vault.js';
+import { VAULT_ERROR, Vault, VaultError, defaultProtector, dpapiProtector, fileProtector, type Protector } from '../../src/vault.js';
 import { DATA_MAX, PADDED, buildPage, newRequest, openBlock, pageAddress } from '../../src/vault-page.js';
 import { LOGIN_TEXT, LoginDesk } from '../../src/logins.js';
 import { bareSuffix, baseSite, loginSiteOf, siteName } from '../../src/errand/site.js';
@@ -613,7 +613,7 @@ test('V3-c (S6-V3): the console command, as its own process, saves into the data
   const dir = tmp('vault-two-');
   const store = new Store(join(dir, 'agent.sqlite'));
   try {
-    const bot = new Vault(store, join(dir, 'vault.key'), fileProtector());
+    const bot = new Vault(store, join(dir, 'vault.key'), defaultProtector()) /* the same as the console command's: DPAPI on Windows */;
     const desk = new LoginDesk({ vault: bot, send: async () => undefined, keep: () => undefined, audit: () => undefined });
     const waiting = desk.waitFor('shop.test', 30_000);
     const tool = fileURLToPath(new URL('../../src/tools/login.js', import.meta.url));
