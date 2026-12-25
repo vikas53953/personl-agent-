@@ -119,6 +119,21 @@ export function leadSettled(text: string): boolean {
   return loneEmoji(r, false) === undefined;
 }
 
+/**
+ * 25 Dec 2026: the brain's own workings have a place of their own, <mynote>...</mynote>, so they need not go out as bubbles
+ * (asked for with AGENT_LEAD_DOT=1). The text without them. A note never closed ends at its line's end in a finished
+ * reply; while the reply is still being written (`whole` false) everything from an open or half-written tag on waits.
+ */
+export function withoutNotes(text: string, whole: boolean): string {
+  if (!text.includes('<')) return text;
+  let t = text.replace(/[ \t]*<mynote>[\s\S]*?<\/mynote>[ \t]*(\r?\n)?/gi, (_all, nl: string | undefined, at: number, all: string) => (nl && at > 0 && all[at - 1] !== '\n' ? nl : ''));
+  if (whole) return t.replace(/[ \t]*<mynote>[^\n]*\n?/gi, '').replace(/<\/mynote>/gi, '');
+  const open = t.search(/<mynote>/i);
+  if (open >= 0) t = t.slice(0, open);
+  const tail = t.lastIndexOf('<');
+  return tail >= 0 && '<mynote>'.startsWith(t.slice(tail).toLowerCase()) ? t.slice(0, tail) : t;
+}
+
 /** The reaction line that says "none": one dot or dash, alone. */
 const NO_TAP = /^[.·\-–—]$/u;
 
