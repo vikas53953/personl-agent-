@@ -106,12 +106,45 @@ export function shortWhen(at: Date, now: Date, tz: string): string {
 /** M11: clock times written in digits: "12:04", "10am", "10 am", "10 baje", "22:00". */
 const CLOCK = /(?<![\d:.,/-])(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm|a\.m\.|p\.m\.)(?![a-z])|\s*(baje|vaje|o'?clock)(?![a-z]))?(?![\d:])/gi;
 const NOT = /\b(?:not|no|never|nahi|nahin|nai|cannot|can't|couldn't|won't|didn't)\b/i;
+/** Another line that takes the time back: it opens with a "no", or has one beside a number or a word of correction. */
+const NOT_FIRST = /^\W*(?:not|no|never|nahi|nahin|nai|cannot|can't|couldn't|won't|didn't)\b/i;
+const TAKES_BACK = /\d|\b(?:set|wait|galat|wrong|sorry|instead|time)\b/i;
+const NUMBER_NO = /\b(?:receipt|bill|invoice|order|ticket|booking|flight|train|seat|room|gate|token|account|ref|reference|phone|serial|slip|parking)\s+no\b\.?|\bno\.?\s*[#:]?\s*(?=\d{5,})/gi;
+/** Words that move the time beside them: "saade 5 baje" is 5:30, "5 baje se pehle" is before 5. */
+const SHIFTED =
+  /\b(?:sa+d+h?e|sawa|sava|pau?ne|half past|quarter)\b|\b(?:before|after|past|till|until)\s+\d|(?:am|pm|baje|\d)\s+(?:se|ke|ki)?\s*(?:pehle|pahle|baad)\b|\b(?:min|mins|minutes?|hours?|ghante)\s+(?:before|after|past|pehle|pahle|baad)\b|\b(?:or|ya)\s+\d/i;
+/** Words for a part of the day. Wide on purpose: a false yes only shows one more line. */
+const DAY_PART =
+  /\b(?:subah|subha|subeh|sube|suba|savere|sawere|savera|sawera|early|dawn|fajr|morning|dopahar|dupahar|dopaher|dupeher|noon|afternoon|sham|shaam|shyam|evening|rat|raat|night|tonight|midnight|am|pm)\b|\b[ap]\.\s?m\b/i;
+const UNSETTLED = /\b(?:early|dawn|fajr|noon|midnight|am|pm)\b|\b[ap]\.\s?m\b/i;
+/** Parts of the day that settle which half of the clock is meant, with the hours each one can be. */
+const PARTS: readonly [RegExp, (h: number) => boolean][] = [
+  [/\b(?:subah|subha|subeh|sube|suba|savere|sawere|savera|sawera|morning)\b/i, (h) => h >= 4 && h < 12],
+  [/\b(?:dopahar|dupahar|dopaher|dupeher|afternoon)\b/i, (h) => h >= 12 && h < 17],
+  [/\b(?:sham|shaam|shyam|evening)\b/i, (h) => h >= 16 && h < 22],
+  [/\btonight\b/i, (h) => h >= 17],
+  [/\b(?:rat|raat|night)\b/i, (h) => h >= 19 || h < 4],
+];
+const PART_WORD =
+  '(?:subah|subha|subeh|sube|suba|savere|sawere|savera|sawera|morning|dopahar|dupahar|dopaher|dupeher|afternoon|sham|shaam|shyam|evening|tonight|rat|raat|night)';
+const PART_AT_TIME = new RegExp(`\\d(?: ?(?:baje|vaje|o'?clock))? (?:(?:in the|at|this) )?${PART_WORD}\\b|\\b${PART_WORD} (?:(?:ko|ke|mein|me|at) )?\\d{1,2}(?:[: ]|$)`, 'i');
 const OTHER_DAY =
-  /\b(?:tomorrow|tmrw|tmr|kal|parso|parson|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december)\b|\b\d{1,2}\s*may\b|\bmay\s*\d{1,2}\b|\b\d{1,2}[/.-]\d{1,2}\b|\b\d{1,2}(?:st|nd|rd|th)\b/i;
+  /\b(?:tomorrow|next day|agle din|tmrw|tmr|kal|parso|parson|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december)\b|\b\d{1,2}\s*may\b|\bmay\s*\d{1,2}\b|\b\d{1,2}[/.-]\d{1,2}\b|\b\d{1,2}(?:st|nd|rd|th)\b/i;
 
 /** M11: true when `text` names a day other than "today" (a weekday, a date, "tomorrow", "kal"). Read widely on purpose: a false yes only shows one more line. */
 export function namesDay(text: string): boolean {
   return OTHER_DAY.test(text);
+}
+
+/** The clock times written in digits in `text`. A bare number is not a time: it needs minutes, am/pm or "baje". */
+function clockTimes(text: string): { h: number; mi: number; half: 'am' | 'pm' | undefined; zero: boolean }[] {
+  const found: { h: number; mi: number; half: 'am' | 'pm' | undefined; zero: boolean }[] = [];
+  for (const m of text.matchAll(CLOCK)) {
+    if (m[2] === undefined && m[3] === undefined && m[4] === undefined) continue;
+    const half = m[3] ? (m[3].toLowerCase().startsWith('a') ? 'am' : 'pm') : undefined;
+    found.push({ h: Number(m[1]), mi: m[2] === undefined ? 0 : Number(m[2]), half, zero: m[1]!.startsWith('0') });
+  }
+  return found;
 }
 
 /**
@@ -120,23 +153,35 @@ export function namesDay(text: string): boolean {
  * - exactly one clock time is in the text ("12:04 am", "10am", "22:00", "10 baje"), written in digits;
  * - with am or pm it must be the right half of the day; without, the hour must be the 24 hour one
  *   ("10:00" is 10 in the morning, "22:00" is 10 at night; "10 baje" for a 10 pm reminder is not enough);
- * - the minutes match; no "not" or "no" stands in the text.
+ * - the minutes match; no "not" or "no" stands in the line with the time, and no other line takes it back
+ *   (25 Dec, real chat: "sleep, not one last scroll" on the next line says nothing about the time);
+ * - no word beside it moves it ("saade 5 baje", "10 min before 5:00").
  * Words alone ("in five minutes") do not count.
+ * With `now`, a time without am or pm also counts when `at` is the next time a clock shows it, less than 12 hours away:
+ * "done, 5:25" at 5:23 pm is 5:25 pm. A word for a part of the day must fit
+ * the stored hour ("11:50 tonight" is 11:50 pm; "subah 10 baje" is never 10 pm). A leading 0 ("05:25") keeps the strict reading.
  */
-export function saysTime(text: string, at: Date, tz: string): boolean {
-  if (NOT.test(text)) return false;
+export function saysTime(text: string, at: Date, tz: string, now?: Date): boolean {
+  if (SHIFTED.test(text)) return false;
+  // "receipt no. 88213" is a number, not a "no".
+  if (text.replace(NUMBER_NO, ' ').split('\n').some((line) => NOT.test(line) && (clockTimes(line).length > 0 || NOT_FIRST.test(line) || TAKES_BACK.test(line)))) return false;
   const w = wall(at, tz);
-  const found: { h: number; mi: number; half: 'am' | 'pm' | undefined }[] = [];
-  for (const m of text.matchAll(CLOCK)) {
-    // A bare number is not a time: it needs minutes, am/pm or "baje".
-    if (m[2] === undefined && m[3] === undefined && m[4] === undefined) continue;
-    const half = m[3] ? (m[3].toLowerCase().startsWith('a') ? 'am' : 'pm') : undefined;
-    found.push({ h: Number(m[1]), mi: m[2] === undefined ? 0 : Number(m[2]), half });
-  }
+  const found = clockTimes(text);
   if (found.length !== 1) return false;
   const f = found[0]!;
   if (f.mi !== w.mi) return false;
-  if (f.half === undefined) return f.h === w.h;
+  const parts = PARTS.filter(([word]) => word.test(text));
+  if (now !== undefined && parts.some(([, fits]) => !fits(w.h))) return false;
+  if (f.half === undefined) {
+    if (f.h === w.h) return true;
+    if (now === undefined || f.zero || f.h < 1 || f.h > 12) return false;
+    // "11:50 tonight": the word says which half, so the time is as plain as "11:50 pm". Words that do not settle it keep the strict reading.
+    // Only a word right at the time does that: "9:00. sleep well tonight" says nothing about which 9:00.
+    if (PART_AT_TIME.test(text)) return f.h % 12 === w.h % 12 && !UNSETTLED.test(text);
+    if (DAY_PART.test(text)) return false;
+    const away = at.getTime() - now.getTime();
+    return f.h % 12 === w.h % 12 && away > 0 && away < 12 * 3600_000;
+  }
   if (f.h < 1 || f.h > 12) return false;
   return (f.h % 12) + (f.half === 'pm' ? 12 : 0) === w.h;
 }

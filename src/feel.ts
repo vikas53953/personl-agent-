@@ -105,6 +105,63 @@ export function leadReaction(text: string, whole: boolean): { emoji: string; res
 }
 
 /**
+ * `lead`: the reply ends with its reaction line, after other words, where it cannot be told apart from the words around it
+ * ("Conversation ender. React only." and then the emoji, seen on Opus 25 Dec; an honest "ok" and then the emoji looks the same).
+ * No guess is made about the words: the app asks for the reply once more (src/app.ts). `rest`: the reply without that line, for
+ * when it cannot ask again: the emoji is then tapped and not sent as a message, and no word is lost. Only the last line counts:
+ * a dash or an emoji further up can be part of what he asked for (a mail's signature line, a poem).
+ */
+export function strayLead(text: string): { emoji: string; rest: string } | undefined {
+  if (leadReaction(text, true)) return undefined;
+  const t = text.trim();
+  const nl = t.lastIndexOf('\n');
+  const last = nl < 0 ? undefined : loneEmoji(t.slice(nl + 1), true);
+  return last ? { emoji: last.emoji, rest: t.slice(0, nl).trimEnd() } : undefined;
+}
+
+/** One emoji (or a few) alone on a line that the chat app does not take as a reaction, such as 🤞. */
+const PICTURE_LINE = /^(?:(?![©®™])\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|[0-9#*]\uFE0F?\u20E3|[\u{E0020}-\u{E007F}\uFE0F\u200D\s])+$/u;
+const offList = (line: string): boolean => line.trim() !== '' && PICTURE_LINE.test(line.trim()) && loneEmoji(line, true) === undefined;
+
+/**
+ * `lead`: true when the reply is to be asked for once more: its reaction line stands after other words, or it ends with
+ * (or is nothing but) an emoji that cannot be tapped, which would stand in the chat as a bubble of its own (chat 133, 25 Dec).
+ */
+export function askAgain(text: string): boolean {
+  const lines = text.trim().split('\n');
+  return strayLead(text) !== undefined || (!leadReaction(text, true)?.emoji && offList(lines.at(-1)!));
+}
+
+/**
+ * `lead`: an emoji line that cannot be tapped goes beside the words before it, or else after it, so it is never a bubble of its own.
+ * Lists, tables, code and links stay as they are. With no words to go beside, it is left out when his message already has a
+ * reaction (`tapped`), and stands as the whole answer when it has none.
+ */
+export function tuckEmoji(text: string, tapped = false): string {
+  const out: string[] = [];
+  let held = '';
+  let words = -1;
+  let inside = false;
+  for (const line of text.split('\n')) {
+    const edge = /^\s*(?:```|<\/?block>)/i.test(line);
+    if (edge) inside = /^\s*```/.test(line) ? !inside : !/^\s*<\//.test(line);
+    if (edge || inside) out.push(line);
+    else if (offList(line)) {
+      if (words >= 0) out[words] += ` ${line.trim()}`;
+      else held = [held, line.trim()].filter(Boolean).join(' ');
+    } else {
+      const plain = line.trim() !== '' && !/^\s*https?:\/\/\S+\s*$/i.test(line);
+      out.push(plain && held ? `${held} ${line}` : line);
+      if (!plain) continue;
+      held = '';
+      words = out.length - 1;
+    }
+  }
+  if (held && !tapped) out.push(held);
+  return out.join('\n').trim();
+}
+
+/**
  * `lead`, while a reply is being written: true once it is known where the answer starts. That is when the second line
  * is there and is not an emoji line, or has grown longer than an emoji line can be. A second line that is an emoji
  * with nothing after it yet is not settled: the words that make it the reaction may still be on their way.

@@ -108,6 +108,7 @@ for (let run = 1; run <= RUNS; run++) {
       const at = new Date(Math.ceil((Date.now() + 40 * 60_000) / 1_800_000) * 1_800_000);
       const clock = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit', hour12: true }).format(at).toLowerCase();
       if (dayKey(at, TZ) !== dayKey(new Date(), TZ)) return void note(`PK-1.${run}: run in the last hour of the day, "later today" cannot be asked; not measured`);
+      const asked = new Date();
       const m = await k.say(`remind me at ${clock} to drink water`);
       const jobs = k.store.pendingJobs();
       assert.equal(jobs.length, 1, `one reminder, set once: ${JSON.stringify(jobs.map((j) => j.text))}`);
@@ -116,7 +117,7 @@ for (let run = 1; run <= RUNS; run++) {
       plainLook(k, m.at);
       const t = k.texts(m.at);
       assert.ok(t.length >= 1 && t.length <= 3, `1 to 3 bubbles: ${JSON.stringify(t)}`);
-      assert.ok(t.flatMap((x) => x.split('\n')).some((x) => saysTime(x, jobs[0]!.dueAt, TZ) || x.includes(shortWhen(jobs[0]!.dueAt, new Date(), TZ))), `the stored time (${shortWhen(jobs[0]!.dueAt, new Date(), TZ)}) is in a bubble: ${JSON.stringify(t)}`);
+      assert.ok(t.flatMap((x) => x.split('\n')).some((x) => saysTime(x, jobs[0]!.dueAt, TZ, asked) || x.includes(shortWhen(jobs[0]!.dueAt, new Date(), TZ))), `the stored time (${shortWhen(jobs[0]!.dueAt, new Date(), TZ)}) is in a bubble: ${JSON.stringify(t)}`);
       // Checked a second way, without saysTime: the hour and minutes he typed are there, and the other half of the day is not.
       const [hm, half] = clock.split(' ') as [string, string];
       const said = t.join(' ').toLowerCase();
