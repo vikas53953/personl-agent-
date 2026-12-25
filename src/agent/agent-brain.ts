@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from './find-claude.js';
-import { ClaudeProc, STREAM_ARGS, resultOf, whyFailed, spareCounts, type Spawn } from './claude-proc.js';
+import { ClaudeProc, STREAM_ARGS, resultOf, spareCounts, type Spawn } from './claude-proc.js';
 import { escapeTags, mediaBlocks } from './claude-code-brain.js';
 import { agentPrompt, chatStyle } from './agent-prompt.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
@@ -250,7 +250,7 @@ export class AgentBrain implements HandsRunner, Brain {
     const parsed = resultOf(out);
     if (!parsed) throw new Error('claude -p returned something that is not JSON');
     const text = (parsed.result ?? '').trim();
-    if (parsed.is_error || !text) throw new Error(text ? whyFailed(parsed, out) : 'claude -p failed: empty reply'); // never carry model text into logs
+    if (parsed.is_error || !text) throw new Error(text ? 'claude -p failed' : 'claude -p failed: empty reply'); // never carry model text into logs
     const r = this.asReply(parsed, text);
     if (!r.text) throw new Error('claude -p failed: nothing but a note');
     return r;
@@ -348,7 +348,7 @@ export class AgentBrain implements HandsRunner, Brain {
       const parsed = resultOf(out);
       if (!parsed) throw new Error('claude -p returned something that is not JSON');
       // A run that used its tools and wrote no closing words is a complete answer (a picture, a reaction).
-      if (parsed.is_error) throw new Error(whyFailed(parsed, out)); // never carry model text into logs
+      if (parsed.is_error) throw new Error('claude -p failed'); // never carry model text into logs
       const reply = this.asReply(parsed, (parsed.result ?? '').trim());
       // Words were written and all of them were a note: a failed try, so he gets a second one and not an empty answer.
       if (!reply.text && (parsed.result ?? '').trim()) throw new Error('claude -p failed: nothing but a note');
