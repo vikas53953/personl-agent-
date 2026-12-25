@@ -9,28 +9,9 @@
 import { readFileSync } from 'node:fs';
 import { ClaudeAppRunner, pickApp, type AppCall, type GateAnswer } from '../../src/apps/app-runner.js';
 import { judge } from '../../src/apps/policy.js';
+import { plain, resultTexts } from './app-results.js';
 
 const [want, file] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
-const plain = (s: string): string => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-
-/** Every piece of text inside the tool results of one output line. */
-function resultTexts(line: string): string[] {
-  let o: { type?: string; message?: { content?: unknown } };
-  try {
-    o = JSON.parse(line) as typeof o;
-  } catch {
-    return [];
-  }
-  if (o.type !== 'user' || !Array.isArray(o.message?.content)) return [];
-  const out: string[] = [];
-  const walk = (x: unknown): void => {
-    if (typeof x === 'string') out.push(x);
-    else if (Array.isArray(x)) x.forEach(walk);
-    else if (x && typeof x === 'object') Object.values(x).forEach(walk);
-  };
-  for (const b of o.message.content as { type?: string; content?: unknown }[]) if (b?.type === 'tool_result') walk(b.content);
-  return out;
-}
 
 let runner: ClaudeAppRunner | undefined;
 let code = 1;

@@ -1,8 +1,8 @@
-import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Readable, Writable } from 'node:stream';
+import { startBrowser, type BrowserProc } from './browser-proc.js';
 import { removeDirLater } from './temp-sweep.js';
 
 /**
@@ -24,6 +24,8 @@ import { removeDirLater } from './temp-sweep.js';
 const IDLE_MS = 15 * 60_000;
 /** One command to the browser is given up on after this long. */
 const CALL_MS = 20_000;
+/** The system's own start of the program is given up on after this long. */
+const START_MS = 60_000;
 
 interface Pending {
   done: (v: Record<string, unknown>) => void;
@@ -55,7 +57,7 @@ export function warmArgs(profileDir: string): string[] {
 }
 
 export class WarmBrowser {
-  private child: ChildProcess | undefined;
+  private child: BrowserProc | undefined;
   private dir: string | undefined;
   private starting: Promise<void> | undefined;
   private seq = 0;
@@ -75,13 +77,15 @@ export class WarmBrowser {
 
   private ready(): Promise<void> {
     if (this.broken) return Promise.reject(new Error('the kept browser does not work here'));
-    if (this.child && this.child.exitCode === null && !this.starting) return Promise.resolve();
+    if (this.child && !this.child.gone && !this.starting) return Promise.resolve();
     return (this.starting ??= this.start().finally(() => (this.starting = undefined)));
   }
 
   private async start(): Promise<void> {
     this.dir = mkdtempSync(join(tmpdir(), 'agent-picture-'));
-    const child = spawn(this.bin, warmArgs(join(this.dir, 'profile')), { shell: false, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+    const child = startBrowser(this.bin, warmArgs(join(this.dir, 'profile')), { pipes: true });
+    const text = new StringDecoder('utf8');
+    this.buf = '';
     this.child = child;
     const gone = (): void => {
       if (this.child !== child) return;
@@ -91,24 +95,25 @@ export class WarmBrowser {
         p.fail(new Error('the browser ended'));
       }
       this.pending.clear();
-      if (this.dir) removeDirLater(this.dir);
+      const dir = this.dir;
       this.dir = undefined;
+      if (dir) void child.whenGone().then(() => removeDirLater(dir));
     };
-    child.on('error', gone);
-    child.on('exit', gone);
-    const out = child.stdio[4] as Readable;
-    (child.stdio[3] as Writable).on('error', () => undefined);
-    out.on('error', () => undefined);
-    out.setEncoding('utf8');
-    out.on('data', (d: string) => {
-      this.buf += d;
+    void child.exited.then(gone);
+    child.onData = (d) => {
+      if (this.child !== child) return; // the last words of a browser that was ended
+      this.buf += text.write(d);
       for (let at = this.buf.indexOf('\0'); at >= 0; at = this.buf.indexOf('\0')) {
         const raw = this.buf.slice(0, at);
         this.buf = this.buf.slice(at + 1);
         this.got(raw);
       }
-    });
+    };
     try {
+      // The time the system takes over it is not the browser's own; a start that never returns is given up on.
+      let cap: NodeJS.Timeout | undefined;
+      const late = new Promise<never>((_, no) => (cap = setTimeout(() => no(new Error('the system did not start the browser in time')), START_MS)));
+      await Promise.race([child.started, late]).finally(() => clearTimeout(cap));
       await this.call('Browser.getVersion', {});
     } catch (e) {
       this.broken = true;
@@ -145,7 +150,7 @@ export class WarmBrowser {
 
   private call(method: string, params: Record<string, unknown>, sessionId?: string): Promise<Record<string, unknown>> {
     const child = this.child;
-    if (!child || child.exitCode !== null) return Promise.reject(new Error('the browser is not running'));
+    if (!child || child.gone) return Promise.reject(new Error('the browser is not running'));
     const id = ++this.seq;
     return new Promise((done, fail) => {
       const timer = setTimeout(() => {
@@ -156,7 +161,7 @@ export class WarmBrowser {
       }, CALL_MS);
       timer.unref();
       this.pending.set(id, { done, fail, timer });
-      (child.stdio[3] as Writable).write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
+      child.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
     });
   }
 
@@ -181,7 +186,18 @@ export class WarmBrowser {
    */
   async shot(url: string, size: { width: number; height: number }, signal?: AbortSignal): Promise<Uint8Array> {
     if (signal?.aborted) throw new Error('stopped');
-    await this.ready();
+    let onStop: (() => void) | undefined;
+    const stop = new Promise<never>((_, no) => signal?.addEventListener('abort', (onStop = () => no(new Error('stopped'))), { once: true }));
+    const ready = this.ready();
+    try {
+      await Promise.race([ready, stop]);
+    } catch (e) {
+      // Stopped while the browser was still starting: once it is up it closes after the same idle time as after a picture.
+      void ready.then(() => this.rest(), () => undefined);
+      throw e;
+    } finally {
+      if (onStop) signal?.removeEventListener('abort', onStop);
+    }
     clearTimeout(this.idle);
     let context: string | undefined;
     try {
@@ -202,17 +218,21 @@ export class WarmBrowser {
       return new Uint8Array(png);
     } finally {
       if (context) void this.call('Target.disposeBrowserContext', { browserContextId: context }).catch(() => undefined);
-      clearTimeout(this.idle);
-      this.idle = setTimeout(() => this.close(), IDLE_MS);
-      this.idle.unref();
+      this.rest();
     }
+  }
+
+  /** Closes the browser when no picture has been asked for in the idle time. */
+  private rest(): void {
+    clearTimeout(this.idle);
+    this.idle = setTimeout(() => this.close(), IDLE_MS);
+    this.idle.unref();
   }
 
   close(): void {
     clearTimeout(this.idle);
     const child = this.child;
     if (!child) return;
-    if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' }).on('error', () => undefined);
-    else child.kill();
+    void child.end();
   }
 }

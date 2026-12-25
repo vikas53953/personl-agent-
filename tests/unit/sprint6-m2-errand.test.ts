@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { App } from '../../src/app.js';
@@ -96,7 +96,7 @@ const BOOK_STEPS = (press: FakeStep[] = [{ tool: 'press_final', args: { n: { lab
   { tool: 'finish', args: { done: true, report: `Booked a table for 2 on 20 Dec at 20:00. The page says: Booking confirmed, confirmation number ${BOOKING_NUMBER}.` } },
 ];
 
-async function kit(o: { limits?: Parameters<typeof errandApp>[0]['limits']; browserLimits?: Parameters<typeof errandApp>[0]['browserLimits']; photos?: boolean } = {}) {
+async function kit(o: { limits?: Parameters<typeof errandApp>[0]['limits']; browserLimits?: Parameters<typeof errandApp>[0]['browserLimits']; photos?: boolean; bin?: string; profileDir?: string } = {}) {
   const hands = new FakeHands();
   const brain = new CheckBrain();
   brain.delayMs = 1;
@@ -205,7 +205,7 @@ test('E2-c outside text in view: always a card of kind "errand" with the whole t
     assert.equal(p.length, 1);
     assert.equal(p[0]!.kind, 'errand');
     assert.ok(p[0]!.tainted);
-    assert.match(card!.text, /^This errand came out of a web page, mail, photo or file I just read/);
+    assert.match(card!.text, /^This chat still holds something from outside \(such as a page, a mail, a photo or a forwarded message\) or from an earlier errand, so I ask before I start this one\. Check the task/);
     assert.ok(card!.text.includes(`Task: ${long}`), 'the whole task, word for word');
     assert.match(card!.text, /Nothing is opened until you tap Approve\. This expires at /);
     assert.equal(k.web.reached.length, 0, 'nothing opened before his tap');
@@ -301,6 +301,31 @@ test('E4 law 4: the runner is started with the task and the fixed prompt only: n
     const see = log.find((l) => l.tool === 'see')!;
     assert.equal(see.image?.mimeType, 'image/png');
     assert.ok(see.image!.bytes > 1000);
+  } finally {
+    await k.done();
+  }
+});
+
+test('E3 side question while the card is up: the brain is told that the app shows the errand itself and that the card can be answered meanwhile (PC, 25 Dec, run 35: "just waiting on your tap" came after the form was sent)', T, async () => {
+  const k = await kit();
+  try {
+    k.fake.script(BOOK_STEPS());
+    const since = k.channel.sent.length;
+    await k.ask('book spice garden for 2 on 20 dec 8pm, name vikas 9876543210', { task: BOOK_TASK, site: 'https://book.test/' });
+    const card = await k.waitPressCard(since);
+    assert.ok(card, 'a press card went out');
+    // His tap comes while the answer to his side question is still being written: the case of run 35.
+    k.hands.steps.push(async () => {
+      await k.tapPress(card!, 'approve');
+      return '391';
+    });
+    const out = await k.say('btw what is 17 times 23?');
+    assert.deepEqual(out.filter((t) => t === '391'), ['391']);
+    const note = k.hands.runs.at(-1)!.note!;
+    assert.match(note, /now: waiting for his tap\. /, 'where it is stays in the note, for when he asks');
+    assert.match(note, /can have changed by the time he reads your answer .*do not bring the errand or its card up unless his message is about it\./);
+    await k.app.errandIdle();
+    assert.equal(k.web.reached.filter((r) => r.method === 'POST').length, 1, 'the tap still pressed once');
   } finally {
     await k.done();
   }
@@ -609,6 +634,61 @@ test('E8-a stop_job with the errand\'s number ends it; E8-b /stop ends the runne
     assert.ok(sinceText(k, since).some((t) => t.startsWith('The errand stopped: you sent /stop.\nNothing was sent.')));
     await k.tapPress(card!, 'approve');
     assert.equal(k.web.reached.filter((r) => r.method === 'POST').length, 0, 'a tap after /stop presses nothing');
+  } finally {
+    await k.done();
+  }
+});
+
+for (const how of ['/stop', 'shutdown'] as const) {
+  test(`LS-13: ${how} through the whole app reaches a browser that hangs while it starts: over in seconds, its process and folder gone`, { skip: process.platform === 'win32' ? 'the stand-in browser is a script' : false, timeout: 60_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ls-'));
+    const bin = join(dir, 'hangs');
+    writeFileSync(bin, `#!/bin/sh\necho $$ > ${join(dir, 'pid')}\nexec sleep 50\n`);
+    chmodSync(bin, 0o755);
+    const k = await kit({ bin, profileDir: join(dir, 'p') });
+    try {
+      await k.ask('book it', { task: BOOK_TASK });
+      assert.ok(await until(() => existsSync(join(dir, 'pid')) && readFileSync(join(dir, 'pid'), 'utf8').trim() !== '', 10_000), 'the browser was started');
+      const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'));
+      const since = k.channel.sent.length;
+      const at = Date.now();
+      if (how === '/stop') await k.say('/stop');
+      else await k.app.stopErrand();
+      await k.app.errandIdle();
+      assert.ok(Date.now() - at < 8_000, `took ${Date.now() - at} ms`);
+      assert.throws(() => process.kill(pid, 0), 'the browser still runs');
+      assert.deepEqual(readdirSync(join(dir, 'p')), []);
+      assert.equal(errandOpen(), false);
+      const said = k.texts(since).join('\n');
+      if (how === '/stop') assert.match(said, /The errand stopped: you sent \/stop/);
+      else assert.equal(said, '');
+    } finally {
+      await k.done();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test('LS-14: a shutdown while one errand still closes and the next one waits: the first is closed whole and its result goes out', T, async () => {
+  const k = await kit();
+  try {
+    const slow = k.writer.reply.bind(k.writer);
+    let writing = false;
+    k.writer.reply = async (...a: Parameters<typeof slow>) => {
+      writing = true;
+      await new Promise((r) => setTimeout(r, 2_000));
+      return slow(...a);
+    };
+    k.fake.script(BOOK_STEPS([{ tool: 'press_final', args: { n: { label: 'Book now' }, what: 'books it' } }]));
+    await k.ask('book it', { task: BOOK_TASK });
+    await k.tapPress((await k.waitPressCard())!, 'approve');
+    assert.ok(await until(() => writing, 30_000), 'the first errand is closing');
+    const since = k.channel.sent.length;
+    await k.ask('and look up the price', { task: 'Find the price on book.test' });
+    await k.app.stopErrand();
+    assert.equal(errandOpen(), false);
+    assert.match(k.texts(since).join('\n'), /Pressed "Book now" on book\.test|Page: /, JSON.stringify(k.texts(since)));
+    assert.match(k.store.getKv(ERRAND_KEY) ?? '', /Find the price/, 'the restart line tells of the second');
   } finally {
     await k.done();
   }
