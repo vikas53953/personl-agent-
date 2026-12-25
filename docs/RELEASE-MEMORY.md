@@ -27,7 +27,7 @@ place (`AGENT_DATA_DIR` or `AGENT_DB`). Run everything from the bot's folder.
    Go on only when it ends with `DONE:`.
    If it is refused, or ends with `NOT DONE:`, do not start the old build: start the memory build again, so that Jigri
    is not left off, and sort it out from there. So get the yes for the whole way back, this step named, before step 1.
-   Time: 0.3 seconds on a made-up database of 53 MB and 100,000 messages in the cloud; the PC will be slower, so allow a minute.
+   Time: 3 seconds on the PC on a small test database; allow a minute.
 3. Switch to the old commit, `npm run build`, `npm run agent:start`.
 
 Never go back by putting an older database file in place: in that file nothing he asked to forget since is forgotten,

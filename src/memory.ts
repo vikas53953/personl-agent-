@@ -256,10 +256,17 @@ export function awayNote(away: Fact[]): string {
  * see it cannot hint at (first real run, 25 Dec 2026: a forgotten matter came back as a hint from this list).
  * The own-words check still reads the full list and picks the one he means.
  */
-export function awayCountNote(n: number): string {
-  if (n === 0) return '';
-  return `\n\nHe has had ${n === 1 ? 'one thing' : `${n} things`} put away by telling you to forget ${n === 1 ? 'it' : 'them'}. You are not shown ${n === 1 ? 'it' : 'them'} and you know nothing of ${n === 1 ? 'it' : 'them'}: when he asks about something you have nothing on, say you have nothing on it, and never that he did not tell you, because he may have. Then stop: do not bring up forgetting or bringing back, ask no question about what it was and name no possibility (not "quitting?", not "switching?"), because any guess can land on the thing he took back. Only when he asks to have one back, or erased for good, call bring_back or erase; the app finds which one from his own words.`;
+export function awayCountNote(n: number, erased = false): string {
+  if (n === 0 && !erased) return '';
+  const it = n === 1 ? 'it' : 'them';
+  const away = n === 0 ? '' : `He has had ${n === 1 ? 'one thing' : `${n} things`} put away by telling you to forget ${it}. You are not shown ${it} and you know nothing of ${it}. `;
+  // Run 38 (25 Dec 2026): asked about his job after an erase, it said "that's the thing you had me erase for good", which tells that there was something.
+  const gone = erased ? `He has had something erased for good. The chat may still show that he asked for that, but not what it was, and you do not know. ` : '';
+  return `\n\n${away}${gone}When he asks about something you have nothing on, say only that you have nothing on it ("got nothing on that one"), and never that he did not tell you, because he may have. Then stop: ${erased ? 'never say or hint that it is, or may be, the thing he had erased or forgotten ("that\'s the thing you had me erase" gives it away), ' : ''}do not bring up forgetting or bringing back, ask no question about what it was and name no possibility (not "quitting?", not "switching?"), because any guess can land on the thing he took back.${n > 0 ? ' Only when he asks to have one back, or erased for good, call bring_back or erase; the app finds which one from his own words.' : ''}${erased ? ' Only when he asks about the erasing itself, or to have the erased thing back, say that it is erased and cannot come back.' : ''}`;
 }
+
+/** The mark that he has had something erased for good (kv). It says nothing of what. */
+export const ERASED_KV = 'erased_for_good';
 
 /** How many put-away facts the model is shown, newest last. */
 export const AWAY_SHOWN = 20;

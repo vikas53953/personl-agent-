@@ -276,6 +276,26 @@ test('R6: a bare "erase it for good" stays in the chat, so the chat still shows 
   assert.ok(!c.some((x) => /40 lakh/.test(x)));
 });
 
+// Run 38 (25 Dec 2026): after an erase and a restart, "that's the thing you had me erase for good" gave away that there had been a job plan.
+test('R10: after an erase each turn tells the model to say only that it has nothing on it, also with nothing put away; before one it is not told', async () => {
+  const { awayCountNote } = await import('../../src/memory.js');
+  assert.equal(awayCountNote(0, false), '');
+  for (const n of [0, 2]) {
+    const note = awayCountNote(n, true);
+    assert.match(note, /say only that you have nothing on it/);
+    assert.match(note, /never say or hint that it is, or may be, the thing he had erased/);
+    assert.match(note, /asks about the erasing itself, or to have the erased thing back, say that it is erased/);
+    assert.equal(/call bring_back or erase/.test(note), n > 0);
+  }
+  assert.doesNotMatch(awayCountNote(2), /erased for good\. The chat/);
+  const k = await paired();
+  await tool(k, 'remember my salary is 40 lakh', '[[REMEMBER {"fact":"Salary is 40 lakh."}]]', 'remember', { fact: 'Salary is 40 lakh.' });
+  assert.equal(k.store.getKv('erased_for_good'), undefined);
+  await tool(k, 'now erase it for good', '[[FORGET {"n":1,"erase":true}]]', 'erase', { n: 1, known: true }, 'gone for good');
+  assert.ok(k.store.getKv('erased_for_good'));
+  assert.doesNotMatch(k.store.getKv('erased_for_good') ?? '', /salary|lakh/i);
+});
+
 // Run 3 (25 Dec 2026): after a forgotten job plan the model asked "quitting or switching?". Two notes it is shown each turn could hold the matter.
 test('R7: a follow-up planned about a forgotten matter, and an open loop that quotes it, are dropped with it', async () => {
   const k = await paired();

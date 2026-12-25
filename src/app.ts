@@ -13,7 +13,7 @@ import { sentRow, sentSays, waitNote } from './job-notes.js';
 import { ReminderTaps } from './reminder-taps.js';
 import { Choices, SOMETHING_ELSE } from './choices.js';
 import { addAll, asksForReminderList, confirmation, extractReminders, listText, settingsNote, briefText, NOTE_MAX, sameDue, type ReminderRequest } from './reminders.js';
-import { asksToKeep, awayCountNote, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS } from './memory.js';
+import { asksToKeep, awayCountNote, ERASED_KV, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS } from './memory.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { BRIEF_EMPTY, DEFAULT_BRIEF } from './scheduler.js';
@@ -1918,6 +1918,7 @@ export class App {
       this.store.eraseLinesOf(f.id);
       this.store.deleteFact(f.id);
     }
+    if (mem.erase.length > 0) this.store.setKv(ERASED_KV, now.toISOString());
     const backRoom = Math.max(0, MAX_FACTS - (facts.length - mem.forget.length));
     const back = mem.restore.slice(0, backRoom);
     for (const f of back) {
@@ -3589,7 +3590,7 @@ export class App {
     // S6-V4: the sites with a saved login (names only, never a user name or a password), beside his own words only.
     const loginSites = this.logins ? this.logins.vault.sites() : [];
     const savedLogins = loginSites.length ? `\nSites with a saved login (errands use them by themselves; you never see a user name or password): ${loginSites.join(', ')}.` : '';
-    const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts(), this.tz)}${awayCountNote(this.store.awayFacts().length)}\n\n${settingsNote(shownJobs, this.tz, this.store.getKv('brief_time') ?? DEFAULT_BRIEF, briefCity(this.store))}${watching}${savedLogins}`;
+    const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts(), this.tz)}${awayCountNote(this.store.awayFacts().length, this.store.getKv(ERASED_KV) !== undefined)}\n\n${settingsNote(shownJobs, this.tz, this.store.getKv('brief_time') ?? DEFAULT_BRIEF, briefCity(this.store))}${watching}${savedLogins}`;
     const trapLines =
       fwd || media || !this.traps
         ? ''
