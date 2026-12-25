@@ -50,6 +50,13 @@ test('HW-1: a wait, own work and a slow database step are told apart, and files 
     });
     assert.match(many[4]!, /^database get at hold-watch\.test\.js:\d+ (18|19|2\d)\d\d ms \(6 times\)$/, 'many short steps count together');
 
+    const short = await held(() => {
+      db.function('wait3', () => (Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20), 1));
+      const each = db.prepare('select wait3()');
+      for (let i = 0; i < 80; i++) each.get();
+    });
+    assert.match(short[4]!, /\d+ short steps together 1\d\d\d ms$/, 'a wait made of steps too short to be named is still seen');
+
     const thread = new Worker('', { eval: true });
     assert.ok(thread instanceof Worker);
     await new Promise((r) => thread.once('exit', r));
