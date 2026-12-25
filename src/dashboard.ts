@@ -8,7 +8,7 @@ import { withoutLinks } from './links.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { clean } from './agent/directives.js';
 import { briefCity } from './brief.js';
-import { UNREAD_QUERY } from './google/brief.js';
+import { allDayLine, UNREAD_QUERY } from './google/brief.js';
 import { listMail, mailText, type Mail } from './google/gmail.js';
 import { eventsText, listEvents, type CalEvent } from './google/calendar.js';
 import { newsTopics, readWaited, type Waited } from './poll.js';
@@ -230,8 +230,12 @@ export class Dashboard {
     if (p.reminders.length) lines.push(`Reminders: ${p.reminders.join('; ')}.`);
     if (p.waited.length) lines.push(`Was going to ask: ${p.waited.map((w) => w.text).join(' ')}`);
     if (p.armed.length) lines.push(`Armed: ${p.armed.join('; ')}.`);
-    if (p.events) lines.push(p.events.filter((e) => !e.allDay).length ? `Meetings today: ${p.events.filter((e) => !e.allDay).length}.` : 'No meetings today.');
-    if (p.mails) lines.push(`Unread mail since yesterday: ${p.mails.length}.`);
+    // Only the parts that have something, as in the plain brief (his word of 18 Dec): no "No meetings today.", no count of 0.
+    const meetings = p.events?.filter((e) => !e.allDay).length ?? 0;
+    if (meetings) lines.push(`Meetings today: ${meetings}.`);
+    const allDay = allDayLine(p.events ?? []);
+    if (allDay) lines.push(allDay);
+    if (p.mails?.length) lines.push(`Unread mail since yesterday: ${p.mails.length}.`);
     return lines.join('\n').slice(0, TEXT_MAX);
   }
 

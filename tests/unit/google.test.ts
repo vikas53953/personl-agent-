@@ -435,7 +435,7 @@ test('F3-5: with Google connected the brief adds meetings and unread mail, witho
   await s.scheduler.tick();
   const brief = s.channel.sent.at(-1)?.text ?? '';
   assert.match(brief, /^Good morning\. Reminders today: 6:00 pm call Sharma ji; /);
-  assert.match(brief, /and \d+ more, see \/reminders\. Meetings today: 2, first at 9:30 am, Team standup\. Unread mail since yesterday: 2\.$/);
+  assert.match(brief, /and \d+ more, see \/reminders\. Meetings today: 2, first at 9:30 am, Team standup\. All day: Audit week\. Unread mail since yesterday: 2\.$/);
   assert.ok(brief.split(/\s+/).length < 120, `${brief.split(/\s+/).length} words`);
   assert.equal(s.channel.sent.filter((m) => m.text.startsWith('Good morning')).length, 1, 'sent once');
   assert.equal(s.brain.calls.length, calls, 'the scheduler never calls the model');
@@ -447,7 +447,7 @@ test('F3-5: with Google connected the brief adds meetings and unread mail, witho
   assert.ok(s.g.onlyReads());
   // A meeting title is written by whoever sent the invite, so it is not kept in the chat history.
   const kept = s.store.recentMessages(1)[0]?.text ?? '';
-  assert.match(kept, /Meetings today: 2, first at 9:30 am\. Unread mail since yesterday: 2\.$/);
+  assert.match(kept, /Meetings today: 2, first at 9:30 am\. All-day events today: 1\. Unread mail since yesterday: 2\.$/);
   assert.ok(!kept.includes('standup'));
 });
 
@@ -481,4 +481,20 @@ test('25 Dec: a brief holds only the parts that have something, with no "No remi
   assert.equal(brief([meeting], none), 'Good morning. Meetings today: 1, first at 9:30 am, Standup.');
   assert.equal(brief([], { count: 3, more: false }), 'Good morning. Unread mail since yesterday: 3.');
   assert.equal(brief([], none), '');
+});
+
+test('25 Dec: a day with only an all-day event (a birthday, a holiday) is not an empty day', async () => {
+  const s = await connected();
+  s.g.events = [{ summary: "Asha's birthday", start: { date: '2026-12-11' }, end: { date: '2026-12-12' } }];
+  s.clock.set(new Date('2026-12-11T02:00:30Z'));
+  await s.scheduler.tick();
+  assert.equal(s.channel.sent.at(-1)?.text, "Good morning. All day: Asha's birthday.");
+  // Anyone can send an invite, so its title is not kept as the agent's own words.
+  assert.equal(s.store.recentMessages(1)[0]?.text, 'Good morning. All-day events today: 1.');
+  assert.match(await s.say('/brief'), /Here it is now:\nGood morning\. All day: Asha's birthday\.$/);
+});
+
+test('25 Dec: more than three all-day events are counted, not listed', () => {
+  const day = (title: string): CalEvent => ({ title, start: new Date('2026-12-10T18:30:00Z'), end: new Date('2026-12-11T18:30:00Z'), allDay: true, location: '' });
+  assert.equal(googleBriefOf(['A', 'B', 'C', 'D', 'E'].map(day), undefined, 'Asia/Kolkata')?.text, 'All day: A; B; C; and 2 more.');
 });
