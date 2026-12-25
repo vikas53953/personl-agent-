@@ -886,6 +886,11 @@ export class App {
     return this.wholes.size > 0 || this.lined.size > 0 || this.errand !== undefined;
   }
 
+  /** How many messages of his (and errands) that is now. For the log line about a stop of the whole bot. */
+  get workingOn(): number {
+    return this.wholes.size + this.lined.size + (this.errand !== undefined ? 1 : 0);
+  }
+
   /** Resolves when every message taken so far has been handled. For shutdown. */
   async idle(): Promise<void> {
     this.burst?.flush(); // M2-1: lines still waiting are read now
