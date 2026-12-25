@@ -10,6 +10,7 @@ import { Standin } from './standin.js';
 import { timing, type Transcript } from './transcript.js';
 import { Store } from '../../src/store.js';
 import { checkOggOpus } from '../../src/voice/audio.js';
+import { FreeFeed } from '../../src/price-feed.js';
 
 // node dist/tests/golden/play.js <out folder> [--chats 1,2,8] [--runs 3] [--warm 45]
 //
@@ -262,6 +263,22 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     }
     const checks: string[] = [];
     let sent = 0;
+    // Traps lane, the live check: levels written into his lines from the real price at that moment ("{live:binance:BTCUSDT+0.05%}"),
+    // and the player's own watch of that real price ("@live:<symbol>:<seconds>"), so the seconds from a real crossing to his message can be read.
+    const liveFeed = new FreeFeed();
+    const liveLevels: { symbol: string; level: number; side: 'above' | 'below'; from: number; crossedAt?: number; held?: boolean }[] = [];
+    const fillLive = async (text: string): Promise<string> => {
+      let out = text;
+      for (const m of text.matchAll(/\{live:([^{}]+?)([+-]\d+(?:\.\d+)?)%\}/g)) {
+        const q = await liveFeed.quote(m[1]!);
+        const pct = Number(m[2]);
+        const level = Math.round(q.price * (1 + pct / 100));
+        liveLevels.push({ symbol: m[1]!, level, side: pct >= 0 ? 'above' : 'below', from: q.price });
+        tg.state(`LIVE: the real price of ${m[1]} read ${q.price} now; the level ${level} (${pct >= 0 ? 'above' : 'below'}, ${m[2]}%) was written into his next line.`);
+        out = out.replace(m[0], String(level));
+      }
+      return out;
+    };
     // A script chat is its lines, written out (tests/golden/memory-script.ts).
     const send = c.send.flatMap((l) => (l.startsWith('@script:') ? SCRIPTS[l.slice(8)]!() : [l]));
     for (const [i, line] of send.entries()) {
@@ -307,6 +324,40 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
       }
       if (line === '@rest') {
         if (sent > 0) await rest(tg, data);
+        continue;
+      }
+      const live = /^@live:(.+):(\d+)$/.exec(line);
+      if (live) {
+        // The player reads the real price itself every 2 s and notes the moment each level is crossed, and 25 s later
+        // whether the price is still beyond it (a crossing that held) or went back (a spike). It ends 75 s after the
+        // last level was crossed, or when the seconds run out.
+        const mine = liveLevels.filter((l) => l.symbol === live[1]);
+        const until = Date.now() + Number(live[2]) * 1000;
+        const beyond = (l: (typeof mine)[number], p: number) => (l.side === 'above' ? p >= l.level : p <= l.level);
+        let reads = 0;
+        let failed = 0;
+        let last = NaN;
+        tg.state(`LIVE: watching the real price of ${live[1]} for up to ${live[2]} s. Levels: ${mine.map((l) => `${l.side} ${l.level}`).join(', ') || 'none'}.`);
+        while (Date.now() < until) {
+          try {
+            last = (await liveFeed.quote(live[1]!)).price;
+            reads++;
+            for (const l of mine) {
+              if (l.crossedAt === undefined && beyond(l, last)) {
+                l.crossedAt = Date.now();
+                tg.state(`LIVE CROSSING: the real price of ${l.symbol} read ${last}, ${l.side} the level ${l.level}, now.`);
+              } else if (l.crossedAt !== undefined && l.held === undefined && Date.now() - l.crossedAt >= 25_000) {
+                l.held = beyond(l, last);
+                tg.state(`LIVE: 25 s after crossing ${l.level} the real price reads ${last}: ${l.held ? 'still beyond the level (the crossing held)' : 'back on the first side (a spike)'}.`);
+              }
+            }
+          } catch {
+            failed++;
+          }
+          if (mine.length > 0 && mine.every((l) => l.crossedAt !== undefined && Date.now() - l.crossedAt >= 75_000)) break;
+          await sleep(2000);
+        }
+        tg.state(`LIVE: the watch ended. ${reads} reads of the real price, ${failed} failed, last price ${last}. Crossed: ${mine.filter((l) => l.crossedAt !== undefined).map((l) => `${l.side} ${l.level}`).join(', ') || 'none'}. Not crossed: ${mine.filter((l) => l.crossedAt === undefined).map((l) => `${l.side} ${l.level}`).join(', ') || 'none'}.`);
         continue;
       }
       if (line === '@during') continue;
@@ -358,7 +409,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
       } else {
         // "@forward:<text>" arrives as a message he forwarded. Days such as "{day+7}" are filled in from the day of the run.
         const fwd = line.startsWith('@forward:');
-        tg.say(expand(fwd ? line.slice(9) : line, today), fwd);
+        tg.say(await fillLive(expand(fwd ? line.slice(9) : line, today)), fwd);
       }
       sent++;
     }
@@ -369,6 +420,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     const jobs = store.pendingJobs();
     // Read back from the bot's own records (traps lane): what is armed, what fired, what waits for the brief.
     const kv = (k: string): string => store.getKv(k) ?? '(nothing)';
+    const skillsState = kv('skills') === '(nothing)' || kv('skills') === '[]' ? 'none' : kv('skills');
     const trapState = `Price traps in the bot's records now: ${kv('traps')}. Alerts written but not sent: ${kv('trap_alerts')}.`;
     const briefState = `Brief: last sent on ${kv('brief_last')}, set for ${kv('brief_time')}. News he follows: ${kv('news_topics')}. Lines held for the brief: ${kv('poll_waited')}.`;
     // What the bot wrote in its own log for this chat (kinds and counts, never his words): why a line got no answer is read here.
@@ -391,6 +443,8 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     if (checks.includes('facts')) tg.state(factState);
     if (checks.includes('drops')) tg.state(dropState);
     if (checks.includes('followups')) tg.state(followState);
+    // Skills: what he taught, read back from the bot's own records (names, when, steps), not from what the bot said.
+    if (checks.includes('skills')) tg.state(`Skills in the bot's own records now: ${skillsState}.`);
     if (checks.includes('traps')) tg.state(trapState);
     if (checks.includes('brief')) tg.state(`${briefState} ${trapState}`);
     if (tg.unknown.size) console.error(`  calls the recorder does not know: ${[...tg.unknown].join(', ')}`);
