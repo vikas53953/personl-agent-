@@ -59,7 +59,7 @@ import { checkSkill, dropSkill, findSkill, readSkills, saveSkill, skillSaid, ski
 import { readerClock } from './agent/reader.js';
 import { BlankPicture, BrowserSlow, NoBrowser, pageText } from './picture.js';
 import { BlankPdf, PDF_MAX, PdfCut, PdfNotA4, PdfTooBig, pdfFits, unlinked, type Printer } from './pdf.js';
-import { quietSaves, saidFor, withoutQuiet } from './memory.js';
+import { holdsSecret, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
   OWN_VOICE_NOTE,
@@ -2302,12 +2302,12 @@ export class App {
               ? `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry that time and nothing else about the day, the way a friend texts back ("done, 10am"). Nothing more is needed.`
               : `Done. The app shows him this under your reply: ${this.pokeTail('', own).join(' | ')}. So a word or two from you is enough ("done"): no time and no day from you, and nothing after it.`;
           // 25 Dec: a note kept or dropped is told in the reply's own words; the app adds its line only when the reply has none.
-          if ((kind === 'REMEMBER' || kind === 'FORGET') && done.every((l) => l.startsWith('Saved: ') || l.startsWith('Forgot: ')))
+          if ((kind === 'REMEMBER' || kind === 'FORGET') && done.every((l) => MEMORY_LINE.test(l) && !holdsSecret(l)))
             return `Done: ${done.join(' | ')}. Tell him so in a word or two of your own, the way a friend texts back ("noted", "got it", "gone"). Write no "Saved" or "Forgot" line, and no question or comment after it.`;
           return `Done. The app shows him this line under your reply, so do not repeat it: ${done.join(' | ')}. A word or two from you is enough, with no question or comment after it.`;
         }
         if (!outside) return done.length > 0 ? `Done. The app shows him this line under your reply, so do not repeat it: ${done.join(' | ')}` : 'Done, quietly or already. Say nothing about it.';
-        return `Text he did not write is in view, so the app went by his own words alone and did this: ${done.join(' | ') || 'what he asked, already done or kept quietly'}. Nothing else was changed. The app shows him those lines; do not repeat them.`;
+        return `Text he did not write is in view, so the app went by his own words alone and did this: ${done.join(' | ') || 'what he asked, already done or kept quietly'}. Nothing else was changed. ${this.feel.poke && done.length > 0 && done.every((l) => MEMORY_LINE.test(l) && !holdsSecret(l)) ? 'Tell him so in a word or two of your own' : 'The app shows him those lines; do not repeat them'}.`;
       }
       if (kind === 'REMIND') {
         const found = extractReminders(line, this.tz, this.now());
@@ -3653,26 +3653,24 @@ export class App {
    * A reminder's "Reminder set: ..." line is left out when it is the only reminder, for today, with no repeat and not
    * urgent, and the reply's own words carry its clock time. Any other reminder is shown the short way
    * ("tomorrow 9:00 am: pay rent"), with the time as the app stored it, so a wrong day or time is always seen.
-   * Every other line ("Saved: ...", "Stopped: ...") is shown as it is.
+   * Notes kept or dropped ("Saved: ...", "Forgot: ...") are left out when the reply has words, but for one that holds a secret.
+   * Every other line ("Stopped: ...", "not saved") is shown as it is.
    */
   private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[] }): string[] {
     const now = this.now();
     const byLine = new Map(own.set.map((r) => [confirmation(r, this.tz), r] as const));
     const alone = own.set.length === 1;
-    const did = own.lines.filter(Boolean);
-    // One change: a note kept, a note dropped, or one corrected (the old one dropped and the new one kept).
-    const oneChange = did.length === 1 || (did.length === 2 && did.some((l) => l.startsWith('Saved: ')) && did.some((l) => l.startsWith('Forgot: ')));
     const out: string[] = [];
-    for (const line of did) {
+    for (const line of own.lines.filter(Boolean)) {
       const r = byLine.get(line);
       if (!r) {
+        // Goal page v10, C1 (18 Dec 2026): no "Saved:" or "Forgot:" line. His memory changes silently and the reply's own
+        // words say so when he asked for it. Still shown: a line about a secret (never kept unseen), and any line when the
+        // reply has no words at all, so he is never left with nothing.
+        if (MEMORY_LINE.test(line) && text.trim() !== '' && !holdsSecret(line)) continue;
         // 18 Dec (page v10, C1 and G8): a reminder cancelled on his ask is told in the reply's own few words, not by a form line under it.
         // The chat the model reads keeps the line. With no words in the reply the line is shown, so a cancel is never silent.
         if (line.startsWith('Cancelled: ') && text.trim() !== '') continue;
-        // 25 Dec (his done line for the Poke look: no app lines in chat): a note kept or dropped on his ask is told the same way,
-        // in the reply's own few words. With no words in the reply the line is shown, so a save or a forget is never silent.
-        // Only when it is the one thing this turn did: a few words cannot be taken to tell two things.
-        if ((line.startsWith('Saved: ') || line.startsWith('Forgot: ')) && text.trim() !== '' && oneChange) continue;
         // 25 Dec (real run, C1): a brief time he asked for is confirmed once. When the reply's own words carry the new time,
         // the app's "Morning brief: 07:20." under it is a second confirm and is left out. A reply without the time keeps it.
         if (saysBriefTime(text, line)) continue;
