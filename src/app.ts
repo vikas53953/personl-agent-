@@ -2787,6 +2787,8 @@ export class App {
           /** A card of this task is up, or was: a task with no card is a lookup and gets the short limit. */
           let carded = false;
           let cardUp = false;
+          /** Set once this task asked for a key or for something that spends credits: nothing more of it runs. */
+          let closed: string | undefined;
           // One deadline for the whole of it, inside the time the brain waits for a tool. When it passes, or the run it belongs
           // to is over, the worker is ended and its card is closed: nothing of it goes on unseen after he was told it failed.
           const life = new AbortController();
@@ -2804,10 +2806,12 @@ export class App {
               clock: readerClock(this.now(), this.tz),
               gate: async (c) => {
                 if (!live()) return { allow: false, message: 'He stopped this. Do nothing more.' };
+                if (closed) return { allow: false, message: closed };
                 const v = judge(c.tool, picked.name);
                 const tool = parseTool(c.tool)?.tool ?? '';
                 if (v.kind === 'refuse') {
-                  this.store.audit('app', `${picked.label}: a call outside the task was refused`);
+                  this.store.audit('app', `${picked.label}: ${v.log ?? 'a call outside the task'} was refused`);
+                  if (v.stop) closed = v.why;
                   return { allow: false, message: v.why };
                 }
                 if (v.kind === 'look' && !askAll) {
