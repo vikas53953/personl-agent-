@@ -10,16 +10,23 @@ const base = [p(1, 0, 0), p(50, 1, 10, 'explorer.exe'), p(100, 50, 1000, 'node.e
 test('PR-1: a helper whose parent has gone is still traced to the run', () => {
   const f = new Family(100, { at: 1000, list: base });
   f.note({ at: 6000, list: [...base, p(200, 100, 2000), p(300, 200, 3000, 'claude.exe')] });
-  // The claude process has ended; the cmd it started and the bun under that were never seen with it.
-  const left = f.left({ at: 11_000, list: [...base, p(200, 100, 2000), p(400, 300, 7000, 'cmd.exe'), p(401, 400, 7100, 'bun.exe')] });
+  // The cmd came while the claude process was seen; by the next look the claude has gone.
+  f.note({ at: 8000, list: [...base, p(200, 100, 2000), p(300, 200, 3000, 'claude.exe'), p(400, 300, 7000, 'cmd.exe')] });
+  const left = f.left({ at: 13_000, list: [...base, p(200, 100, 2000), p(400, 300, 7000, 'cmd.exe'), p(401, 400, 9000, 'bun.exe')] });
   assert.deepEqual(left.map((x) => x.pid).sort(), [200, 400, 401]);
+});
+
+test('PR-1b: a parent seen later than the child started is proof enough, also when the child was missed', () => {
+  const f = new Family(100, { at: 1000, list: base });
+  f.note({ at: 6000, list: [...base, p(300, 100, 2000, 'claude.exe')] });
+  assert.deepEqual(f.left({ at: 11_000, list: [...base, p(400, 300, 5000, 'bun.exe')] }).map((x) => x.pid), [400]);
 });
 
 test('PR-2: programs that were there before, or belong to others, are never the run\'s', () => {
   const f = new Family(100, { at: 1000, list: base });
   const look = { at: 6000, list: [...base, p(500, 50, 2000, 'claude.exe'), p(501, 500, 2100, 'bun.exe')] };
   assert.deepEqual(f.left(look), []);
-  assert.deepEqual(f.strays(look), [], 'their parents are alive');
+  assert.deepEqual(f.strays(look), { likely: [], others: [] }, 'their parents are alive');
 });
 
 test('PR-3: a number given out again is another program', () => {
@@ -30,15 +37,41 @@ test('PR-3: a number given out again is another program', () => {
   assert.deepEqual(f.left(look), []);
 });
 
+test('PR-3b: a number given out again within seconds: his program is told at most, never taken', () => {
+  for (const reuser of [[p(300, 50, 8000, 'his.exe')], []]) {
+    const f = new Family(100, { at: 1000, list: base });
+    f.note({ at: 6000, list: [...base, p(300, 100, 2000, 'claude.exe')] });
+    const look = { at: 11_000, list: [...base, ...reuser, p(301, 300, 8500, 'bun.exe')] };
+    assert.deepEqual(f.left(look), []);
+    assert.deepEqual(f.strays(look).likely.map((x) => x.pid), reuser.length ? [] : [301]);
+  }
+});
+
+test('PR-3c: an old list that is read late does not make a gone parent look alive', () => {
+  const f = new Family(100, { at: 1000, list: base });
+  f.note({ at: 9000, list: [...base, p(300, 100, 2000, 'claude.exe')] });
+  f.note({ at: 6000, list: [...base, p(300, 100, 2000, 'claude.exe')] });
+  assert.deepEqual(f.left({ at: 12_000, list: [...base, p(301, 300, 9500)] }), []);
+  assert.deepEqual(f.left({ at: 12_000, list: [...base, p(302, 300, 8500)] }).map((x) => x.pid), [302]);
+});
+
 test('PR-4: a new helper without a parent that cannot be traced is told, not taken', () => {
   const f = new Family(100, { at: 1000, list: base });
   const look = { at: 60_000, list: [...base, p(700, 699, 30_000, 'bun.exe'), p(701, 699, 30_000, 'notepad.exe')] };
   assert.deepEqual(f.left(look), []);
-  assert.deepEqual(f.strays(look).map((x) => x.pid), [700]);
+  assert.deepEqual(f.strays(look).others.map((x) => x.pid), [700]);
+});
+
+test('PR-4b: the readers of the list are not counted as programs of the run', () => {
+  const f = new Family(100, { at: 1000, list: base });
+  f.note({ at: 6000, list: [...base, p(800, 100, 5000, 'powershell.exe'), p(801, 100, 5000, 'node.exe')] });
+  f.reader(800);
+  assert.equal(f.started, 1);
 });
 
 test('PR-5: the list is read line by line, names with spaces too', () => {
-  assert.deepEqual(parse('12 4 1700000000000 My App.exe\r\n.\r\nnoise\n'), [p(12, 4, 1700000000000, 'My App.exe')]);
+  assert.deepEqual(parse('@ 1700000000005\r\n12 4 1700000000000 My App.exe\r\nnoise\n'), { at: 1700000000005, list: [p(12, 4, 1700000000000, 'My App.exe')] });
+  assert.equal(parse('@ 1700000000005\r\n'), undefined, 'an empty list is no list');
 });
 
 const tool = fileURLToPath(new URL('../golden/programs.js', import.meta.url));

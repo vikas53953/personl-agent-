@@ -1,4 +1,4 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
@@ -110,8 +110,9 @@ function cleanup(): void {
   for (const bot of startedBots) {
     if (bot.exitCode !== null || bot.signalCode !== null || bot.pid === undefined) continue;
     late++;
-    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(bot.pid), '/T', '/F'], { stdio: 'ignore' });
-    else bot.kill('SIGKILL');
+    // What the bot itself had started is ended right after, by programs.finish().
+    programs.look();
+    bot.kill('SIGKILL');
   }
   console.log(`cleanup done, ${startedBots.length} trial bot(s) and ${recorders} recorder(s) stopped${late ? ` (${late} had to be ended at the very end)` : ''}`);
   // A run that leaves a program behind, or cannot tell, is not finished: its exit code says so.
@@ -128,10 +129,21 @@ function stopBot(bot: ChildProcess): Promise<void> {
   return new Promise((done) => {
     if (bot.exitCode !== null) return done();
     programs.look();
-    bot.once('exit', () => done());
-    // Windows has no gentle signal for a child: the whole tree is ended, so no model process is left behind.
-    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(bot.pid), '/T', '/F'], { stdio: 'ignore' });
-    else bot.kill('SIGINT');
+    // Whatever the bot had started is ended with it and does not wait for the end of a long run. By number and start time, not by
+    // a tree kill: Windows gives numbers out again, so a tree can hold a program that is not ours.
+    bot.once('exit', () => {
+      try {
+        const { found, left } = programs.sweep();
+        if (found > 0) console.error(`  ${found} helper(s) of this bot were still running and were ended${left.length > 0 ? `, ${left.length} could not be` : ''}`);
+      } catch (e) {
+        console.error(`  programs: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      // The list takes a moment in which this player stands still: that is not the PC's doing.
+      playerBeat = Date.now();
+      done();
+    });
+    // Windows has no gentle signal for a child.
+    bot.kill(process.platform === 'win32' ? 'SIGKILL' : 'SIGINT');
     setTimeout(() => {
       bot.kill('SIGKILL');
       done();

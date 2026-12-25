@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 //
 // Why: ending a bot with its process tree misses a program whose own parent has already gone. On 25 Dec 2026 that left 30 copies
 // of one helper running, with half the PC busy. So while a run goes on, every program that descends from it is written down
-// (number and start time), and at the end those still there are ended one by one. Nothing else on the PC is ever ended.
+// (number and start time), and at the end those still there are ended. Nothing else on the PC is ever ended: a program whose
+// descent is only likely (its parent had already gone at the last look) is told and left alone.
 //
 // The player (play.ts) uses this by itself. For any other test command:
 //   node dist/tests/golden/programs.js -- node dist/tests/real-ai/gate-rules.js
@@ -23,13 +24,14 @@ export interface Program {
 }
 
 export interface Look {
+  /** Just before the list was read, on the same clock as the start times. */
   at: number;
   list: Program[];
 }
 
 const POLL_MS = 5000;
-/** A child of a program that has gone since the last look can only have started before about this long after that look. */
-const GAP_MS = POLL_MS * 3;
+/** Longer than this without a list during the run: too much may have been missed to call it clean. */
+const BLIND_MS = 60_000;
 /** The kinds a test run starts. They are the ones counted and the ones looked at when a parentless one turns up. */
 const KINDS = ['bun', 'cmd', 'node', 'claude', 'chrome', 'chrome-headless-shell', 'msedge', 'python', 'python3'];
 
@@ -56,17 +58,26 @@ export class Family {
     return this.ours.size;
   }
 
-  /** The number of this file's own helper, which ends by itself and is not part of the run. */
-  skip?: number;
+  /** The numbers of this file's own list readers, which end by themselves and are not part of the run. */
+  private readonly readers = new Set<number>();
+
+  reader(pid: number): void {
+    this.readers.add(pid);
+    for (const [k, o] of this.ours) if (this.isReader(o.p)) this.ours.delete(k);
+  }
+
+  private isReader(p: Program): boolean {
+    return p.ppid === this.root.pid && this.readers.has(p.pid) && kind(p) === 'powershell';
+  }
 
   /** Writes down every program in this list that descends from the run, also through parents that have gone since. */
   note(look: Look): void {
     const alive = new Set(look.list.map(key));
-    for (const o of this.ours.values()) if (alive.has(key(o.p))) o.seen = look.at;
+    for (const o of this.ours.values()) if (alive.has(key(o.p))) o.seen = Math.max(o.seen, look.at);
     for (let grew = true; grew; ) {
       grew = false;
       for (const p of look.list) {
-        if (p.pid === this.skip || this.ours.has(key(p)) || this.known.has(key(p)) || !this.isChild(p, alive)) continue;
+        if (this.isReader(p) || this.ours.has(key(p)) || this.known.has(key(p)) || !this.isChild(p, alive)) continue;
         this.ours.set(key(p), { p, seen: look.at });
         grew = true;
       }
@@ -76,8 +87,9 @@ export class Family {
   private isChild(p: Program, alive: Set<string>): boolean {
     if (p.ppid === this.root.pid) return p.born >= this.root.born;
     for (const o of this.ours.values())
-      // A number given out again: the child is older than this parent, or came long after the parent had gone.
-      if (o.p.pid === p.ppid && p.born >= o.p.born && (alive.has(key(o.p)) || p.born <= o.seen + GAP_MS)) return true;
+      // Windows gives numbers out again, so the parent must surely have held its number when the child started: it is still
+      // there, or it was seen after that moment.
+      if (o.p.pid === p.ppid && p.born >= o.p.born && (alive.has(key(o.p)) || p.born <= o.seen)) return true;
     return false;
   }
 
@@ -87,13 +99,18 @@ export class Family {
     return look.list.filter((p) => this.ours.has(key(p)));
   }
 
-  /** New since the run began, of a kind tests start, with no parent any more, and not traced to the run. Told, never ended. */
-  strays(look: Look): Program[] {
+  /**
+   * New since the run began, of a kind tests start, with no parent any more, and not surely the run's. Told, never ended.
+   * `likely`: the parent's number was once held by a program of the run.
+   */
+  strays(look: Look): { likely: Program[]; others: Program[] } {
     const byPid = new Map(look.list.map((p) => [p.pid, p] as const));
-    return look.list.filter((p) => {
+    const all = look.list.filter((p) => {
       const parent = byPid.get(p.ppid);
       return !this.known.has(key(p)) && !this.ours.has(key(p)) && KINDS.includes(kind(p)) && (parent === undefined || parent.born > p.born || parent.pid === 1);
     });
+    const numbers = new Set([...this.ours.values()].map((o) => o.p.pid));
+    return { likely: all.filter((p) => numbers.has(p.ppid)), others: all.filter((p) => !numbers.has(p.ppid)) };
   }
 }
 
@@ -103,23 +120,44 @@ export function count(look: Look): string {
   return KINDS.filter((k) => n.has(k)).map((k) => `${k} ${n.get(k)}`).join(', ') || 'none';
 }
 
-/** One program per line: number, parent's number, start in ms, name. */
-export function parse(text: string): Program[] {
-  return text.split(/\r?\n/).flatMap((l) => {
+/** A first line "@ time", then one program per line: number, parent's number, start in ms, name. Undefined when it is not a whole list. */
+export function parse(text: string): Look | undefined {
+  const at = /^@ (\d+)\r?$/m.exec(text);
+  const list = text.split(/\r?\n/).flatMap((l) => {
     const m = /^(\d+) (\d+) (\d+) (.+)$/.exec(l.trim());
     return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), born: Number(m[3]), name: m[4]! }] : [];
   });
+  return at && list.length > 0 ? { at: Number(at[1]), list } : undefined;
 }
 
-const PS_LIST = `Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,Name | Where-Object { $_.ProcessId -ne $PID -and $_.CreationDate } | ForEach-Object { '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds(), $_.Name }`;
+const PS_LIST = `'@ ' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,Name | Where-Object { $_.ProcessId -ne $PID -and $_.CreationDate } | ForEach-Object { '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds(), $_.Name }`;
 const PS_ARGS = ['-NoProfile', '-NonInteractive', '-Command'];
 
-export function lookNow(): Look {
+/** Ends exactly these programs. On Windows each one is held first, its start time is compared, and only then is that same one ended. */
+function endThese(list: Program[], family: Family): void {
+  if (list.length === 0) return;
+  if (process.platform !== 'win32') {
+    for (const p of list)
+      try {
+        process.kill(p.pid, 'SIGKILL');
+      } catch {
+        // It ended by itself in between.
+      }
+    return;
+  }
+  const names = list.map((p) => `'${p.pid}:${p.born}'`).join(',');
+  const script = `foreach ($x in ${names}) { try { $n, $b = $x -split ':'; $q = [Diagnostics.Process]::GetProcessById([int]$n); $null = $q.Handle; if ([Math]::Abs(([DateTimeOffset]$q.StartTime).ToUnixTimeMilliseconds() - [long]$b) -le 2) { $q.Kill() } } catch { } }`;
+  const r = spawnSync('powershell.exe', [...PS_ARGS, script], { stdio: 'ignore', windowsHide: true, timeout: 60_000 });
+  if (r.pid) family.reader(r.pid);
+}
+
+export function lookNow(reader?: (pid: number) => void): Look {
   if (process.platform === 'win32') {
     const r = spawnSync('powershell.exe', [...PS_ARGS, PS_LIST], { encoding: 'utf8', windowsHide: true, timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
-    const list = parse(r.stdout ?? '');
-    if (list.length === 0) throw new Error('the list of programs could not be read');
-    return { at: Date.now(), list };
+    if (r.pid) reader?.(r.pid);
+    const look = parse(r.stdout ?? '');
+    if (!look) throw new Error('the list of programs could not be read');
+    return look;
   }
   // Start times here count from the machine's start, in hundredths of a second.
   const at = Number(readFileSync('/proc/uptime', 'utf8').split(' ')[0]) * 1000;
@@ -144,11 +182,13 @@ export class Watch {
   private sampler?: ChildProcess;
   private timer?: NodeJS.Timeout;
   private done = false;
+  private lastList = Date.now();
+  private blind = 0;
 
   constructor(private readonly say: (line: string) => void = console.log) {
     this.say(`programs before the run: ${count(this.before)}`);
     if (process.platform !== 'win32') {
-      this.timer = setInterval(() => this.family.note(lookNow()), POLL_MS);
+      this.timer = setInterval(() => this.take(lookNow()), POLL_MS);
       this.timer.unref();
       return;
     }
@@ -156,7 +196,7 @@ export class Watch {
     const loop = `while (Get-Process -Id ${process.pid} -ErrorAction SilentlyContinue) { ${PS_LIST}; '.'; Start-Sleep -Milliseconds ${POLL_MS} }`;
     this.sampler = spawn('powershell.exe', [...PS_ARGS, loop], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     this.sampler.on('error', () => this.say('programs: the list could not be followed during the run'));
-    this.family.skip = this.sampler.pid;
+    if (this.sampler.pid) this.family.reader(this.sampler.pid);
     this.sampler.unref();
     let text = '';
     const pipe = this.sampler.stdout!;
@@ -164,22 +204,46 @@ export class Watch {
     pipe.on('data', (d: string) => {
       text += d;
       for (let m = /^\.\r?\n/m.exec(text); m; m = /^\.\r?\n/m.exec(text)) {
-        const list = parse(text.slice(0, m.index));
+        const look = parse(text.slice(0, m.index));
         text = text.slice(m.index + m[0].length);
-        if (list.length > 0) this.family.note({ at: Date.now(), list });
+        if (look && !this.done) this.take(look);
       }
     });
     (pipe as unknown as { unref?: () => void }).unref?.();
+  }
+
+  private take(look: Look): void {
+    this.blind = Math.max(this.blind, Date.now() - this.lastList);
+    this.lastList = Date.now();
+    this.family.note(look);
+  }
+
+  private now(): Look {
+    return lookNow((pid) => this.family.reader(pid));
   }
 
   /** One look right now, before a bot is stopped: its helpers are all still there with their parents. */
   look(): void {
     if (this.done) return;
     try {
-      this.family.note(lookNow());
+      this.take(this.now());
     } catch (e) {
       this.say(`programs: ${e instanceof Error ? e.message : String(e)}`);
     }
+  }
+
+  /** Ends what the run started and is still there, and counts again. Between two chats too, so nothing piles up during a long run. */
+  sweep(): { look: Look; found: number; left: Program[] } {
+    let look = this.now();
+    let left = this.family.left(look);
+    const found = left.length;
+    for (let round = 0; round < 3 && left.length > 0; round++) {
+      endThese(left, this.family);
+      pause(500);
+      look = this.now();
+      left = this.family.left(look);
+    }
+    return { look, found, left };
   }
 
   /**
@@ -192,32 +256,19 @@ export class Watch {
     clearInterval(this.timer);
     this.sampler?.kill();
     try {
-      let look = lookNow();
-      let left = this.family.left(look);
-      const found = left.length;
-      for (let round = 0; round < 3 && left.length > 0; round++) {
-        // The list was read a moment ago and holds number and start time, so each one is surely the run's own.
-        for (const p of left) {
-          if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(p.pid), '/F'], { stdio: 'ignore', windowsHide: true });
-          else
-            try {
-              process.kill(p.pid, 'SIGKILL');
-            } catch {
-              // It ended by itself in between.
-            }
-        }
-        pause(1000);
-        look = lookNow();
-        left = this.family.left(look);
-      }
-      const strays = this.family.strays(look);
+      this.blind = Math.max(this.blind, Date.now() - this.lastList);
+      const { look, found, left } = this.sweep();
+      const { likely, others } = this.family.strays(look);
       this.say(`programs after the run: ${count(look)}`);
       this.say(`programs this run started: ${this.family.started} seen, ${found} still there at the end, ${left.length} left after clean-up`);
       const names = (l: Program[]): string => l.map((p) => `${p.name} ${p.pid}`).join(', ');
       if (left.length > 0) this.say(`NOT CLEAN, still running: ${names(left)}`);
-      if (strays.length > 0) this.say(`NOT CLEAN, new helpers without a parent, not traced to this run and not stopped: ${names(strays)}`);
-      if (left.length === 0 && strays.length === 0) this.say('CLEAN: nothing this run started is left');
-      return left.length === 0 && strays.length === 0;
+      if (likely.length > 0) this.say(`NOT CLEAN, most likely this run's but not sure, so not stopped: ${names(likely)}`);
+      if (others.length > 0) this.say(`note, new without a parent and not traced to this run, not stopped: ${names(others)}`);
+      if (this.blind > BLIND_MS) this.say(`NOT CLEAN, no list of programs for ${Math.round(this.blind / 1000)} s during the run: something may have been missed`);
+      const clean = left.length === 0 && likely.length === 0 && this.blind <= BLIND_MS;
+      if (clean) this.say('CLEAN: nothing this run started is left');
+      return clean;
     } catch (e) {
       this.say(`NOT CLEAN, could not check: ${e instanceof Error ? e.message : String(e)}`);
       return false;
