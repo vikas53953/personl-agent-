@@ -27,11 +27,22 @@ function table(head, rows) {
 
 const top = (counts, n = 15) => Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, n);
 const rel = (p) => path.relative(process.cwd(), p).split(path.sep).join('/');
-const data = read();
+// A key can sit in a file's name too: long runs of mixed letters and digits are hidden.
+const hide = (s) => String(s).replace(/[A-Za-z0-9_-]{20,}/g, (w) => (/\d/.test(w) && /[A-Za-z]/.test(w) ? '[hidden]' : w));
+
+// The shape each scanner writes when it really ran. Anything else counts as not run.
+const ran = {
+  lint: (d) => Array.isArray(d) && d.length > 0,
+  secrets: (d) => Array.isArray(d),
+  deps: (d) => !d.error && d.metadata?.vulnerabilities !== undefined && d.metadata.dependencies?.total > 0,
+  code: (d) => Array.isArray(d.runs) && d.runs.length > 0 && d.runs.every((r) => Array.isArray(r.results)),
+};
+const raw = read();
+const data = raw !== null && ran[kind]?.(raw) ? raw : null;
 
 if (data === null) {
   say(`## ${kind}: NOT RUN`);
-  say(`No readable result at \`${file}\`. Read this as "not run", never as "nothing found".`);
+  say(`No usable result at \`${file}\`. Read this as "not run", never as "nothing found".`);
 } else if (kind === 'lint') {
   const byRule = {};
   const byFile = {};
@@ -63,7 +74,6 @@ if (data === null) {
     x.name, x.severity, x.isDirect ? 'ours' : 'pulled in by another package', x.fixAvailable ? 'yes' : 'no',
   ]);
   if (rows.length) table(['Package', 'Severity', 'Whose', 'Fix available'], rows);
-  if (data.error) say(`The check itself reported a problem: ${data.error.summary ?? data.error.code ?? 'unknown'}. Read this as "not run".`);
 } else if (kind === 'secrets') {
   say(`## Secrets: ${data.length} possible key${data.length === 1 ? '' : 's'} in the history`);
   if (data.length) {
@@ -71,7 +81,7 @@ if (data === null) {
     say();
     const seen = {};
     for (const x of data) {
-      const k = `${x.RuleID} | ${x.File} | ${String(x.Commit ?? '').slice(0, 7)}`;
+      const k = `${x.RuleID} | ${hide(x.File)} | ${String(x.Commit ?? '').slice(0, 7)}`;
       seen[k] = (seen[k] ?? 0) + 1;
     }
     table(['Kind', 'File', 'Commit', 'Count'], top(seen, 50).map(([k, n]) => [...k.split(' | '), n]));
@@ -86,11 +96,9 @@ if (data === null) {
     say();
     table(['Kind', 'Count'], top(byRule, 30));
   }
-} else {
-  say(`Unknown report kind: ${kind}`);
 }
 
 const out = lines.join('\n') + '\n';
 process.stdout.write(out);
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out);
-if (data === null || (kind === 'deps' && data.error) || !['lint', 'deps', 'secrets', 'code'].includes(kind)) process.exitCode = 1;
+if (data === null) process.exitCode = 1;

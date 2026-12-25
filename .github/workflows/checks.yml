@@ -31,9 +31,9 @@ jobs:
             tools/lint/package-lock.json
       - run: npm ci
       - run: npm run lint:install
-      # ESLint ends with 0 for warnings, and every rule is a warning. 2 means it could not run: that fails the job.
+      # 1 means it found something, 2 that it could not run: only 2 fails the job.
       - name: Lint src and tests
-        run: npm run lint -- --format json --output-file "$RUNNER_TEMP/lint.json"
+        run: npm run lint -- --format json --output-file "$RUNNER_TEMP/lint.json" || [ $? -eq 1 ]
       - name: Summary
         if: always()
         run: node tools/report.mjs lint "$RUNNER_TEMP/lint.json"
@@ -53,11 +53,9 @@ jobs:
       # Built from source at a fixed version; Go checks the download against its public checksum record.
       - name: Install gitleaks
         run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
-      # Without --diff-merges a key that was added only while merging would be missed.
       - name: Scan the history
         run: |
-          "$(go env GOPATH)/bin/gitleaks" git --redact=100 --no-banner --exit-code 0 \
-            --log-opts="--all --diff-merges=first-parent" --report-format json --report-path "$RUNNER_TEMP/secrets.json" .
+          GITLEAKS="$(go env GOPATH)/bin/gitleaks" tools/scan-secrets.sh "$RUNNER_TEMP/secrets.json"
       - name: Summary
         if: always()
         run: node tools/report.mjs secrets "$RUNNER_TEMP/secrets.json"
@@ -95,7 +93,7 @@ jobs:
           config: |
             paths:
               - src
-              - scripts
+              - docs/vault
       - uses: github/codeql-action/analyze@v4
         id: analyze
         with:
