@@ -2494,6 +2494,8 @@ export class App {
           if (!this.reader) throw new ToolRefused('Web lookup is not available now. Say so if he asked for it.');
           const queries = (Array.isArray(a.queries) ? a.queries : typeof a.q === 'string' ? [a.q] : []).map((q) => s(q, MAX_QUERY)).filter(Boolean).slice(0, 3);
           if (queries.length === 0) throw new ToolRefused('No search words given.');
+          // Fixed words and a number: how many searches this call waits for (25 Dec: two side by side made a news answer wait for the slower one).
+          this.store.audit('web', `hands: web_search asked for ${queries.length} search${queries.length === 1 ? '' : 'es'}`);
           lookupGate('lookup', true);
           lineFor(name);
           const parts: string[] = [];
