@@ -43,7 +43,7 @@ import { ToolRefused } from './agent/hands-host.js';
 import { TELEGRAM_REACTIONS } from './channels/telegram.js';
 import type { Renderer } from './picture.js';
 import { BlankPicture, NoBrowser } from './picture.js';
-import { carries, echoes, linesToForget, recallNote, recallWithAfter } from './recall.js';
+import { carries, echoes, linesToForget, recallNote, recallWithAfter, withoutMatter } from './recall.js';
 import { asksToForget, holdsSecret, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
@@ -527,6 +527,8 @@ export class App {
   readonly gate: Gate;
   readonly approvals: Approvals;
   private queue: Promise<void> = Promise.resolve();
+  /** Things erased for good by the message being answered; the stored copy of the reply to it names none of them. */
+  private erasedNow: Array<{ fact: string; ask: string }> = [];
   private awaitingCode = new Set<string>();
   private tz: string;
   private slowMs: number;
@@ -1016,6 +1018,7 @@ export class App {
     // Hands: with HANDS_AT_ONCE runs in flight this message waits for one of them to end, before it is put in the chat.
     if (this.hands && !(await this.room(epoch))) return;
     this.store.addMessage(m.channel, { role: 'user', text: kept, ...(fwd ? { tainted: true } : {}) }, m.at);
+    this.erasedNow = [];
     this.of(m).rowIn = true;
     // Hands (M8): one agent run with real tools answers the message. Everything above (who may write, commands, sign-in codes, file checks) is unchanged.
     if (this.hands) return this.handsTurn(m, epoch, taken);
@@ -1382,6 +1385,11 @@ export class App {
     t.speech?.said.push(text);
     const sent = text;
     if (stored !== undefined) text = stored;
+    // A reply that confirms an erase is kept without any line that names the erased thing (run 5, 25 Dec 2026: "your pune secret is gone with it" stayed stored).
+    if (this.erasedNow.length > 0) {
+      text = withoutMatter(text, this.erasedNow.map((e) => e.fact), this.erasedNow[0]!.ask) || 'Erased it for good, as he asked.';
+      this.erasedNow = [];
+    }
     // An answer that takes the place of a "Searching..." line has not reached him until that line is rewritten.
     t.answered = t.status?.showing !== true;
     this.store.addMessage(m.channel, { role: 'assistant', text, ...(tainted ? { tainted: true } : {}) }, this.now());
@@ -1561,6 +1569,7 @@ export class App {
       // his on the same matter would be deleted with it.
       if (!wasAway.has(f.id)) hideFact(f);
       hideEchoes(f);
+      this.erasedNow.push({ fact: f.fact, ask: ownerText ?? '' });
       // His asking line goes only when it holds the matter itself ("erase that i earn 40 lakh"). A bare "erase it for good"
       // stays, so the chat still shows that he asked for it (rerun, 25 Dec 2026: with the line gone the model said it had erased on its own).
       if (askId !== undefined && carries(ownerText, f.fact)) this.store.hideLine(f.id, askId);

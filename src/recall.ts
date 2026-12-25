@@ -176,3 +176,11 @@ export function echoes(text: string, fact: string): boolean {
   const have = wordsOf(text);
   return terms.filter((t) => have.some((w) => meets(w, t))).length >= Math.min(3, terms.length);
 }
+
+/** Lines of Jigri's own reply that name any word of a matter he has just erased, other than words of his asking line. */
+export function withoutMatter(reply: string, facts: string[], ask: string): string {
+  const said = wordsOf(ask);
+  const terms = facts.flatMap(matterWords).filter((t) => !said.some((w) => meets(w, t)));
+  if (terms.length === 0) return reply;
+  return reply.split('\n').filter((line) => !wordsOf(line).some((w) => terms.some((t) => meets(w, t)))).join('\n');
+}

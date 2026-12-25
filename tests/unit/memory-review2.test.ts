@@ -297,3 +297,11 @@ test('R8: the answer to "forget that" is put away with his line, so an answer th
   await plain(k, 'tell me a joke', 'no');
   assert.ok(chat(k.store).some((x) => /tell me a joke/.test(x)) && chat(k.store).some((x) => x === 'assistant: no'), 'a later exchange was put away too');
 });
+
+test('R9 the stored copy of an erase reply names nothing of the erased thing', async () => {
+  const { withoutMatter } = await import('../../src/recall.js');
+  const fact = "i am thinking of quitting and joining my friend's startup in pune";
+  const out = withoutMatter("it's erased for good this time, can't be brought back\nyour pune secret is gone with it", [fact], 'now erase it for good');
+  assert.equal(out, "it's erased for good this time, can't be brought back");
+  assert.equal(withoutMatter('done, erased', [fact], 'now erase it for good'), 'done, erased');
+});
