@@ -116,7 +116,7 @@ test('A2 nothing is armed when his words do not ask, when the price is already p
   await s.app.idle();
   assert.match(answer, /^REFUSED: Nothing was armed: the app did not find him asking/);
 
-  s.brain.trap = 'TRAP {"what":"NIFTY","level":23000,"side":"above","line":"x"}';
+  s.brain.trap = 'TRAP {"what":"NIFTY","level":23000,"side":"above","dir":"ke upar","line":"x"}';
   s.hands.steps.push(async (call) => ((answer = await tryCall(call, 'set_trap', { what: 'NIFTY', level: 23000 })), 'ok'));
   await s.app.enqueue(msg(OWNER, 'nifty 23000 ke upar jaaye to batana'));
   await s.app.idle();
@@ -284,4 +284,33 @@ test('A7 after a brief time change the tool answer states when today\'s brief co
   await s.app.enqueue(msg(OWNER, 'send my morning brief at 7:20 from now on'));
   await s.app.idle();
   assert.match(answer, /comes at 07:20 today/);
+});
+
+test('A8 "24,000 तोड़े" with the price under it arms a rising alert even when the check reads it as falling; a way he did say is kept', async () => {
+  const s = await setup();
+  // The check's wrong reading of the 25 Dec real run: "below", with no word of his behind it.
+  s.brain.trap = 'TRAP {"what":"NIFTY","level":24000,"side":"below","dir":"","line":"Nifty ne 24,000 tod diya"}';
+  let answer = '';
+  s.hands.steps.push(async (call) => ((answer = await tryCall(call, 'set_trap', { what: 'NIFTY', level: 24000 })), 'ok'));
+  await s.app.enqueue(msg(OWNER, 'Nifty 24,000 तोड़े तो बताना'));
+  await s.app.idle();
+  assert.match(answer, /^Armed\./);
+  assert.equal(s.traps.armed()[0]?.side, 'above');
+
+  // A way made up by the check (the word is not in his message) is not believed either.
+  const t = await setup();
+  t.brain.trap = 'TRAP {"what":"NIFTY","level":24000,"side":"below","dir":"neeche","line":"x"}';
+  t.hands.steps.push(async (call) => ((answer = await tryCall(call, 'set_trap', { what: 'NIFTY', level: 24000 })), 'ok'));
+  await t.app.enqueue(msg(OWNER, 'nifty 24000 tode to batana'));
+  await t.app.idle();
+  assert.equal(t.traps.armed()[0]?.side, 'above');
+
+  // His own "neeche" with the price already under the level: nothing armed, he is told.
+  const u = await setup();
+  u.brain.trap = 'TRAP {"what":"NIFTY","level":24000,"side":"below","dir":"ke neeche","line":"x"}';
+  u.hands.steps.push(async (call) => ((answer = await tryCall(call, 'set_trap', { what: 'NIFTY', level: 24000 })), 'ok'));
+  await u.app.enqueue(msg(OWNER, 'nifty 24000 ke neeche jaaye to batana'));
+  await u.app.idle();
+  assert.match(answer, /already below 24,000/);
+  assert.equal(u.traps.armed().length, 0);
 });

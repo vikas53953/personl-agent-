@@ -443,7 +443,7 @@ const OWN_CONFIRM =
  * set right after a web answer too and still holds only his words.
  */
 const TRAP_CHECK =
-  'This is a check by the app, not a chat turn. Your earlier answers are hidden in this view; only the owner\'s own lines are shown. Write no directive line. Look at his LAST message only (his earlier lines are there just to tell what "it" or "that" means). For each price alert that last message asks for (to be told when an index, a share, a coin or a currency reaches, crosses or breaks a level), write one line, and nothing else:\nTRAP {"what":"<the name as a trader writes it: NIFTY, BANKNIFTY, SENSEX, RELIANCE, BTC, ETH, USDINR>","level":<the number, digits only>,"side":"above" | "below" | "any","line":"<the one short line he gets from you the moment it happens, in his language and script and in your voice, without the live price>"}\n"side" is "above" when he means it rising to the level, "below" when falling to it, "any" when he only says break, cross, touch or reach. 24k means 24000, 1 lakh means 100000. When his last message asks for no such alert, or a name or level is not clear from his lines, answer with the one word NO.';
+  'This is a check by the app, not a chat turn. Your earlier answers are hidden in this view; only the owner\'s own lines are shown. Write no directive line. Look at his LAST message only (his earlier lines are there just to tell what "it" or "that" means). For each price alert that last message asks for (to be told when an index, a share, a coin or a currency reaches, crosses or breaks a level), write one line, and nothing else:\nTRAP {"what":"<the name as a trader writes it: NIFTY, BANKNIFTY, SENSEX, RELIANCE, BTC, ETH, USDINR>","level":<the number, digits only>,"side":"above" | "below" | "any","dir":"<his exact word or words that say rising or falling, copied from his message; empty when there are none>","line":"<the one short line he gets from you the moment it happens, in his language and script and in your voice, without the live price>"}\n"side" is "above" only when his message has a word for rising to the level (above, over, up to, upar, ऊपर), "below" only when it has a word for falling to it (below, under, drops, falls, neeche, नीचे, gire, गिरे), and "any" when he only says break, cross, touch, reach or hit (tode, toote, तोड़े, टूटे, paar, पार): a level can be broken from either way, and the app knows the price now, you do not. 24k means 24000, 1 lakh means 100000. When his last message asks for no such alert, or a name or level is not clear from his lines, answer with the one word NO.';
 
 /** The same for the news he follows (law 4): the list is written from his own lines and the list he has now, never from what a run passed in. */
 const NEWS_CHECK = (now: string[]): string =>
@@ -2751,7 +2751,12 @@ export class App {
           const price = first.price;
           // A level several times away from the price is a mix-up of names or units ("gold 75,000" against a dollar price), not a trap.
           if (found.level > price * 3 || found.level < price / 3) return `Nothing was armed: ${sym.shown} is at ${showPrice(price)} right now, very far from ${showPrice(found.level)}. He may mean another price or unit. Ask him in one line.`;
-          const side: TrapSide = found.side ?? (price < found.level ? 'above' : 'below');
+          // A way (above or below) is taken from the check only when it rests on a word of his own that is really in his
+          // message. Otherwise the price now decides: "24,000 तोड़े" with the price under it can only mean rising to it.
+          // (25 Dec real run: the check read "तोड़े" as falling, and nothing was armed.)
+          const flat = (t: string) => t.toLowerCase().replace(/\s+/g, ' ');
+          const stated = found.side !== undefined && found.dir !== undefined && flat(ownerText).includes(flat(found.dir));
+          const side: TrapSide = stated && found.side ? found.side : price < found.level ? 'above' : 'below';
           if (price === found.level || (side === 'above' ? price > found.level : price < found.level)) {
             return `Nothing was armed: ${sym.shown} is at ${showPrice(price)} right now, already ${side === 'above' ? 'above' : 'below'} ${showPrice(found.level)}. Tell him that in one line and ask which level he wants instead.`;
           }
@@ -4289,11 +4294,11 @@ export class App {
   }
 }
 
-type AskedTrap = { what: string; level: number; side?: TrapSide; line: string };
+type AskedTrap = { what: string; level: number; side?: TrapSide; dir?: string; line: string };
 
 /** One TRAP line of the own-words check. Undefined for anything out of shape. */
 function oneTrap(json: string): AskedTrap | undefined {
-  let v: { what?: unknown; level?: unknown; side?: unknown; line?: unknown };
+  let v: { what?: unknown; level?: unknown; side?: unknown; dir?: unknown; line?: unknown };
   try {
     v = JSON.parse(json) as typeof v;
   } catch {
@@ -4305,7 +4310,8 @@ function oneTrap(json: string): AskedTrap | undefined {
   const line = typeof v.line === 'string' ? clean(v.line).replace(/\b(?:https?:\/\/|www\.)\S+/gi, '').replace(/\s+/g, ' ').trim().slice(0, TRAP_LIMITS.line) : '';
   if (!what || !Number.isFinite(level) || level <= 0 || !line) return undefined;
   const side = v.side === 'above' || v.side === 'below' ? v.side : undefined;
-  return { what, level, ...(side ? { side } : {}), line };
+  const dir = typeof v.dir === 'string' ? v.dir.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+  return { what, level, ...(side ? { side } : {}), ...(side && dir ? { dir } : {}), line };
 }
 
 /** Every TRAP line of the own-words check, at most 5. Empty for NO, or when nothing is in shape. */
