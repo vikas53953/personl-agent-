@@ -128,12 +128,49 @@ test('P-4: a time in the reply that is not the stored one does not hide the app\
   assert.deepEqual(texts(), ['done, 11am', '10:00 am']);
 });
 
-test('P-5: a fact he asked to keep still gets the app\'s own line', async () => {
-  const { app, hands, brain, texts } = await paired();
+test('P-5: a fact he asked to keep gets the app\'s own line only when the reply has no words of its own (25 Dec: no app lines in chat)', async () => {
+  const silent = await paired();
+  silent.brain.script.push('[[REMEMBER {"fact":"Favourite number is 47."}]]');
+  silent.hands.steps.push(async (call) => (await call('remember', { fact: 'Favourite number is 47.' }), ''));
+  await silent.app.enqueue(say('remember my favourite number is 47'));
+  assert.deepEqual(silent.texts(), ['Saved: Favourite number is 47.'], 'a save with no words is never silent');
+
+  const { app, hands, brain, texts, store } = await paired();
   brain.script.push('[[REMEMBER {"fact":"Favourite number is 47."}]]');
-  hands.steps.push(async (call) => (await call('remember', { fact: 'Favourite number is 47.' }), ''));
+  let result = '';
+  hands.steps.push(async (call) => ((result = await call('remember', { fact: 'Favourite number is 47.' })), 'noted, 47'));
   await app.enqueue(say('remember my favourite number is 47'));
-  assert.ok(texts().some((t) => /^Saved: /.test(t)));
+  assert.deepEqual(texts(), ['noted, 47']);
+  assert.match(result, /Saved: Favourite number is 47\..*few words of your own/, 'the model is told to say it itself');
+  assert.equal(store.facts().length, 1);
+  assert.ok(chat(store).some((t) => t.includes('Saved: Favourite number is 47.')), 'the chat the model reads keeps the full line');
+});
+
+test('P-5b: a note he asks to drop is told in the reply\'s words; with no words the "Forgot:" line is shown', async () => {
+  const { app, hands, brain, texts, store } = await paired();
+  store.addFact('Car service is due on 14 March.', T0);
+  brain.script.push('[[FORGET {"n":1}]]');
+  hands.steps.push(async (call) => (await call('forget', { n: 1 }), 'gone'));
+  await app.enqueue(say('forget the car service thing'));
+  assert.deepEqual(texts(), ['gone']);
+  assert.equal(store.facts().length, 0);
+
+  const silent = await paired();
+  silent.store.addFact('Car service is due on 14 March.', T0);
+  silent.brain.script.push('[[FORGET {"n":1}]]');
+  silent.hands.steps.push(async (call) => (await call('forget', { n: 1 }), ''));
+  await silent.app.enqueue(say('forget the car service thing'));
+  // Memory lane: the line never repeats the thing he took back.
+  assert.deepEqual(silent.texts(), ['Forgot: one thing, as you asked.']);
+});
+
+test('P-5c: a refused save still tells him: the "not saved" line is never hidden', async () => {
+  const { app, hands, brain, texts, store } = await paired();
+  brain.script.push('ok');
+  hands.steps.push(async (call) => (await call('remember', { fact: 'ATM PIN is 4321.' }).catch((e: Error) => e.message), 'noted'));
+  await app.enqueue(say('remember my atm pin is 4321'));
+  assert.equal(store.facts().length, 0);
+  assert.ok(!texts().some((t) => /^Saved: /.test(t)));
 });
 
 test('P-6: an answer right under its own message is not quoted; one he has written past is', async () => {

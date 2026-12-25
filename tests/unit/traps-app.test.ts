@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { App } from '../../src/app.js';
+import { App, saysBriefTime } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { Scheduler } from '../../src/scheduler.js';
 import { Friend } from '../../src/followups.js';
@@ -14,6 +14,8 @@ import type { BrainOptions, BrainReply, ChatTurn } from '../../src/types.js';
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
+import { GoogleAuth } from '../../src/google/oauth.js';
+import { FakeGoogle } from './google-fake.js';
 
 // Pre-checks of the wiring with a scripted model. The proof is the golden chats 31 to 36 on the real bot.
 const OWNER = '1001';
@@ -67,7 +69,7 @@ class OneFeed implements PriceFeed {
   }
 }
 
-async function setup(start = '2026-12-18T05:00:00Z') {
+async function setup(start = '2026-12-18T05:00:00Z', feel: Feel = LIVE) {
   let t = new Date(start).getTime();
   const now = () => new Date(t);
   const store = new Store(':memory:');
@@ -77,7 +79,7 @@ async function setup(start = '2026-12-18T05:00:00Z') {
   const channel = new PhotoChannel();
   const feed = new OneFeed(now);
   const traps = new Traps(store, feed, now, shownSymbol);
-  const app = new App(store, brain, channel, now, { timeZone: TZ, feel: LIVE, hands, traps, feed, poll: true });
+  const app = new App(store, brain, channel, now, { timeZone: TZ, feel, hands, traps, feed, poll: true });
   await app.start();
   const code = app.gate.newPairingCode();
   await app.enqueue(msg(OWNER, '/start'));
@@ -313,4 +315,77 @@ test('A8 "24,000 तोड़े" with the price under it arms a rising alert ev
   await u.app.idle();
   assert.match(answer, /already below 24,000/);
   assert.equal(u.traps.armed().length, 0);
+});
+
+test('A9 a brief time change is confirmed once: the app line is left out when the reply says the time, kept when it does not', async () => {
+  assert.equal(saysBriefTime('done, 7:20 from today', 'Morning brief: 07:20.'), true);
+  assert.equal(saysBriefTime('ho gaya, kal se 07.20 pe', 'Morning brief: 07:20.'), true);
+  assert.equal(saysBriefTime('done', 'Morning brief: 07:20.'), false);
+  assert.equal(saysBriefTime('done, 17:20 it is', 'Morning brief: 07:20.'), false);
+  assert.equal(saysBriefTime('done, 7:25', 'Morning brief: 07:20.'), false);
+  assert.equal(saysBriefTime('8 baje se aayega', 'Morning brief: 08:00.'), true);
+  assert.equal(saysBriefTime('done, 8am', 'Morning brief: 08:00.'), true);
+  assert.equal(saysBriefTime('done, 18am', 'Morning brief: 08:00.'), false);
+  assert.equal(saysBriefTime('7:20 it is', 'Morning brief: 07:20, weather for Delhi.'), false);
+  assert.equal(saysBriefTime('', 'Morning brief: 07:20.'), false);
+
+  const s = await setup('2026-12-18T01:31:00Z', { ...LIVE, poke: true }); // 7:01 am IST
+  s.brain.trap = 'YES';
+  s.hands.steps.push(async (call) => ((await tryCall(call, 'set_brief', { time: '07:20' })), 'done, 7:20 from today'));
+  await s.app.enqueue(msg(OWNER, 'send my morning brief at 7:20 from now on'));
+  await s.app.idle();
+  assert.deepEqual(s.channel.sent.map((x) => x.text), ['done, 7:20 from today']);
+  s.channel.sent.length = 0;
+  s.hands.steps.push(async (call) => ((await tryCall(call, 'set_brief', { time: '07:40' })), 'done'));
+  await s.app.enqueue(msg(OWNER, 'make the brief 7:40'));
+  await s.app.idle();
+  assert.match(s.channel.sent.map((x) => x.text).join('\n'), /Morning brief: 07:40\./);
+});
+
+test('A10 the picture brief: an empty day with Google connected sends nothing, and a day with only a birthday is told', async () => {
+  const birthday = { summary: "Asha's birthday", start: { date: '2026-12-18' }, end: { date: '2026-12-19' } };
+  for (const c of [
+    { events: [], reply: '', photos: [], texts: [] },
+    { events: [birthday], reply: '<caption>Asha ka birthday hai</caption><text>Asha birthday</text><page><html><body>d</body></html></page>', photos: ['Asha ka birthday hai'], texts: [] },
+    { events: [birthday], reply: 'down', photos: [], texts: ["All day: Asha's birthday."] },
+  ]) {
+    let t = new Date('2026-12-18T01:55:00Z'); // 7:25 am IST
+    const now = () => t;
+    const store = new Store(':memory:');
+    store.setOwner('telegram', OWNER, t);
+    store.setKv('google_refresh', 'FAKE-REFRESH-1');
+    const g = new FakeGoogle();
+    g.events = c.events;
+    g.mails = [];
+    const writer = new FakeBrain();
+    writer.fail = c.reply === 'down';
+    writer.script.push(c.reply);
+    const channel = new PhotoChannel();
+    const board = new Dashboard(store, writer, TZ, now, { google: new GoogleAuth(store, 'test-client-id', 'test-client-secret', g.fetch, now), picture: async () => new Uint8Array([9]) });
+    const sched = new Scheduler(store, channel, TZ, now, undefined, undefined, { dashboard: board });
+    await sched.tick(); // written ahead of its time
+    await sched.briefDone();
+    t = new Date('2026-12-18T02:00:30Z'); // 7:30
+    await sched.tick();
+    assert.deepEqual(channel.photos.map((p) => p.caption), c.photos);
+    assert.deepEqual(channel.sent.map((m) => m.text), c.texts);
+    assert.equal(writer.calls.length, c.reply ? 1 : 0, 'the model is asked only when there is something to tell');
+    assert.ok(g.calls.some((x) => x.url.includes('/calendar/')), 'the calendar was really read');
+    assert.equal(store.getKv('brief_last'), '2026-12-18', 'the day is marked');
+    if (c.reply) assert.match(writer.notes[0] ?? '', /Asha's birthday/);
+  }
+});
+
+test('A11 the picture brief with no model never says "No meetings today." or a mail count of 0', async () => {
+  const s = await setup();
+  s.store.setKv('google_refresh', 'FAKE-REFRESH-1');
+  s.store.addMessage('telegram', { role: 'user', text: 'hey' }, new Date(s.now().getTime() - 60_000));
+  const g = new FakeGoogle();
+  g.events = [];
+  g.mails = [];
+  const down = new FakeBrain();
+  down.fail = true;
+  const board = new Dashboard(s.store, down, TZ, s.now, { google: new GoogleAuth(s.store, 'test-client-id', 'test-client-secret', g.fetch, s.now) });
+  assert.equal(await board.compose(), undefined);
+  assert.equal(down.calls.length, 1);
 });

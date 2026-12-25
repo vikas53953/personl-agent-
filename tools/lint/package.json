@@ -1,0 +1,12 @@
+{
+  "name": "personal-agent-lint",
+  "private": true,
+  "description": "Lint tools, kept apart from the bot's own packages so that adding them changes nothing the bot runs on.",
+  "type": "module",
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.77.0"
+  }
+}

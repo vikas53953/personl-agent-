@@ -10,6 +10,7 @@ import { Standin } from './standin.js';
 import { timing, type Transcript } from './transcript.js';
 import { Store } from '../../src/store.js';
 import { checkOggOpus } from '../../src/voice/audio.js';
+import { FreeFeed } from '../../src/price-feed.js';
 
 // node dist/tests/golden/play.js <out folder> [--chats 1,2,8] [--runs 3] [--warm 45]
 //
@@ -46,8 +47,17 @@ if (args.includes('--help') || args.includes('-h')) {
   console.log(HELP);
   process.exit(0);
 }
+/** Photos and files he sends in a chat are kept in tests/golden/fixtures (made-up content only, nothing of his). */
+const FIXTURES = fileURLToPath(new URL('../../../tests/golden/fixtures/', import.meta.url));
+const MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf', csv: 'text/csv', txt: 'text/plain', yaml: 'application/yaml', yml: 'application/yaml', json: 'application/json', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+/** "@photo:<file> <caption>" and "@file:<file> <caption>": the file must be in the fixtures folder. */
+const sentFile = (line: string): { as: 'photo' | 'document'; name: string; caption: string } | undefined => {
+  const m = /^@(photo|file):(\S+)(?:\s+([\s\S]+))?$/.exec(line);
+  return m ? { as: m[1] === 'photo' ? 'photo' : 'document', name: m[2]!, caption: m[3] ?? '' } : undefined;
+};
+const hasFiles = (c: GoldenChat): boolean => c.send.every((s) => { const f = sentFile(s); return !f || existsSync(join(FIXTURES, f.name)); });
 if (args.includes('--list')) {
-  for (const c of CHATS) console.log(`${String(c.n).padStart(2)}  ${c.needs === 'speech' ? 'by number only  ' : c.needs || c.send.some((l) => /^@photo/.test(l) || (l.startsWith('@script:') && !SCRIPTS[l.slice(8)])) ? 'not playable yet' : 'playable        '}  ${JSON.stringify(c.send[0])}${c.send.length > 1 ? ` (+${c.send.length - 1} more)` : ''}`);
+  for (const c of CHATS) console.log(`${String(c.n).padStart(2)}  ${c.needs === 'speech' ? 'by number only  ' : c.needs || !hasFiles(c) || c.send.some((l) => l.startsWith('@script:') && !SCRIPTS[l.slice(8)]) ? 'not playable yet' : 'playable        '}  ${JSON.stringify(c.send[0])}${c.send.length > 1 ? ` (+${c.send.length - 1} more)` : ''}`);
   process.exit(0);
 }
 if (!out) {
@@ -58,9 +68,9 @@ const runs = Math.max(1, Number(opt('runs', '1')));
 const warmS = Math.max(0, Number(opt('warm', '45')));
 
 /** Chats the player can send today: typed lines only, and nothing that needs a source that is not connected. */
-const playable = (c: GoldenChat): boolean => !c.needs && c.send.every((s) => !/^@photo/.test(s) && (!s.startsWith('@script:') || SCRIPTS[s.slice(8)] !== undefined));
+const playable = (c: GoldenChat): boolean => !c.needs && hasFiles(c) && c.send.every((s) => !s.startsWith('@script:') || SCRIPTS[s.slice(8)] !== undefined);
 /** A voice chat needs a speech service set in .env and its clip on this computer, so it is played only when asked for by number. */
-const byNumber = (c: GoldenChat): boolean => c.needs === 'speech' && c.send.every((s) => !/^@photo/.test(s) && (!s.startsWith('@script:') || SCRIPTS[s.slice(8)] !== undefined));
+const byNumber = (c: GoldenChat): boolean => c.needs === 'speech' && hasFiles(c) && c.send.every((s) => !s.startsWith('@script:') || SCRIPTS[s.slice(8)] !== undefined);
 /** A long chat kept as a script, or one that restarts the bot (memory lane): played only when asked for by number, never in the default set. */
 const long = (c: GoldenChat): boolean => c.send.some((s) => s.startsWith('@script:') || s === '@restart');
 /** Chats from this number on belong to one lane (his world 30s and 40s, traps 50s, memory 60s, voice 70s) and may need that lane's code: played only when named with --chats. */
@@ -175,13 +185,23 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     if (first) prices[first[1]!] = Number(first[2]);
   }
   writeFileSync(pricesFile, JSON.stringify(prices));
+  // "@clock:+7h" moves the trial bot's clock on (src/main.ts reads this file), so hours of quiet pass in a moment.
+  const clockFile = join(data, 'trial-clock');
+  let moved = 0;
   const tg = new Standin(dir);
+  if (c.send.some((l) => l.startsWith('@clock:'))) {
+    // His messages then carry the trial's time as their date, as they would on a real day (the bot keeps that date as "when he last wrote").
+    const hour = Number(c.env?.AGENT_TRIAL_HOUR ?? process.env.AGENT_TRIAL_HOUR ?? '10');
+    const want = new Date();
+    want.setHours(hour, 0, 0, 0);
+    tg.shift = want.getTime() - Date.now();
+  }
   const api = await tg.start();
   let printed = '';
   let errors = '';
   const boot = (): ChildProcess => {
     const b = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', ...(process.env.GOLDEN_NODE_ARGS?.trim().split(/\s+/).filter(Boolean) ?? []), main], {
-      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: data, AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, ...(c.env ?? {}) },
+      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: data, AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, AGENT_TRIAL_CLOCK: clockFile, ...(c.env ?? {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     startedBots.push(b);
@@ -245,6 +265,22 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     }
     const checks: string[] = [];
     let sent = 0;
+    // Traps lane, the live check: levels written into his lines from the real price at that moment ("{live:binance:BTCUSDT+0.05%}"),
+    // and the player's own watch of that real price ("@live:<symbol>:<seconds>"), so the seconds from a real crossing to his message can be read.
+    const liveFeed = new FreeFeed();
+    const liveLevels: { symbol: string; level: number; side: 'above' | 'below'; from: number; crossedAt?: number; held?: boolean }[] = [];
+    const fillLive = async (text: string): Promise<string> => {
+      let out = text;
+      for (const m of text.matchAll(/\{live:([^{}]+?)([+-]\d+(?:\.\d+)?)%\}/g)) {
+        const q = await liveFeed.quote(m[1]!);
+        const pct = Number(m[2]);
+        const level = Math.round(q.price * (1 + pct / 100));
+        liveLevels.push({ symbol: m[1]!, level, side: pct >= 0 ? 'above' : 'below', from: q.price });
+        tg.state(`LIVE: the real price of ${m[1]} read ${q.price} now; the level ${level} (${pct >= 0 ? 'above' : 'below'}, ${m[2]}%) was written into his next line.`);
+        out = out.replace(m[0], String(level));
+      }
+      return out;
+    };
     // A script chat is its lines, written out (tests/golden/memory-script.ts).
     const send = c.send.flatMap((l) => (l.startsWith('@script:') ? SCRIPTS[l.slice(8)]!() : [l]));
     for (const [i, line] of send.entries()) {
@@ -277,8 +313,53 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         tg.state(`The price of ${price[1]} was set to ${price[2]} now.`);
         continue;
       }
+      const clock = /^@clock:\+(\d+)(h|m)$/.exec(line);
+      if (clock) {
+        const ms = Number(clock[1]) * (clock[2] === 'h' ? 3_600_000 : 60_000);
+        moved += ms;
+        tg.shift += ms;
+        writeFileSync(clockFile, String(moved));
+        tg.state(`The clock was moved on by ${clock[1]} ${clock[2] === 'h' ? 'hour(s)' : 'minute(s)'} now, as if that long had passed with nothing said.`);
+        // The bot reads the file at most once a second.
+        await sleep(1500);
+        continue;
+      }
       if (line === '@rest') {
         if (sent > 0) await rest(tg, data);
+        continue;
+      }
+      const live = /^@live:(.+):(\d+)$/.exec(line);
+      if (live) {
+        // The player reads the real price itself every 2 s and notes the moment each level is crossed, and 25 s later
+        // whether the price is still beyond it (a crossing that held) or went back (a spike). It ends 75 s after the
+        // last level was crossed, or when the seconds run out.
+        const mine = liveLevels.filter((l) => l.symbol === live[1]);
+        const until = Date.now() + Number(live[2]) * 1000;
+        const beyond = (l: (typeof mine)[number], p: number) => (l.side === 'above' ? p >= l.level : p <= l.level);
+        let reads = 0;
+        let failed = 0;
+        let last = NaN;
+        tg.state(`LIVE: watching the real price of ${live[1]} for up to ${live[2]} s. Levels: ${mine.map((l) => `${l.side} ${l.level}`).join(', ') || 'none'}.`);
+        while (Date.now() < until) {
+          try {
+            last = (await liveFeed.quote(live[1]!)).price;
+            reads++;
+            for (const l of mine) {
+              if (l.crossedAt === undefined && beyond(l, last)) {
+                l.crossedAt = Date.now();
+                tg.state(`LIVE CROSSING: the real price of ${l.symbol} read ${last}, ${l.side} the level ${l.level}, now.`);
+              } else if (l.crossedAt !== undefined && l.held === undefined && Date.now() - l.crossedAt >= 25_000) {
+                l.held = beyond(l, last);
+                tg.state(`LIVE: 25 s after crossing ${l.level} the real price reads ${last}: ${l.held ? 'still beyond the level (the crossing held)' : 'back on the first side (a spike)'}.`);
+              }
+            }
+          } catch {
+            failed++;
+          }
+          if (mine.length > 0 && mine.every((l) => l.crossedAt !== undefined && Date.now() - l.crossedAt >= 75_000)) break;
+          await sleep(2000);
+        }
+        tg.state(`LIVE: the watch ended. ${reads} reads of the real price, ${failed} failed, last price ${last}. Crossed: ${mine.filter((l) => l.crossedAt !== undefined).map((l) => `${l.side} ${l.level}`).join(', ') || 'none'}. Not crossed: ${mine.filter((l) => l.crossedAt === undefined).map((l) => `${l.side} ${l.level}`).join(', ') || 'none'}.`);
         continue;
       }
       if (line === '@during') continue;
@@ -296,6 +377,13 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         }
         continue;
       }
+      const stranger = /^@stranger:(.+)$/.exec(line);
+      if (stranger) {
+        // Not a line of his: someone else writes from another account. The chat goes on without waiting for an answer to it.
+        tg.sayStranger(stranger[1]!);
+        await sleep(SETTLE_MS);
+        continue;
+      }
       if (line.startsWith('@check:')) {
         checks.push(line.slice(7));
         continue;
@@ -308,7 +396,11 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         else await rest(tg, data);
       }
       const voice = /^@voice:(\S+)\s+(.+)$/.exec(line);
-      if (voice) {
+      const file = sentFile(line);
+      if (file) {
+        const bytes = new Uint8Array(readFileSync(join(FIXTURES, file.name)));
+        tg.sayFile(file.as, bytes, file.name, MIME[file.name.split('.').pop()!.toLowerCase()] ?? 'application/octet-stream', expand(file.caption, today));
+      } else if (voice) {
         // A real recording of the words, kept on this computer only (never in the repository: it can be his own voice).
         const clip = resolve(process.env.GOLDEN_CLIPS?.trim() || 'golden-clips', voice[1]!);
         if (!existsSync(clip)) throw new Error(`no voice clip at ${clip}: record "${voice[2]}" as a Telegram voice note (Ogg Opus) and save it there`);
@@ -319,7 +411,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
       } else {
         // "@forward:<text>" arrives as a message he forwarded. Days such as "{day+7}" are filled in from the day of the run.
         const fwd = line.startsWith('@forward:');
-        tg.say(expand(fwd ? line.slice(9) : line, today), fwd);
+        tg.say(await fillLive(expand(fwd ? line.slice(9) : line, today)), fwd);
       }
       sent++;
     }
@@ -330,10 +422,17 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     const jobs = store.pendingJobs();
     // Read back from the bot's own records (traps lane): what is armed, what fired, what waits for the brief.
     const kv = (k: string): string => store.getKv(k) ?? '(nothing)';
+    const skillsState = kv('skills') === '(nothing)' || kv('skills') === '[]' ? 'none' : kv('skills');
     const trapState = `Price traps in the bot's records now: ${kv('traps')}. Alerts written but not sent: ${kv('trap_alerts')}.`;
     const briefState = `Brief: last sent on ${kv('brief_last')}, set for ${kv('brief_time')}. News he follows: ${kv('news_topics')}. Lines held for the brief: ${kv('poll_waited')}.`;
     // What the bot wrote in its own log for this chat (kinds and counts, never his words): why a line got no answer is read here.
     const audit = store.auditRows().map((r) => `${r.at} ${r.kind} ${r.detail}`);
+    // What it keeps about him, read back from its own records (the stored notes, not what it said about them).
+    const factState = `Notes the bot keeps about him now: ${store.facts().map((f) => `"${f.fact}"`).join('; ') || 'none'}.`;
+    const dropState = `Messages from accounts that are not his, dropped unanswered (the bot's own log): ${store.auditRows().filter((r) => r.kind === 'drop').map((r) => r.detail).join('; ') || 'none'}.`;
+    // App calls: which app and tool, looked or refused. Names of tools only; the log never holds what an app returned.
+    const appState = `App calls in the bot's own log: ${store.auditRows().filter((r) => r.kind === 'app').map((r) => r.detail).join('; ') || 'none'}.`;
+    const followState = `Follow-ups planned now: ${store.pendingFollowups().map((f) => `"${f.text}" at ${f.dueAt.toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}`).join('; ') || 'none'}.`;
     store.close();
     writeFileSync(join(dir, `jigri-${String(c.n).padStart(2, '0')}.log.txt`), [`ended: ${end}`, ...audit, '--- what the bot printed ---', printed.replace(/^\s{4}\d{6}\s*$/m, '    <code>'), errors].join('\n'));
     if (checks.includes('reminders')) {
@@ -344,6 +443,13 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     }
     // His own world: the rows themselves, read back from the bot's database (the stored value, not what the bot said about it).
     for (const table of ['trades', 'dates']) if (checks.includes(table)) tg.state(`${table === 'trades' ? 'Trades' : 'Yearly days'} in the bot's own records now: ${rows(join(data, 'agent.sqlite'), table)}.`);
+    if (checks.includes('checkin')) tg.state(`Check-in: last sent on ${kv('checkin_last')}, its words: ${kv('checkin_last_text')}.`);
+    if (checks.includes('facts')) tg.state(factState);
+    if (checks.includes('drops')) tg.state(dropState);
+    if (checks.includes('apps')) tg.state(appState);
+    if (checks.includes('followups')) tg.state(followState);
+    // Skills: what he taught, read back from the bot's own records (names, when, steps), not from what the bot said.
+    if (checks.includes('skills')) tg.state(`Skills in the bot's own records now: ${skillsState}.`);
     if (checks.includes('traps')) tg.state(trapState);
     if (checks.includes('brief')) tg.state(`${briefState} ${trapState}`);
     if (tg.unknown.size) console.error(`  calls the recorder does not know: ${[...tg.unknown].join(', ')}`);

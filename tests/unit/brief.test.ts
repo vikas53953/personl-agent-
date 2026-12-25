@@ -80,7 +80,7 @@ async function setup(opts: { google?: boolean; city?: string | null; modelMs?: n
 
 const audit = (store: Store) => store.auditRows().map((r) => `${r.kind} ${r.detail}`);
 const count = (s: string, part: string) => s.split(part).length - 1;
-const PLAIN = 'Good morning. Reminders today: 6:00 pm call Sharma ji. Meetings today: 2, first at 9:30 am, Team standup. Unread mail since yesterday: 1.';
+const PLAIN = 'Good morning. Reminders today: 6:00 pm call Sharma ji. Meetings today: 2, first at 9:30 am, Team standup. All day: Audit week. Unread mail since yesterday: 1.';
 
 test('F3-5: the brief is one message with meetings, mail, reminders and weather, written by one model call', async () => {
   const s = await setup();
@@ -277,7 +277,7 @@ test('F3-5: the chat history holds a neutral line, and the log holds no mail, ev
   const t = await setup();
   t.brain.fail = true;
   await t.morning();
-  assert.equal(t.store.recentMessages(1)[0]?.text, 'Good morning. Reminders today: 6:00 pm call Sharma ji. Meetings today: 2, first at 9:30 am. Unread mail since yesterday: 1.');
+  assert.equal(t.store.recentMessages(1)[0]?.text, 'Good morning. Reminders today: 6:00 pm call Sharma ji. Meetings today: 2, first at 9:30 am. All-day events today: 1. Unread mail since yesterday: 1.');
 });
 
 test('F3-5: /brief city sets the weather city, validated, and /brief shows it; /brief uses the same writer', async () => {
@@ -302,4 +302,28 @@ test('F3-5: /brief city sets the weather city, validated, and /brief shows it; /
   assert.ok(!s.store.recentMessages(50).some((t) => t.text.includes('28 C')), 'an on-demand brief went into the history');
   assert.equal(await s.say('/brief city off'), 'Weather is off in the morning brief.');
   assert.equal(s.store.getKv('brief_city'), undefined);
+});
+
+test('25 Dec: Google read, everything empty: no model call, nothing sent, the day is marked, and /brief says so', async () => {
+  const s = await setup({ city: null });
+  s.g.events = [];
+  s.g.mails = [];
+  for (const j of s.store.pendingJobs()) s.store.deleteJob(j.id);
+  assert.deepEqual(await s.morning(), []);
+  assert.equal(s.brain.calls.length, 0, 'the model is not asked to write about nothing');
+  assert.equal(s.store.getKv('brief_last'), '2026-12-10');
+  assert.match(await s.say('/brief'), /Nothing to tell you right now\.$/);
+});
+
+test('25 Dec: only an all-day event: the model is asked with it in view, and the plain brief names it when the model fails', async () => {
+  for (const fail of [false, true]) {
+    const s = await setup({ city: null });
+    s.g.events = [{ summary: "Asha's birthday", start: { date: '2026-12-10' }, end: { date: '2026-12-11' } }];
+    s.g.mails = [];
+    for (const j of s.store.pendingJobs()) s.store.deleteJob(j.id);
+    s.brain.fail = fail;
+    s.brain.script.push("Good morning. It's Asha's birthday today.");
+    assert.deepEqual(await s.morning(), [fail ? "Good morning. All day: Asha's birthday." : "Good morning. It's Asha's birthday today."]);
+    assert.match(s.brain.notes[0] ?? '', /Asha's birthday/);
+  }
 });

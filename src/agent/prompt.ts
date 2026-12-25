@@ -115,6 +115,7 @@ A short question with a few obvious answers may end with one line [[CHOICES {"op
 Reminders
 [[REMIND {"at":"YYYY-MM-DDTHH:MM","repeat":"none","text":"drink water","urgent":false}]]
 - "at": his local time, 24-hour, worked out from <context>, in the future. "in 5 minutes" is now plus 5.
+- Only when he gave a span from now ("in 5 minutes", "in an hour", "aadhe ghante mein"), also add "in_minutes" with that span as a number, like "in_minutes":5. The app then counts from this second, so it is not up to a minute early.
 - 12 am and "raat 12 baje" are 00:00 of the next date. 12 pm and "dopahar 12" are 12:00. A bare hour ("7 baje") means its next sensible occurrence.
 - Between midnight and 5 am, "tomorrow morning" or "kal subah" means the coming morning, which is today's date.
 - "next Monday" is the first Monday after today. The confirmation shows the date, so he can correct you.

@@ -1,10 +1,11 @@
+import { ClaudeAppRunner } from './apps/app-runner.js';
 import { Traps } from './traps.js';
 import { FileFeed, FreeFeed, shownSymbol } from './price-feed.js';
 import { TrapWatch } from './trap-watch.js';
 import { Dashboard } from './dashboard.js';
 import { allGone } from './agent/off-thread.js';
 import { procNotes, spareCounts, stopWarming } from './agent/claude-proc.js';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataPaths, loadConfig, loadEnv, vaultPage } from './config.js';
 import { Vault } from './vault.js';
@@ -56,7 +57,26 @@ async function main(): Promise<void> {
   // Only under the golden-chat player: the day starts at the hour the player names, so "remind me at 7pm" means
   // the same thing at whatever time of day the chats are played. The live bot always uses the real clock.
   const shift = process.env.AGENT_TELEGRAM_API?.trim() ? trialShift(process.env.AGENT_TRIAL_HOUR) : 0;
-  const clock = (): Date => new Date(Date.now() + shift);
+  // Also only under the player: "@clock:+7h" in a golden chat writes how far its clock has been moved on (milliseconds) into this file,
+  // so a rule that needs hours of quiet (a follow-up, the daily check-in) is tested as it is, not loosened. Read at most once a second.
+  const jumpFile = process.env.AGENT_TELEGRAM_API?.trim() ? process.env.AGENT_TRIAL_CLOCK?.trim() : undefined;
+  let jump = 0;
+  let jumpRead = 0;
+  const jumped = (): number => {
+    if (!jumpFile) return 0;
+    const t = Date.now();
+    if (t - jumpRead >= 1000) {
+      jumpRead = t;
+      try {
+        const n = Number(readFileSync(jumpFile, 'utf8').trim());
+        jump = Number.isFinite(n) && n > 0 ? n : 0;
+      } catch {
+        jump = 0;
+      }
+    }
+    return jump;
+  };
+  const clock = (): Date => new Date(Date.now() + shift + jumped());
   loadEnv(); // AGENT_DATA_DIR may be set in .env
   const lock = takeLock(dataPaths().lockPath);
   if (!lock.ok) {
@@ -129,6 +149,22 @@ async function main(): Promise<void> {
   if (hands) hands.without = leftOut(extras);
   // 18 Dec (page v10, G5): 2 to 4 s sooner per answer. AGENT_EARLY_END=0 waits for Claude Code's own closing line, as before.
   if (hands) hands.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
+  // Apps: the apps connected to his Claude account, used through a second Claude Code process with an Approve card before
+  // anything is sent or changed there.
+  // AGENT_APPS=look is the first slice, lookups only (nothing saved, sent or changed, no card). Off with nothing set, for now: on his
+  // PC (25 Dec, run 33b) the first look at his apps started his own Telegram plugin and left it running after the look had ended. AGENT_APPS=1 (with cards for saving and sending) is NOT the
+  // default: it has not passed its real tests.
+  // Skills: what he teaches Jigri once (docs/skills/goal-and-done.md). Off unless AGENT_SKILLS=1 until it has passed its real tests.
+  const skills = hands !== undefined && process.env.AGENT_SKILLS?.trim() === '1';
+  if (hands && skills) hands.skills = true;
+  // AGENT_APPS_MODEL: another model for the worker that reaches his apps (it only carries out one task; every call still goes
+  // through the gate). Not set: the same model as the chat.
+  const appsMode = process.env.AGENT_APPS?.trim() || '0';
+  const apps = hands && (appsMode === '1' || appsMode === 'look') ? new ClaudeAppRunner(process.env.AGENT_APPS_MODEL?.trim() || config.model) : undefined;
+  // With the old Google link not made, mail and calendar go through his apps alone.
+  if (hands && apps) hands.appsNow = () => (google?.connected() ? true : 'only');
+  // The first look at his apps takes 11 to 19 s on his PC: made once here, so his first ask does not wait for it and the brain knows their names.
+  void apps?.apps().catch(() => undefined);
   if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
   procNotes.note = (line) => store.audit('job', `process: ${line}`);
   // A bot that cannot move (its own work, or the PC holding it) shows him nothing and reads no answer. Said in the log, numbers only.
@@ -231,6 +267,9 @@ async function main(): Promise<void> {
     friend,
     hands,
     picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`)) : undefined,
+    apps,
+    appsLookOnly: appsMode === 'look',
+    skills,
     // Sprint 5, milestone 4 (CR-11): a long result as a PDF, printed by the same browser under the same lock as a picture.
     pdf: extras.pdf && browser ? browserPrinter(browser) : undefined,
     traps,
@@ -336,6 +375,7 @@ async function main(): Promise<void> {
       hands?.close();
       warmBrowser?.close();
       reader.close();
+      apps?.close();
       store.close();
       // A process whose start was still under way would be left behind: wait, briefly, until all are gone.
       void allGone().finally(() => process.exit(0));

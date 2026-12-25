@@ -134,12 +134,19 @@ export class AgentBrain implements HandsRunner, Brain {
   lead = false;
   /** 24 Dec 2026: the chat style he picked (AGENT_STYLE=d). None: the prompt as the live bot had it that day. */
   style: string | undefined = chatStyle();
-  /** 25 Dec 2026: every reply opens with the reaction line, an emoji or a dot (AGENT_LEAD_DOT=1). Off: the prompt as the live bot had it. */
-  leadDot = process.env.AGENT_LEAD_DOT?.trim() === '1';
+  /** 25 Dec 2026: every reply opens with the reaction line, an emoji or a dot (run 33). AGENT_LEAD_DOT=0: the prompt as the live bot had it before. */
+  leadDot = process.env.AGENT_LEAD_DOT?.trim() !== '0';
   /** The answer is taken at the end of the model's last message, not at Claude Code's closing line a few seconds later. */
   earlyEnd = false;
   /** The extras of Sprints 4 and 5 that are switched off (src/extras.ts): left out of the prompt and the tools. Set before the first process starts. */
   without: readonly Extra[] = [];
+
+  /** Apps: the tools for his connected apps are served too. Set before the first message, like `poke`. */
+  apps: boolean | 'only' = false;
+  /** When set, asked at each process start in place of `apps`: his old Google link can be made or ended while the bot runs. */
+  appsNow?: () => boolean | 'only';
+  /** Skills: the brain gets save_skill, use_skill and forget_skill. */
+  skills = false;
 
   /** The first lane's tool folder. */
   get host(): HandsHost {
@@ -170,7 +177,7 @@ export class AgentBrain implements HandsRunner, Brain {
   private settings(lane: number, token: string): string {
     const host = (this.lanes[lane] ?? this.lanes[0]!).host;
     const config = join(this.cwd, `hands-${lane}-${++this.spawned}.json`);
-    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.jigri ? { HANDS_TOOLS: 'jigri' } : {}), ...(this.poke ? { HANDS_POKE: '1' } : {}), ...(this.lead ? { HANDS_LEAD: '1' } : {}), ...(this.without.length ? { HANDS_WITHOUT: this.without.join(',') } : {}) } };
+    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.jigri ? { HANDS_TOOLS: 'jigri' } : {}), ...(this.poke ? { HANDS_POKE: '1' } : {}), ...(this.lead ? { HANDS_LEAD: '1' } : {}), ...(this.without.length ? { HANDS_WITHOUT: this.without.join(',') } : {}), ...((apps) => (apps ? { HANDS_APPS: apps === 'only' ? 'only' : '1' } : {}))(this.appsNow?.() ?? this.apps), ...(this.skills ? { HANDS_SKILLS: '1' } : {}) } };
     writeFileSync(config, JSON.stringify({ mcpServers: { [HANDS_SERVER]: server } }), { mode: 0o600 });
     return config;
   }
@@ -191,7 +198,7 @@ export class AgentBrain implements HandsRunner, Brain {
       '--tools', '',
       '--mcp-config', config,
       '--strict-mcp-config',
-      '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS], { poke: this.poke, lead: this.lead, without: this.without })),
+      '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS], { poke: this.poke, lead: this.lead, without: this.without, apps: this.appsNow?.() ?? this.apps, skills: this.skills })),
       '--setting-sources', 'project',
       '--disable-slash-commands',
       '--no-session-persistence',
@@ -208,7 +215,10 @@ export class AgentBrain implements HandsRunner, Brain {
     return a;
   }
 
-  /** No tools of any kind and one step: all this run can do is write. */
+  /**
+   * No tools of any kind and one step: all this run can do is write. The dot line is not asked for here: a message it writes
+   * on its own (an errand's end, a brief, a check-in) has no line of his to react to, and the dot went out as text (run 33, chat 148).
+   */
   textArgs(): string[] {
     const a = [
       '-p',
@@ -221,7 +231,7 @@ export class AgentBrain implements HandsRunner, Brain {
       '--permission-prompts', 'none',
       '--max-turns', '1',
       '--effort', this.effort,
-      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.without, this.leadDot),
+      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.without),
       ...STREAM_ARGS,
     ];
     if (this.model) a.push('--model', this.model);
