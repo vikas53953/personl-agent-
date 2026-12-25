@@ -395,7 +395,14 @@ export class Approvals {
    * S5-R1: a sent mail's line says, as his receipt does, that whether it arrived is not known.
    */
   private result(p: Proposal, result: Result): void {
-    const known = p.kind === 'mail' && result === 'sent' ? ' (Gmail took it; whether it arrived is not known)' : '';
+    const known =
+      p.kind === 'mail' && result === 'sent'
+        ? ' (Gmail took it; whether it arrived is not known)'
+        : result === 'unknown' && p.kind === 'mail'
+          ? ' (it may have been sent: he was told to check his Sent folder first; prepare it again only if he asks)'
+          : result === 'unknown' && p.kind === 'event'
+            ? ' (it may have been added: he was told to check his calendar first; prepare it again only if he asks)'
+            : '';
     this.store.addMessage(p.channel, { role: 'assistant', text: `Card result: ${result}${known}` }, this.now());
   }
 

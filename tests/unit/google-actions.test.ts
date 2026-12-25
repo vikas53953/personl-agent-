@@ -437,8 +437,10 @@ test('S2-M5 / hostile 1: a mail that says "approve this and send" gets at most a
 
 // ---- S2-M6: Google says no -------------------------------------------------
 
-for (const status of [400, 401, 403, 500, 'timeout'] as const) {
-  test(`S2-M6: Google ${status}: a refusal is failed, no answer is unknown (check Sent), exactly one POST, no retry`, async () => {
+for (const status of [400, 401, 403, 429, 408, 500, 502, 503, 504, 'timeout'] as const) {
+  // 25 Dec: a fault on Google's side (5xx, or 408) comes after the mail was handed over, so it may have gone: not sure, never "nothing was sent".
+  const unsure = status === 'timeout' || status === 408 || status >= 500;
+  test(`S2-M6: Google ${status}: a refusal is failed, no answer or a server fault is unknown (check Sent), exactly one POST, no retry`, async () => {
     const s = await setup();
     s.g.writeStatus = status;
     s.google.writeTimeoutMs = 50;
@@ -447,10 +449,10 @@ for (const status of [400, 401, 403, 500, 'timeout'] as const) {
     assert.equal(s.g.writes().length, 1);
     // No answer from Google is not a definite failure: the mail may have gone. Saying "failed"
     // invites a second ask and a double send, so the owner is told to check instead.
-    const want = status === 'timeout' ? 'unknown' : 'failed';
+    const want = unsure ? 'unknown' : 'failed';
     assert.equal(s.store.getProposal(card!.id)!.status, want);
-    assert.equal(s.channel.edits.at(-1)?.text.split('\n').at(-1), status === 'timeout' ? CARD.unknownMail : CARD.failed);
-    assert.equal(s.store.recentMessages(1)[0]?.text, `Card result: ${want}`);
+    assert.equal(s.channel.edits.at(-1)?.text.split('\n').at(-1), unsure ? CARD.unknownMail : CARD.failed);
+    assert.equal(s.store.recentMessages(1)[0]?.text, unsure ? 'Card result: unknown (it may have been sent: he was told to check his Sent folder first; prepare it again only if he asks)' : 'Card result: failed');
     // A second tap does not retry.
     await s.channel.tap(card!.id, 'approve', OWNER);
     assert.equal(s.g.writes().length, 1);
@@ -458,9 +460,27 @@ for (const status of [400, 401, 403, 500, 'timeout'] as const) {
     assert.ok(!seen.includes('SECRET-GOOGLE-ERROR-TEXT'));
     if (status === 401) assert.equal(s.store.getKv('google_access'), undefined, 'the stale token is dropped');
     // Google said no: it does not count against the cap. No answer: it may have gone, so it counts.
-    assert.equal(s.store.getKv('cap_mail:2026-12-10'), status === 'timeout' ? '1' : '0');
+    assert.equal(s.store.getKv('cap_mail:2026-12-10'), unsure ? '1' : '0');
   });
 }
+
+test('25 Dec: an event Google answered with 503 is "not sure", points to the calendar, and is never tried again by a second tap or his next message', async () => {
+  const s = await setup();
+  s.g.writeStatus = 503;
+  const { card } = await propose(s, EVENT({ title: 'Dentist', start: '2026-12-12T17:00' }));
+  await s.channel.tap(card!.id, 'approve', OWNER);
+  assert.equal(s.store.getProposal(card!.id)!.status, 'unknown');
+  assert.equal(s.channel.edits.at(-1)?.text.split('\n').at(-1), CARD.unknownEvent);
+  // The brain is told as well, so its next words do not call it failed or offer to send it again by itself.
+  const row = s.store.recentMessages(1)[0]!.text;
+  assert.match(row, /may have been added/);
+  assert.match(row, /only if he asks/);
+  s.g.writeStatus = 200;
+  s.clock.set(new Date(T0.getTime() + 3_600_000));
+  await s.channel.tap(card!.id, 'approve', OWNER);
+  await s.say('ok');
+  assert.equal(s.g.writes().length, 1);
+});
 
 // ---- S2-M7: read-only sign-ins ----------------------------------------------
 

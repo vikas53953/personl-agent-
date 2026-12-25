@@ -91,6 +91,12 @@ abstract class GoogleWrite implements Executor {
       return { ok: false, why: 'unknown' };
     }
     countSend(this.store, this.kind, now, this.tz, 1);
+    // 25 Dec 2026: a fault on Google's side (5xx, or 408) comes after the request was handed over, so it may have gone out all
+    // the same. Only a plain refusal (the other 4xx) is known to have sent nothing. Unsure is said as unsure, as with no answer.
+    if (!res.ok && (res.status === 408 || res.status < 400 || res.status >= 500)) {
+      this.store.audit('error', `${this.kind} ${p.id}: google said ${res.status}, it may have gone out`);
+      return { ok: false, why: 'unknown' };
+    }
     if (!res.ok) {
       countSend(this.store, this.kind, now, this.tz, -1);
       this.store.audit('error', `${this.kind} ${p.id}: google said ${res.status}`);
