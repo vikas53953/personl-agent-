@@ -12,7 +12,8 @@ import { Vault } from './vault.js';
 import { extrasFrom, leftOut } from './extras.js';
 import { Store } from './store.js';
 import { watchHolds } from './hold-watch.js';
-import { App } from './app.js';
+import { App, TEXT } from './app.js';
+import { formatTime } from './time.js';
 import { ALIVE_ON, FEEL_ON, POKE_ON } from './feel.js';
 import { ClaudeBrain } from './agent/brain.js';
 import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
@@ -95,6 +96,8 @@ async function main(): Promise<void> {
       ? new Store(config.dbPath)
       : new Store(config.dbPath, {
           note: (line) => store.audit('job', line),
+          stuck: (since) => void tellOwner(TEXT.diskStuck(formatTime(since, config.timeZone))).catch(() => undefined),
+          back: () => void tellOwner(TEXT.diskBack).catch(() => undefined),
           broken: (why) => {
             // Going on would lose everything from here at the next start. The keep-running check starts it again from the file.
             console.error(`database: ${why}. Stopping, so that nothing more is lost.`);
@@ -119,7 +122,7 @@ async function main(): Promise<void> {
     (detail) => store.audit('drop', detail),
     // Sprint 5 (S5-F5), with the extra "nudge": his reactions reach the app, so a thumbs-down on a line sent on its own means fewer of that kind.
     // Persistence: where reading stood is kept, so an update handed on before a stop is not handed on again after it.
-    { reactions: extras.nudge, api: telegramApi(process.env.AGENT_TELEGRAM_API), position: telegramPosition(store, undefined, config.telegramToken), saved: (maxMs) => store.saved(maxMs) },
+    { reactions: extras.nudge, api: telegramApi(process.env.AGENT_TELEGRAM_API), position: telegramPosition(store, undefined, config.telegramToken), saved: (maxMs) => store.saved(maxMs), savedSoon: (maxMs) => store.savedSoon(maxMs) },
   );
   const brain =
     config.brain === 'api'

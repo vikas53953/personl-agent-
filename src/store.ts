@@ -435,6 +435,16 @@ export class Store {
     }
   }
 
+  /** Something noted is not on disk yet. */
+  get unsaved(): boolean {
+    return (this.aside?.unsaved ?? 0) > 0;
+  }
+
+  /** The same for a step that must not wait long: `maxMs` counts from when the file began to be held (src/aside-db.ts). */
+  savedSoon(maxMs: number): Promise<boolean> {
+    return this.aside ? this.aside.savedSoon(maxMs) : Promise.resolve(true);
+  }
+
   /** Resolves true once all that was noted up to now is on disk; false when it is not within `maxMs`. Always true where each note is written at once. */
   saved(maxMs?: number): Promise<boolean> {
     return this.aside ? this.aside.saved(maxMs) : Promise.resolve(true);

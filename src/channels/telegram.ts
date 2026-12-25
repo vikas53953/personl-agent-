@@ -190,6 +190,7 @@ export interface TelegramOptions {
   position?: { get(): number; set(next: number): void };
   /** Resolves true once all the bot has noted is on disk, false when not within `maxMs` (src/aside-db.ts). Left out: each note is written at once. */
   saved?: (maxMs?: number) => Promise<boolean>;
+  savedSoon?: (maxMs: number) => Promise<boolean>;
 }
 
 /** A line waits this long at most for what was noted before it to be on disk: he does not wait for a held file. */
@@ -273,12 +274,10 @@ export class TelegramAdapter implements ChannelAdapter {
     this.abort.abort();
   }
 
-  private lateSave = false;
   /** What was noted before a line goes out is on disk first, so a stop right after it does not send it again. Never long: once the file is held, the lines go on. */
-  private async noted(): Promise<void> {
-    if (!this.opts.saved) return;
-    this.lateSave = !(await this.opts.saved(this.lateSave ? 0 : SEND_WAIT_MS));
-  }
+  private noted = async (): Promise<void> => {
+    await this.opts.savedSoon?.(SEND_WAIT_MS);
+  };
 
   /** Resolves to the id of the last piece sent; buttons go under that last piece. */
   async send(m: OutboundMessage): Promise<string | undefined> {

@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { Store } from '../../src/store.js';
 
 // JIG-117 with the whole bot as it is started for him: its database file is held for 8 s while he writes and a reminder comes due.
+// The reminder waits up to 10 s for its mark to be on disk, so here it goes out when the file is let go.
 // HELD_ASIDE=0 plays it with the way of before (it then fails: that is the freeze). No model is asked: commands and reminders only.
 
 const MAIN = fileURLToPath(new URL('../../src/main.js', import.meta.url));
@@ -24,6 +25,7 @@ test('JIG-117 h: with its file held for 8 s the whole bot answers, reminds on ti
   const sent: { at: number; text: string }[] = [];
   let there: { update_id: number }[] = [];
   let next = 100;
+  let onReminder: (() => void) | undefined;
   const write = (text: string): number => {
     const id = next++;
     there.push({ update_id: id, message: { message_id: id, date: Math.floor(Date.now() / 1000), text, chat: { id: 5, type: 'private' }, from: { id: 5 } } } as { update_id: number });
@@ -37,6 +39,7 @@ test('JIG-117 h: with its file held for 8 s the whole bot answers, reminds on ti
       const body = (raw.startsWith('{') ? JSON.parse(raw) : {}) as { offset?: number; timeout?: number; text?: string };
       const say = (result: unknown): void => void res.end(JSON.stringify({ ok: true, result }));
       if (method === 'sendMessage') {
+        if (/^Reminder/.test(body.text ?? '')) onReminder?.();
         sent.push({ at: now(), text: body.text ?? '' });
         return say({ message_id: 1000 + sent.length });
       }
@@ -115,11 +118,10 @@ test('JIG-117 h: with its file held for 8 s the whole bot answers, reminds on ti
   const first = await reply(/drink water/, write('/reminders'), 6000);
   await sleep(Math.max(0, due - Date.now()));
   const dueAt = due - began;
-  const reminder = await reply(/^Reminder: drink water/, dueAt - 50, 6000);
-  await sleep(Math.max(0, due + 5000 - Date.now()));
-  release();
+  setTimeout(() => release(), Math.max(0, due + 5000 - Date.now()));
+  const reminder = await reply(/^Reminder: drink water/, dueAt - 50, 8000);
   t.diagnostic(`file held 8 s: his line answered after ${first} ms, the reminder ${reminder - 50} ms after its time`);
-  assert.ok(first < 4000 && reminder < 4000);
+  assert.ok(first < 4000 && reminder < 7000);
   await sleep(1500);
   assert.equal(sent.filter((s) => /^Reminder/.test(s.text)).length, 1);
 
@@ -134,4 +136,25 @@ test('JIG-117 h: with its file held for 8 s the whole bot answers, reminds on ti
   bot = start();
   await reply(/reminder/i, again, 15_000);
   assert.equal(sent.filter((s) => /^Reminder/.test(s.text)).length, 1, 'the reminder is not sent twice');
+
+  // Killed in the moment a reminder went out, with the file held so that "sent" cannot be noted: it comes once more, and says why.
+  bot.kill('SIGKILL');
+  await sleep(300);
+  const more = new Store(path);
+  more.addJob(new Date(Date.now() + 2500), 'none', 'call the bank', false);
+  more.close();
+  const from = now();
+  onReminder = () => (release = hold());
+  bot = start();
+  await reply(/^Reminder: call the bank/, from, 12_000);
+  onReminder = undefined;
+  await sleep(300);
+  bot.kill('SIGKILL');
+  await sleep(300);
+  release();
+  const last = now();
+  bot = start();
+  await reply(/^Reminder \(.*you may have it already.*\): call the bank/, last, 15_000);
+  await sleep(1500);
+  assert.equal(sent.filter((s) => s.at >= last && /call the bank/.test(s.text)).length, 1);
 });

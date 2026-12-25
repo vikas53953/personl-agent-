@@ -13,20 +13,31 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
  * - The file. Same name, same tables, same journal; any earlier build opens it, and switching this off needs nothing undone.
  * - All or nothing. Changes made in one go, or inside BEGIN and COMMIT, reach the disk in one transaction, in the order made. So
  *   whatever stops the bot, the file is the state of some moment, never a mix.
- * What is new: for a moment (some 30 ms, or as long as the file is held) a change is in memory only. Whoever needs it on disk
- * first waits for saved(): see src/channels/telegram.ts (a message is ticked off, a line goes out) and src/actions/approvals.ts.
+ * What is new: for a moment (some 30 ms, or as long as the file is held) a change is in memory only, and is lost if the PC or
+ * the bot stops then. So these wait for the disk, each on its own while the rest of the bot goes on:
+ * - Telegram is told to forget a message of his: always, however long it takes. A bot that stops gets it again.
+ * - An approved action (mail, event, app step, a press on a page): not done unless his tap is on disk within a minute.
+ * - "Set", "saved", "forgotten": said once it is on disk; after 20 s it is said with a word that it is not saved yet.
+ * - A reminder going out: marked first, for 10 s at most. If the bot stops before the mark is off again, it says he may have it already.
+ * - Any other line: 1.5 s at most.
+ * Held for two minutes, he is told, and told again when it is over. Nothing is thrown away meanwhile: a change is some hundred
+ * bytes in memory, and all that waited goes to the disk in one transaction.
  */
 type Op = { sql: string; args: SQLInputValue[]; changes?: number | bigint; id?: number | bigint };
 type Down = { t: 'batch'; ops: Op[] } | { t: 'close' };
 type LoginRow = Record<string, SQLInputValue>;
 type Up = { t: 'saved'; ms: number; step: string } | { t: 'trouble'; why: string } | { t: 'broken'; why: string } | { t: 'logins'; rows: LoginRow[] };
 
+/** A plain insert always makes a row, so its number can be compared. After "ON CONFLICT ... DO UPDATE" the number is that of an older insert, and means nothing. */
+const NEW_ROW = /^\s*insert\b(?![\s\S]*\bon\s+conflict\b)/i;
 const WRITES = /^\s*(insert|update|delete|replace)\b/i;
 /** How long one try waits for another program's lock on the file, and the pause before the next try. */
 const BUSY_MS = 5000;
 const RETRY_MS = 500;
 /** How often the thread looks whether another program (npm run agent:login) changed the file. */
 const LOOK_MS = 5000;
+/** The file held for this long: a person is told that what is new is in memory only. */
+const STUCK_MS = 120_000;
 /** A save that took at least this long is said in the log. */
 const SLOW_MS = 2000;
 
@@ -58,6 +69,12 @@ export function loadCopy(path: string): DatabaseSync {
 export interface AsideOptions {
   /** One line for the log: a slow save, or a file that cannot be written now. */
   note?: (line: string) => void;
+  /** Nothing has reached the disk for STUCK_MS: he is told. `since` is when it began. */
+  stuck?: (since: Date) => void;
+  /** And that it is all there again. */
+  back?: () => void;
+  /** For tests: another STUCK_MS. */
+  stuckMs?: number;
   /** The file and the copy no longer agree, or the thread is gone: nothing more can be kept. The program must end; a new start reads the file. */
   broken?: (why: string) => void;
 }
@@ -73,6 +90,10 @@ export class AsideDb {
   private queued = false;
   /** With the thread now. */
   private flying = false;
+  /** When the batch now with the thread was given to it. */
+  private since = 0;
+  private watch: NodeJS.Timeout | undefined;
+  private told = false;
   private made = 0;
   private flyingTo = 0;
   private kept = 0;
@@ -94,6 +115,17 @@ export class AsideDb {
       this.settle();
     });
     this.worker.unref();
+    const stuckMs = this.opts.stuckMs ?? STUCK_MS;
+    this.watch = setInterval(() => {
+      if (this.told || !this.flying || this.heldMs < stuckMs) return;
+      this.told = true;
+      this.opts.stuck?.(new Date(Date.now() - this.heldMs));
+    }, Math.min(5000, stuckMs / 4)).unref();
+  }
+
+  /** How long the file has held up the changes now on their way. */
+  private get heldMs(): number {
+    return this.flying ? performance.now() - this.since : 0;
   }
 
   exec(sql: string): void {
@@ -122,7 +154,7 @@ export class AsideDb {
       run: (...args) => {
         const r = st.run(...args);
         if (!writes) return r;
-        if (Number(r.changes) > 0) this.add({ sql, args, changes: r.changes, ...(/^\s*(insert|replace)/i.test(sql) ? { id: r.lastInsertRowid } : {}) });
+        if (Number(r.changes) > 0) this.add({ sql, args, changes: r.changes, ...(NEW_ROW.test(sql) ? { id: r.lastInsertRowid } : {}) });
         return r;
       },
       get: (...args) => read(() => st.get(...args)),
@@ -147,6 +179,7 @@ export class AsideDb {
       const ops = this.waiting;
       this.waiting = [];
       this.flying = true;
+      this.since = performance.now();
       this.flyingTo = this.made;
       this.worker.ref(); // the program does not end before it is on disk
       this.worker.postMessage({ t: 'batch', ops } satisfies Down);
@@ -162,6 +195,10 @@ export class AsideDb {
     this.worker.unref();
     for (const w of this.waiters.filter((x) => x.upTo <= this.kept)) w.done(true);
     this.waiters = this.waiters.filter((x) => x.upTo > this.kept);
+    if (this.told) {
+      this.told = false;
+      this.opts.back?.();
+    }
     if (this.waiting.length > 0) this.pass();
     else if (this.logins) this.takeLogins(this.logins);
     if (m.ms >= SLOW_MS) this.opts.note?.(`database: a save took ${Math.round(m.ms)} ms (${m.step}); the bot went on meanwhile`);
@@ -197,6 +234,14 @@ export class AsideDb {
     return this.made - this.kept;
   }
 
+  /**
+   * The same, for a step that must not wait long: `maxMs` counts from when the file began to be held, not from now. So in one
+   * long hold each such step waits less and less and then not at all, instead of `maxMs` every time.
+   */
+  savedSoon(maxMs: number): Promise<boolean> {
+    return this.made === this.kept ? Promise.resolve(true) : this.heldMs >= maxMs ? Promise.resolve(false) : this.saved(maxMs - this.heldMs);
+  }
+
   /** Resolves true once every change made up to now is on disk, false when that has not happened within `maxMs`. */
   saved(maxMs?: number): Promise<boolean> {
     if (this.made === this.kept) return Promise.resolve(true);
@@ -221,6 +266,7 @@ export class AsideDb {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    clearInterval(this.watch);
     this.mem.close();
     this.worker.postMessage({ t: 'close' } satisfies Down);
   }
@@ -313,7 +359,7 @@ function serve(path: string): void {
       const v = (d.prepare('PRAGMA data_version').get() as { data_version: unknown }).data_version;
       if (v === version) return;
       version = v;
-      say({ t: 'logins', rows: d.prepare('SELECT * FROM logins').all() as LoginRow[] });
+      say({ t: 'logins', rows: d.prepare('SELECT rowid AS rowid, * FROM logins').all() as LoginRow[] });
     } catch {
       // held or locked: looked at again in five seconds
     }

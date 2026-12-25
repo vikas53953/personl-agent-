@@ -18,6 +18,8 @@ import { addWaited, clearWaited } from './poll.js';
 const TICK_MS = 20_000;
 const SECOND_MS = 1_000;
 const ON_TIME_MS = TICK_MS + 5_000;
+/** A reminder waits this long at most for its mark to be on disk. A reminder that may come twice is better than one that comes much later. */
+const MARK_WAIT_MS = 10_000;
 const LATE_MS = 120_000;
 const BRIEF_LATEST_H = 12;
 export const DEFAULT_BRIEF = '07:30';
@@ -66,6 +68,8 @@ export class Scheduler {
   private dashFails = 0;
   /** Reminders that went out but whose store update failed, so they are not sent twice. */
   private sent = new Set<string>();
+  /** Reminders this run of the bot marked as on their way. */
+  private going = new Set<string>();
   /** Reminders whose send failed: the next try is the 20 s tick's, not the next second's. */
   private tried = new Set<string>();
   /** The pass over the due reminders going on now. */
@@ -194,13 +198,22 @@ export class Scheduler {
       // on time, even at night. Nothing is held for quiet hours any more.
       const lateBy = now.getTime() - job.dueAt.getTime();
       let text = `Reminder: ${job.text}`;
+      // On its way when the bot was stopped: the chat app may or may not have taken it. Sent, and said so.
+      const going = `going:${job.id}`;
+      const cut = !this.going.has(jobKey(job)) && this.store.getKv(going) === job.dueAt.toISOString();
       if (lateBy > LATE_MS) text = `Reminder (late, was due ${formatWhen(job.dueAt, this.tz)}): ${job.text}`;
+      if (cut) text = `Reminder (I restarted while sending it, so you may have it already): ${job.text}`;
       const sentKey = jobKey(job);
       if (!this.sent.has(sentKey)) {
         try {
+          this.going.add(sentKey);
+          this.store.setKv(going, job.dueAt.toISOString());
+          // On disk before it goes out, so that a stop in the middle never sends it a second time as if it were new.
+          await this.store.savedSoon(MARK_WAIT_MS);
           await this.remind(owner, text, job, now);
         } catch (e) {
           // It stays pending and is tried again next tick. Other jobs still go out.
+          this.store.deleteKv(going);
           this.tried.add(sentKey);
           this.noteFailure(e);
           continue;
@@ -209,6 +222,8 @@ export class Scheduler {
       }
       // Left by a version that held repeating reminders at night. Harmless when there is none.
       this.store.deleteKv(`held:${job.id}`);
+      this.store.deleteKv(going);
+      this.going.delete(sentKey);
       if (job.repeat === 'none') this.store.deleteJob(job.id);
       else this.store.setJobDue(job.id, nextDue(job.dueAt, job.repeat, this.tz, now));
       this.sent.delete(sentKey);

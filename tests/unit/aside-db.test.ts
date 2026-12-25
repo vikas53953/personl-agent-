@@ -11,7 +11,9 @@ import { Store } from '../../src/store.js';
 import { TelegramAdapter } from '../../src/channels/telegram.js';
 import { Approvals } from '../../src/actions/approvals.js';
 import { Executors, type ExecResult } from '../../src/actions/execute.js';
-import { FakeChannel, tapMsg } from './helpers.js';
+import { App } from '../../src/app.js';
+import type { HandsRunner } from '../../src/agent/agent-brain.js';
+import { FakeBrain, FakeChannel, tapMsg } from './helpers.js';
 import type { InboundMessage } from '../../src/types.js';
 
 // JIG-117: the owner's bot stood still for 43 s because its database file was held by his PC, once at a plain read.
@@ -136,7 +138,7 @@ let i = 0;
 setInterval(() => { i++; s.together(() => { s.setKv('one', String(i)); s.setKv('two', String(i)); }); if (i === 20) process.stdout.write('ready'); }, 5);`,
   );
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', pathToFileURL(script).pathname.replace(/^\/(\w:)/, '$1'), path]);
-  await new Promise((r) => child.stdout.once('data', r));
+  await new Promise((r, no) => (child.stdout.once('data', r), child.once('exit', () => no(new Error('the bot of this test did not start')))));
   const release = hold(path);
   await sleep(300);
   const gone = new Promise((r) => child.once('exit', r));
@@ -162,6 +164,31 @@ test('JIG-117 d: a login saved by the login tool while the bot runs is seen by t
   assert.equal(s.deleteLogin('example.in'), true);
   assert.equal(await s.saved(5000), true);
   s.close();
+});
+
+test('JIG-117 d2: a start on an old file whose first note writes over an older one, and a login added after the tool changed them, are not taken for a difference', async (t) => {
+  const path = join(folder(t), 'x.sqlite');
+  const old = new Store(path);
+  busyDay(old, 0, 20);
+  for (const x of ['a.in', 'b.in', 'c.in']) old.putLogin(x, 'u', 'sealed', T0);
+  old.close();
+  const why: string[] = [];
+  const s = new Store(path, { broken: (w) => why.push(w) });
+  s.setKv('k1', 'again');
+  assert.equal(await s.saved(5000), true);
+  const tool = new Store(path);
+  tool.deleteLogin('a.in');
+  tool.close();
+  for (let i = 0; i < 80 && s.logins().length === 3; i++) await sleep(100);
+  s.putLogin('d.in', 'u', 'sealed', T0);
+  s.putLogin('b.in', 'v', 'sealed', T0);
+  assert.equal(await s.saved(5000), true);
+  assert.deepEqual(why, []);
+  const seen = s.logins();
+  s.close();
+  const file = new Store(path);
+  assert.deepEqual(file.logins(), seen);
+  file.close();
 });
 
 test('JIG-117 e: when the file and the copy differ the bot is told to stop, and nothing wrong is put in the file', async (t) => {
@@ -243,5 +270,87 @@ test('JIG-117 g: what he approved is done only once his tap is on disk, and then
   await tap;
   assert.equal(runs, 1);
   assert.equal(await s.saved(5000), true);
+  s.close();
+});
+
+test('JIG-117 i: killed after his Approve tap with the file held, nothing was done, and the card still waits for him after the restart', async (t) => {
+  const dir = folder(t);
+  const path = join(dir, 'x.sqlite');
+  const at = (f: string): string => JSON.stringify(new URL(`../../src/${f}`, import.meta.url).href);
+  const script = join(dir, 'child.mjs');
+  writeFileSync(
+    script,
+    `import { Store } from ${at('store.js')}; import { Approvals } from ${at('actions/approvals.js')}; import { Executors } from ${at('actions/execute.js')};
+const s = new Store(process.argv[2], {}); const now = () => new Date('${T0.toISOString()}'); const say = (x) => process.stdout.write(x);
+const ch = { channel: 'telegram', send: async () => '1', edit: async () => {}, ack: async () => {} };
+const a = new Approvals(s, ch, now, 'Asia/Kolkata', new Executors().register({ kind: 'reminder', run: async () => (say('DONE'), { ok: true, at: now() }) }));
+await a.proposeTurn('telegram', '5', [{ at: new Date('${later(7200).toISOString()}'), repeat: 'none', text: 'pay', urgent: false }], undefined, true);
+await s.saved(); say('ready');
+process.stdin.once('data', () => { void a.tap({ channel: 'telegram', senderId: '5', chatId: '5', text: '', at: now(), tap: { proposalId: a.open()[0].id, choice: 'approve', ackId: 'x' } }, true); say('tapped'); });
+setInterval(() => {}, 1000);`,
+  );
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', script, path]);
+  let out = '';
+  child.stdout.on('data', (d) => (out += String(d)));
+  for (let i = 0; i < 200 && !out.includes('ready'); i++) await sleep(50);
+  const release = hold(path);
+  child.stdin.write('go');
+  await sleep(800);
+  const gone = new Promise((r) => child.once('exit', r));
+  child.kill('SIGKILL');
+  await gone;
+  release();
+  assert.equal(out, 'readytapped');
+  const s = new Store(path);
+  assert.equal(s.proposalsWith('pending').length, 1);
+  s.close();
+});
+
+test('JIG-117 j: held for long, he is told once, and once when it is over; a short step stops waiting, a firm one does not', async (t) => {
+  const path = join(folder(t), 'x.sqlite');
+  const told: string[] = [];
+  const s = new Store(path, { stuckMs: 1500, stuck: (since) => told.push(`stuck ${since instanceof Date}`), back: () => told.push('back') });
+  const release = hold(path);
+  s.setKv('a', '1');
+  const began = performance.now();
+  assert.equal(await s.savedSoon(1000), false);
+  assert.ok(performance.now() - began > 900);
+  assert.equal(await s.savedSoon(1000), false);
+  assert.ok(performance.now() - began < 1400, 'the second step does not wait as long again');
+  const firm = s.saved();
+  await sleep(2500);
+  assert.deepEqual(told, ['stuck true']);
+  release();
+  assert.equal(await firm, true);
+  assert.deepEqual(told, ['stuck true', 'back']);
+  s.close();
+});
+
+test('JIG-117 k: "set" is answered to the model, and said to him, only once it is on disk', async (t) => {
+  const path = join(folder(t), 'x.sqlite');
+  const s = new Store(path, {});
+  const brain = new FakeBrain();
+  const channel = new FakeChannel();
+  s.setOwner('telegram', '5', T0);
+  let answered = '';
+  const steps: HandsRunner['run'][] = [
+    async (_h, o) => (((answered = String(await o.call!('set_reminder', { at: '2026-12-26T19:00', text: 'pay rent' }))), { text: 'done, 7pm tomorrow', model: 'x', inputTokens: 0, outputTokens: 0 })),
+  ];
+  const hands = { run: (h, o) => steps.shift()!(h, o) } as HandsRunner;
+  brain.script.push('[[REMIND {"at":"2026-12-26T19:00","text":"pay rent"}]]');
+  const app = new App(s, brain, channel, () => T0, { timeZone: 'Asia/Kolkata', hands, earlyCheck: false });
+  await s.saved();
+  const release = hold(path);
+  const one = app.enqueue({ channel: 'telegram', senderId: '5', chatId: '5', messageId: '1', at: T0, text: 'remind me tomorrow 7pm to pay rent' });
+  await sleep(1000);
+  assert.equal(s.pendingJobs().length, 1);
+  assert.equal(answered, '');
+  assert.deepEqual(channel.sent.filter((m) => /done/.test(m.text)), []);
+  release();
+  await one;
+  await app.idle();
+  assert.match(answered, /Reminder set|Done/);
+  assert.doesNotMatch(answered, /not on disk/);
+  await s.saved();
   s.close();
 });

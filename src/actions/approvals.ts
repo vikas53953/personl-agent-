@@ -58,6 +58,8 @@ function unknownLine(kind: ProposalKind): string {
  * proposal, renders the card itself, and runs the stored payload only on a tap on Approve,
  * once, within the card's life, and only while its hash still matches.
  */
+/** How long a card waits with its "set" for the disk. */
+const KEPT_MS = 20_000;
 /** How long an approved action waits for its tap to be on disk. */
 const NOTED_MS = 60_000;
 
@@ -351,6 +353,8 @@ export class Approvals {
       return this.finish(p, 'failed', line);
     }
     this.store.moveProposal(p.id, 'executing', 'sent');
+    // "Set" is said once it is on disk.
+    if (p.kind === 'reminder' || p.kind === 'watch') await this.store.savedSoon(KEPT_MS);
     this.store.audit('send', `${p.kind} ${p.id} done`);
     const time = formatTime(res.at, this.tz);
     if (p.kind === 'reminder') {
