@@ -49,6 +49,24 @@ export interface ClaudeResult {
   total_cost_usd?: number;
   usage?: { input_tokens?: number; output_tokens?: number };
   modelUsage?: Record<string, unknown>;
+  subtype?: unknown;
+  stop_reason?: unknown;
+  api_error_status?: unknown;
+}
+
+/** One fixed word of the API's own ("refusal", "error_during_execution", "529"), or nothing: text a model or a person wrote never fits. */
+const word = (v: unknown): string | undefined => ((typeof v === 'string' || typeof v === 'number') && /^[a-z0-9_]{1,40}$/.test(String(v)) ? String(v) : undefined);
+
+/**
+ * Why a run failed, in the API's own fixed words, for the log line: "claude -p failed [stop=refusal refused=reasoning_extraction]".
+ * The refusal's category stands only in the stream. Inside a JSON string every quote is escaped, so written text cannot pass for it.
+ */
+export function whyFailed(r: ClaudeResult, stdout: string): string {
+  const refused = [...stdout.matchAll(/"stop_details":\{[^{}]*"category":"([a-z_]{1,40})"/g)].at(-1)?.[1];
+  const parts = Object.entries({ kind: word(r.subtype), stop: word(r.stop_reason), status: word(r.api_error_status), refused })
+    .filter(([, v]) => v !== undefined)
+    .map(([k, v]) => `${k}=${v}`);
+  return parts.length > 0 ? `claude -p failed [${parts.join(' ')}]` : 'claude -p failed';
 }
 
 /** The one input line a process gets. Photos and files go as extra content blocks after the text (S2, section P). */

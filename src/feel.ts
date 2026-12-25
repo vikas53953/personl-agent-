@@ -121,7 +121,7 @@ export function leadSettled(text: string): boolean {
 
 /**
  * 25 Dec 2026: the brain's own workings have a place of their own, <mynote>...</mynote>, so they need not go out as bubbles
- * (asked for with AGENT_LEAD_DOT=1). The text without them. From a note that was never closed on nothing can be told apart
+ * (the prompt does not ask for them any more: Opus may refuse a request to write its own workings out). The text without them. From a note that was never closed on nothing can be told apart
  * from his answer, so all of it stays unsent. While the reply is still being written (`whole` false) a half-written tag waits too.
  */
 export function withoutNotes(text: string, whole: boolean): string {

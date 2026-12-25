@@ -72,8 +72,8 @@ test('ST-7 its own notes are taken out wherever they stand, and never shown whil
   assert.equal(withoutNotes('a < b and <b>bold</b>', true), 'a < b and <b>bold</b>');
   // Every step of the writing: nothing of the note, or of a tag half written, is ever shown.
   for (let i = 1; i <= T.length; i++) assert.ok(!/my|note|keep it|<|>/.test(withoutNotes(T.slice(0, i), false)), T.slice(0, i));
-  assert.ok(agentPrompt(true, true, undefined, [], true).includes('<mynote>'));
-  assert.ok(!agentPrompt(true, true).includes('<mynote>'));
+  // No prompt asks it to write its own workings out: Opus may refuse the whole run for that (reasoning_extraction).
+  for (const dot of [true, false]) for (const style of ['d', undefined]) assert.ok(!/mynote|workings/i.test(agentPrompt(true, true, style, [], dot)));
 });
 
 test('ST-8 (run 33) the dot is asked for by default, but never in a message it writes on its own: an errand\'s end began with ". "', () => {
