@@ -3639,8 +3639,6 @@ export class App {
     const byLine = new Map(own.set.map((r) => [confirmation(r, this.tz), r] as const));
     const alone = own.set.length === 1;
     const did = own.lines.filter(Boolean);
-    // One change: a note kept, a note dropped, or one corrected (the old one dropped and the new one kept).
-    const oneChange = did.length === 1 || (did.length === 2 && did.some((l) => l.startsWith('Saved: ')) && did.some((l) => l.startsWith('Forgot: ')));
     const out: string[] = [];
     for (const line of did) {
       const r = byLine.get(line);
@@ -3650,8 +3648,8 @@ export class App {
         if (line.startsWith('Cancelled: ') && text.trim() !== '') continue;
         // 25 Dec (his done line for the Poke look: no app lines in chat): a note kept or dropped on his ask is told the same way,
         // in the reply's own few words. With no words in the reply the line is shown, so a save or a forget is never silent.
-        // Only when it is the one thing this turn did: a few words cannot be taken to tell two things.
-        if ((line.startsWith('Saved: ') || line.startsWith('Forgot: ')) && text.trim() !== '' && oneChange) continue;
+        // Also when the turn did something else too (page v10, C1: no such lines in chat). The chat the model reads keeps the line.
+        if ((line.startsWith('Saved: ') || line.startsWith('Forgot: ')) && text.trim() !== '') continue;
         // 25 Dec (real run, C1): a brief time he asked for is confirmed once. When the reply's own words carry the new time,
         // the app's "Morning brief: 07:20." under it is a second confirm and is left out. A reply without the time keeps it.
         if (saysBriefTime(text, line)) continue;
