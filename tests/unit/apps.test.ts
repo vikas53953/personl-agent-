@@ -1,4 +1,4 @@
-import { deploymentsIn, eventsIn, namesLast, namesNext } from '../real-ai/app-results.js';
+import { deploymentsIn, emptyAnswer, eventsIn, namesLast, namesNext, saysNone } from '../real-ai/app-results.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -932,4 +932,15 @@ test('AP-40: his own words point at one app or at none; the steps line holds no 
   t.line(JSON.stringify({ type: 'system', subtype: 'init', model: 'my secret' }), 5);
   t.line(JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'secret' }] } }), 9);
   assert.equal(t.said(), 'first line 5, answer of the app 9');
+});
+
+test('AP-41: the calendar check tells an empty calendar from an answer it could not read', () => {
+  assert.deepEqual(emptyAnswer(['{"timeZone":"Asia/Kolkata"}']), { empty: true, keys: ['timeZone'] });
+  assert.equal(emptyAnswer(['{}']).empty, true);
+  assert.equal(emptyAnswer([]).empty, false);
+  assert.equal(emptyAnswer(['Error: no access']).empty, false);
+  assert.equal(emptyAnswer(['{"error":"x"}']).empty, false);
+  assert.equal(emptyAnswer(['{"events":[{"summary":"a","start":{"date":"2026-12-27"}}]}']).empty, false);
+  assert.equal(saysNone('nothing with a start time coming up'), true);
+  assert.equal(saysNone('dentist, 4 pm'), false);
 });
