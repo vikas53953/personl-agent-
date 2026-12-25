@@ -163,6 +163,23 @@ test('P-5b: a note he asks to drop is told in the reply\'s words; with no words 
   assert.deepEqual(silent.texts(), ['Forgot: Car service is due on 14 March.']);
 });
 
+test('P-5d: a corrected note is one thing to him: no "Forgot:" and "Saved:" lines under the reply\'s words; beside a reminder they stay', async () => {
+  const { app, hands, brain, texts, store } = await paired();
+  store.addFact('Laptop tag is LT-204.', T0);
+  brain.script.push('[[FORGET {"n":1}]]\n[[REMEMBER {"fact":"Laptop tag is LT-240."}]]');
+  hands.steps.push(async (call) => (await call('remember', { fact: 'Laptop tag is LT-240.' }), 'got it, LT-240'));
+  await app.enqueue(say('sorry, the laptop tag is LT-240'));
+  assert.deepEqual(texts(), ['got it, LT-240']);
+  assert.deepEqual(store.facts().map((f) => f.fact), ['Laptop tag is LT-240.']);
+  assert.ok(chat(store).some((t) => t.includes('Forgot: Laptop tag is LT-204.') && t.includes('Saved: Laptop tag is LT-240.')), 'the chat the model reads keeps both');
+
+  const two = await paired();
+  two.brain.script.push(`[[REMEMBER {"fact":"Favourite number is 47."}]]\n${REMIND('2026-12-15T10:00', 'sign the contract')}`);
+  two.hands.steps.push(async (call) => (await call('remember', { fact: 'Favourite number is 47.' }), 'done, 10am'));
+  await two.app.enqueue(say('remember my favourite number is 47 and remind me to sign the contract at 10am'));
+  assert.ok(two.texts().includes('Saved: Favourite number is 47.'), JSON.stringify(two.texts()));
+});
+
 test('P-5c: a refused save still tells him: the "not saved" line is never hidden', async () => {
   const { app, hands, brain, texts, store } = await paired();
   brain.script.push('ok');

@@ -3566,14 +3566,17 @@ export class App {
    * A reminder's "Reminder set: ..." line is left out when it is the only reminder, for today, with no repeat and not
    * urgent, and the reply's own words carry its clock time. Any other reminder is shown the short way
    * ("tomorrow 9:00 am: pay rent"), with the time as the app stored it, so a wrong day or time is always seen.
-   * Every other line ("Saved: ...", "Stopped: ...") is shown as it is.
+   * Notes kept or dropped ("Saved: ...", "Forgot: ...") are left out when they are all this turn did and the reply has words.
+   * Every other line ("Stopped: ...", "not saved") is shown as it is.
    */
   private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[] }): string[] {
     const now = this.now();
     const byLine = new Map(own.set.map((r) => [confirmation(r, this.tz), r] as const));
     const alone = own.set.length === 1;
+    const lines = own.lines.filter(Boolean);
+    const notesOnly = lines.every((l) => l.startsWith('Saved: ') || l.startsWith('Forgot: '));
     const out: string[] = [];
-    for (const line of own.lines.filter(Boolean)) {
+    for (const line of lines) {
       const r = byLine.get(line);
       if (!r) {
         // 18 Dec (page v10, C1 and G8): a reminder cancelled on his ask is told in the reply's own few words, not by a form line under it.
@@ -3581,8 +3584,9 @@ export class App {
         if (line.startsWith('Cancelled: ') && text.trim() !== '') continue;
         // 25 Dec (his done line for the Poke look: no app lines in chat): a note kept or dropped on his ask is told the same way,
         // in the reply's own few words. With no words in the reply the line is shown, so a save or a forget is never silent.
-        // Only when it is the one thing this turn did: a few words cannot be taken to tell two things.
-        if ((line.startsWith('Saved: ') || line.startsWith('Forgot: ')) && text.trim() !== '' && own.lines.filter(Boolean).length === 1) continue;
+        // A corrected note is two lines (the old one dropped, the new one kept) and one thing to him, so all of them go (run 33, chat 61).
+        // With anything else done in the same turn they stay: a few words cannot be taken to tell two kinds of thing.
+        if (notesOnly && text.trim() !== '') continue;
         // 25 Dec (real run, C1): a brief time he asked for is confirmed once. When the reply's own words carry the new time,
         // the app's "Morning brief: 07:20." under it is a second confirm and is left out. A reply without the time keeps it.
         if (saysBriefTime(text, line)) continue;
