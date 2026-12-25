@@ -2,7 +2,7 @@ import type { Extra } from './extras.js';
 import type { Attachment, Brain, BrainReply, Channel, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, OutboundMessage, WebReader } from './types.js';
 import type { Store, Watcher } from './store.js';
 import { Gate } from './gate.js';
-import { SEEN, TYPING_EVERY_MS, leadReaction, leadSettled, strayLead, askAgain, tuckEmoji, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
+import { SEEN, TYPING_EVERY_MS, leadReaction, leadSettled, strayLead, askAgain, wordsOf, asksForWords, tuckEmoji, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
 import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
 import { Burst } from './burst.js';
@@ -564,6 +564,8 @@ const DEEP_REACTED_NOTE = 'Your reaction is already on his message.';
 
 /** Hands: said to a run that was started again because the first try's reaction line stood after other words. It asks for no workings: Opus declines that. */
 const STRAY_NOTE = 'Your last try at this reply was not sent: its reaction line stood after other words, or its emoji is not one the chat app takes. The first line is the reaction, one emoji from the list or a single dot; after it comes only what you say to him, and an answer he asked for is always said. When nothing needs saying, that one line is the whole reply.';
+/** The first try's words go with it, so an answer in them can be said again. Never when other people's text is in view: this note is the app's own voice. */
+const strayWords = (text: string): string => (text ? ` The words of that try, as it stood: ${JSON.stringify(text.slice(0, 2000))}. What answers him in them is said again.` : '');
 
 /** How many of the latest chat messages are checked for outside text: about three exchanges. */
 const TAINT_CARRY = 6;
@@ -3586,7 +3588,7 @@ export class App {
       tries++;
       drafted = 0;
       // A run started again for more thinking time is told so: it does not ask for it, or react, a second time.
-      const noteNow = [note, deep ? `${DEEP_NOTE}${reacted ? ` ${DEEP_REACTED_NOTE}` : ''}` : '', strayed ? STRAY_NOTE : ''].filter(Boolean).join('\n\n');
+      const noteNow = [note, deep ? `${DEEP_NOTE}${reacted ? ` ${DEEP_REACTED_NOTE}` : ''}` : '', strayed ? STRAY_NOTE + (outside ? '' : strayWords(wordsOf(strayed.text))) : ''].filter(Boolean).join('\n\n');
       runAt = Date.now();
       firstAt = 0;
       try {
@@ -3627,6 +3629,12 @@ export class App {
       reply = strayed;
       asked = undefined; // the failed try's question and spoken words do not belong to this reply
       spoken = undefined;
+    }
+    // The second try holds an emoji or a dot and no words. What the first one said is an answer when his message asks for one.
+    else if (reply && strayed && !asked && !spoken && !didSomething() && !wordsOf(reply.text) && wordsOf(strayed.text)) {
+      const kept = asksForWords(ownerText);
+      this.store.audit('job', `lead: the second try has no words, the ${wordsOf(strayed.text).length} chars of the first were ${kept ? 'sent' : 'not sent'}`);
+      if (kept) reply = strayed;
     }
     // He had this work stopped from another run while it was between two tries.
     if (job.cancelled) return;

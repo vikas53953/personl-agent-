@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { App } from '../../src/app.js';
 import { Store } from '../../src/store.js';
-import { ALIVE_ON, POKE_ON, askAgain, leadReaction, leadSettled, strayLead, tuckEmoji, type Feel } from '../../src/feel.js';
+import { ALIVE_ON, POKE_ON, askAgain, asksForWords, leadReaction, leadSettled, strayLead, tuckEmoji, type Feel } from '../../src/feel.js';
 import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../src/types.js';
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
@@ -234,6 +234,34 @@ test('AL-S8: a second try with nothing in it leaves him the first reply', async 
   await app.enqueue(say('what is 17 times 23'));
   assert.equal(n, 2);
   assert.deepEqual(texts(), ['391']);
+});
+
+test('AL-S9: a second try with no words never costs him an answer he asked for, and the log says what was left out', async () => {
+  const { app, hands, store, texts, channel } = await paired();
+  const notes: string[] = [];
+  let first = '391\n👍';
+  let n = 0;
+  hands.next = async (o) => {
+    notes.push(o.note ?? '');
+    return ++n === 1 ? first : '👍';
+  };
+  await app.enqueue(say('what is 17 times 23'));
+  assert.deepEqual(texts(), ['391']);
+  assert.match(notes[1]!, /as it stood: "391"/);
+  assert.equal(channel.log.filter((l) => l.endsWith('👍')).length, 1);
+  const lines = (): string[] => store.auditRows().map((r) => r.detail).filter((d) => d.startsWith('lead: the second try'));
+  assert.deepEqual(lines(), ['lead: the second try has no words, the 3 chars of the first were sent']);
+
+  n = 0;
+  first = 'Conversation ender. React only.\n😁';
+  await app.enqueue(say('lol ok'));
+  assert.deepEqual(texts(), ['391']);
+  assert.equal(lines()[1], 'lead: the second try has no words, the 31 chars of the first were not sent');
+});
+
+test('AL-S10: which messages ask for words', () => {
+  for (const t of ['what is 17 times 23', '17*23', 'kal kya plan hai', 'tell me a joke', 'ok and when is it', 'you there?', 'mera schedule batao', 'yaar how do i fix this', 'draft a mail to sam', 'क्या हाल है']) assert.equal(asksForWords(t), true, t);
+  for (const t of ['lol ok', 'haha fair', 'k', 'thanks yaar', 'hmm', 'good night', 'chal nikalta hu', 'kal dekhte hain', 'anyway monday it is', 'my friday deploy got pushed again']) assert.equal(asksForWords(t), false, t);
 });
 
 test('AL-S5: a run that did something is never started again for its reaction line', async () => {
