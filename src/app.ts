@@ -52,7 +52,7 @@ import { statusText as stepWords } from './live-status.js';
 import { ToolRefused } from './agent/hands-host.js';
 import { TELEGRAM_REACTIONS } from './channels/telegram.js';
 import type { Renderer } from './picture.js';
-import { APP_BLOCKED, GATE_SKIPPED, pickApp, type AppInfo, type AppRunner } from './apps/app-runner.js';
+import { APP_BLOCKED, GATE_SKIPPED, appHint, pickApp, type AppInfo, type AppRunner } from './apps/app-runner.js';
 import { AppCards } from './apps/app-cards.js';
 import { appKey, actionWords, callCard, judge, parseTool } from './apps/policy.js';
 import { checkSkill, dropSkill, findSkill, readSkills, saveSkill, skillSaid, skillsList, skillsNote, type Skill } from './skills.js';
@@ -1079,6 +1079,11 @@ export class App {
    */
   private typingNow(m: InboundMessage): void {
     if (/^\s*\//.test(m.text) || !this.gate.isPaired(m.channel) || !this.gate.isOwner(m.channel, m.senderId)) return;
+    // His own typed words point at one of his apps: its process starts now, while his message is read. Nothing is looked up by this.
+    if (!m.forwarded && this.apps?.prepare) {
+      const app = appHint(this.apps.known() ?? [], m.text);
+      if (app) this.apps.prepare(app);
+    }
     try {
       void this.channel.typing?.(m.senderId, m.channel).catch(() => undefined);
     } catch {
