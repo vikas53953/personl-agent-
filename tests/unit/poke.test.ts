@@ -238,7 +238,27 @@ test('P-8: saysTime is strict: one clock time in digits, the right half of the d
   assert.equal(saysTime('done for 15.12', at('2026-12-15T15:12'), TZ), false, 'a date is not a time');
 });
 
+test('P-8c: with the time it is now, a bare 12 hour time counts when it is the next one; a "not" on another line is about something else', () => {
+  const at = (iso: string) => new Date(`${iso}:00+05:30`);
+  // The two replies of the real chat of 25 Dec that got the time a second time.
+  assert.equal(saysTime('done, 5:25 pe phir se pani wala ping aayega', at('2026-12-25T17:25'), TZ, at('2026-12-25T17:23')), true);
+  assert.equal(saysTime('done, 11:50 pm, stretch time\nand after that you actually sleep, not "one last scroll"', at('2026-12-25T23:50'), TZ, at('2026-12-25T17:23')), true);
+  assert.equal(saysTime('done, 05:25', at('2026-12-25T17:25'), TZ, at('2026-12-25T17:23')), false, '05:25 is 24 hour writing');
+  const night = at('2026-12-25T22:00');
+  assert.equal(saysTime('done, 10 baje', night, TZ, at('2026-12-25T18:00')), true);
+  assert.equal(saysTime('done, 12:04', at('2026-12-26T00:04'), TZ, at('2026-12-25T23:50')), true);
+  assert.equal(saysTime('done, 10:00', night, TZ, at('2026-12-25T08:00')), false, 'at 8 am the next 10:00 is the morning one');
+  assert.equal(saysTime('done, 10:00', night, TZ, at('2026-12-25T10:00')), false, 'exactly 12 hours away could be either');
+  assert.equal(saysTime('done, 10:00', night, TZ, at('2026-12-25T22:01')), false, 'already past');
+  for (const no of ['subah 10 baje', 'done, 10:00 in the morning', 'done, 10 am', 'done, 10:05', 'not 10:00', 'done, 10:00\nno, wait', 'done, 10:00\nnahi yaar',
+    'done, saade 10 baje', 'done, sawa 10 baje', 'done, paune 10 baje', 'done, 10 baje se 10 min pehle', 'done, 10 min before 10:00', 'done, 10:00 or 11',
+    'done, subeh 10 baje', 'done, 10:00 a.m', 'done, 10 baje, fajr ke time', 'done, 10:00 pm\nwait no, make that 11', 'done, 10 pm\nset nahi hua yaar']) {
+    assert.equal(saysTime(no, night, TZ, at('2026-12-25T18:00')), false, no);
+  }
+});
+
 test('P-8b: namesDay', () => {
+  assert.equal(namesDay('done, agle din 5 baje'), true);
   for (const yes of ['done, tomorrow 10am', 'kal 10 baje', 'wed 10am', 'done, 17 Dec 5pm', '17/12 at 5pm', 'on the 17th']) assert.equal(namesDay(yes), true, yes);
   for (const no of ['done, 10am', 'done, 12:04 am', 'you may go', 'set']) assert.equal(namesDay(no), false, no);
 });
