@@ -356,10 +356,10 @@ test('M3-C24: data the app never made, a wrong token or an index out of range: d
   const s = await paired();
   const a = await asked(s);
   const token = a.data[0]!.split(':')[1]!;
-  // A token of digits alone (about 1 in 40) has no upper case: that line would be the real button.
-  const wrongCase = token.toUpperCase() === token ? 'ABCDEF01' : token.toUpperCase();
   const calls = modelCalls(s.brain);
-  for (const d of ['ch:', 'ch:zz', `ch:${token}`, `ch:${token}:x`, `ch:${token}:10`, `ch:${wrongCase}:0`]) {
+  // A token of digits only (about 2 in 100) has no upper case of its own: that tap would be the real one.
+  const upper = token.toUpperCase() === token ? 'FFFFFFFF' : token.toUpperCase();
+  for (const d of ['ch:', 'ch:zz', `ch:${token}`, `ch:${token}:x`, `ch:${token}:10`, `ch:${upper}:0`]) {
     await s.channel.press(d, OWNER, OWNER, a.id);
   }
   // Index 3 is the app's own "Something else" since Sprint 4 (S4-T3), so the first index out of range is 4.

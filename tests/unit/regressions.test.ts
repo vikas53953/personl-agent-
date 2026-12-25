@@ -150,7 +150,8 @@ test('F3: one reminder that fails to send does not block the others, and is trie
 });
 
 test('F3-5: a brief that fails to send is tried again, not lost for the day', async () => {
-  const { channel, scheduler, clock } = await paired();
+  const { store, channel, scheduler, clock } = await paired();
+  store.addJob(new Date('2026-12-11T15:30:00Z'), 'none', 'pay rent', false); // 9 pm: a brief with nothing in it is not sent (25 Dec)
   clock.set(new Date('2026-12-11T02:00:30Z')); // 7:30 am
   const realSend = channel.send.bind(channel);
   channel.send = async () => {

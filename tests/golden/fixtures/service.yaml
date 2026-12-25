@@ -1,0 +1,15 @@
+# made-up file for a test chat
+apiVersion: v1
+kind: Service
+metadata:
+  name: billing-gateway
+  namespace: payments
+spec:
+  type: NodePort
+  selector:
+    app: billing-gateway
+  ports:
+    - name: https
+      port: 8443
+      targetPort: 9443
+      nodePort: 31443

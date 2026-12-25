@@ -12,7 +12,7 @@ import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../s
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import { handTools } from '../../src/agent/hands-tools.js';
-import { APP_NOT_LOADED, ClaudeAppRunner, appsOfInit, pickApp, pluginsOfInit, type AppCall, type AppInfo, type AppRunOptions, type AppRunner, type GateAnswer } from '../../src/apps/app-runner.js';
+import { APP_NOT_LOADED, GATE_SKIPPED, ClaudeAppRunner, gateWatch, appsOfInit, pickApp, pluginsOfInit, type AppCall, type AppInfo, type AppRunOptions, type AppRunner, type GateAnswer } from '../../src/apps/app-runner.js';
 import { DENY, answerGate } from '../../src/apps/gate-mcp.js';
 import { actionWords, appKey, callCard, judge, looksOnly } from '../../src/apps/policy.js';
 import { APP_CARD } from '../../src/apps/app-cards.js';
@@ -537,4 +537,117 @@ test('AP-26: a look that comes back without any connector is taken again, and ne
   } finally {
     runner.close();
   }
+});
+
+test('AP-27: a connector call that got a result without a question to the gate is a hard stop: no answer and no second try', async () => {
+  const use = (id: string, name: string) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input: {} }] } });
+  const got = (id: string, error?: string) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, ...(error ? { is_error: true, content: error } : { content: 'rows' }) }] } });
+  const T = 'mcp__claude_ai_Gmail__search_threads';
+  const w = gateWatch();
+  w.line(use('1', T));
+  w.asked(T);
+  assert.equal(w.line(got('1')), false, 'asked first: fine');
+  w.line(use('2', T));
+  assert.equal(w.line(got('2', 'No such tool available: x')), false, 'a call that never ran is no bypass');
+  w.line(use('3', T));
+  assert.equal(w.line(got('3')), true, 'one question covers one call only');
+
+  const dir = mkdtempSync(join(tmpdir(), 'ap27-'));
+  const script = join(dir, 'fake.mjs');
+  const count = join(dir, 'count');
+  writeFileSync(count, '');
+  writeFileSync(script, `import { appendFileSync } from 'node:fs'; process.stdin.once('data', () => { appendFileSync(${JSON.stringify(count)}, 'x'); for (const l of ${JSON.stringify([use('1', T), got('1')])}) console.log(l); setTimeout(() => { console.log(JSON.stringify({ type: 'result', is_error: false, result: 'words' })); process.exit(0); }, 300); });`);
+  const runner = new ClaudeAppRunner(undefined, process.execPath, script, [script]);
+  try {
+    await assert.rejects(runner.run(GMAIL, 'x', { gate: async () => ({ allow: true }) }), new RegExp(GATE_SKIPPED));
+    assert.equal(readFileSync(count, 'utf8'), 'x', 'started once, never tried again');
+  } finally {
+    runner.close();
+  }
+});
+
+test('AP-28: the worker that reaches his apps is not given the keys of the bot', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ap28-'));
+  const script = join(dir, 'fake.mjs');
+  const out = join(dir, 'env.json');
+  writeFileSync(script, `import { writeFileSync } from 'node:fs'; process.stdin.once('data', () => { writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.env)); console.log(JSON.stringify({ type: 'system', subtype: 'init', mcp_servers: [{ name: 'claude.ai Gmail', status: 'connected' }] })); setTimeout(() => process.exit(0), 5000); });`);
+  const before = { ...process.env };
+  process.env.TELEGRAM_BOT_TOKEN = 'made-up-1';
+  process.env.GOOGLE_CLIENT_SECRET = 'made-up-2';
+  const runner = new ClaudeAppRunner(undefined, process.execPath, script, [script]);
+  try {
+    const t = Date.now();
+    assert.equal((await runner.apps(true)).length, 1);
+    assert.ok(Date.now() - t < 4500, 'the look ends at the first line, not at the end of the process');
+    const env = readFileSync(out, 'utf8');
+    assert.doesNotMatch(env, /made-up-[12]/);
+    const e = JSON.parse(env) as Record<string, string>;
+    assert.equal(e.MCP_CONNECTION_NONBLOCKING, '0');
+    assert.equal(e.CLAUDE_CODE_DISABLE_CLAUDE_MDS, '1');
+  } finally {
+    runner.close();
+    for (const k of ['TELEGRAM_BOT_TOKEN', 'GOOGLE_CLIENT_SECRET']) if (before[k] === undefined) delete process.env[k]; else process.env[k] = before[k];
+  }
+});
+
+test('AP-29: lookups only: a second app in one message is not started, and he is told plainly to ask for it next; /skills says it is off', async () => {
+  const hands = new FakeHands();
+  const runner = new FakeRunner();
+  const channel = new FakeChannel();
+  const app = new App(new Store(':memory:'), new FakeBrain(), channel, () => T0, { timeZone: TZ, feel: LIVE, hands, apps: runner, appsLookOnly: true });
+  await app.start();
+  const code = app.gate.newPairingCode();
+  await app.enqueue(msg(OWNER, '/start'));
+  await app.enqueue(msg(OWNER, code));
+  let second = '';
+  hands.steps.push(async (call) => {
+    runner.calls.push({ tool: 'mcp__claude_ai_Gmail__search_threads', input: { q: 'a' } });
+    await tryCall(call, 'use_app', { app: 'gmail', task: 'find a' });
+    second = await tryCall(call, 'use_app', { app: 'drive', task: 'find b' });
+    return 'ok';
+  });
+  await app.enqueue(say('a in gmail and b in drive'));
+  assert.match(second, /^REFUSED: Google Drive was not opened\. .*only one app .*next message/);
+  assert.equal(runner.ran.length, 1, 'no worker was started for the second');
+  await app.enqueue(say('/skills'));
+  assert.match(channel.sent.at(-1)!.text, /not switched on yet/);
+});
+
+test('AP-34: reads of keys and secret settings and calls that spend his credits never run, whatever way the name is written; plain reads still run', () => {
+  const kind = (app: string, tool: string) => judge(`mcp__claude_ai_${app.replace(/ /g, '_')}__${tool}`, `claude.ai ${app}`);
+  const refused = (app: string, tool: string, log: string, stop: boolean) => {
+    const v = kind(app, tool);
+    assert.ok(v.kind === 'refuse' && v.log === log && (v.stop === true) === stop, `${app} ${tool}: ${JSON.stringify(v)}`);
+  };
+  for (const t of ['get_project_env', 'filter_project_envs', 'get_shared_env_var', 'get_global_config_token', 'list_global_config_tokens', 'list_feature_flag_sdk_keys', 'getAPIKey', 'get_environment_variables'])
+    refused('Vercel', t, 'a read of a key or secret setting', true);
+  // These may hold one: refused, but the task can go on with a read that does not.
+  for (const t of ['get_drain', 'list-drains', 'get_project', 'list_projects']) refused('Vercel', t, 'a read of a key or secret setting', false);
+  for (const [a, t] of [['Firecrawl', 'firecrawl_search'], ['Firecrawl', 'people_company_enrich'], ['Firecrawl 2', 'firecrawl_scrape']] as const) refused(a, t, 'a call that spends credits', true);
+  for (const [a, t] of [['Firecrawl', 'firecrawl_find_tools'], ['Magic Patterns', 'list_projects'], ['Vercel', 'list_deployments'], ['Vercel', 'get_git_deployment_context'], ['Vercel', 'get_custom_environment'], ['Vercel', 'get_runtime_logs'], ['Google Calendar', 'list_events'], ['Gmail', 'search_threads'], ['Google Drive', 'search_files'], ['Notion', 'notion-search'], ['Spotify', 'search']] as const)
+    assert.deepEqual(kind(a, t), { kind: 'look' }, t);
+  // Making a key is no read: it stays behind a card, as every change does. A call for another app is not one of the two kinds.
+  assert.deepEqual(kind('Vercel', 'create_sdk_key'), { kind: 'card' });
+  assert.deepEqual(judge('Bash', 'claude.ai Firecrawl'), { kind: 'refuse', why: 'Only the tools of his connected apps can be used here.' });
+});
+
+test('AP-35: in the bot, a task that asks for a key gets nothing more after it; a project read is only turned to one without settings', async () => {
+  const store = new Store(':memory:');
+  const hands = new FakeHands();
+  const runner = new FakeRunner();
+  runner.list = [{ ...GMAIL, name: 'claude.ai Vercel', label: 'Vercel' }];
+  const app = new App(store, new FakeBrain(), new FakeChannel(), () => T0, { timeZone: TZ, feel: LIVE, hands, apps: runner, appsLookOnly: true });
+  await app.start();
+  const code = app.gate.newPairingCode();
+  await app.enqueue(msg(OWNER, '/start'));
+  await app.enqueue(msg(OWNER, code));
+  const call = (tool: string) => ({ tool: `mcp__claude_ai_Vercel__${tool}`, input: {} });
+  hands.steps.push(async (use) => {
+    runner.calls.push(call('list_projects'), call('list_deployments'), call('get_project_env'), call('list_deployments'));
+    return tryCall(use, 'use_app', { app: 'vercel', task: 'read the value of X' });
+  });
+  await app.enqueue(say('read the value of X in vercel'));
+  assert.deepEqual(runner.said.map((s) => s.allow), [false, true, false, false]);
+  const log = store.auditRows().filter((r) => r.kind === 'app').map((r) => r.detail);
+  assert.equal(log.filter((l) => l === 'Vercel: a read of a key or secret setting was refused').length, 2);
 });

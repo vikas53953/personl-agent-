@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { AgentBrain } from '../../src/agent/agent-brain.js';
 import { agentPrompt, chatStyle, STYLE_D } from '../../src/agent/agent-prompt.js';
 import { CHATS } from '../golden/chats.js';
 import { leadReaction, leadSettled } from '../../src/feel.js';
@@ -57,4 +58,18 @@ test('ST-6 a dot alone on the first line is the reaction line: never sent, no ta
   assert.equal(leadReaction('ok.\nfine', true), undefined);
   assert.equal(leadReaction('...\nfine', true), undefined);
   assert.equal(leadSettled('.\nhey'), false);
+});
+
+test('ST-8 (run 33) the dot is asked for by default, but never in a message it writes on its own: an errand\'s end began with ". "', () => {
+  const b = new AgentBrain(undefined, 'low', process.execPath);
+  try {
+    b.poke = true;
+    b.lead = true;
+    assert.equal(b.leadDot, true);
+    const a = b.textArgs();
+    assert.equal(a[a.indexOf('--system-prompt') + 1], agentPrompt(true, true));
+    assert.ok(!agentPrompt(true, true).includes('a single dot instead'));
+  } finally {
+    b.close();
+  }
 });
