@@ -213,6 +213,27 @@ test('OT-9: a picture stopped while the system still starts its browser: the cal
   }
 });
 
+test('OT-10: a kept browser whose first picture was stopped while it was starting still closes after the idle time', SKIP, async () => {
+  const copy = await slowCopy(1_500);
+  try {
+    const f = join(copy.dir, 'warm-browser.js');
+    const was = readFileSync(f, 'utf8');
+    writeFileSync(f, was.replace(/const IDLE_MS = [^;]+;/, 'const IDLE_MS = 500;'));
+    assert.notEqual(readFileSync(f, 'utf8'), was);
+    const { WarmBrowser: Warm } = await copy.load('warm-browser.js');
+    const warm = new Warm(bin);
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(), 200);
+    await assert.rejects(warm.shot('data:text/html,x', { width: 200, height: 100 }, ctl.signal), /stopped/);
+    const child = warm.child as { whenGone: () => Promise<unknown>; pid: number | undefined };
+    const gone = await Promise.race([child.whenGone().then(() => true), new Promise((r) => setTimeout(() => r(false), 12_000).unref())]);
+    warm.close();
+    assert.equal(gone, true, 'the browser stayed open');
+  } finally {
+    rmSync(copy.dir, { recursive: true, force: true });
+  }
+});
+
 test('OT-7: leaving the bot is not held by a thread stuck inside the system\'s own start of a browser', { skip: process.platform === 'win32' ? 'the stand-in is a system program' : false, timeout: 40_000 }, async () => {
   const copy = await slowCopy(0);
   try {

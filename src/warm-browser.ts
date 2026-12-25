@@ -188,7 +188,16 @@ export class WarmBrowser {
     if (signal?.aborted) throw new Error('stopped');
     let onStop: (() => void) | undefined;
     const stop = new Promise<never>((_, no) => signal?.addEventListener('abort', (onStop = () => no(new Error('stopped'))), { once: true }));
-    await Promise.race([this.ready(), stop]).finally(() => onStop && signal?.removeEventListener('abort', onStop));
+    const ready = this.ready();
+    try {
+      await Promise.race([ready, stop]);
+    } catch (e) {
+      // Stopped while the browser was still starting: once it is up it closes after the same idle time as after a picture.
+      void ready.then(() => this.rest(), () => undefined);
+      throw e;
+    } finally {
+      if (onStop) signal?.removeEventListener('abort', onStop);
+    }
     clearTimeout(this.idle);
     let context: string | undefined;
     try {
@@ -209,10 +218,15 @@ export class WarmBrowser {
       return new Uint8Array(png);
     } finally {
       if (context) void this.call('Target.disposeBrowserContext', { browserContextId: context }).catch(() => undefined);
-      clearTimeout(this.idle);
-      this.idle = setTimeout(() => this.close(), IDLE_MS);
-      this.idle.unref();
+      this.rest();
     }
+  }
+
+  /** Closes the browser when no picture has been asked for in the idle time. */
+  private rest(): void {
+    clearTimeout(this.idle);
+    this.idle = setTimeout(() => this.close(), IDLE_MS);
+    this.idle.unref();
   }
 
   close(): void {

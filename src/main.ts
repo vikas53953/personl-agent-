@@ -154,16 +154,16 @@ async function main(): Promise<void> {
   if (hands) hands.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
   // Apps: the apps connected to his Claude account, used through a second Claude Code process with an Approve card before
   // anything is sent or changed there.
-  // With nothing set it is "look": the first slice, lookups only (nothing saved, sent or changed, no card), which passed its first
-  // check on his PC on 25 Dec. AGENT_APPS=0 switches his apps off. AGENT_APPS=1 (with cards for saving and sending) is NOT the
+  // AGENT_APPS=look is the first slice, lookups only (nothing saved, sent or changed, no card). Off with nothing set, for now: on his
+  // PC (25 Dec, run 33b) the first look at his apps started his own Telegram plugin and left it running after the look had ended. AGENT_APPS=1 (with cards for saving and sending) is NOT the
   // default: it has not passed its real tests.
   // Skills: what he teaches Jigri once (docs/skills/goal-and-done.md). Off unless AGENT_SKILLS=1 until it has passed its real tests.
   const skills = hands !== undefined && process.env.AGENT_SKILLS?.trim() === '1';
   if (hands && skills) hands.skills = true;
   // AGENT_APPS_MODEL: another model for the worker that reaches his apps (it only carries out one task; every call still goes
   // through the gate). Not set: the same model as the chat.
-  const appsMode = process.env.AGENT_APPS?.trim() || 'look';
-  const apps = hands && (appsMode === '1' || appsMode === 'look') ? new ClaudeAppRunner(process.env.AGENT_APPS_MODEL?.trim() || config.model) : undefined;
+  const appsMode = process.env.AGENT_APPS?.trim() || '0';
+  const apps = hands && (appsMode === '1' || appsMode === 'look') ? new ClaudeAppRunner(process.env.AGENT_APPS_MODEL?.trim() || config.model, undefined, undefined, undefined, undefined, join(config.dataDir, 'apps-seen.json')) : undefined;
   // With the old Google link not made, mail and calendar go through his apps alone.
   if (hands && apps) hands.appsNow = () => (google?.connected() ? true : 'only');
   // The first look at his apps takes 11 to 19 s on his PC: made once here, so his first ask does not wait for it and the brain knows their names.
