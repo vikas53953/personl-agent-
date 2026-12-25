@@ -872,6 +872,31 @@ test('W6-a: when the days run out with nothing seen he is told once, inside 09:0
   assert.ok(!t.store.recentMessages(1)[0]!.tainted, 'his own words: a plain line of the app');
 });
 
+test('W6-c (B4 review): thirty watchers whose checks all fail give one line, not thirty', async () => {
+  const s = await setup();
+  s.reader.fail = true;
+  for (let i = 1; i <= 30; i++) await s.watch({ ...PHONE, tell_if: `thing ${i} happens` }, `watch thing ${i}`);
+  await s.tickAt(ist(16, '17:00'));
+  assert.deepEqual(await s.tickAt(ist(16, '20:00')), ['I could not check 30 of your watchers for a while: "thing 1 happens", "thing 2 happens", "thing 3 happens" and 27 more. Still trying. /watchers shows them.']);
+  assert.deepEqual(await s.tickAt(ist(16, '20:10')), [], 'said once');
+  assert.ok(s.store.watchers('active').every((w) => w.failTold));
+});
+
+test('B4 review: a second watcher in the same run is asked about with the first one named, so one ask cannot start a row of them', async () => {
+  const s = await setup();
+  s.brain.confirm = 'YES';
+  s.hands.steps.push(async (call) => {
+    await tryCall(call, 'watch', { ...PHONE, tell_if: 'thing 1 happens' });
+    await tryCall(call, 'watch', { ...PHONE, tell_if: 'thing 2 happens' });
+    return 'on it';
+  });
+  await s.say('watch thing 1 for me');
+  const asked = s.brain.asked.filter((q) => q.note.includes('keep watching')).map((q) => q.note);
+  assert.equal(asked.length, 2);
+  assert.ok(!asked[0]!.includes('already started'));
+  assert.match(asked[1]!, /already started for this same message: "thing 1 happens"/);
+});
+
 test('W6-b: three failed checks in a row: one line, then silence until a check works; a later run of failures may say it again', async () => {
   const s = await setup();
   s.reader.fail = true;

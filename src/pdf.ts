@@ -354,7 +354,7 @@ function pageTree(r: PdfRead): Dict | undefined {
  * which is what every reader shows (LB2: counting everything that looks like a page took a link to
  * ".../Type/Page" for a page). Where that cannot be read the page objects are counted, and where the file
  * does not read as the browser writes it, everything that looks like a page is counted as before: that can
- * only come out higher than it is, never lower, so nothing over the limit gets through.
+ * only come out higher than it is, never lower.
  */
 export function pdfSeen(pdf: Uint8Array): PdfSeen {
   if (!(pdf[0] === 0x25 && pdf[1] === 0x50 && pdf[2] === 0x44 && pdf[3] === 0x46)) return { pages: 0, drawn: false, marks: false, a4: false };

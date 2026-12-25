@@ -5,7 +5,7 @@ import { CARD } from './proposal.js';
 /**
  * Sending mail and adding events (Sprint 2, section M): the checks a SEND_MAIL or ADD_EVENT
  * line must pass, the cards the app writes from them, the RFC 2822 message and the event
- * body built from the stored payload, and the daily caps. No request is made here.
+ * body built from the stored payload, and the day's count. No request is made here.
  */
 
 

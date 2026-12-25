@@ -97,6 +97,13 @@ export const WATCH_TEXT = {
   over: (w: Pick<Watcher, 'tellIf' | 'created' | 'until'>) => `Stopped watching: ${w.tellIf}. Nothing in ${daysOf(w)} ${daysOf(w) === 1 ? 'day' : 'days'}.`,
   /** S5-W6: three checks in a row could not be made. */
   failing: (tellIf: string, since: string) => `I could not check "${tellIf}" since ${since}. Still trying.`,
+  /** Several at once (the web or Google is down): one line for all of them, since any number may run. */
+  failingMany: (tellIfs: string[]) => {
+    const named = tellIfs.slice(0, 3).map((t) => `"${t}"`);
+    const rest = tellIfs.length - named.length;
+    const list = rest > 0 ? `${named.join(', ')} and ${rest} more` : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`;
+    return `I could not check ${tellIfs.length} of your watchers for a while: ${list}. Still trying. /watchers shows them.`;
+  },
   /** S5-W5: what goes out when the judge's own line may not. */
   happened: (tellIf: string) => `It happened: ${tellIf}.`,
   none: 'Nothing is being watched. Ask me in plain words, like "tell me when Sharma ji replies". To switch watchers and calendar clash flags off: /watchers off',
@@ -768,12 +775,17 @@ export class Watchers {
         this.store.deleteWatcher(w.id);
         this.delivered.delete(key);
         this.store.audit('job', `watcher (${w.kind}): days ran out, told him`);
-      } else if (w.status === 'active' && w.fails >= WATCH_LIMITS.failsToTell && !w.failTold && !night) {
-        // S5-W6: said once. A check that works clears it, so a later run of failures may say it again.
-        await send(WATCH_TEXT.failing(w.tellIf, formatWhen(w.lastChecked ?? w.created, this.tz)), { outside: w.outside });
-        this.store.changeWatcher(w.id, { failTold: true });
-        this.store.audit('job', `watcher (${w.kind}): told him the checks fail`);
       }
+    }
+    // S5-W6: said once. A check that works clears it, so a later run of failures may say it again. Checks run one after
+    // another, so the line waits for the round to end and names them all; one more failure and it waits no longer.
+    const failing = this.active().filter((w) => w.fails >= WATCH_LIMITS.failsToTell && !w.failTold);
+    if (failing.length > 0 && !night && (!this.working || failing.some((w) => w.fails > WATCH_LIMITS.failsToTell))) {
+      const [one] = failing;
+      const line = failing.length === 1 ? WATCH_TEXT.failing(one!.tellIf, formatWhen(one!.lastChecked ?? one!.created, this.tz)) : WATCH_TEXT.failingMany(failing.map((w) => w.tellIf));
+      await send(line, { outside: failing.some((w) => w.outside) });
+      for (const w of failing) this.store.changeWatcher(w.id, { failTold: true });
+      this.store.audit('job', `watchers: told him the checks fail (${failing.length})`);
     }
     if (day) await this.deliverClashes(now, send);
   }

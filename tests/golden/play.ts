@@ -406,8 +406,8 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     if (checks.includes('skills')) tg.state(`Skills in the bot's own records now: ${skillsState}.`);
     if (checks.includes('traps')) tg.state(trapState);
     if (checks.includes('watchers')) {
-      const pdfs = audit.filter((a) => /pdf printed|pdf: refused/.test(a)).map((a) => a.replace(/^\S+ \S+ /, ''));
-      tg.state(`${watchState} PDFs in the bot's own log: ${pdfs.length ? pdfs.join('; ') : 'none'}.`);
+      const pdfs = audit.filter((a) => /pdf printed|pdf: refused|came without every_hours/.test(a)).map((a) => a.replace(/^\S+ \S+ /, ''));
+      tg.state(`${watchState} PDFs, and watchers that came without a number of hours, in the bot's own log: ${pdfs.length ? pdfs.join('; ') : 'none'}.`);
     }
     if (checks.includes('brief')) tg.state(`${briefState} ${trapState}`);
     if (tg.unknown.size) console.error(`  calls the recorder does not know: ${[...tg.unknown].join(', ')}`);
