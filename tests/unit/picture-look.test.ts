@@ -3,7 +3,7 @@ import { crc32, deflateSync } from 'node:zlib';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Worker } from 'node:worker_threads';
 import test from 'node:test';
-import { beside, fitHeight, look, sameShare } from '../../src/picture-look.js';
+import { beside, fitHeight, look, sameShare, waits } from '../../src/picture-look.js';
 
 /** A PNG as the browser writes it: a page of `end` rows with lines on it, then one flat colour. */
 function png(width: number, height: number, end: number): Uint8Array {
@@ -69,4 +69,23 @@ test('JIG-119 b: when the thread for it ends in the middle, the picture is still
   assert.equal(ended, 1);
   await sleep(20);
   assert.deepEqual(await beside('look', first), look(first)); // and the next one has a new thread
+});
+
+test('JIG-119 c: a thread that never answers is given up after the limit, and everything asked is still judged', async () => {
+  const first = png(400, 300, 300);
+  const post = Worker.prototype.postMessage;
+  let lost = 0;
+  Worker.prototype.postMessage = () => void lost++;
+  waits.answerMs = 300;
+  try {
+    const began = performance.now();
+    assert.deepEqual(await Promise.all([beside('look', first), beside('sameShare', first, first)]), [look(first), 1]);
+    const took = performance.now() - began;
+    assert.ok(took >= 290 && took < 2000, `${took} ms`);
+  } finally {
+    Worker.prototype.postMessage = post;
+    waits.answerMs = 60_000;
+  }
+  assert.equal(lost, 2);
+  assert.deepEqual(await beside('look', first), look(first));
 });

@@ -212,6 +212,8 @@ type Told = { id: number; result: unknown };
 
 /** The thread is let go after this long without work: what a picture took in memory goes with it. */
 const IDLE_MS = 30_000;
+/** No answer after this long: that thread is ended and what was asked is done here. A check takes a second or two on his PC. Changed only by a test. */
+export const waits = { answerMs: 60_000 };
 let helper: Worker | undefined;
 let idle: NodeJS.Timeout | undefined;
 let asked = 0;
@@ -239,6 +241,7 @@ export function beside<K extends keyof Jobs>(job: K, ...args: Parameters<Jobs[K]
   return new Promise<R>((resolve, reject) => {
     const id = ++asked;
     const over = (): void => {
+      clearTimeout(limit);
       open.delete(id);
       if (open.size > 0) return;
       helper?.unref();
@@ -258,6 +261,12 @@ export function beside<K extends keyof Jobs>(job: K, ...args: Parameters<Jobs[K]
         reject(e as Error);
       }
     };
+    const limit = setTimeout(() => {
+      const w = helper;
+      if (!w) return;
+      lost(w);
+      void w.terminate();
+    }, waits.answerMs);
     open.set(id, { done: (r) => (over(), resolve(r as R)), here: fall });
     clearTimeout(idle);
     try {
