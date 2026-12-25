@@ -216,7 +216,10 @@ export class AgentBrain implements HandsRunner, Brain {
     return a;
   }
 
-  /** No tools of any kind and one step: all this run can do is write. */
+  /**
+   * No tools of any kind and one step: all this run can do is write. The dot line is not asked for here: a message it writes
+   * on its own (an errand's end, a brief, a check-in) has no line of his to react to, and the dot went out as text (run 33, chat 148).
+   */
   textArgs(): string[] {
     const a = [
       '-p',
@@ -229,7 +232,7 @@ export class AgentBrain implements HandsRunner, Brain {
       '--permission-prompts', 'none',
       '--max-turns', '1',
       '--effort', this.effort,
-      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.without, this.leadDot),
+      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.without),
       ...STREAM_ARGS,
     ];
     if (this.model) a.push('--model', this.model);
