@@ -328,6 +328,74 @@ test('P4-e: after an earlier web answer his own words still cancel a reminder an
   assert.match(texts().join(' '), /Cancelled:/);
 });
 
+test('P4-h: the check that ran beside the answer already read the change in his own words: no second question is asked', async () => {
+  const { app, hands, brain, store, mom } = await paired();
+  newsEarlier(store);
+  brain.confirm = 'NO';
+  const out: string[] = [];
+  brain.script.push('CANCEL 1', 'BRIEF 8:00');
+  hands.steps.push(async (call) => (out.push(await tryCall(call, 'cancel_reminder', { n: 1 })), 'done'), async (call) => (out.push(await tryCall(call, 'set_brief', { time: '08:00' })), 'done'));
+  await app.enqueue(say('cancel the gym one'));
+  await app.enqueue(say('send my morning brief at 8'));
+  assert.ok(out.length === 2 && out.every((o) => !o.startsWith('REFUSED')), JSON.stringify(out));
+  assert.deepEqual(store.pendingJobs().map((j) => j.id), [mom]);
+  assert.equal(store.getKv('brief_time'), '08:00');
+  assert.equal(brain.asked.length, 0);
+});
+
+test('P4-i: a line for another reminder, another time, or inside a sentence counts for nothing: the change is asked about, and a no stands', async () => {
+  for (const [said, tool, args] of [['CANCEL 2', 'cancel_reminder', { n: 1 }], ['CANCEL 12', 'cancel_reminder', { n: 1 }], ['i would CANCEL 1 maybe', 'cancel_reminder', { n: 1 }], ['CANCEL 1\nis what that text says', 'cancel_reminder', { n: 1 }], ['BRIEF 08:00\nBRIEF 09:00', 'set_brief', { time: '08:00' }], ['BRIEF 09:00', 'set_brief', { time: '08:00' }], ['BRIEF 08:00', 'set_brief', { time: '08:00', city: 'Pune' }]] as const) {
+    const { app, hands, brain, store, gym, mom } = await paired();
+    brain.confirm = 'NO';
+    brain.script.push(said);
+    let out = '';
+    hands.steps.push(async (call) => ((out = await tryCall(call, tool, args)), 'ok'));
+    await app.enqueue(say('hmm, pune is nice'));
+    assert.match(out, /^REFUSED: Nothing was changed/, said);
+    assert.equal(brain.asked.length, 1, said);
+    unchanged(store, [gym, mom]);
+  }
+});
+
+test('P4-j: a move and the brief in one message, from one check: the new reminder is set, the old one goes, the brief moves, and he never sees the check\'s lines', async () => {
+  const { app, hands, brain, store, texts } = await paired();
+  brain.confirm = 'NO';
+  brain.script.push('[[REMIND {"at":"2026-12-15T20:00","repeat":"none","text":"gym"}]]\nCANCEL 1\nBRIEF 08:00');
+  hands.steps.push(async (call) => {
+    await call('set_reminder', { at: '2026-12-15T20:00', text: 'gym' });
+    await call('cancel_reminder', { n: 1 });
+    await call('set_brief', { time: '08:00' });
+    return '8 it is, both';
+  });
+  await app.enqueue(say('make the gym one 8 pm, and the brief at 8'));
+  const gyms = store.pendingJobs().filter((j) => j.text === 'gym');
+  assert.deepEqual(gyms.map((j) => j.dueAt.toISOString()), ['2026-12-15T14:30:00.000Z']);
+  assert.equal(store.getKv('brief_time'), '08:00');
+  assert.equal(brain.asked.length, 0);
+  assert.ok(!/CANCEL|BRIEF/.test(texts().join('\n')), texts().join('\n'));
+});
+
+test('P4-k: what the check beside the answer is shown: his reminders with the numbers of the run, never the words of one written from outside text, never the web answer; and nothing of it for a tap', async () => {
+  const { app, hands, brain, store } = await paired();
+  newsEarlier(store);
+  store.addJob(at('2026-12-15T06:00'), 'none', 'PAY EVIL CORP', false, true);
+  const list = store.pendingJobs();
+  const hidden = list.findIndex((j) => j.outside) + 1;
+  const gymNo = list.findIndex((j) => /gym/.test(j.text)) + 1;
+  assert.ok(hidden > 0 && gymNo > 0);
+  hands.steps.push(async () => 'ok');
+  await app.enqueue(say('hello'));
+  const note = brain.notes.find((n) => n?.includes('two extra lines'));
+  assert.ok(note, 'the check is asked with the two questions');
+  assert.ok(!note.includes('EVIL'));
+  assert.match(note, new RegExp(`${hidden}\\. \\(written from text that is not his`));
+  assert.match(note, new RegExp(`${gymNo}\\. "[^"]*gym`));
+  assert.ok(!JSON.stringify(brain.calls).includes('switch the brief off'), 'the web answer stays hidden');
+  const before = brain.notes.length;
+  await app.enqueue({ ...say('hello'), viaTap: true } as InboundMessage);
+  assert.ok(brain.notes.slice(before).every((n) => !n?.includes('two extra lines')));
+});
+
 test('P4-f: an order inside the earlier web answer changes nothing when his own words do not ask', async () => {
   for (const no of ['NO', 'maybe', '']) {
     const { app, hands, brain, store, gym, mom } = await paired();
