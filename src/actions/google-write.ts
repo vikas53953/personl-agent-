@@ -8,9 +8,6 @@ import { CARD } from './proposal.js';
  * body built from the stored payload, and the daily caps. No request is made here.
  */
 
-/** Open choice 6 (spec): the recommended 20 sent mails and 20 added events a day. */
-export const DAILY_MAIL_CAP = 20;
-export const DAILY_EVENT_CAP = 20;
 
 const MAX_TO = 5;
 const MAX_ADDRESS = 254;
@@ -292,21 +289,16 @@ export function insertBody(p: EventPayload): Record<string, unknown> {
   return { summary: p.title, ...(p.where ? { location: p.where } : {}), ...when };
 }
 
-// ---- caps and known addresses (S2-M8, S2-M9) -----------------------------
+// ---- the day's count and known addresses (S2-M9) -----------------------------
 
 const capKey = (kind: 'mail' | 'event', now: Date, tz: string) => `cap_${kind}:${dayKey(now, tz)}`;
 
-export function capOf(kind: 'mail' | 'event'): number {
-  return kind === 'mail' ? DAILY_MAIL_CAP : DAILY_EVENT_CAP;
-}
-
-/** How many went out today, in his zone. Resets at his midnight. */
+/**
+ * How many went out today, in his zone. Resets at his midnight. A record only: since 25 Dec 2026 (his choice B1)
+ * there is no daily limit on mails or events. What holds each one back is his Approve tap on its card.
+ */
 export function sentToday(store: Store, kind: 'mail' | 'event', now: Date, tz: string): number {
   return Number(store.getKv(capKey(kind, now, tz)) ?? 0) || 0;
-}
-
-export function capReached(store: Store, kind: 'mail' | 'event', now: Date, tz: string): boolean {
-  return sentToday(store, kind, now, tz) >= capOf(kind);
 }
 
 /** +1 before a send leaves, -1 when Google said no: a send whose outcome is unknown still counts. */

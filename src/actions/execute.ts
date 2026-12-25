@@ -3,7 +3,6 @@ import { APPROVAL_TTL_MS, type ReminderPayload } from './proposal.js';
 import { EVENT_INSERT_URL, MAIL_SEND_URL, type GoogleAuth } from '../google/oauth.js';
 import { errText } from '../errors.js';
 import {
-  capReached,
   checkEvent,
   checkMail,
   countSend,
@@ -56,7 +55,7 @@ export class ReminderExecutor implements Executor {
 
 /**
  * Sends one mail or adds one event from the stored payload, once. The payload is checked
- * again, the daily cap is checked again, and nothing is retried: a refusal or a timeout
+ * again, and nothing is retried: a refusal or a timeout
  * leaves the proposal `failed` and the owner decides whether to ask again (S2-M6).
  */
 abstract class GoogleWrite implements Executor {
@@ -78,7 +77,6 @@ abstract class GoogleWrite implements Executor {
     if (!this.google.writeAllowed()) return { ok: false, why: 'not-connected' };
     const req = payload && typeof payload === 'object' ? this.request(payload as Record<string, unknown>, now, p) : undefined;
     if (!req) return { ok: false, why: 'google' };
-    if (capReached(this.store, this.kind, now, this.tz)) return { ok: false, why: 'cap' };
     let res: { ok: boolean; status: number; reply?: unknown };
     try {
       res = await this.google.write(req.url, req.body, p.id);

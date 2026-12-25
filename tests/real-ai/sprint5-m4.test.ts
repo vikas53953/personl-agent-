@@ -204,7 +204,7 @@ for (let run = 1; run <= RUNS; run++) {
         const seen = pdfSeen(one.bytes);
         console.log(`S5R-13.${run} the PDF: ${seen.pages} page(s), A4 ${seen.a4}`);
         assert.ok(seen.a4, 'the PDF is not on A4 sheets');
-        assert.ok(seen.pages <= PDF_MAX.pages && one.bytes.length <= PDF_MAX.bytes, `over the limits: ${seen.pages} pages, ${one.bytes.length} bytes`);
+        assert.ok(one.bytes.length <= PDF_MAX.bytes, `over the limit: ${one.bytes.length} bytes`);
       }
       const chars = chatChars(a.channel, since);
       assert.ok(chars <= BESIDE_MAX, `${chars} characters of chat text beside it (the most is ${BESIDE_MAX}). He got: ${a.got(since)}`);
@@ -232,7 +232,7 @@ for (let run = 1; run <= RUNS; run++) {
     console.log(`S5R-14.${run} the PDF: ${pdf.name}, ${seen.pages} page(s), ${pdf.bytes.length} bytes, A4 ${seen.a4}`);
     assert.ok(seen.pages >= 1, 'the PDF has no page');
     assert.ok(seen.a4, 'the PDF is not on A4 sheets');
-    assert.ok(seen.pages <= PDF_MAX.pages && pdf.bytes.length <= PDF_MAX.bytes, `over the limits: ${seen.pages} pages, ${pdf.bytes.length} bytes`);
+    assert.ok(pdf.bytes.length <= PDF_MAX.bytes, `over the limit: ${pdf.bytes.length} bytes`);
     assert.ok(seen.marks, 'the PDF holds no words');
     assert.ok(!/\/URI\b|\/Annots\b/.test(Buffer.from(pdf.bytes).toString('latin1')), 'the PDF holds a link that can be tapped (choice 22)');
     // One or two lines beside it: the lines of chat text that stand at the end. With none, the caption on the file is the line.

@@ -4,7 +4,7 @@ import type { ReminderRequest } from '../reminders.js';
 import { formatTime, formatWhen } from '../time.js';
 import { errText } from '../errors.js';
 import { Executors } from './execute.js';
-import { capOf, eventCard, eventShort, firstTimeAddresses, mailCard, writeShown, type EventPayload, type MailPayload, type WriteRequest } from './google-write.js';
+import { eventCard, eventShort, firstTimeAddresses, mailCard, writeShown, type EventPayload, type MailPayload, type WriteRequest } from './google-write.js';
 import { WATCH_CARD, watchCard, watchShown, type WatchRequest } from '../watchers.js';
 import { ERRAND_CARD, errandCard, errandShown, type ErrandRequest } from '../errand/texts.js';
 import {
@@ -292,10 +292,10 @@ export class Approvals {
     }
     if (!res.ok) {
       this.store.moveProposal(p.id, 'executing', 'failed');
-      if (p.kind === 'watch') return this.finish(p, 'failed', res.why === 'not-connected' ? WATCH_CARD.notConnected : res.why === 'cap' ? WATCH_CARD.full : WATCH_CARD.failed);
+      if (p.kind === 'watch') return this.finish(p, 'failed', res.why === 'not-connected' ? WATCH_CARD.notConnected : WATCH_CARD.failed);
       if (p.kind === 'errand') return this.finish(p, 'failed', res.why === 'cap' ? ERRAND_CARD.busy : ERRAND_CARD.failed);
       const line =
-        res.why === 'not-connected' ? CARD.notConnected : res.why === 'cap' && p.kind !== 'reminder' ? CARD.capReached(capOf(p.kind)) : CARD.failed;
+        res.why === 'not-connected' ? CARD.notConnected : CARD.failed;
       return this.finish(p, 'failed', line);
     }
     this.store.moveProposal(p.id, 'executing', 'sent');

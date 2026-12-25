@@ -22,7 +22,7 @@ import { HTML_MAX, MOTION, NoBrowser, POLICY, TooBig, VIRTUAL_MS, browserOnce, f
  * nothing in a PDF the app sends can be tapped (choice 22), as nothing in a picture can.
  */
 
-export const PDF_MAX = { pages: 20, bytes: 10 * 1024 * 1024 } as const;
+export const PDF_MAX = { bytes: 10 * 1024 * 1024 } as const;
 
 /** Prints the page and returns the PDF bytes. `title` is what a PDF reader shows as the document's name. */
 export type Printer = (html: string, title?: string, signal?: AbortSignal) => Promise<Uint8Array>;
@@ -34,10 +34,10 @@ export class BlankPdf extends Error {
   }
 }
 
-/** The print is over a limit: too many pages (`pages`) or too big a file (`bytes`). It is never sent. */
+/** The print is too big a file. It is never sent. There is no limit on pages (his choice B5, 25 Dec 2026). */
 export class PdfTooBig extends Error {
   constructor(
-    readonly why: 'pages' | 'bytes',
+    readonly why: 'bytes',
     readonly pages: number,
     readonly bytes: number,
   ) {
@@ -482,7 +482,6 @@ export function pdfFits(pdf: Uint8Array): number {
   const { pages, a4 } = pdfSeen(pdf);
   if (pages === 0) throw new Error('the browser made no PDF');
   if (pdf.length > PDF_MAX.bytes) throw new PdfTooBig('bytes', pages, pdf.length);
-  if (pages > PDF_MAX.pages) throw new PdfTooBig('pages', pages, pdf.length);
   if (!a4) throw new PdfNotA4();
   // Shrunk as far as the browser goes: the page was laid out at least that much wider than the sheet, and what is beyond is not on it.
   if ((pdfShrink(pdf) ?? 1) >= SHRINK_MAX - 0.005) throw new PdfCut();

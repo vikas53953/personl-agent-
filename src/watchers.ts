@@ -14,7 +14,7 @@ import { dayKey, formatTime, formatWhen, inQuietHours, wall } from './time.js';
 /**
  * Sprint 5, milestone 2 (CR-9): watchers. "Tell me when Sharma ji replies", "tell me if the price drops".
  *
- * A watcher is a search the app repeats every few hours, read only: one Gmail search, or one or two
+ * A watcher is a search the app repeats as often as it was set (at the fastest once an hour), read only: one Gmail search, or one or two
  * web searches. What comes back was written by other people, so it never reaches the brain with tools.
  * A judge call (the brain with its tools off, no chat and no memory in front of it) is shown the one
  * sentence he asked about, the note of the last check and the new text, and answers in a fixed shape.
@@ -28,10 +28,9 @@ import { dayKey, formatTime, formatWhen, inQuietHours, wall } from './time.js';
  */
 
 export const WATCH_LIMITS = {
-  /** Watchers being checked at the same time. */
-  atOnce: 5,
   hoursMin: 1,
   hoursMax: 24,
+  /** Only for a call that names no number: the brain is asked to give one with every watcher (his choice B4, 25 Dec 2026). */
   hoursDefault: 3,
   daysMin: 1,
   daysMax: 60,
@@ -118,7 +117,6 @@ export const WATCH_TEXT = {
 /** The card for a watcher asked for while text he did not write was in view (S5-W3). */
 export const WATCH_CARD = {
   warning: 'This watcher came out of a web page, mail, photo or file I just read, not only from your words. Check it before you approve.',
-  full: `You already have ${WATCH_LIMITS.atOnce} watchers, so this one was not started. Stop one with /watchers first.`,
   notConnected: 'Google is not connected, so nothing is watched. Send /connect google.',
   failed: 'I could not start this watcher, so nothing is watched. Ask me again.',
   unknown: 'I could not confirm that the watcher was started. Check /watchers before asking again.',
@@ -461,13 +459,10 @@ export class Watchers {
   }
 
   /** Why a checked request cannot be started right now, with words for the brain, or undefined when it can. */
-  whyNot(r: WatchRequest): { why: 'off' | 'google' | 'reader' | 'full'; say: string } | undefined {
+  whyNot(r: WatchRequest): { why: 'off' | 'google' | 'reader'; say: string } | undefined {
     if (!this.enabled()) return { why: 'off', say: 'Nothing is watched: he switched watchers off. He switches them on with /watchers on. Tell him so.' };
     if (r.kind === 'mail' && !this.google?.connected()) return { why: 'google', say: 'Nothing is watched: Google is not connected, so his mail cannot be checked. Tell him to send /connect google first.' };
     if (r.kind === 'web' && !this.reader) return { why: 'reader', say: 'Nothing is watched: web lookup is not available now. Tell him so.' };
-    if (this.active().length >= WATCH_LIMITS.atOnce) {
-      return { why: 'full', say: `Nothing is watched: he already has ${WATCH_LIMITS.atOnce} watchers, the most there can be. Tell him to stop one first (/watchers shows them).` };
-    }
     return undefined;
   }
 
@@ -888,7 +883,7 @@ export class WatchExecutor implements Executor {
     const have = this.watchers.same(r);
     if (have) return { ok: true, at: now, line: this.watchers.confirmation(have) };
     const no = this.watchers.whyNot(r);
-    if (no) return { ok: false, why: no.why === 'google' ? 'not-connected' : no.why === 'full' ? 'cap' : 'google' };
+    if (no) return { ok: false, why: no.why === 'google' ? 'not-connected' : 'google' };
     return { ok: true, at: now, line: this.watchers.confirmation(this.watchers.add(r, true)) };
   }
 }

@@ -236,7 +236,7 @@ test('W1-a: watch for mail and for the web is stored with the defaults, every 3 
   assert.ok(names.includes('watch') && names.includes('stop_watch'));
 });
 
-test('W1-b: a sixth watcher, 0 or 25 hours, 61 days, an empty or too long tell_if, three searches: refused, nothing stored', async () => {
+test('W1-b: 0 or 25 hours, 61 days, an empty or too long tell_if, three searches: refused, nothing stored', async () => {
   const s = await setup({ google: true });
   const bad: Record<string, unknown>[] = [
     { ...PHONE, every_hours: 0 },
@@ -272,9 +272,18 @@ test('W1-b: a sixth watcher, 0 or 25 hours, 61 days, an empty or too long tell_i
 
   for (let i = 1; i <= 5; i++) await s.watch({ ...PHONE, tell_if: `thing ${i} happens` }, `watch thing ${i}`);
   assert.equal(s.store.watchers().length, 5);
-  const sixth = await s.toolRun('and a sixth', 'watch', { ...PHONE, tell_if: 'thing 6 happens' });
-  assert.match(sixth.out, /^REFUSED: Nothing is watched: he already has 5 watchers/);
-  assert.equal(s.store.watchers().length, 5);
+  // B4 (25 Dec): there is no "at most 5" any more. A sixth, and a twelfth, start like the first.
+  for (let i = 6; i <= 12; i++) await s.watch({ ...PHONE, tell_if: `thing ${i} happens` }, `watch thing ${i}`);
+  assert.equal(s.store.watchers('active').length, 12);
+  assert.ok(!('full' in WATCH_CARD), 'the "you already have 5" line is gone');
+  // B4: how often to look is Jigri's to give with every watcher, from his words or from what is being watched; the floor of once an hour stays.
+  const tool = handTools(['👍']).find((t) => t.name === 'watch')!;
+  assert.ok((tool.inputSchema.required as string[]).includes('every_hours'), 'every_hours must be given');
+  const every = (tool.inputSchema.properties as Record<string, { description: string }>).every_hours!.description;
+  assert.doesNotMatch(every, /Default 3/);
+  assert.match(every, /his words/);
+  assert.match(every, /once an hour/);
+  assert.doesNotMatch(tool.description, /every few hours/);
   // The very same watcher asked for again is one watcher, and no second line.
   const again = await s.toolRun('watch thing 1 again', 'watch', { ...PHONE, tell_if: 'thing 1 happens' });
   assert.match(again.out, /already has this very watcher/);

@@ -27,7 +27,7 @@ import { errAt, errText } from './errors.js';
 import { Approvals, isTypedApproval } from './actions/approvals.js';
 import { EventExecutor, Executors, MailExecutor, ReminderExecutor } from './actions/execute.js';
 import type { Receipts } from './receipts.js';
-import { capOf, capReached, parseEvent, parseMail, type WriteRequest } from './actions/google-write.js';
+import { parseEvent, parseMail, type WriteRequest } from './actions/google-write.js';
 import { CARD } from './actions/proposal.js';
 import { statusText, type HostInfo } from './host.js';
 import { FOLLOW_UP_MS, MEDIA_TEXT, inboundFiles, load, mediaLabel, mediaNote, plainName, precheck, unnamed } from './media.js';
@@ -1568,7 +1568,6 @@ export class App {
       if (payload) write = { kind: 'event', payload };
     }
     if (!write) return { lines: [TEXT.writeRejected] };
-    if (capReached(this.store, write.kind, now, this.tz)) return { lines: [CARD.capReached(capOf(write.kind))] };
     return { write, lines: found.length + (broken ? 1 : 0) > 1 ? [TEXT.oneAtATime] : [] };
   }
 
@@ -2443,9 +2442,8 @@ export class App {
             if (e instanceof NoBrowser) throw new ToolRefused('No browser was found on the PC to make a PDF with. Tell him: Edge or Chrome is needed, or AGENT_BROWSER in .env must point to one.');
             if (e instanceof PdfTooBig) {
               this.store.audit('error', `pdf: refused as over the limit (${e.why}: ${e.pages} pages, ${e.bytes} bytes)`);
-              const came = e.why === 'pages' ? `to ${e.pages} pages; the most that can be sent is ${PDF_MAX.pages}` : `out bigger than ${PDF_MAX.bytes / (1024 * 1024)} MB, the most that can be sent`;
               // LB5: a page cannot hold enough images to reach the limit; what does is effects the browser prints as bitmaps.
-              throw new ToolRefused(`The PDF was not sent: it came ${came}. Make it shorter${e.why === 'bytes' ? ' or lighter (no shadows, filters, blurs or big gradients: they print as heavy bitmaps; fewer or smaller images)' : ''}, or split it into parts and send each as its own PDF.`);
+              throw new ToolRefused(`The PDF was not sent: it came out bigger than ${PDF_MAX.bytes / (1024 * 1024)} MB, the most that can be sent. Make it shorter or lighter (no shadows, filters, blurs or big gradients: they print as heavy bitmaps; fewer or smaller images), or split it into parts and send each as its own PDF.`);
             }
             if (e instanceof PdfNotA4) {
               this.store.audit('error', 'pdf: refused as not A4');
