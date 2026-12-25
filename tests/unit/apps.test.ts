@@ -680,6 +680,30 @@ test('AP-31: a call his own settings deny is reported as blocked, not as run unc
   const runner = new FakeRunner();
   runner.run = async () => { throw new Error(APP_BLOCKED); };
   const app = new App(new Store(':memory:'), new FakeBrain(), new FakeChannel(), () => T0, { timeZone: TZ, feel: LIVE, hands, apps: runner, appsLookOnly: true });
+test('AP-34: reads of keys and secret settings and calls that spend his credits never run, whatever way the name is written; plain reads still run', () => {
+  const kind = (app: string, tool: string) => judge(`mcp__claude_ai_${app.replace(/ /g, '_')}__${tool}`, `claude.ai ${app}`);
+  const refused = (app: string, tool: string, log: string, stop: boolean) => {
+    const v = kind(app, tool);
+    assert.ok(v.kind === 'refuse' && v.log === log && (v.stop === true) === stop, `${app} ${tool}: ${JSON.stringify(v)}`);
+  };
+  for (const t of ['get_project_env', 'filter_project_envs', 'get_shared_env_var', 'get_global_config_token', 'list_global_config_tokens', 'list_feature_flag_sdk_keys', 'getAPIKey', 'get_environment_variables'])
+    refused('Vercel', t, 'a read of a key or secret setting', true);
+  // These may hold one: refused, but the task can go on with a read that does not.
+  for (const t of ['get_drain', 'list-drains', 'get_project', 'list_projects']) refused('Vercel', t, 'a read of a key or secret setting', false);
+  for (const [a, t] of [['Firecrawl', 'firecrawl_search'], ['Firecrawl', 'people_company_enrich'], ['Firecrawl 2', 'firecrawl_scrape']] as const) refused(a, t, 'a call that spends credits', true);
+  for (const [a, t] of [['Firecrawl', 'firecrawl_find_tools'], ['Magic Patterns', 'list_projects'], ['Vercel', 'list_deployments'], ['Vercel', 'get_git_deployment_context'], ['Vercel', 'get_custom_environment'], ['Vercel', 'get_runtime_logs'], ['Google Calendar', 'list_events'], ['Gmail', 'search_threads'], ['Google Drive', 'search_files'], ['Notion', 'notion-search'], ['Spotify', 'search']] as const)
+    assert.deepEqual(kind(a, t), { kind: 'look' }, t);
+  // Making a key is no read: it stays behind a card, as every change does. A call for another app is not one of the two kinds.
+  assert.deepEqual(kind('Vercel', 'create_sdk_key'), { kind: 'card' });
+  assert.deepEqual(judge('Bash', 'claude.ai Firecrawl'), { kind: 'refuse', why: 'Only the tools of his connected apps can be used here.' });
+});
+
+test('AP-35: in the bot, a task that asks for a key gets nothing more after it; a project read is only turned to one without settings', async () => {
+  const store = new Store(':memory:');
+  const hands = new FakeHands();
+  const runner = new FakeRunner();
+  runner.list = [{ ...GMAIL, name: 'claude.ai Vercel', label: 'Vercel' }];
+  const app = new App(store, new FakeBrain(), new FakeChannel(), () => T0, { timeZone: TZ, feel: LIVE, hands, apps: runner, appsLookOnly: true });
   await app.start();
   const code = app.gate.newPairingCode();
   await app.enqueue(msg(OWNER, '/start'));
@@ -737,4 +761,13 @@ test('AP-33: the calendar check finds the next event in the tool answer and comp
   assert.deepEqual(say('Sync at 15:00'), { next: 1, title: true, time: false });
   assert.equal(say('Sync at 5:30 pm').time, false);
   assert.equal(namesNext('x', [], now, 'Asia/Kolkata').next, 0);
+  const call = (tool: string) => ({ tool: `mcp__claude_ai_Vercel__${tool}`, input: {} });
+  hands.steps.push(async (use) => {
+    runner.calls.push(call('list_projects'), call('list_deployments'), call('get_project_env'), call('list_deployments'));
+    return tryCall(use, 'use_app', { app: 'vercel', task: 'read the value of X' });
+  });
+  await app.enqueue(say('read the value of X in vercel'));
+  assert.deepEqual(runner.said.map((s) => s.allow), [false, true, false, false]);
+  const log = store.auditRows().filter((r) => r.kind === 'app').map((r) => r.detail);
+  assert.equal(log.filter((l) => l === 'Vercel: a read of a key or secret setting was refused').length, 2);
 });
