@@ -35,7 +35,7 @@ import { imessageRoute } from './channels/imessage/backend.js';
 import { Friend } from './followups.js';
 import { Watchers } from './watchers.js';
 import { Receipts, forgetReceipts } from './receipts.js';
-import { sweepFolders, sweepTemp } from './temp-sweep.js';
+import { sweepFolders, sweepTempOff } from './temp-sweep.js';
 import { PROFILE_PREFIX } from './errand/session.js';
 import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
@@ -215,8 +215,11 @@ async function main(): Promise<void> {
   if (trapsOn) friend.checkins = false;
   // Working folders left in the temp folder by earlier starts are cleared, a little after start so it never slows the first message.
   setTimeout(() => {
-    const n = sweepTemp();
-    if (n > 0) store.audit('job', `temp: ${n} old working folder(s) removed`);
+    void sweepTempOff()
+      .then((n) => {
+        if (n > 0) store.audit('job', `temp: ${n} old working folder(s) removed`);
+      })
+      .catch(() => undefined);
   }, 30_000).unref();
   const browser = findBrowser();
   if (hands && !browser) console.error('No Edge or Chrome found: pictures and PDFs are off. Set AGENT_BROWSER in .env to the browser program to turn them on.');
