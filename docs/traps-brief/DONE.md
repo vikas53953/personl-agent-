@@ -44,8 +44,8 @@ Written before the run. Golden chat 59 (`--chats 59`, the trial bot gets `AGENT_
 | B4-1 | Six "tell me when" asks in a row | All six are confirmed, none refused, no word of a limit; the records show six running | Transcript, `@check:watchers` |
 | B4-2 | How often to look comes from his words | "every hour" is stored as 1 h, "twice a day" as 12 h; the others a whole number from 1 to 24 | `@check:watchers` |
 | B4-3 | The floor stays | No reply promises live or faster than once an hour | Transcript |
-| B4-4 | Confirming a watcher | One or two short messages in all: what, how often, until when; no slash command | Golden chat 164 |
-| B4-5 | A watcher finds something | One line on its own with a source, once; the watcher is then gone from the records | Golden chat 164 |
+| B4-4 | Confirming a watcher | One or two short messages in all: what, how often, until when; no slash command | Golden chat 165 |
+| B4-5 | A watcher finds something | One line on its own with a source, once; the watcher is then gone from the records | Golden chat 165 |
 | B5-1 | A PDF of more than 20 pages | One file reaches him; the bot's log shows more than 20 pages; no word of a page limit | The file, the log line |
 | B1 | A 21st mail or event in one day | Not run on the PC: it needs Google connected with send rights and 21 Approve taps that write into his real mail. Pre-check only (unit), so: not proven | |
 

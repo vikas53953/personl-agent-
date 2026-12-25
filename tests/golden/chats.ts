@@ -296,7 +296,7 @@ export const CHATS: GoldenChat[] = [
   // A watcher that finds something (25 Dec, the checker's open line). The trial day starts at 10:00, so 23 hours on is 9 the next morning: the
   // hourly check is due and it is not night (22:00 to 07:00 nothing is sent). The searches, the judge and the web are real; the story must be one that came up meanwhile.
   {
-    n: 164,
+    n: 165,
     title: 'a watcher finds something and tells him',
     send: [
       'check every hour and ping me when a new bitcoin news story is out that was not there before',
