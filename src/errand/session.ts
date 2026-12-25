@@ -566,7 +566,9 @@ export class ErrandBrowser {
     const fromPage = !!this.current && String(p.frameId ?? '') === this.current.targetId;
     const v = await this.guard.request({ url, method, topLevel, fromPage });
     if (!v.ok) {
-      this.refusal(v.why, url, topLevel);
+      // What kind of request it was, in fixed words, so a refusal can be told apart later: the page's own or the browser's.
+      const kind = `${/^[A-Z]{3,10}$/.test(method) ? method : 'other method'}, ${/^[A-Za-z]{2,20}$/.test(String(p.resourceType ?? '')) ? String(p.resourceType) : 'unknown kind'}, ${fromPage ? 'from the page in view' : p.frameId ? 'from a frame or worker' : 'from no page'}`;
+      this.refusal(v.why, url, topLevel, v.why === 'sending' ? kind : undefined);
       return void (await fail('BlockedByClient'));
     }
     // Milestone 3 (law 7): an address that carries a saved password (or a code he gave) never goes to another site
@@ -656,11 +658,11 @@ export class ErrandBrowser {
     return hideIn(this.hide(text), typed, '[typed text]');
   }
 
-  private refusal(why: Refusal, url: string, topLevel = true): void {
+  private refusal(why: Refusal, url: string, topLevel = true, kind?: string): void {
     if (topLevel) this.topRefused = true;
     const where = this.where(url);
     const key = `${why}|${where}`;
-    this.audit(`errand: ${REFUSED[why]} (${where})`);
+    this.audit(`errand: ${REFUSED[why]} (${where})${kind ? ` [${kind}]` : ''}`);
     if (this.noted.has(key)) return;
     this.noted.add(key);
     this.note(topLevel ? `${REFUSED[why]}.` : `A part of the page was ${REFUSED[why]}.`);
