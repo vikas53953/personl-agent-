@@ -72,7 +72,8 @@ test('ST-7 its own notes are taken out wherever they stand, and never shown whil
   assert.equal(withoutNotes('a < b and <b>bold</b>', true), 'a < b and <b>bold</b>');
   // Every step of the writing: nothing of the note, or of a tag half written, is ever shown.
   for (let i = 1; i <= T.length; i++) assert.ok(!/my|note|keep it|<|>/.test(withoutNotes(T.slice(0, i), false)), T.slice(0, i));
-  assert.ok(agentPrompt(true, true, undefined, [], true).includes('<mynote>'));
+  // Asking for notes in the reply made the model decline every message (25 Dec). They are still taken out should one come.
+  assert.ok(!/<mynote>|your own workings/i.test(agentPrompt(true, true, undefined, [], true)));
   assert.ok(!agentPrompt(true, true).includes('<mynote>'));
 });
 
