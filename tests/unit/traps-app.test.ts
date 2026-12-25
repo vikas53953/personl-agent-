@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { App, lastLines, saysBriefTime, saysLevel } from '../../src/app.js';
+import { App, saysBriefTime } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { Scheduler } from '../../src/scheduler.js';
 import { Friend } from '../../src/followups.js';
@@ -53,13 +53,10 @@ class CheckBrain extends FakeBrain {
   trap = 'NO';
   news = 'NO';
   confirm = 'YES';
-  /** What the check made beside the answer writes; none when undefined. */
-  beside: string | undefined;
-  trapAsked = 0;
+  trapNotes: string[] = [];
   override async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
     if (opts.note?.includes('The news topics he follows in his morning brief now')) return { text: this.news, model: 'fake', inputTokens: 1, outputTokens: 1 };
-    if (opts.note?.includes('This part is only about the extra lines named here') && this.beside !== undefined) return { text: this.beside, model: 'fake', inputTokens: 1, outputTokens: 1 };
-    if (opts.note?.includes('write one line, and nothing else:\nTRAP')) this.trapAsked++;
+    if (opts.note?.includes('write one line, and nothing else:\nTRAP')) this.trapNotes.push(opts.note);
     if (opts.note?.includes('write one line, and nothing else:\nTRAP')) return { text: this.trap, model: 'fake', inputTokens: 1, outputTokens: 1 };
     if (opts.note?.includes('Answer with one word, YES or NO')) return { text: this.confirm, model: 'fake', inputTokens: 1, outputTokens: 1 };
     return super.reply(history, opts);
@@ -499,42 +496,31 @@ test('A15 a brief picture that fails is drawn once more; when both fail he gets 
   }
 });
 
-test('A-beside (26 Dec, speed): the check beside the answer arms the alert with no second call; without its line the second call is made as before', async () => {
+test('A-early (26 Dec, speed): the price check is made once, at the start of a message that sounds like an alert, and without his notes', async () => {
   const s = await setup();
-  const LINE = 'TRAP {"what":"NIFTY","level":24000,"side":"any","line":"Nifty ne 24,000 tod diya"}';
+  s.store.addFact('nifty target 2 is 26,000', new Date());
+  s.brain.trap = 'TRAP {"what":"NIFTY","level":24000,"side":"any","line":"Nifty ne 24,000 tod diya"}';
+  const asked: number[] = [];
   let answer = '';
   const ask = async (text: string) => {
-    s.hands.steps.push(async (call) => ((answer = await tryCall(call, 'set_trap', { what: 'NIFTY', level: 24000 })), 'done'));
+    s.brain.trapNotes.length = 0;
+    s.hands.steps.push(async (call) => {
+      asked.push(s.brain.trapNotes.length);
+      answer = await tryCall(call, 'set_trap', { what: 'NIFTY', level: 24000 });
+      return 'done';
+    });
     await s.app.enqueue(msg(OWNER, text));
     await s.app.idle();
   };
-  s.brain.beside = `sure, on it\n${LINE}`;
   await ask('nifty 24000 tode to bata dena');
   assert.match(answer, /^Armed\./);
-  assert.equal(s.brain.trapAsked, 0);
-  assert.equal(s.traps.armed()[0]!.said, 'nifty 24000 tode to bata dena');
-  s.traps.drop(s.traps.armed()[0]!.id);
-  // Quoted in the middle of a sentence it is not the check's word: the second call decides, and says no.
-  s.brain.beside = `${LINE}\nthat is what he pasted`;
-  await ask('tell me what this means: nifty 24000');
-  assert.match(answer, /^REFUSED/);
-  assert.equal(s.brain.trapAsked, 1);
-  // A level that is not in his message (it can come from a note) is not taken from it, nor one for another level than the call's.
-  s.brain.beside = LINE.replace('24000', '26000');
-  await ask('tell me when nifty hits target 2');
-  assert.match(answer, /^REFUSED/);
-  s.brain.beside = LINE;
-  s.brain.trap = `${LINE}\n${LINE.replace('24000', '25000')}`;
-  s.hands.steps.push(async (call) => {
-    await tryCall(call, 'set_trap', { what: 'NIFTY', level: 25000 });
-    await tryCall(call, 'set_trap', { what: 'NIFTY', level: 24000 });
-    return 'done';
-  });
-  await s.app.enqueue(msg(OWNER, 'tell me when nifty hits 24k and 25k'));
-  await s.app.idle();
-  assert.deepEqual(s.traps.armed().map((t) => t.level), [25000, 24000]);
-  for (const [t, n] of [['24,000 tode', 24000], ['24k', 24000], ['1.2 lakh', 120000], ['१ लाख', 100000], ['2 crore', 2e7]] as const) assert.ok(saysLevel(t, n), t);
-  assert.ok(!saysLevel('target 2 of 24000', 26000));
-  // Lines of the other kinds may stand among them.
-  assert.deepEqual(lastLines(`ok\nCANCEL 2\n${LINE}\nBRIEF 08:15`), ['BRIEF 08:15', LINE, 'CANCEL 2']);
+  assert.equal(asked[0], 1, 'asked before the tool was called');
+  assert.equal(s.brain.trapNotes.length, 1, 'and not a second time');
+  assert.ok(!s.brain.trapNotes[0]!.includes('26,000'), 'his notes are not in front of it');
+  // A message that does not sound like one: asked when the tool is called, as before.
+  await ask('nifty 24000 pe nazar rakh');
+  assert.equal(asked[1], 0);
+  assert.equal(s.brain.trapNotes.length, 1);
+  await ask('remind me at 5 to check nifty');
+  assert.equal(asked[2], 0);
 });
