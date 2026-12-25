@@ -2460,7 +2460,9 @@ export class App {
         timer = setTimeout(() => done(''), EARLY_WAIT_MS);
       });
       try {
-        return await Promise.race([alertCheck, late]);
+        const text = await Promise.race([alertCheck, late]);
+        // A "NO" beside a line that says yes: the two contradict each other, so the full check is asked.
+        return /^\s*NO\b/m.test(text) ? '' : text;
       } finally {
         clearTimeout(timer);
       }
@@ -3322,7 +3324,7 @@ export class App {
           wanted = true;
           const name = req.tellIf;
           const clear = (): boolean => !outside && !lookedUp && !history.some((h) => h.tainted);
-          const mine = clear() ? pickWatch(await earlyLines(), req, watchesUsed) : undefined;
+          const mine = clear() ? pickWatch(await earlyLines(), req, watchesUsed, ownerText) : undefined;
           if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
           if (watchAsked.has(asked)) {
             watchStarted.splice(watchStarted.lastIndexOf(name), 1);
@@ -4974,15 +4976,17 @@ function oneTrap(json: string): AskedTrap | undefined {
 /**
  * The watcher of the early check that this call is about: of the same kind, sharing two words or more with what the run asked for
  * (or every word, when it has fewer), and with no other number in it (iphone 16 is not iphone 17). Undefined when none fits, when
- * two fit equally well, or when a line could not be read: which one is meant is then not certain, and the full check is asked.
+ * two fit equally well, when the run names something from his message that the line leaves out ("delhi pune" against a line on
+ * "delhi goa"), or when a line could not be read: which one is meant is then not certain, and the full check is asked.
  */
-export function pickWatch(text: string, call: WatchRequest, used: Set<string>): { ok: WatchRequest; line: string } | undefined {
+export function pickWatch(text: string, call: WatchRequest, used: Set<string>, hisText = ''): { ok: WatchRequest; line: string } | undefined {
   const all = (r: WatchRequest) => [r.tellIf, ...r.look].join(' ').toLowerCase();
-  const words = (r: WatchRequest) => new Set((all(r).match(/[\p{L}\p{M}]+/gu) ?? []).filter((w) => !COMMON.has(w)));
+  const words = (r: WatchRequest) => new Set((all(r).match(WORD) ?? []).filter((w) => !COMMON.has(w)));
   const numbers = (r: WatchRequest) => new Set((all(r).match(/\d+/g) ?? []).map(Number).filter((n) => n > 0));
   const within = (x: Set<number>, y: Set<number>) => [...x].every((n) => y.has(n));
   const wants = words(call);
   const wantsNumbers = numbers(call);
+  const his = new Set(hisText.toLowerCase().match(WORD) ?? []);
   const fits: { ok: WatchRequest; line: string; shared: number }[] = [];
   for (const m of text.matchAll(/^\s*WATCH\b(.*)$/gm)) {
     const line = m[1]!.trim();
@@ -4998,6 +5002,7 @@ export function pickWatch(text: string, call: WatchRequest, used: Set<string>): 
     const has = words(r.ok);
     const hasNumbers = numbers(r.ok);
     const shared = [...has].filter((w) => wants.has(w)).length + [...hasNumbers].filter((n) => wantsNumbers.has(n)).length;
+    if ([...wants].some((w) => his.has(w) && !has.has(w))) continue;
     if (!within(hasNumbers, wantsNumbers) && !within(wantsNumbers, hasNumbers)) continue;
     if (shared >= Math.max(1, Math.min(2, has.size + hasNumbers.size))) fits.push({ ok: r.ok, line, shared });
   }
@@ -5005,6 +5010,8 @@ export function pickWatch(text: string, call: WatchRequest, used: Set<string>): 
   if (fits.length === 0 || (fits.length > 1 && fits[0]!.shared === fits[1]!.shared)) return undefined;
   return { ok: fits[0]!.ok, line: fits[0]!.line };
 }
+/** A word; the k of 50k is none. */
+const WORD = /(?<![\d\p{L}\p{M}])[\p{L}\p{M}]+/gu;
 /** Words that say nothing about which thing is meant. */
 const COMMON = new Set(
   'a an the and or for of to in on at by is it its be as if he him his new news price prices story stories release released releases latest today update updates when any out was were that this not no there below above under over from about has have had with announces published check previous before last ka ki ke ko se me mein ho hai jaye'.split(' '),

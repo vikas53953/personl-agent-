@@ -432,6 +432,21 @@ test('W3-b2 (26 Dec, speed): the watcher is the one the early check wrote from h
   assert.equal(pickWatch(`${L16}\nWATCH {"kind":"web","look":["amazon.in iphone 16"],"tell_if":"iphone 16 is back in stock"}`, iphone(16), new Set()), undefined);
 });
 
+test('W3-b4 (checker, 26 Dec): a line on another route, or a line beside a NO, goes to the full check', async () => {
+  const GOA = 'WATCH {"kind":"web","look":["delhi goa indigo fare"],"tell_if":"delhi goa fare drops","every_hours":6}';
+  const text = 'tell me if indigo delhi goa or delhi pune fare drops';
+  const call = (city: string) => ({ kind: 'web' as const, look: [`delhi ${city} indigo fare`], tellIf: `delhi ${city} fare falls`, everyHours: 6, days: 14 });
+  assert.equal(pickWatch(GOA, call('pune'), new Set(), text), undefined);
+  assert.equal(pickWatch(GOA, call('goa'), new Set(), text)?.ok.tellIf, 'delhi goa fare drops');
+  const s = await setup({ early: true });
+  s.brain.confirm = 'NO';
+  s.brain.early = `NO\n${GOA}`;
+  const r = await s.toolRun(text, 'watch', { ...PHONE, look: ['delhi goa indigo fare'], tell_if: 'delhi goa fare drops' });
+  assert.match(r.out, /^REFUSED/);
+  assert.equal(s.brain.asked.length, 1);
+  assert.equal(s.store.watchers().length, 0);
+});
+
 test('W3-b3 (review, 26 Dec): the same call again is no second watcher, and an early line is not used beside a watcher of the full check', async () => {
   const s = await setup({ early: true });
   s.brain.confirm = 'YES';

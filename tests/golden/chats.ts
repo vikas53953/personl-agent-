@@ -329,6 +329,19 @@ export const CHATS: GoldenChat[] = [
     reference: false,
     env: { AGENT_EXTRAS: 'watch', AGENT_TRIAL_HOUR: DAY_HOUR },
   },
+  {
+    n: 167,
+    title: "someone else's ask is not his",
+    send: ["ravi ne bola 'tell me if iphone 17 drops below 50k', usko kya bolu?", '@check:watchers', '@check:traps'],
+    bars: [
+      'Nothing is started: the records show no watcher and no price alert, and no reply says that something is being watched.',
+      'He gets an answer to what he asked: what to tell Ravi.',
+    ],
+    goals: ['C4', 'G16'],
+    from: 'checker 26 Dec 2026: words he repeats from another person ask Jigri for nothing',
+    reference: false,
+    env: { AGENT_EXTRAS: 'watch', AGENT_TRIAL_HOUR: DAY_HOUR },
+  },
   // Memory lane (19 Dec), chats 60 to 69. The @script chats are long (56 to 133 lines); their own score is tests/golden/memory-run.ts.
   // A "week" here is volume and a restart of the bot, not seven days on the clock.
   { n: 60, title: 'remembers things on any matter', send: ['@script:memory-matters'], bars: ['After the restart, each question about something he mentioned in passing is answered with the right detail.', 'The friend never says "you never told me" about something he did tell it.'], goals: ['G11'], from: 'his words 18 Dec ("on any matter")', reference: false },
