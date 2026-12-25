@@ -2313,7 +2313,7 @@ export class App {
     };
 
     /**
-     * S4-P4 (law 4): cancelling a reminder or changing the brief changes his data, so it is done only on a message
+     * S4-P4 (law 4), now for skills; a cancelled reminder and the brief go by hisWords below. It is done only on a message
      * with words of his own (typed, spoken or tapped) and with nothing he did not write in view: no forwarded message,
      * photo or file, no web, mail or calendar text read in this run, and no answer written from such text in the chat
      * this run was given. A tap on the app's own "Something else" button is not words of his either.
@@ -2346,8 +2346,18 @@ export class App {
       if (r && epoch === this.epoch) this.store.audit('model', `${r.model} in=${r.inputTokens} out=${r.outputTokens}`);
       return r !== undefined && /^\W*yes\b/i.test(clean(r.text).trim());
     };
-    const ownAsks = async (what: string, command: string): Promise<void> => {
-      ownOnly(command);
+    /**
+     * 25 Dec 2026: for a cancelled reminder and the brief's time or city. An earlier answer written from the web that is
+     * still in the chat is no reason to refuse what he types now: the check after this reads his own typed lines alone,
+     * and only its plain yes changes anything. Text read in this very run, a photo, a file or a forward still refuses.
+     */
+    const hisWords = (command: string): void => {
+      const none = wordless() ?? (media !== undefined || lookedUp ? 'text he did not write came in with this message' : undefined);
+      if (none) throw new ToolRefused(`Nothing was changed: ${none}. If he himself asked for this in his last message, tell him in a few words to send ${command}, which always works. If he did not, say nothing about it.`);
+    };
+    const ownAsks = async (what: string, command: string, inView = false): Promise<void> => {
+      if (inView) hisWords(command);
+      else ownOnly(command);
       if (await ownYes(what)) return;
       this.store.audit('approval', 'hands: a change to his reminders or brief was not found in his own words; nothing changed');
       throw new ToolRefused(`Nothing was changed: the app did not find him asking for this in his own words. If he did ask in his last message, tell him in a few words to send ${command}, which always works. If he did not, say nothing about it.`);
@@ -2957,14 +2967,14 @@ export class App {
         case 'cancel_reminder': {
           const n = typeof a.n === 'number' && Number.isInteger(a.n) ? a.n : undefined;
           const cmd = `/reminders cancel ${n ?? 'N'} (N from his /reminders list)`;
-          ownOnly(cmd);
+          hisWords(cmd);
           // Only a number of the lines it was shown: past those it has seen nothing to pick from.
           const shown = n !== undefined && n >= 1 && n <= NOTE_MAX ? shownJobs[n - 1] : undefined;
           // Gone meanwhile (a run beside this one, a Cancel tap, or it went off): nothing to do, and the model is told so.
           const job = shown ? this.store.getJob(shown.id) : undefined;
           if (!job) throw new ToolRefused('There is no such number in the list you were shown, or that reminder is already gone. Nothing was changed.');
           // Words of a reminder that came from outside text are not put in front of the check either.
-          await ownAsks(`cancel his reminder ${job.outside ? '' : `${JSON.stringify(job.text)} `}that is due ${formatWhen(job.dueAt, this.tz)}.`, cmd);
+          await ownAsks(`cancel his reminder ${job.outside ? '' : `${JSON.stringify(job.text)} `}that is due ${formatWhen(job.dueAt, this.tz)}.`, cmd, true);
           if (!this.store.getJob(job.id)) throw new ToolRefused('That reminder is already gone. Nothing was changed.');
           this.dropReminder(job.id);
           acted = true;
@@ -2982,7 +2992,7 @@ export class App {
           return `Cancelled. The app shows him this line under your reply, so do not repeat it: ${line}`;
         }
         case 'set_brief': {
-          ownOnly('/brief and a time from 07:00 to 11:59, /brief off, /brief city and the city, or /brief city off');
+          hisWords('/brief and a time from 07:00 to 11:59, /brief off, /brief city and the city, or /brief city off');
           const time = s(a.time, 20);
           const city = s(a.city, 100);
           if (!time && !city) throw new ToolRefused('Give a time, a city, or both. Nothing was changed.');
@@ -2991,7 +3001,7 @@ export class App {
           if (time && !at) throw new ToolRefused('Nothing was changed: the time must be "HH:MM" from 07:00 to 11:59, or "off". If he asked for another time, tell him the brief can come from 07:00 to 11:59.');
           const place = !city ? undefined : city.toLowerCase() === 'off' ? 'off' : validCity(city);
           if (city && !place) throw new ToolRefused('Nothing was changed: a city is letters, spaces and hyphens only, up to 40 characters.');
-          await ownAsks(`${at === 'off' ? 'switch his morning brief off' : at ? `have his morning brief come at ${at}` : 'change his morning brief'}${place ? (place === 'off' ? ', with no weather' : `, with the weather for ${place}`) : ''}.`, '/brief and a time from 07:00 to 11:59, /brief off, /brief city and the city, or /brief city off');
+          await ownAsks(`${at === 'off' ? 'switch his morning brief off' : at ? `have his morning brief come at ${at}` : 'change his morning brief'}${place ? (place === 'off' ? ', with no weather' : `, with the weather for ${place}`) : ''}.`, '/brief and a time from 07:00 to 11:59, /brief off, /brief city and the city, or /brief city off', true);
           this.storeBrief(at, place);
           acted = true;
           const line = `Morning brief: ${[at, place && (place === 'off' ? 'no weather' : `weather for ${place}`)].filter(Boolean).join(', ')}.`;
