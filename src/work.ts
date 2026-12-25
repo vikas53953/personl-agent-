@@ -140,6 +140,8 @@ export interface Steps {
   outside?: boolean;
   /** How many reminders the run cancelled on his ask. */
   cancelled?: number;
+  /** The run changed his morning brief on his ask. */
+  brief?: boolean;
   /** How many alert watchers the run started on his ask. */
   watched?: number;
   /** The run started an errand on his ask. */
@@ -315,6 +317,11 @@ export class WorkLog {
   /** The run cancelled one reminder on his ask. */
   cancelled(m: InboundMessage): void {
     this.setSteps(m, (s) => (s.cancelled = (s.cancelled ?? 0) + 1));
+  }
+
+  /** The run changed the time or city of his morning brief on his ask. */
+  briefSet(m: InboundMessage): void {
+    this.setSteps(m, (s) => (s.brief = true));
   }
 
   /** The run started one alert watcher on his ask. */
@@ -577,6 +584,7 @@ export function resumeNote(m: InboundMessage, what: string, now: Date, tz: strin
     sent.length > 0 ? `That run sent him: ${sent.join(', ')}.` : '',
     unsure.length > 0 ? `Going out at the very moment the app stopped, so it may or may not have reached him: ${unsure.join(', ')}. Do not send it again unseen: ask him in one short line whether it arrived.` : '',
     steps.cancelled ? `That run already cancelled ${steps.cancelled === 1 ? 'one reminder' : `${steps.cancelled} reminders`} on his ask: gone from his list above. Cancel no further one for the same words of his.` : '',
+    steps.brief ? 'That run already changed his morning brief on his ask: what stands above is the changed setting. Do not change it again for the same words of his.' : '',
     steps.watched ? `That run already started ${steps.watched === 1 ? 'one alert watcher' : `${steps.watched} alert watchers`} on his ask: in the list above. Start none again for the same words of his.` : '',
     approved.length > 0 ? `During that run he approved with a tap: ${approved.join(', ')}. That may have gone through. Do not do it again by yourself: tell him so and to check in the app before asking again. A different step his message asks for can still be done.` : '',
     waiting ? `The card for a step in his app (${waiting.step}) had no tap when the app stopped. That card is dead and nothing of it was done: ask for that step again, and the app shows him a new card.` : '',

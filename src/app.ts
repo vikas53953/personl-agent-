@@ -545,6 +545,9 @@ const NEWS_CHECK = (now: string[]): string =>
 /** When he asked, for a message carried on after a restart: a span he gave counts from then. */
 const askedAt = (m: InboundMessage): Date | undefined => (m.resumed ? m.at : undefined);
 
+/** Nothing was set or kept, only a reminder refused: not on record as done, or a run that carries the message on would call it set. */
+const onlyRefused = (r: { lines: string[]; set: ReminderRequest[] }): boolean => r.set.length === 0 && r.lines.length > 0 && r.lines.every((l) => l === TEXT.reminderRejected);
+
 const HIDDEN_NOTE =
   'Some of your earlier answers are hidden in this view. If the owner\'s last message needs one of them (a date, a name or a number from it), write no REMIND, REMEMBER or FORGET line and say in a few words what you need. Otherwise answer as usual.';
 
@@ -1578,7 +1581,7 @@ export class App {
         ? // Carried on after a restart: the reply that was cut off had already set and kept what his words ask for. Its lines are only taken out here.
           { text: clean(extractMemory(extractReminders(reply.text, this.tz, this.now()).text, this.store.facts()).text), lines: [], set: [], ids: [] }
         : this.applyOwnDirectives(reply.text, m.forwarded === true, m.text, m.viaTap !== true && !m.text.startsWith(VOICE_PREFIX), false, undefined, askedAt(m), m.resumed !== undefined);
-    if (!tainted && (own.set.length > 0 || own.lines.length > 0)) this.work.ownDone(m);
+    if (!tainted && (own.set.length > 0 || own.lines.length > 0) && !onlyRefused(own)) this.work.ownDone(m);
     const setByOwn = own.set;
     if (!query && !asked) {
       // M3: this reply saw his own words only, so a question in it may carry its answers as buttons (src/choices.ts).
@@ -2423,6 +2426,7 @@ export class App {
     /** The same, with those of this run: named to him if the brain fails before it could say how they went. */
     const appsApproved = [...approvedBefore];
     let warnedCancel = false;
+    let warnedBrief = false;
     let warnedWatch = false;
     let warnedApp = false;
     /** A picture or file asked for again on a carried-on message is held back once: the run is told what he already has. */
@@ -2527,7 +2531,7 @@ export class App {
           .join('\n');
         if (!lines) return [];
         const r = this.applyOwnDirectives(lines, false, ownerText, typed, true, history, spansFrom, carriedOn);
-        this.work.ownDone(m);
+        if (!onlyRefused(r)) this.work.ownDone(m);
         own.lines.push(...r.lines);
         own.set.push(...r.set);
         own.ids.push(...r.ids);
@@ -3348,8 +3352,11 @@ export class App {
         case 'set_reminder': {
           const ask = { at: a.at, ...(typeof a.in_minutes === 'number' ? { in_minutes: a.in_minutes } : {}), repeat: typeof a.repeat === 'string' ? a.repeat : 'none', text: a.text, urgent: a.urgent === true };
           // Carried on after a restart: a span that has run out meanwhile is said, not set.
-          if (sentAt && !before.own && ask.in_minutes && ask.in_minutes > 0 && sentAt.getTime() + ask.in_minutes * 60_000 <= this.now().getTime() && extractReminders(`[[REMIND ${JSON.stringify(ask)}]]`, this.tz, this.now(), sentAt, true).requests.length === 0) {
-            throw new ToolRefused(`Not set: counted from when he asked, that was ${formatWhen(new Date(sentAt.getTime() + ask.in_minutes * 60_000), this.tz)}, and it passed while the app was off. Tell him so now, with what he wanted to be reminded of.`);
+          const over = sentAt && ask.in_minutes && ask.in_minutes > 0 ? new Date(sentAt.getTime() + ask.in_minutes * 60_000) : undefined;
+          if (over && !before.own && over.getTime() <= this.now().getTime() && !own.set.some((o) => sameDue(o.at, over)) && extractReminders(`[[REMIND ${JSON.stringify(ask)}]]`, this.tz, this.now(), sentAt, true).requests.length === 0) {
+            const { in_minutes: _span, ...clockOnly } = ask;
+            const ahead = extractReminders(`[[REMIND ${JSON.stringify(clockOnly)}]]`, this.tz, this.now()).requests.length > 0;
+            throw new ToolRefused(`Not set: counted from when he asked, that was ${formatWhen(over, this.tz)}, and it passed while the app was off. ${ahead ? 'If his own message names a clock time that is still ahead, and no span, call this again with at alone and no in_minutes. Otherwise tell' : 'Tell'} him so now, with what he wanted to be reminded of.`);
           }
           return act('REMIND', ask);
         }
@@ -3378,7 +3385,9 @@ export class App {
           // Its words came from outside text, so the check would see a time alone and could not tell that he means another one.
           if (job.outside && afterOutside()) throw new ToolRefused(`Nothing was changed: that reminder was written from text he did not write, and such text is in view. If he himself asked to cancel it, tell him in a few words to send ${cmd}, which always works.`);
           // Words of a reminder that came from outside text are not put in front of the check either.
-          await ownAsks(`cancel his reminder ${job.outside ? '' : `${JSON.stringify(job.text)} `}that is due ${formatWhen(job.dueAt, this.tz)}.`, cmd, true, job.outside ? [] : [`CANCEL ${n}`]);
+          // The check beside the answer sees the list as it is now and cannot know what the cut-off run took from it, so its line does not count then.
+          const gone = before.cancelled ? ` For this same message the app has already cancelled ${before.cancelled === 1 ? 'one other reminder' : `${before.cancelled} other reminders`}: say YES only when it asks for one more than that.` : '';
+          await ownAsks(`cancel his reminder ${job.outside ? '' : `${JSON.stringify(job.text)} `}that is due ${formatWhen(job.dueAt, this.tz)}.${gone}`, cmd, true, job.outside || gone ? [] : [`CANCEL ${n}`]);
           if (!this.store.getJob(job.id)) throw new ToolRefused('That reminder is already gone. Nothing was changed.');
           this.dropReminder(job.id);
           this.work.cancelled(m);
@@ -3408,8 +3417,14 @@ export class App {
           const place = !city ? undefined : city.toLowerCase() === 'off' ? 'off' : validCity(city);
           if (city && !place) throw new ToolRefused('Nothing was changed: a city is letters, spaces and hyphens only, up to 40 characters.');
           if (afterOutside() && place && place !== 'off' && !ownerText.toLowerCase().includes(place.toLowerCase())) throw new ToolRefused('Nothing was changed: he did not write that city in his message. If he asked for a time or for off as well, call this again without the city. If the city is what he asked for, tell him in a few words to send /brief city and its name, which always works.');
-          await ownAsks(`${at === 'off' ? 'switch his morning brief off' : at ? `have his morning brief come at ${at}` : 'change his morning brief'}${place ? (place === 'off' ? ', with no weather' : `, with the weather for ${place}`) : ''}.`, '/brief and a time from 07:00 to 11:59, /brief off, /brief city and the city, or /brief city off', true, at && !place ? [`BRIEF ${at}`] : []);
+          // Carried on after a restart: "one hour later" would be added to a time the cut-off run has moved already. Held back once.
+          if (before.brief && !warnedBrief) {
+            warnedBrief = true;
+            throw new ToolRefused('Not changed. Before the restart this same message of his already changed his morning brief: what you were shown is the changed setting. Only if his message asks for something about the brief that is not in it yet, call the tool once more.');
+          }
+          await ownAsks(`${at === 'off' ? 'switch his morning brief off' : at ? `have his morning brief come at ${at}` : 'change his morning brief'}${place ? (place === 'off' ? ', with no weather' : `, with the weather for ${place}`) : ''}.`, '/brief and a time from 07:00 to 11:59, /brief off, /brief city and the city, or /brief city off', true, at && !place && !before.brief ? [`BRIEF ${at}`] : []);
           this.storeBrief(at, place);
+          this.work.briefSet(m);
           acted = true;
           const line = `Morning brief: ${[at, place && (place === 'off' ? 'no weather' : `weather for ${place}`)].filter(Boolean).join(', ')}.`;
           own.lines.push(line);

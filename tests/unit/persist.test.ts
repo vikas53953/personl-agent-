@@ -14,6 +14,7 @@ import { TelegramAdapter } from '../../src/channels/telegram.js';
 import { Watchers } from '../../src/watchers.js';
 import { ERRAND_KEY, ERRAND_UNTOLD_KEY, restartLine } from '../../src/errand/errand.js';
 import { canonical, hashOf } from '../../src/actions/proposal.js';
+import { extractReminders } from '../../src/reminders.js';
 import { COMMAND_CUT_TEXT, CUT_CARD_NOTE, CUT_PLAIN_NOTE, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_OFF_NOTE, GAVE_UP_TEXT, RESUME_TRIES, TASKS_MAX, WorkLog, resumeNote, telegramPosition } from '../../src/work.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
@@ -1405,6 +1406,71 @@ test('P-15zc (D1): the text-only brain counts a span from when he asked too', as
     await b.app.idle();
     assert.deepEqual(b.store.pendingJobs().map((j) => j.dueAt.getTime()), set ? [asked + mins * 60_000] : []);
   }
+});
+
+test('P-15zd (D2): "cancel the first two", both gone before the kill: the check beside the answer cannot let a third one go', async () => {
+  const path = dbFile();
+  const early = { earlyCheck: true };
+  const a = await boot(path, LIVE, early);
+  for (const [i, t] of ['a', 'b', 'c', 'd'].entries()) a.store.addJob(new Date(now().getTime() + (i + 1) * 3_600_000), 'none', t, false);
+  a.brain.reply = async () => ({ text: 'CANCEL 1\nCANCEL 2', model: 'x', inputTokens: 1, outputTokens: 1 });
+  a.hands.steps.push(async (call) => (await call('cancel_reminder', { n: 1 }), await call('cancel_reminder', { n: 2 }), NEVER));
+  void a.app.enqueue(say('cancel the first two'));
+  await until(() => a.store.pendingJobs().length === 2, 'both cancels');
+  a.app.freeze();
+  const b = await boot(path, LIVE, early);
+  b.brain.script.push('CANCEL 1\nCANCEL 2', 'NO'); // the check beside the answer, then the single question
+  b.hands.steps.push(async (call) => {
+    await Promise.allSettled([call('cancel_reminder', { n: 1 }), call('cancel_reminder', { n: 2 })]);
+    return 'both gone';
+  });
+  await b.app.idle();
+  assert.deepEqual(b.store.pendingJobs().map((j) => j.text), ['c', 'd']);
+  assert.ok(b.brain.notes.some((n) => /already cancelled 2 other reminders/.test(n ?? '')), 'the question says what is gone already');
+});
+
+test('P-15ze (D2): a brief moved before the kill is not moved once more for the same words', async () => {
+  const path = dbFile();
+  const a = await boot(path);
+  a.brain.script.push('yes');
+  a.hands.steps.push(async (call) => (await call('set_brief', { time: '08:30' }), NEVER));
+  void a.app.enqueue(say('move my brief one hour later'));
+  await until(() => a.store.getKv('brief_time') === '08:30', 'the brief moved');
+  a.app.freeze();
+  const b = await boot(path);
+  b.brain.script.push('yes');
+  let said = '';
+  b.hands.steps.push(async (call) => ((said = await call('set_brief', { time: '09:30' }).catch((e: Error) => e.message)), 'ok'));
+  await b.app.idle();
+  assert.match(said, /^Not changed\. Before the restart/);
+  assert.match(b.hands.runs[0]!.note, /already changed his morning brief/);
+  assert.equal(b.store.getKv('brief_time'), '08:30');
+});
+
+test('P-15zf (D1): a reminder refused as passed is not on record as set; a clock time still ahead is asked for again', async () => {
+  const path = dbFile();
+  const a = await boot(path);
+  a.hands.steps.push(async () => NEVER);
+  const text = 'remind me in 10 minutes to call mom';
+  void a.app.enqueue(say(text));
+  await until(() => a.hands.runs.length === 1, 'the run');
+  a.app.freeze();
+  clock += 30 * 60_000;
+  const b = await boot(path);
+  b.brain.script.push('[[REMIND {"at":"2020-01-01T00:00","in_minutes":10,"repeat":"none","text":"call mom","urgent":false}]]');
+  let refused = '';
+  b.hands.steps.push(async (call) => {
+    refused = await call('set_reminder', { at: new Date(clock + 340 * 60_000).toISOString().slice(0, 16), in_minutes: 10, text: 'call mom' }).catch((e: Error) => e.message);
+    await call('set_reminder', { at: '2020-01-01T00:00', text: 'call mom' }).catch(() => undefined);
+    return NEVER;
+  });
+  await until(() => b.brain.notes.length > 0 && b.hands.runs.length === 1, 'the check');
+  await tick(80);
+  assert.equal(b.store.pendingJobs().length, 0);
+  assert.doesNotMatch(b.store.openWorkRows()[0]!.steps ?? '', /"own":true/);
+  assert.equal(extractReminders('[[REMIND {"at":"2026-12-25T11:01","in_minutes":10,"text":"x"}]]', TZ, new Date('2026-12-25T05:30:00Z'), new Date('2026-12-25T05:00:00Z'), true).requests.length, 1, 'a clock time just ahead is not taken for the span that is over');
+  assert.match(refused, /passed while the app was off\. If his own message names a clock time that is still ahead.*at alone/);
+  b.app.freeze();
 });
 
 test('P-16: the work_note tool is offered to the brain', () => {

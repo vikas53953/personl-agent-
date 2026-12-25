@@ -79,7 +79,7 @@ function parseOne(json: string, tz: string, now: Date, asked: Date, carried: boo
     // The two must say the same moment. When they do not (2 written for "2 hours"), the clock time still to come wins.
     // On a message carried on after a restart the clock time may have been worked out from now: that is the same span too.
     const near = (t: number): boolean => clock !== undefined && Math.abs(clock - t) <= SPAN_SLACK_MS;
-    if (clock === undefined || clock <= now.getTime() || near(spanAt.getTime()) || (carried && near(now.getTime() + ms))) {
+    if (clock === undefined || clock <= now.getTime() || (carried ? near(asked.getTime() + ms) || near(now.getTime() + ms) : near(spanAt.getTime()))) {
       return carried && over ? undefined : { at: spanAt, repeat, text, urgent: o.urgent === true };
     }
   }
