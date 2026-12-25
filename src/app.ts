@@ -3566,6 +3566,8 @@ export class App {
         : undefined;
 
     let reply: BrainReply | undefined;
+    /** He asks for an emoji itself: one alone on its line is then the answer. */
+    const emojiAsked = /\b(?:emojis?|emoticons?|smileys?)\b/i.test(ownerText);
     /** A complete reply whose reaction line stood after other words: asked for once more, and used as it is when that fails. */
     let strayed: BrainReply | undefined;
     /** A run that already sent, set or looked up something is not started again: it would do it twice. */
@@ -3584,7 +3586,7 @@ export class App {
       firstAt = 0;
       try {
         reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), ...(deep && hard ? { hard: true } : {}), call: timed, onStep, ...(onText ? { onText } : {}) });
-        if (lead && attempt === 1 && !reacted && !asked && !spoken && !didSomething() && !stopped() && askAgain(reply.text)) {
+        if (lead && attempt === 1 && !reacted && !asked && !spoken && !didSomething() && !stopped() && (emojiAsked ? strayLead(reply.text) : askAgain(reply.text))) {
           this.store.audit('job', strayLead(reply.text) ? 'lead: the reaction line came after other words, the reply is asked for once more' : 'lead: an emoji that cannot be tapped stood alone, the reply is asked for once more');
           strayed = reply;
           reply = undefined;
@@ -3645,7 +3647,7 @@ export class App {
     if (opened && opened.emoji && !reacted && (m.channel !== 'telegram' || TELEGRAM_REACTIONS.has(opened.emoji))) tap(opened.emoji);
     if (opened?.dropped) this.store.audit('job', `lead: ${opened.dropped.length} chars written before the reaction line were not sent`);
     let text = clean(withoutReact((opened ? opened.rest : reply.text).slice(0, MAX_REPLY))).trim();
-    if (lead) text = tuckEmoji(text);
+    if (lead && !emojiAsked) text = tuckEmoji(text, !!reacted);
     const tail = own.lines.filter(Boolean);
     if (webText !== undefined) {
       // A web answer: the app, not the model, decides which links are shown (src/links.ts).

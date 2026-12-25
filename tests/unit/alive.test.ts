@@ -221,6 +221,11 @@ test('AL-S6: an emoji Telegram does not take as a reaction is never a bubble of 
   assert.equal(tuckEmoji('all the best\n🤞'), 'all the best 🤞');
   assert.equal(tuckEmoji('🤞\nall the best'), '🤞 all the best');
   assert.equal(tuckEmoji('🍕\n🍔\n🍟'), '🍕 🍔 🍟');
+  assert.equal(tuckEmoji('all the best\n\n🤞'), 'all the best 🤞');
+  assert.equal(tuckEmoji('here it is\nhttps://x.com/a\n🤞'), 'here it is 🤞\nhttps://x.com/a');
+  assert.equal(tuckEmoji('two of them\n<block>\n🍕\n🍔\n</block>\n🤞'), 'two of them 🤞\n<block>\n🍕\n🍔\n</block>');
+  assert.equal(tuckEmoji('🤞', true), '', 'his message has its reaction already');
+  assert.equal(tuckEmoji('🤞'), '🤞');
   assert.equal(tuckEmoji('```\n🍕\n```'), '```\n🍕\n```');
   assert.equal(tuckEmoji('one\n\n2\n#'), 'one\n\n2\n#');
 
@@ -231,6 +236,16 @@ test('AL-S6: an emoji Telegram does not take as a reaction is never a bubble of 
   assert.equal(n, 2);
   assert.deepEqual(a.texts(), []);
   assert.equal(a.channel.log.filter((l) => l.endsWith('👍')).length, 1);
+
+  const c = await paired();
+  c.hands.next = async () => '.\n🍕';
+  await c.app.enqueue(say('send me a pizza emoji'));
+  assert.deepEqual(c.texts(), ['🍕']);
+
+  const d = await paired();
+  d.hands.next = async () => '👍\n🤞';
+  await d.app.enqueue(say('interview tomorrow'));
+  assert.deepEqual(d.texts(), []);
 
   const b = await paired();
   b.hands.next = async () => 'all the best\n🤞';
