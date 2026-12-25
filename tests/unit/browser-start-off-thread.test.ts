@@ -153,6 +153,66 @@ test('OT-6: a drawing stopped while the system still starts its browser leaves n
   }
 });
 
+test('OT-8: the second try of an errand waits until the first browser is gone, and then starts', SKIP, async () => {
+  const copy = await slowCopy(7_000);
+  const dir = mkdtempSync(join(tmpdir(), 'ot-'));
+  try {
+    // Only the first start is slow: the stuck one, as on a busy PC.
+    const f = join(copy.dir, 'browser-proc.js');
+    writeFileSync(f, readFileSync(f, 'utf8').replace(/Atomics\.wait\((.*?), 0, 0, 7000\)/, "if (start.args.at(-1) === 'slow') Atomics.wait($1, 0, 0, 7000)"));
+    const { Errand } = await copy.load('errand/errand.js');
+    const { ErrandBrowser: Slow } = await copy.load('errand/session.js');
+    const { Driver } = await copy.load('errand/driver.js');
+    const real = Driver.start;
+    let tries = 0;
+    Driver.start = (b: string, args: string[], env: NodeJS.ProcessEnv) => real(b, ++tries === 1 ? [...args, 'slow'] : args, env);
+    const log: string[] = [];
+    let ran = false;
+    const io = { send: async () => {}, photo: async () => undefined, card: async () => 'm', edit: async () => {}, keep: () => {}, status: () => {}, statusEnd: async () => {}, write: async () => '', audit: (l: string) => log.push(l), save: () => {} };
+    const e = new Errand({
+      task: 'Find a price', outside: false, tz: 'UTC', io,
+      runner: { run: async () => void (ran = true) },
+      browser: (audit: (l: string) => void, signal?: AbortSignal) => Slow.start({ profileDir: dir, bin, audit, signal, startMs: tries === 0 ? 300 : 20_000 }),
+    });
+    await e.start();
+    assert.equal(tries, 2, JSON.stringify(log));
+    assert.equal(ran, true, 'the errand went on with the second browser');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(copy.dir, { recursive: true, force: true });
+  }
+});
+
+test('OT-9: a picture stopped while the system still starts its browser: the caller goes on at once, and no folder comes back', SKIP, async () => {
+  const copy = await slowCopy(3_000);
+  const temp = mkdtempSync(join(tmpdir(), 'ot-'));
+  const before = process.env.TMPDIR;
+  process.env.TMPDIR = temp;
+  try {
+    const { browserRenderer } = await copy.load('picture.js');
+    const { WarmBrowser: Warm } = await copy.load('warm-browser.js');
+    const mine = (): string[] => readdirSync(temp).filter((n) => n.startsWith('agent-picture-'));
+    const warm = new Warm(bin);
+    for (const shoot of [(s: AbortSignal) => browserRenderer(bin)('<p>hello', 300, 300, s), (s: AbortSignal) => warm.shot('data:text/html,x', { width: 200, height: 100 }, s)]) {
+      const ctl = new AbortController();
+      const at = Date.now();
+      setTimeout(() => ctl.abort(), 300);
+      await assert.rejects(shoot(ctl.signal) as Promise<unknown>, /stopped/);
+      assert.ok(Date.now() - at < 2_000, `${Date.now() - at} ms`);
+    }
+    assert.ok(mine().length >= 2, 'the folders wait for their browsers');
+    warm.close();
+    for (let i = 0; i < 120 && mine().length; i++) await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 500));
+    assert.deepEqual(mine(), []);
+  } finally {
+    if (before === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = before;
+    rmSync(temp, { recursive: true, force: true });
+    rmSync(copy.dir, { recursive: true, force: true });
+  }
+});
+
 test('OT-7: leaving the bot is not held by a thread stuck inside the system\'s own start of a browser', { skip: process.platform === 'win32' ? 'the stand-in is a system program' : false, timeout: 40_000 }, async () => {
   const copy = await slowCopy(0);
   try {

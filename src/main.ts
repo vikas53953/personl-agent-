@@ -387,7 +387,7 @@ async function main(): Promise<void> {
       apps?.close();
       store.close();
       // A process whose start was still under way would be left behind: wait, briefly, until all are gone.
-      void allGone().finally(() => leave());
+      void allGone().finally(() => leave(true));
     });
   };
   process.on('SIGINT', shutdown);

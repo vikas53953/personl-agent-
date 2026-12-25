@@ -24,6 +24,8 @@ import { removeDirLater } from './temp-sweep.js';
 const IDLE_MS = 15 * 60_000;
 /** One command to the browser is given up on after this long. */
 const CALL_MS = 20_000;
+/** The system's own start of the program is given up on after this long. */
+const START_MS = 60_000;
 
 interface Pending {
   done: (v: Record<string, unknown>) => void;
@@ -108,7 +110,10 @@ export class WarmBrowser {
       }
     };
     try {
-      await child.started; // the time the system takes over it is not the browser's own
+      // The time the system takes over it is not the browser's own; a start that never returns is given up on.
+      let cap: NodeJS.Timeout | undefined;
+      const late = new Promise<never>((_, no) => (cap = setTimeout(() => no(new Error('the system did not start the browser in time')), START_MS)));
+      await Promise.race([child.started, late]).finally(() => clearTimeout(cap));
       await this.call('Browser.getVersion', {});
     } catch (e) {
       this.broken = true;
@@ -181,7 +186,9 @@ export class WarmBrowser {
    */
   async shot(url: string, size: { width: number; height: number }, signal?: AbortSignal): Promise<Uint8Array> {
     if (signal?.aborted) throw new Error('stopped');
-    await this.ready();
+    let onStop: (() => void) | undefined;
+    const stop = new Promise<never>((_, no) => signal?.addEventListener('abort', (onStop = () => no(new Error('stopped'))), { once: true }));
+    await Promise.race([this.ready(), stop]).finally(() => onStop && signal?.removeEventListener('abort', onStop));
     clearTimeout(this.idle);
     let context: string | undefined;
     try {

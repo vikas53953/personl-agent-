@@ -99,11 +99,11 @@ export async function allGone(capMs = 4000, startCapMs = 20_000): Promise<void> 
 /**
  * Leaves the program. A thread that is inside the system's own start of a process cannot be interrupted, and Node's exit
  * waits for it: then this process is ended from outside, after every other exit step has run. On Windows the processes the
- * bot started belong to it and end with it.
+ * bot started belong to it and end with it. `waited`: allGone has run, so whatever is still listed is stuck.
  */
-export function leave(): never {
+export function leave(waited = false): never {
   process.on('exit', () => {
-    if ([...alive].some((c) => c.pid === undefined)) process.kill(process.pid, 'SIGKILL');
+    if ([...alive].some((c) => waited || c.pid === undefined)) process.kill(process.pid, 'SIGKILL');
   });
   process.exit(0);
 }

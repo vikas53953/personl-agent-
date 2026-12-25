@@ -1,6 +1,5 @@
 import { startBrowser } from './browser-proc.js';
 import { WarmBrowser } from './warm-browser.js';
-import { spawnOff } from './agent/off-thread.js';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -646,6 +645,8 @@ async function drawTurn(signal: AbortSignal | undefined): Promise<() => void> {
 /** One start of the browser: the wrapped page in, the PNG out. */
 async function drawOnce(bin: string, page: string, size: { width: number; height: number }, signal?: AbortSignal, warm?: WarmBrowser, note?: (line: string) => void): Promise<Uint8Array> {
   const done = await drawTurn(signal);
+  /** Set when the caller goes on before the browser is gone: its place in the line is given up only then. */
+  let still: Promise<void> | undefined;
   try {
     if (warm && !warm.broken) {
       const began = Date.now();
@@ -660,11 +661,12 @@ async function drawOnce(bin: string, page: string, size: { width: number; height
       }
     }
     const began = Date.now();
-    const png = await drawNow(bin, page, size, signal);
+    const png = await drawNow(bin, page, size, (gone) => (still = gone), signal);
     note?.(`drawing by a browser started for it in ${Date.now() - began} ms`);
     return png;
   } finally {
-    done();
+    if (still) void still.then(done);
+    else done();
   }
 }
 
@@ -680,25 +682,29 @@ async function drawWarm(warm: WarmBrowser, page: string, size: { width: number; 
   }
 }
 
-async function drawNow(bin: string, page: string, size: { width: number; height: number }, signal?: AbortSignal): Promise<Uint8Array> {
+async function drawNow(bin: string, page: string, size: { width: number; height: number }, later: (gone: Promise<void>) => void, signal?: AbortSignal): Promise<Uint8Array> {
   if (signal?.aborted) throw new Error('stopped');
   const dir = mkdtempSync(join(tmpdir(), 'agent-picture-'));
+  let still: Promise<void> | undefined;
   try {
     const htmlPath = join(dir, 'page.html');
     const pngPath = join(dir, 'page.png');
     writeFileSync(htmlPath, page);
     const began = Date.now();
     await new Promise<void>((done, fail) => {
-      // Started and ended beside the bot (src/agent/off-thread.ts): on his PC either step can take 10 s, and the bot must keep moving.
-      const child = spawnOff(bin, browserArgs(htmlPath, pngPath, join(dir, 'profile'), size), { cwd: process.cwd(), env: process.env });
-      child.end('');
-      // On Windows the launcher's children hold the profile folder; the whole tree is ended.
-      const stop = () => child.kill();
-      const onAbort = () => (stop(), fail(new Error('stopped')));
-      const timer = setTimeout(() => (stop(), fail(new BrowserSlow())), RENDER_MS);
+      // Started and ended beside the bot (browser-proc.ts): on his PC either step can take 10 s, and the bot must keep moving.
+      const child = startBrowser(bin, browserArgs(htmlPath, pngPath, join(dir, 'profile'), size), { pipes: false });
+      // The caller goes on at once; the place in the line and the folder are let go once the browser and its tree are gone.
+      const stop = (why: Error) => {
+        void child.end();
+        later((still = child.whenGone()));
+        fail(why);
+      };
+      const onAbort = () => (end(), stop(new Error('stopped')));
+      const timer = setTimeout(() => (end(), stop(new BrowserSlow())), RENDER_MS);
       signal?.addEventListener('abort', onAbort, { once: true });
       const end = () => (clearTimeout(timer), signal?.removeEventListener('abort', onAbort));
-      child.onEnd = (e) => (end(), e ? fail(new Error('the browser did not start')) : done());
+      void child.exited.then(() => (end(), child.pid === undefined ? fail(new Error('the browser did not start')) : done()));
     });
     // Some browser versions end the process that was started a second or two in and hand the work to another one,
     // which writes the picture seconds later (seen with Edge 159: 3 to 26 s). So the file is waited for, whole.
@@ -713,7 +719,8 @@ async function drawNow(bin: string, page: string, size: { width: number; height:
     return new Uint8Array(png);
   } finally {
     // A browser process still going holds its profile folder for a moment: the removal waits for it in the background.
-    removeDirLater(dir);
+    if (still) void still.then(() => removeDirLater(dir));
+    else removeDirLater(dir);
   }
 }
 
