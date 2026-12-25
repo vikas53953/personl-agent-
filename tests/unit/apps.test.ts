@@ -1,7 +1,7 @@
 import { deploymentsIn, eventsIn, namesLast, namesNext } from '../real-ai/app-results.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -816,6 +816,37 @@ test('AP-37: a refusal gives its true reason, also when the worker hangs or fail
   // Only turned to another way: a failure after that still gives the reason; a look that then went through does not carry it.
   assert.match(await ask('Vercel', ['list_projects'], 'fail'), /keys and secret settings are never read/i);
   assert.doesNotMatch(await ask('Vercel', ['list_projects', 'list_deployments'], 'ends'), /never read/i);
+});
+
+test('AP-38: the very first process switches off his plugins and local servers, and names seen once are kept for the next start', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'his-setup-'));
+  const was = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  try {
+    mkdirSync(join(dir, 'plugins'));
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'telegram@shop': true }, env: { KEY: 'do-not-copy' } }));
+    writeFileSync(join(dir, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'other@shop': [{}] } }));
+    writeFileSync(join(dir, '.claude.json'), JSON.stringify({ mcpServers: { mine: { env: { KEY: 'do-not-copy' } } } }));
+    const seen = join(dir, 'apps-seen.json');
+    writeFileSync(seen, JSON.stringify({ servers: ['plugin:old:old', 'claude.ai Gmail'], plugins: ['old@synced'] }));
+    const settings = (r: ClaudeAppRunner, only?: AppInfo): string => readFileSync(r.args('t', only).files[1]!, 'utf8');
+    const runner = new ClaudeAppRunner('m', 'claude', 'gate.js', [], undefined, seen);
+    for (const text of [settings(runner), settings(runner, GMAIL)]) {
+      const s = JSON.parse(text) as { enabledPlugins: object; deniedMcpServers: { serverName: string }[] };
+      assert.deepEqual(s.enabledPlugins, { 'old@synced': false, 'telegram@shop': false, 'other@shop': false });
+      assert.deepEqual(s.deniedMcpServers.map((x) => x.serverName).sort(), ['mine', 'plugin:old:old'], 'a connector of his account is never shut out by a kept name');
+      assert.doesNotMatch(text, /do-not-copy/);
+    }
+    runner.close();
+    writeFileSync(join(dir, 'settings.json'), '{ broken');
+    const bare = new ClaudeAppRunner('m', 'claude', 'gate.js');
+    assert.match(settings(bare), /other@shop/, 'one file that cannot be read does not hide the others');
+    bare.close();
+  } finally {
+    if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = was;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('AP-36: the Vercel check passes only the project of the newest deployment', () => {
