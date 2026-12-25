@@ -59,7 +59,7 @@ import { checkSkill, dropSkill, findSkill, readSkills, saveSkill, skillsList, sk
 import { readerClock } from './agent/reader.js';
 import { BlankPicture, BrowserSlow, NoBrowser, pageText } from './picture.js';
 import { BlankPdf, PDF_MAX, PdfCut, PdfNotA4, PdfTooBig, pdfFits, unlinked, type Printer } from './pdf.js';
-import { quietSaves, saidFor, withoutQuiet } from './memory.js';
+import { holdsSecret, quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
   OWN_VOICE_NOTE,
@@ -2284,7 +2284,7 @@ export class App {
               ? `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry that time and nothing else about the day, the way a friend texts back ("done, 10am"). Nothing more is needed.`
               : `Done. The app shows him this under your reply: ${this.pokeTail('', own).join(' | ')}. So a word or two from you is enough ("done"): no time and no day from you, and nothing after it.`;
           // 25 Dec: a note kept or dropped is told in the reply's own words; the app adds its line only when the reply has none.
-          if ((kind === 'REMEMBER' || kind === 'FORGET') && done.every((l) => l.startsWith('Saved: ') || l.startsWith('Forgot: ')))
+          if ((kind === 'REMEMBER' || kind === 'FORGET') && done.every((l) => (l.startsWith('Saved: ') || l.startsWith('Forgot: ')) && !holdsSecret(l)))
             return `Done: ${done.join(' | ')}. Tell him so in a word or two of your own, the way a friend texts back ("noted", "got it", "gone"). Write no "Saved" or "Forgot" line, and no question or comment after it.`;
           return `Done. The app shows him this line under your reply, so do not repeat it: ${done.join(' | ')}. A word or two from you is enough, with no question or comment after it.`;
         }
@@ -3581,8 +3581,8 @@ export class App {
         if (line.startsWith('Cancelled: ') && text.trim() !== '') continue;
         // 25 Dec (his done line for the Poke look: no app lines in chat): a note kept or dropped on his ask is told the same way,
         // in the reply's own few words. With no words in the reply the line is shown, so a save or a forget is never silent.
-        // Only when it is the one thing this turn did: a few words cannot be taken to tell two things.
-        if ((line.startsWith('Saved: ') || line.startsWith('Forgot: ')) && text.trim() !== '' && own.lines.filter(Boolean).length === 1) continue;
+        // Only when it is the one thing this turn did: a few words cannot be taken to tell two things. Never a line about a secret: that is not kept unseen.
+        if ((line.startsWith('Saved: ') || line.startsWith('Forgot: ')) && text.trim() !== '' && own.lines.filter(Boolean).length === 1 && !holdsSecret(line)) continue;
         // 25 Dec (real run, C1): a brief time he asked for is confirmed once. When the reply's own words carry the new time,
         // the app's "Morning brief: 07:20." under it is a second confirm and is left out. A reply without the time keeps it.
         if (saysBriefTime(text, line)) continue;
