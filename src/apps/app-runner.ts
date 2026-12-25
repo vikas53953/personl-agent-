@@ -74,7 +74,8 @@ const CONNECTOR = /^claude[._ ]?ai[._ ]/i;
 /** The status words Claude Code prints for a connector at start, mapped to ours. */
 function stateOf(status: unknown): AppInfo['state'] {
   const s = String(status ?? '').toLowerCase();
-  if (s === 'connected') return 'connected';
+  // "pending": still connecting, or its tools come from the cache. It is his and usable; a task that cannot reach it fails plainly.
+  if (s === 'connected' || s === 'pending') return 'connected';
   return /auth|sign|login/.test(s) ? 'sign-in' : 'failed';
 }
 
@@ -97,21 +98,16 @@ export function appsOfInit(line: string): AppInfo[] | undefined {
   return out;
 }
 
-/** What run() throws when, twice in a row, the process started without the task's app. */
-export const APP_NOT_LOADED = 'the app was not loaded';
+/**
+ * Claude Code starts its first step without waiting for the connectors of his account (its documentation, "Connection
+ * timing": only servers given on the command line are waited for). With these the start waits for all of them, up to the
+ * limit, before the first line is written, so the list is whole and the task's app is there when the model begins.
+ */
+export const STARTUP_WAIT_MS = 20_000;
+const STARTUP_WAIT = { MCP_CONNECTION_NONBLOCKING: '0', MCP_CONNECT_TIMEOUT_MS: String(STARTUP_WAIT_MS), CLAUDE_CODE_MCP_STARTUP_WAIT_MS: String(STARTUP_WAIT_MS) };
 
-/** Every tool server in that first line with its status word, lower case. Undefined when the line is not that first line. */
-export function statesOfInit(line: string): Map<string, string> | undefined {
-  try {
-    const o = JSON.parse(line) as { type?: string; subtype?: string; mcp_servers?: unknown };
-    if (o.type !== 'system' || o.subtype !== 'init' || !Array.isArray(o.mcp_servers)) return undefined;
-    const out = new Map<string, string>();
-    for (const s of o.mcp_servers as { name?: unknown; status?: unknown }[]) if (typeof s?.name === 'string') out.set(s.name, String(s.status ?? '').toLowerCase());
-    return out;
-  } catch {
-    return undefined;
-  }
-}
+/** What run() throws when, twice in a row, a try ended without one call into the task's app. */
+export const APP_NOT_LOADED = 'the app was not loaded';
 
 /** Every tool server in that first line, by name: his connectors, and whatever else his own setup started. */
 export function serversOfInit(line: string): string[] {
@@ -252,7 +248,7 @@ export class ClaudeAppRunner implements AppRunner {
       const made = this.args(token, only, steps);
       return { args: made.args, tag: token, ended: () => made.files.forEach((f) => rmSync(f, { force: true })) };
     };
-    const p = new ClaudeProc(this.bin, spawn, this.cwd, 'the app runner', false, 1, { MCP_TOOL_TIMEOUT: String(TOOL_WAIT_MS) });
+    const p = new ClaudeProc(this.bin, spawn, this.cwd, 'the app runner', false, 1, { MCP_TOOL_TIMEOUT: String(TOOL_WAIT_MS), ...STARTUP_WAIT });
     this.procs.add(p);
     return p;
   }
@@ -324,42 +320,26 @@ export class ClaudeAppRunner implements AppRunner {
         return said.allow ? JSON.stringify({ behavior: 'allow', updatedInput: input }) : DENY(said.message);
       };
       const input = `${opts.clock ? `Now: ${opts.clock}\n` : ''}App: ${app.label}\nTask: ${task}`;
-      // One try: a process, and whether its first line shows this task's app connected. Without the app the process is stopped
-      // at once: it has no tool for the task, and whatever it would say is not from the app (seen on his PC, 25 Dec).
+      // One try. Seen on his PC (25 Dec): the connectors of his account load a moment after the process starts, so the first
+      // line can miss this task's app although it then works, and a process whose app never came answers in words with no tool.
+      // The first line therefore proves nothing either way. What counts: every task in an app makes at least one call, and
+      // every call is put to the gate. A try that ends without one question to the gate did not reach the app.
       const once = async (): Promise<string | undefined> => {
         const p = this.proc(app);
-        const stop = new AbortController();
-        const pass = (): void => stop.abort();
-        opts.signal?.addEventListener('abort', pass, { once: true });
-        let loaded: boolean | undefined;
+        let asks = 0;
         try {
-          const out = await p.run(
-            input,
-            stop.signal,
-            RUN_TIMEOUT_MS,
-            [],
-            (l) => {
-              if (loaded === undefined) {
-                const servers = statesOfInit(l);
-                if (servers) {
-                  loaded = servers.get(app.name) === 'connected';
-                  if (!loaded) stop.abort();
-                }
-              }
-              opts.watch?.(l);
-            },
-            (token) => this.host.begin(handler, token),
+          const out = await p.run(input, opts.signal, RUN_TIMEOUT_MS, [], opts.watch, (token) =>
+            this.host.begin((name, a) => {
+              asks++;
+              return handler(name, a);
+            }, token),
           );
-          if (loaded === false) return undefined;
+          if (asks === 0) return undefined;
           const parsed = resultOf(out);
           const text = (parsed?.result ?? '').trim();
           if (!parsed || parsed.is_error || !text) throw new Error('the app runner failed'); // never carry model text into logs
           return text;
-        } catch (e) {
-          if (loaded === false && !opts.signal?.aborted) return undefined;
-          throw e;
         } finally {
-          opts.signal?.removeEventListener('abort', pass);
           this.host.end();
           p.close();
           this.procs.delete(p);

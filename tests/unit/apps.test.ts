@@ -530,10 +530,10 @@ test('AP-26: a look that comes back without any connector is taken again, and ne
     assert.equal((await runner.apps(true)).length, 1, 'two empty looks leave the list seen before');
     const gmail = (await runner.apps())[0]!;
     const gate = async () => ({ allow: true as const });
-    writeFileSync(plan, JSON.stringify(['empty', 'full']));
-    assert.equal(await runner.run(gmail, 'newest mail', { gate }), 'made up words', 'a start without the app is tried again');
-    writeFileSync(plan, JSON.stringify(['empty', 'empty']));
-    await assert.rejects(runner.run(gmail, 'newest mail', { gate }), new RegExp(APP_NOT_LOADED), 'without the app there is no answer at all, never words from a process that had no tool');
+    // The stand-in answers in words without one call into the app (no question to the gate), as a worker whose app never loaded does.
+    writeFileSync(plan, JSON.stringify(['full', 'full', 'full']));
+    await assert.rejects(runner.run(gmail, 'newest mail', { gate }), new RegExp(APP_NOT_LOADED), 'no call into the app means no answer at all, never words from a worker that used no tool');
+    assert.equal((JSON.parse(readFileSync(plan, 'utf8')) as string[]).length, 1, 'it was tried twice, not more');
   } finally {
     runner.close();
   }
