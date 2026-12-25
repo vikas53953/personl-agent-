@@ -25,18 +25,66 @@ const PLAIN_WORDS: [Extra, string, string, string][] = [
 
 const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: 'string', description, ...extra });
 
+/** Apps: the tools for his connected apps. Served only when the app runner is on. */
+export function appTools(): HandTool[] {
+  return [
+    {
+      name: 'use_app',
+      description:
+        'Use one of his connected apps (Gmail, Google Drive, Notion, a calendar, Slack and so on; the ones you have are listed in <context>) to look something up or to do something there. Give the app by its name and the task in plain words with every detail it needs: the worker that does it sees only your task, not this chat. One app per call; call again for another app. Looking things up runs at once. Anything that sends, posts, creates, changes or deletes shows him a card first and happens only when he taps Approve, so never say it is done before the answer says it was.',
+      inputSchema: { type: 'object', properties: { app: str('The app, by name, for example Gmail'), task: str('What to find or do there, with every detail needed.') }, required: ['app', 'task'] },
+    },
+    {
+      name: 'my_apps',
+      description: 'The apps connected to you right now, and the ones that need him to sign in again. Call it when he asks what you are connected to, and after he says he has connected one.',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'connect_app',
+      description: 'He wants to connect an app you do not have yet, or one that needs him to sign in again. The app sends him a button that opens the page where he connects it with a few taps. Give the app name.',
+      inputSchema: { type: 'object', properties: { app: str('The app to connect, by name, for example Slack') }, required: ['app'] },
+    },
+  ];
+}
+
+/** `lead`: the reaction is the first line of the reply (src/feel.ts), so there is no react tool to spend a step on. `apps`: his connected apps. */
+/** Skills: what he taught Jigri once. Served only when skills are on. */
+export function skillTools(): HandTool[] {
+  return [
+    {
+      name: 'save_skill',
+      description:
+        'He tells you how he wants something done from now on ("when I say X, do Y", "always do it this way"). Keep it as a skill: a short name (the word or words he will say), when it applies, and the steps in plain words, complete enough to follow later without this chat. Saving one with a name that exists changes it. Only on his own ask; never for a one-off request.',
+      inputSchema: { type: 'object', properties: { name: str('Short name, the words he will say for it'), when: str('When it applies, one line'), steps: str('What to do, in plain words, complete') }, required: ['name', 'steps'] },
+    },
+    {
+      name: 'use_skill',
+      description: 'Get the steps of one skill he taught you, by its name from the list in <context>. Call it first whenever his message asks for that skill, then do exactly those steps with your normal tools.',
+      inputSchema: { type: 'object', properties: { name: str('The skill, by its name') }, required: ['name'] },
+    },
+    {
+      name: 'forget_skill',
+      description: 'Drop one skill he taught you, by its name, when he asks you to forget or stop doing it.',
+      inputSchema: { type: 'object', properties: { name: str('The skill, by its name') }, required: ['name'] },
+    },
+  ];
+}
+
 /**
  * The brain's tools. `lead`: the reaction is the first line of the reply (src/feel.ts), so there is no react tool to
  * spend a step on. `jigri`: Sprint 6, milestone 4 (S6-A4): read_mail gets the box "jigri" (its own mail address). Left
  * out (AGENT_ERRAND_MAIL=0, or no Google): read_mail is exactly as before that feature.
+ * `apps`: his connected apps ('only': without the tools of the old Google link). `skills`: what he taught it once.
  * The second value is `poke` itself, or the settings as one object.
  */
-export function handTools(reactions: readonly string[], how: boolean | { poke?: boolean; lead?: boolean; jigri?: boolean; without?: readonly Extra[] } = false, leadToo = false): HandTool[] {
+export function handTools(reactions: readonly string[], how: boolean | { poke?: boolean; lead?: boolean; jigri?: boolean; without?: readonly Extra[]; apps?: boolean | 'only'; skills?: boolean } = false, leadToo = false): HandTool[] {
   const o = typeof how === 'object' ? how : { poke: how, lead: leadToo };
   const poke = o.poke === true;
   const lead = o.lead === true;
   /** The extras of Sprints 4 and 5 that are switched off (src/extras.ts): their tools are left out and their words in other tools are as before them. */
   const off = new Set<Extra>('without' in o ? (o.without ?? []) : []);
+  const apps: boolean | 'only' = typeof how === 'object' ? (how.apps ?? false) : false;
+  const skills = typeof how === 'object' && how.skills === true;
   const all: HandTool[] = [
     {
       name: 'react',
@@ -121,6 +169,7 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
         type: 'object',
         properties: {
           at: str('Local time, YYYY-MM-DDTHH:MM'),
+          in_minutes: { type: 'number', description: 'Only when he gave a span from now ("in 2 minutes", "in an hour", "aadhe ghante mein"): that span in minutes. The app counts it from this second. Still give at as your best clock time.' },
           text: str('What to remind him of, in his words.'),
           repeat: { type: 'string', enum: ['none', 'daily', 'weekdays', 'weekly'], description: 'Default none.' },
           urgent: { type: 'boolean', description: 'True only when he said it must not be missed.' },
@@ -255,8 +304,10 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
       inputSchema: { type: 'object', properties: { title: str('Title'), start: str('YYYY-MM-DDTHH:MM'), end: str('YYYY-MM-DDTHH:MM'), where: str('Optional place') }, required: ['title', 'start', 'end'] },
     },
   ];
-  const gone = new Set<string>([...(lead ? ['react'] : []), ...(off.has('pdf') ? ['send_pdf'] : []), ...(off.has('watch') ? ['watch', 'stop_watch'] : [])]);
-  return all
+  // 'only': his mail and calendar are reached through his apps alone, so the tools of the old Google link are not offered
+  // (seen on his PC: the brain tried read_mail first and lost a step each time).
+  const gone = new Set<string>([...(lead ? ['react'] : []), ...(apps === 'only' ? ['read_mail', 'read_calendar', 'propose_mail', 'propose_event'] : []), ...(off.has('pdf') ? ['send_pdf'] : []), ...(off.has('watch') ? ['watch', 'stop_watch'] : [])]);
+  const kept = all
     .filter((t) => !gone.has(t.name))
     .map((t) => {
       let description = t.description;
@@ -270,6 +321,7 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
       const schema = JSON.parse(JSON.stringify(t.inputSchema).replace('The answers, the likeliest first, each', 'The answers, each')) as HandTool['inputSchema'];
       return { ...t, description, inputSchema: schema };
     });
+  return [...kept, ...(apps ? appTools() : []), ...(skills ? skillTools() : [])];
 }
 
 /** The names as Claude Code shows them to the model. */

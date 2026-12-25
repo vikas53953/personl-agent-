@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { App } from '../../src/app.js';
+import { App, saysBriefTime } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { Scheduler } from '../../src/scheduler.js';
 import { Friend } from '../../src/followups.js';
@@ -67,7 +67,7 @@ class OneFeed implements PriceFeed {
   }
 }
 
-async function setup(start = '2026-12-18T05:00:00Z') {
+async function setup(start = '2026-12-18T05:00:00Z', feel: Feel = LIVE) {
   let t = new Date(start).getTime();
   const now = () => new Date(t);
   const store = new Store(':memory:');
@@ -77,7 +77,7 @@ async function setup(start = '2026-12-18T05:00:00Z') {
   const channel = new PhotoChannel();
   const feed = new OneFeed(now);
   const traps = new Traps(store, feed, now, shownSymbol);
-  const app = new App(store, brain, channel, now, { timeZone: TZ, feel: LIVE, hands, traps, feed, poll: true });
+  const app = new App(store, brain, channel, now, { timeZone: TZ, feel, hands, traps, feed, poll: true });
   await app.start();
   const code = app.gate.newPairingCode();
   await app.enqueue(msg(OWNER, '/start'));
@@ -313,4 +313,29 @@ test('A8 "24,000 तोड़े" with the price under it arms a rising alert ev
   await u.app.idle();
   assert.match(answer, /already below 24,000/);
   assert.equal(u.traps.armed().length, 0);
+});
+
+test('A9 a brief time change is confirmed once: the app line is left out when the reply says the time, kept when it does not', async () => {
+  assert.equal(saysBriefTime('done, 7:20 from today', 'Morning brief: 07:20.'), true);
+  assert.equal(saysBriefTime('ho gaya, kal se 07.20 pe', 'Morning brief: 07:20.'), true);
+  assert.equal(saysBriefTime('done', 'Morning brief: 07:20.'), false);
+  assert.equal(saysBriefTime('done, 17:20 it is', 'Morning brief: 07:20.'), false);
+  assert.equal(saysBriefTime('done, 7:25', 'Morning brief: 07:20.'), false);
+  assert.equal(saysBriefTime('8 baje se aayega', 'Morning brief: 08:00.'), true);
+  assert.equal(saysBriefTime('done, 8am', 'Morning brief: 08:00.'), true);
+  assert.equal(saysBriefTime('done, 18am', 'Morning brief: 08:00.'), false);
+  assert.equal(saysBriefTime('7:20 it is', 'Morning brief: 07:20, weather for Delhi.'), false);
+  assert.equal(saysBriefTime('', 'Morning brief: 07:20.'), false);
+
+  const s = await setup('2026-12-18T01:31:00Z', { ...LIVE, poke: true }); // 7:01 am IST
+  s.brain.trap = 'YES';
+  s.hands.steps.push(async (call) => ((await tryCall(call, 'set_brief', { time: '07:20' })), 'done, 7:20 from today'));
+  await s.app.enqueue(msg(OWNER, 'send my morning brief at 7:20 from now on'));
+  await s.app.idle();
+  assert.deepEqual(s.channel.sent.map((x) => x.text), ['done, 7:20 from today']);
+  s.channel.sent.length = 0;
+  s.hands.steps.push(async (call) => ((await tryCall(call, 'set_brief', { time: '07:40' })), 'done'));
+  await s.app.enqueue(msg(OWNER, 'make the brief 7:40'));
+  await s.app.idle();
+  assert.match(s.channel.sent.map((x) => x.text).join('\n'), /Morning brief: 07:40\./);
 });

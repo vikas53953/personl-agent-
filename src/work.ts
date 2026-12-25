@@ -144,6 +144,8 @@ export interface Steps {
   watched?: number;
   /** The run started an errand on his ask. */
   errand?: boolean;
+  /** Steps in his connected apps that he approved with a tap during the run, in the app's own plain words: they may have gone through. */
+  approved?: string[];
 }
 
 /** An answer going out: its parts in order, and how many of them the chat app has confirmed. */
@@ -296,6 +298,11 @@ export class WorkLog {
   /** The run started one alert watcher on his ask. */
   watched(m: InboundMessage): void {
     this.setSteps(m, (s) => (s.watched = (s.watched ?? 0) + 1));
+  }
+
+  /** He approved a step in one of his apps during the run. On record before the step is let through. */
+  appApproved(m: InboundMessage, words: string): void {
+    this.setSteps(m, (s) => (s.approved = [...(s.approved ?? []), words]));
   }
 
   /** The run started an errand on his ask. */
@@ -536,6 +543,7 @@ export function resumeNote(m: InboundMessage, what: string, now: Date, tz: strin
     unsure.length > 0 ? `Going out at the very moment the app stopped, so it may or may not have reached him: ${unsure.join(', ')}. Do not send it again unseen: ask him in one short line whether it arrived.` : '',
     steps.cancelled ? `That run already cancelled ${steps.cancelled === 1 ? 'one reminder' : `${steps.cancelled} reminders`} on his ask: gone from his list above. Cancel no further one for the same words of his.` : '',
     steps.watched ? `That run already started ${steps.watched === 1 ? 'one alert watcher' : `${steps.watched} alert watchers`} on his ask: in the list above. Start none again for the same words of his.` : '',
+    steps.approved?.length ? `During that run he approved with a tap: ${steps.approved.join(', ')}. That may have gone through. Do not do it again by yourself: tell him so and to check in the app before asking again.` : '',
     steps.errand ? 'That run had started an errand for this message, and it is not running any more. The chat shows how it ended: its own line that it finished, or a line that a restart cut it off, and he has that line already. If the chat shows neither, say that you do not know whether it finished. Do not start it again by yourself: only if he says so.' : '',
     steps.own ? 'The reminders and facts his message asks for were already set or kept by that run: they are in the lists above. Set none of them again.' : '',
   ]
