@@ -90,7 +90,7 @@ if (data === null) {
       const k = `${x.RuleID} | ${hide(x.File)} | ${String(x.Commit ?? '').slice(0, 7)} | ${x.known ? 'dealt with' : x.here ? 'this branch' : 'another branch'} | ${x.id}`;
       seen[k] = (seen[k] ?? 0) + 1;
     }
-    table(['Kind', 'File', 'Commit', 'Where', 'Id', 'Count'], top(seen, 50).map(([k, n]) => [...k.split(' | '), n]));
+    table(['Kind', 'File', 'Commit', 'Where', 'Id', 'Count'], top(seen, 1000).map(([k, n]) => [...k.split(' | '), n]));
   }
 } else if (kind === 'code') {
   const found = (data.runs ?? []).flatMap((x) => x.results ?? []);
