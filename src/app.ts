@@ -3683,6 +3683,7 @@ export class App {
     if (!setup || (this.errand && !this.errand.e.over)) return undefined;
     const status = this.feel.searching && channel === 'telegram' ? new StatusLine(this.raw, (kind, detail) => this.store.audit(kind, detail), this.hands ? this.liveStatus.steps : undefined) : undefined;
     const where: InboundMessage = { channel, senderId: to, text: '', at: this.now() };
+    let kept: string | undefined;
     const io: ErrandIO = {
       // Everything the errand says is kept as written from outside text (S6-E7): nothing in it can act later.
       send: async (text) => {
@@ -3723,7 +3724,11 @@ export class App {
         return r.text;
       },
       audit: (line) => this.store.audit('errand', line),
-      save: (record) => (record ? this.store.setKv(ERRAND_KEY, JSON.stringify(record)) : this.store.deleteKv(ERRAND_KEY)),
+      save: (record) => {
+        // Taken away only while it is still this errand's: the next one may have written its own by now.
+        if (!record && this.store.getKv(ERRAND_KEY) === kept) this.store.deleteKv(ERRAND_KEY);
+        if (record) this.store.setKv(ERRAND_KEY, (kept = JSON.stringify(record)));
+      },
     };
     // An errand asked for while the one before still closes waits for its close (its browser is one at a time).
     const before = this.errandClosing;
@@ -3739,7 +3744,8 @@ export class App {
     const done = e.start().catch((err: unknown) => this.store.audit('error', `errand: ${errText(err)}`));
     const held = { e, channel, to, outside, done, status };
     this.errand = held;
-    this.errandClosing = done;
+    // Both: this one can be given up while the one before still closes, and that one's result must not be lost.
+    this.errandClosing = Promise.all([before, done]).then(() => undefined);
     void done.then(() => {
       if (this.errand === held) this.errand = undefined;
     });
@@ -3816,6 +3822,7 @@ export class App {
     this.errand?.status?.settle();
     await this.errand?.e.stop('the app was shut down', { quiet: true });
     await this.errand?.done;
+    await this.errandClosing; // an errand before it that still closes: its browser, and the lines he has not had yet
   }
 
   /** Resolves when the errand running now (if any) has ended and sent its last lines. For tests and shutdown. */

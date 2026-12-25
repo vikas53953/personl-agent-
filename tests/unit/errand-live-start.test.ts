@@ -7,7 +7,7 @@ import { isAbsolute, join, relative } from 'node:path';
 import { ErrandBrowser, ErrandBusy, NoStart, START_MS, errandOpen, startFault } from '../../src/errand/session.js';
 import { Errand, errandBrowser } from '../../src/errand/errand.js';
 import { removeSurely, tryRemove } from '../../src/temp-sweep.js';
-import { CdpTimeout } from '../../src/errand/driver.js';
+import { CdpTimeout, Driver } from '../../src/errand/driver.js';
 import { dataPaths } from '../../src/config.js';
 import { findBrowser } from '../../src/picture.js';
 
@@ -227,5 +227,23 @@ test('LS-10: the next errand removes a browser folder left by an errand before',
     assert.deepEqual(readdirSync(dir), []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('LS-15: a browser that ends while its first page is made ready did not start: never handed on as a running one', { skip: findBrowser() ? UNIX : 'no browser on this machine', timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ls-'));
+  const send = Driver.prototype.send;
+  Driver.prototype.send = function (this: Driver, method: string, ...rest: unknown[]) {
+    if (JSON.stringify(rest).includes('getHighEntropyValues')) process.kill(this.pid!, 'SIGKILL');
+    return (send as (...a: unknown[]) => Promise<never>).call(this, method, ...rest);
+  } as typeof send;
+  try {
+    const e = await ErrandBrowser.start({ profileDir: dir }).then(() => undefined, (x: unknown) => x);
+    assert.ok(e instanceof NoStart, 'handed on as started');
+    assert.match(e.fault, /^ended before its page was ready, ended by SIGKILL$/);
+    assert.equal(errandOpen(), false);
+  } finally {
+    Driver.prototype.send = send;
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }
 });

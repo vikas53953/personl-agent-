@@ -644,6 +644,31 @@ for (const how of ['/stop', 'shutdown'] as const) {
   });
 }
 
+test('LS-14: a shutdown while one errand still closes and the next one waits: the first is closed whole and its result goes out', T, async () => {
+  const k = await kit();
+  try {
+    const slow = k.writer.reply.bind(k.writer);
+    let writing = false;
+    k.writer.reply = async (...a: Parameters<typeof slow>) => {
+      writing = true;
+      await new Promise((r) => setTimeout(r, 2_000));
+      return slow(...a);
+    };
+    k.fake.script(BOOK_STEPS([{ tool: 'press_final', args: { n: { label: 'Book now' }, what: 'books it' } }]));
+    await k.ask('book it', { task: BOOK_TASK });
+    await k.tapPress((await k.waitPressCard())!, 'approve');
+    assert.ok(await until(() => writing, 30_000), 'the first errand is closing');
+    const since = k.channel.sent.length;
+    await k.ask('and look up the price', { task: 'Find the price on book.test' });
+    await k.app.stopErrand();
+    assert.equal(errandOpen(), false);
+    assert.match(k.texts(since).join('\n'), /Pressed "Book now" on book\.test|Page: /, JSON.stringify(k.texts(since)));
+    assert.match(k.store.getKv(ERRAND_KEY) ?? '', /Find the price/, 'the restart line tells of the second');
+  } finally {
+    await k.done();
+  }
+});
+
 test('E8-c shutdown sends nothing and keeps the record; after a restart one line says the errand was cut off and what had been submitted', T, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'errand-restart-'));
   const path = join(dir, 'agent.sqlite');

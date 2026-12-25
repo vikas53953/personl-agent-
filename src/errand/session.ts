@@ -362,6 +362,7 @@ export class ErrandBrowser {
           if (opts.signal?.aborted) onStop();
         }),
       ]);
+      if (b.overWhy) throw new NoStart('ended before its page was ready');
     } catch (e) {
       const fault = `${startFault(e)}, ${driver.standing}`; // read before the close ends the process
       b.overWhy ??= 'the browser did not start'; // what the closing sets off is no news of a running errand
