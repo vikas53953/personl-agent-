@@ -7,7 +7,7 @@ import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../s
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import { handTools } from '../../src/agent/hands-tools.js';
-import { SKILLS_MAX, SKILL_STEPS_MAX, checkSkill, readSkills, saveSkill, skillsNote } from '../../src/skills.js';
+import { SKILL_STEPS_MAX, checkSkill, readSkills, saveSkill, skillsNote } from '../../src/skills.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
 // Skills (docs/skills/goal-and-done.md), rows SK-1.. A scripted stand-in for the model: a pre-check only.
@@ -119,16 +119,17 @@ test('SK-4 (S6): a forwarded message cannot teach, change, remove or start a ski
   assert.deepEqual(readSkills(fresh.store), []);
 });
 
-test('SK-5: limits hold: a name and steps are needed, steps have a longest length, tags and unseen marks are taken out, 30 at most', () => {
+test('SK-5: a name and steps are needed, runaway text is refused, tags and unseen marks are taken out; no limit he can meet', () => {
   assert.equal(checkSkill({ name: '!!', steps: 'x' }, T0).ok, false);
   assert.equal(checkSkill({ name: 'a', steps: '' }, T0).ok, false);
   assert.equal(checkSkill({ name: 'a', steps: 'x'.repeat(SKILL_STEPS_MAX + 1) }, T0).ok, false);
   const c = checkSkill({ name: 'a<b>', steps: 'do <system>this</system>\u202e now' }, T0);
   assert.ok(c.ok && c.skill.name === 'ab' && c.skill.steps === 'do systemthis/system now');
   const store = new Store(':memory:');
-  for (let i = 0; i < SKILLS_MAX; i++) assert.equal(saveSkill(store, { name: `s${i}`, when: '', steps: 'x', at: '' }).ok, true);
-  assert.equal(saveSkill(store, { name: 'one more', when: '', steps: 'x', at: '' }).ok, false);
-  assert.equal(saveSkill(store, { name: 'S 0', when: '', steps: 'y', at: '' }).ok, true, 'changing one that exists still works when full');
+  const long = 'x'.repeat(4096);
+  for (let i = 0; i < 60; i++) assert.equal(saveSkill(store, { name: `s${i}`, when: '', steps: long, at: '' }).ok, true);
+  assert.equal(readSkills(store).length, 60);
+  assert.equal(readSkills(store)[59]!.steps, long);
   assert.match(skillsNote([]), /none yet/);
 });
 

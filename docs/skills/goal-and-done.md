@@ -45,5 +45,6 @@ Not covered by a chat: a mail and a file that try to teach (same rule in the cod
 ## Switch and way back
 `AGENT_SKILLS=1` turns it on. Without it nothing in the bot changes.
 
-## Limits chosen for the first slice (small, can be changed)
-At most 30 skills; a skill's steps at most 1,200 characters; a skill is words he taught, not code and not an add-on from outside.
+## Limits
+None that he can meet: any number of skills, each as long as a Telegram message can be. (The first draft had 30 skills and 1,200
+characters; dropped on 25 Dec 2026, there was no technical need.) A skill is words he taught, not code and not an add-on from outside.
