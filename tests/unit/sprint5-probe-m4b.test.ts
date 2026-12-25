@@ -142,7 +142,7 @@ test('LB2 (L1-c): the page count is the PDF\'s own: a link whose address holds /
   const link = '<a href="https://docs.example.com/Type/Page">the docs</a>';
   const three = await print(sheets(3, link), 't');
   assert.equal(pdfSeen(three).pages, 3, 'three sheets, one link on each');
-  // A legitimate five-sheet PDF with a list of such links is refused as "over 20 pages".
+  // A legitimate five-sheet PDF with a list of such links was once refused as "over 20 pages" (a limit that is gone since 25 Dec).
   const five = await print(sheets(5, Array.from({ length: 4 }, () => link).join(' ')), 't');
   assert.equal(pdfFits(five), 5);
 });

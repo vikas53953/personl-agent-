@@ -236,7 +236,7 @@ test('W1-a: watch for mail and for the web is stored with the defaults, every 3 
   assert.ok(names.includes('watch') && names.includes('stop_watch'));
 });
 
-test('W1-b: a sixth watcher, 0 or 25 hours, 61 days, an empty or too long tell_if, three searches: refused, nothing stored', async () => {
+test('W1-b: 0 or 25 hours, 61 days, an empty or too long tell_if, three searches: refused, nothing stored', async () => {
   const s = await setup({ google: true });
   const bad: Record<string, unknown>[] = [
     { ...PHONE, every_hours: 0 },
@@ -272,9 +272,18 @@ test('W1-b: a sixth watcher, 0 or 25 hours, 61 days, an empty or too long tell_i
 
   for (let i = 1; i <= 5; i++) await s.watch({ ...PHONE, tell_if: `thing ${i} happens` }, `watch thing ${i}`);
   assert.equal(s.store.watchers().length, 5);
-  const sixth = await s.toolRun('and a sixth', 'watch', { ...PHONE, tell_if: 'thing 6 happens' });
-  assert.match(sixth.out, /^REFUSED: Nothing is watched: he already has 5 watchers/);
-  assert.equal(s.store.watchers().length, 5);
+  // B4 (25 Dec): there is no "at most 5" any more. A sixth, and a twelfth, start like the first.
+  for (let i = 6; i <= 12; i++) await s.watch({ ...PHONE, tell_if: `thing ${i} happens` }, `watch thing ${i}`);
+  assert.equal(s.store.watchers('active').length, 12);
+  assert.ok(!('full' in WATCH_CARD), 'the "you already have 5" line is gone');
+  // B4: how often to look is Jigri's to give with every watcher, from his words or from what is being watched; the floor of once an hour stays.
+  const tool = handTools(['👍']).find((t) => t.name === 'watch')!;
+  assert.ok((tool.inputSchema.required as string[]).includes('every_hours'), 'every_hours must be given');
+  const every = (tool.inputSchema.properties as Record<string, { description: string }>).every_hours!.description;
+  assert.doesNotMatch(every, /Default 3/);
+  assert.match(every, /his words/);
+  assert.match(every, /once an hour/);
+  assert.doesNotMatch(tool.description, /every few hours/);
   // The very same watcher asked for again is one watcher, and no second line.
   const again = await s.toolRun('watch thing 1 again', 'watch', { ...PHONE, tell_if: 'thing 1 happens' });
   assert.match(again.out, /already has this very watcher/);
@@ -861,6 +870,58 @@ test('W6-a: when the days run out with nothing seen he is told once, inside 09:0
   await t.watch();
   assert.deepEqual(await t.tickAt(ist(30, '14:00')), ['Stopped watching: the price of Phone X drops below 50,000. Nothing in 14 days.']);
   assert.ok(!t.store.recentMessages(1)[0]!.tainted, 'his own words: a plain line of the app');
+});
+
+test('W6-c (B4 review): thirty watchers whose checks all fail give one line, not thirty', async () => {
+  const s = await setup();
+  s.reader.fail = true;
+  for (let i = 1; i <= 30; i++) await s.watch({ ...PHONE, tell_if: `thing ${i} happens` }, `watch thing ${i}`);
+  await s.tickAt(ist(16, '17:00'));
+  assert.deepEqual(await s.tickAt(ist(16, '20:00')), ['I could not check 30 of your watchers for a while: "thing 1 happens", "thing 2 happens", "thing 3 happens" and 27 more. Still trying. /watchers shows them.']);
+  assert.deepEqual(await s.tickAt(ist(16, '20:10')), [], 'said once');
+  assert.ok(s.store.watchers('active').every((w) => w.failTold));
+});
+
+test('W6-d (B4 review): nine watchers made ten minutes apart, then the web goes down: still one line', async () => {
+  const s = await setup();
+  for (let i = 0; i < 9; i++) {
+    s.clock.t = new Date(T0.getTime() + i * 600_000);
+    await s.watch({ ...PHONE, tell_if: `thing ${i + 1} happens` }, `watch thing ${i + 1}`);
+  }
+  s.reader.fail = true;
+  const said: string[] = [];
+  for (let min = 90; min <= 19 * 60; min += 10) said.push(...(await s.tickAt(new Date(T0.getTime() + min * 60_000))));
+  // Told at the first third failure; at 10 pm the quiet hours start, so all of it is in the evening or the next morning, once.
+  const failing = said.filter((t) => t.startsWith('I could not check'));
+  assert.equal(failing.length, 1, failing.join(' | '));
+  assert.match(failing[0]!, /^I could not check 9 of your watchers/);
+});
+
+test('B4 review: watch calls made side by side in one run each hear of the ones before', async () => {
+  const s = await setup();
+  s.brain.confirm = 'YES';
+  s.hands.steps.push(async (call) => {
+    await Promise.all([1, 2, 3].map((i) => tryCall(call, 'watch', { ...PHONE, tell_if: `thing ${i} happens` })));
+    return 'on it';
+  });
+  await s.say('watch thing 1 for me');
+  const asked = s.brain.asked.filter((q) => q.note.includes('keep watching')).map((q) => q.note);
+  assert.deepEqual(asked.map((n) => n.includes('already started')), [false, true, true]);
+});
+
+test('B4 review: a second watcher in the same run is asked about with the first one named, so one ask cannot start a row of them', async () => {
+  const s = await setup();
+  s.brain.confirm = 'YES';
+  s.hands.steps.push(async (call) => {
+    await tryCall(call, 'watch', { ...PHONE, tell_if: 'thing 1 happens' });
+    await tryCall(call, 'watch', { ...PHONE, tell_if: 'thing 2 happens' });
+    return 'on it';
+  });
+  await s.say('watch thing 1 for me');
+  const asked = s.brain.asked.filter((q) => q.note.includes('keep watching')).map((q) => q.note);
+  assert.equal(asked.length, 2);
+  assert.ok(!asked[0]!.includes('already started'));
+  assert.match(asked[1]!, /already started for this same message: "thing 1 happens"/);
 });
 
 test('W6-b: three failed checks in a row: one line, then silence until a check works; a later run of failures may say it again', async () => {

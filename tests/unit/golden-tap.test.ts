@@ -53,3 +53,18 @@ test('GT-2: a card that was edited to its outcome has no buttons left; a link bu
     tg.stop();
   }
 });
+
+test('GT-3: an edit that only takes the buttons off is not a second message in the record', async () => {
+  const tg = new Standin(mkdtempSync(join(tmpdir(), 'gt-')));
+  const api = await tg.start();
+  try {
+    tg.say('is every copy gone?');
+    const q = (await call(api, 'sendMessage', { chat_id: OWNER_ID, text: 'want me to erase it?', reply_markup: { inline_keyboard: [[{ text: 'yes', callback_data: 'q:1' }]] } })) as { message_id: number };
+    await call(api, 'editMessageText', { chat_id: OWNER_ID, message_id: q.message_id, text: 'want me to erase it?' });
+    assert.equal(tg.hasButton('yes'), false);
+    const asked = tg.events.filter((e) => e.who === 'agent' && e.text.startsWith('want me to erase it?'));
+    assert.deepEqual(asked.map((e) => [e.kind, e.removed ?? false]), [['text', false]]);
+  } finally {
+    tg.stop();
+  }
+});

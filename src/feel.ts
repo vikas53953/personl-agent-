@@ -119,6 +119,24 @@ export function strayLead(text: string): { emoji: string; rest: string } | undef
   return last ? { emoji: last.emoji, rest: t.slice(0, nl).trimEnd() } : undefined;
 }
 
+/** The words of a reply, without its reaction line, wherever that stands. */
+export function wordsOf(text: string): string {
+  const lead = leadReaction(text, true) ?? strayLead(text);
+  return (lead ? lead.rest : text).trim();
+}
+
+/**
+ * True when his message asks for something in words, English or Hinglish: a question, a sum, a "tell me". Used in one place only:
+ * a reply was asked for once more and the second try holds no words. Then the first try's words go to him, so an answer is never lost.
+ */
+export function asksForWords(text: string): boolean {
+  return (
+    /[?？]|\d\s*(?:[-+*x×÷/%]|times|plus|minus|into|divided by)\s*\d/i.test(text) ||
+    /(?:^|[\n.,!]\s*|\b(?:and|so|but|ok|okay|hey|yaar|bhai|jigri|please|pls)\s+)(?:what|when|where|who|whom|whose|which|why|how|is|are|was|were|do|does|did|can|could|will|would|should|have|has|tell|give|show|explain|name|list|write|draft|say|suggest|find|check|look|remind|translate|summari[sz]e|compare)\b/i.test(text) ||
+    /\b(?:kya|kyu|kyun|kyon|kab|kahan|kaha|kaun|kon|kitna|kitne|kitni|kaise|kaisa|kaisi|konsa|kaunsa|batao|bata|batana|bolo|likho|dikhao|samjhao)\b|[क-ह].*(?:क्या|क्यों|कब|कहाँ|कौन|कितन|कैस|बता)|^(?:क्या|क्यों|कब|कहाँ|कौन|कितन|कैस|बता)/i.test(text)
+  );
+}
+
 /** One emoji (or a few) alone on a line that the chat app does not take as a reaction, such as 🤞. */
 const PICTURE_LINE = /^(?:(?![©®™])\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|[0-9#*]\uFE0F?\u20E3|[\u{E0020}-\u{E007F}\uFE0F\u200D\s])+$/u;
 const offList = (line: string): boolean => line.trim() !== '' && PICTURE_LINE.test(line.trim()) && loneEmoji(line, true) === undefined;

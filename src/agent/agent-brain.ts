@@ -120,6 +120,7 @@ export class AgentBrain implements HandsRunner, Brain {
     }
     this.textProc = new ClaudeProc(this.bin, () => [...this.pre, ...this.textArgs()], this.cwd, 'Claude Code');
     for (const [k, l] of this.lanes.entries()) {
+      l.proc.extra = l.deepProc.extra = k > 0;
       l.proc.timing = (line) => this.timing?.(`lane ${k}: ${line}`);
       l.deepProc.timing = (line) => this.timing?.(`lane ${k}, thinking harder: ${line}`);
       l.hardProc.timing = (line) => this.timing?.(`lane ${k}, thinking hardest: ${line}`);

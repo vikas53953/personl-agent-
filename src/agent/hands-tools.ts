@@ -118,7 +118,7 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     {
       name: 'send_pdf',
       description:
-        'Make a real PDF and send it to him as a file: an itinerary, a comparison, a plan, a report, a long how-to, anything that runs over several pages or that he would keep, print or pass on. You write it as one self-contained HTML page with inline CSS (inline SVG is fine); the app prints it on A4 sheets and sends the file. No scripts, no web fonts, no outside images: nothing is fetched. A sheet is much narrower than a picture canvas: about 690 px of content width inside the default 14 mm margins (an @page rule of yours may change the margins), not 1080. Write for that width and let text and tables wrap; for a wide table put @page{size:A4 landscape} in your CSS (about 1010 px). Only A4 goes out, upright or landscape, and a page laid out wider than its sheet is refused, never sent cut off. Design it for paper, not for a screen: body type of 11 to 13 pt, no heights tied to the screen, break-inside: avoid on a block that must stay whole, and no heavy shadows, filters or blurs (they print as big bitmaps). Animations are shown finished. Nothing in a PDF can be tapped: a link is printed as its words only, so write an address out as text if he needs it. At most 20 pages and 10 MB. It reaches him once, with your caption, and your words beside it stay a line or two.',
+        'Make a real PDF and send it to him as a file: an itinerary, a comparison, a plan, a report, a long how-to, anything that runs over several pages or that he would keep, print or pass on. You write it as one self-contained HTML page with inline CSS (inline SVG is fine); the app prints it on A4 sheets and sends the file. No scripts, no web fonts, no outside images: nothing is fetched. A sheet is much narrower than a picture canvas: about 690 px of content width inside the default 14 mm margins (an @page rule of yours may change the margins), not 1080. Write for that width and let text and tables wrap; for a wide table put @page{size:A4 landscape} in your CSS (about 1010 px). Only A4 goes out, upright or landscape, and a page laid out wider than its sheet is refused, never sent cut off. Design it for paper, not for a screen: body type of 11 to 13 pt, no heights tied to the screen, break-inside: avoid on a block that must stay whole, and no heavy shadows, filters or blurs (they print as big bitmaps). Animations are shown finished. Nothing in a PDF can be tapped: a link is printed as its words only, so write an address out as text if he needs it. At most 10 MB, with no limit on pages. It reaches him once, with your caption, and your words beside it stay a line or two.',
       inputSchema: {
         type: 'object',
         properties: { name: str('File name, for example jaipur-3-days.pdf'), html: str('The whole page as HTML with inline CSS.'), caption: str('Optional short line shown with the file.') },
@@ -200,17 +200,17 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     {
       name: 'watch',
       description:
-        'Keep checking something for him and text him only when it happens: a reply he is waiting for in his mail ("tell me when Sharma ji replies"), or something on the web ("tell me if the price drops below 50k"). The app runs your search words again every few hours, read only, tells him once when it happened and then stops; it also stops when the days run out. It is not live and not every minute, so never say so. The app confirms with its own "Watching" line under your reply: that line is the confirmation, so do not repeat its details.',
+        'Keep checking something for him and text him only when it happens: a reply he is waiting for in his mail ("tell me when Sharma ji replies"), or something on the web ("tell me if the price drops below 50k"). The app runs your search words again as often as you set in every_hours, read only, tells him once when it happened and then stops; it also stops when the days run out. It is not live and not every minute, so never say so. The app confirms with its own "Watching" line under your reply: that line is the confirmation, so do not repeat its details.',
       inputSchema: {
         type: 'object',
         properties: {
           kind: { type: 'string', enum: ['mail', 'web'], description: '"mail" to watch his mail (needs Google connected), "web" to watch the open web.' },
           look: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 2, description: 'What the app searches at each check. mail: one Gmail search, for example from:sharma invoice. web: one or two web searches in plain words, with no link, site address, mail address or handle (name a shop or a site in words). Nothing private about him in a web search.' },
           tell_if: str('The thing he wants to hear about, as one plain sentence of at most 200 characters with no link or address in it: "Sharma ji replies about the invoice".'),
-          every_hours: { type: 'number', description: 'How often to check, a whole number from 1 to 24. Default 3.' },
+          every_hours: { type: 'number', description: 'How often to check, in hours: a whole number from 1 to 24. Take it from his words when he says how often ("check every hour", "twice a day" is 12); otherwise pick what fits the thing: a reply he is waiting on today wants 1, a price or a booking opening a few hours, something slow once a day. The fastest is once an hour.' },
           days: { type: 'number', description: 'For how many days, a whole number from 1 to 60. Default 14.' },
         },
-        required: ['kind', 'look', 'tell_if'],
+        required: ['kind', 'look', 'tell_if', 'every_hours'],
       },
     },
     {
@@ -255,7 +255,7 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     },
     {
       name: 'follow_up',
-      description: 'Plan one message you will send him first, later, about something real he left open. Or cancel a planned one by its number.',
+      description: 'Keep one question to ask him afterwards. Use it in the same turn when he tells you of something that matters to him and is still to come (a presentation, an interview, a drive, a doctor visit, a decision he is stuck on), also when your reply asks him something about it now; or for something real he left open. The app asks it for you once that time has passed (in his next morning brief when that is how your own lines reach him). Or cancel a kept one by its number.',
       inputSchema: { type: 'object', properties: { at: str('Local time, YYYY-MM-DDTHH:MM'), text: str('The line you will send.'), cancel: { type: 'number', description: 'Number of a planned follow-up to cancel.' } } },
     },
     o.jigri
