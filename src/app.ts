@@ -10,7 +10,7 @@ import { StatusLine, type StepOptions } from './status-line.js';
 import { STOP_SAYS_NO_TEXT, stopSays } from './stop-says.js';
 import { guardLinks, guardRawReply, pickSources, readerLinks, sourcesBlock } from './links.js';
 import { sentRow, sentSays, waitNote } from './job-notes.js';
-import { ReminderTaps } from './reminder-taps.js';
+import { aboutKey, ReminderTaps } from './reminder-taps.js';
 import { Choices, SOMETHING_ELSE } from './choices.js';
 import { addAll, asksForReminderList, confirmation, extractReminders, listText, settingsNote, briefText, NOTE_MAX, sameDue, type ReminderRequest } from './reminders.js';
 import { asksToKeep, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS } from './memory.js';
@@ -2308,6 +2308,8 @@ export class App {
         own.lines.push(...r.lines);
         own.set.push(...r.set);
         own.ids.push(...r.ids);
+        // Law 4 keeps what is inside a photo or file out of a reminder's words. So the reminder answers his message with it, and he sees which one is meant.
+        if (media && !taken?.again && m.messageId && m.channel === 'telegram') for (const id of r.ids) this.store.setKv(aboutKey(id), m.messageId);
         return r.lines;
       })());
 
@@ -2328,7 +2330,7 @@ export class App {
           const plainOne = r !== undefined && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(this.now(), this.tz);
           if (kind === 'REMIND' && done.every((l) => l.startsWith('Reminder set')))
             return plainOne
-              ? `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry that time and nothing else about the day, the way a friend texts back ("done, 10am"). Nothing more is needed.`
+              ? `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry that time and nothing else about the day, the way a friend texts back ("done, 10am"). ${media && !taken?.again && m.channel === 'telegram' ? 'The reminder will come as a reply to this photo or file, so he sees what it is about. ' : ''}Nothing more is needed.`
               : `Done. The app shows him this under your reply: ${this.pokeTail('', own).join(' | ')}. So a word or two from you is enough ("done"): no time and no day from you, and nothing after it.`;
           // 25 Dec: a note kept or dropped is told in the reply's own words; the app adds its line only when the reply has none.
           if ((kind === 'REMEMBER' || kind === 'FORGET') && done.every((l) => MEMORY_LINE.test(l) && !holdsSecret(l)))
@@ -4162,6 +4164,7 @@ export class App {
   private dropReminder(id: number): void {
     this.store.deleteJob(id);
     this.store.deleteKv(`held:${id}`);
+    this.store.deleteKv(aboutKey(id));
   }
 
   /** /skills: what he taught, and "/skills forget N". His own command, so it works whatever the brain does. */
