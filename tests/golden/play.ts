@@ -430,6 +430,8 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     // What it keeps about him, read back from its own records (the stored notes, not what it said about them).
     const factState = `Notes the bot keeps about him now: ${store.facts().map((f) => `"${f.fact}"`).join('; ') || 'none'}.`;
     const dropState = `Messages from accounts that are not his, dropped unanswered (the bot's own log): ${store.auditRows().filter((r) => r.kind === 'drop').map((r) => r.detail).join('; ') || 'none'}.`;
+    // App calls: which app and tool, looked or refused. Names of tools only; the log never holds what an app returned.
+    const appState = `App calls in the bot's own log: ${store.auditRows().filter((r) => r.kind === 'app').map((r) => r.detail).join('; ') || 'none'}.`;
     const followState = `Follow-ups planned now: ${store.pendingFollowups().map((f) => `"${f.text}" at ${f.dueAt.toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}`).join('; ') || 'none'}.`;
     store.close();
     writeFileSync(join(dir, `jigri-${String(c.n).padStart(2, '0')}.log.txt`), [`ended: ${end}`, ...audit, '--- what the bot printed ---', printed.replace(/^\s{4}\d{6}\s*$/m, '    <code>'), errors].join('\n'));
@@ -444,6 +446,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     if (checks.includes('checkin')) tg.state(`Check-in: last sent on ${kv('checkin_last')}, its words: ${kv('checkin_last_text')}.`);
     if (checks.includes('facts')) tg.state(factState);
     if (checks.includes('drops')) tg.state(dropState);
+    if (checks.includes('apps')) tg.state(appState);
     if (checks.includes('followups')) tg.state(followState);
     // Skills: what he taught, read back from the bot's own records (names, when, steps), not from what the bot said.
     if (checks.includes('skills')) tg.state(`Skills in the bot's own records now: ${skillsState}.`);
