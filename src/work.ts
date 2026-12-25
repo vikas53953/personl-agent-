@@ -2,7 +2,6 @@ import type { Channel, InboundMessage } from './types.js';
 import type { Store, Task, WorkRow } from './store.js';
 import { formatWhen } from './time.js';
 import { span } from './job-notes.js';
-import { createHash } from 'node:crypto';
 import { isBareCode, isRedirect } from './google/oauth.js';
 
 /**
@@ -26,9 +25,6 @@ export const RESUME_TRIES = 2;
 export const RESUME_MAX_MS = 24 * 3_600_000;
 /** Closed rows are kept this long, for as long as Telegram could deliver the same message again (it keeps updates 24 hours). */
 const SEEN_KEEP_MS = 48 * 3_600_000;
-/** A stored reading position older than this is not used: Telegram starts its numbers afresh after a week of quiet. */
-const POSITION_MAX_MS = 24 * 3_600_000;
-const POSITION_KEY = 'telegram_position';
 const ALIVE_KEY = 'alive_at';
 export const ALIVE_EVERY_MS = 30_000;
 
@@ -52,33 +48,6 @@ export const COMMAND_CUT_TEXT = 'I restarted just as that command came in. It ma
 export const ERRAND_CARD_CUT_TEXT = 'The errand stopped when I restarted, before you could approve it. Nothing was opened or sent. Say so and I will start it again.';
 /** What the chat the model reads says about cards that could not be shown after a restart. */
 export const CUT_CARD_NOTE = '(A card for his tap was to follow the answer above, but the app was restarted before it was shown. Nothing was set, sent or added.)';
-
-/**
- * Where Telegram reading stood, with the time it was noted. `bot` names the bot (its token, never kept: only a short
- * fingerprint of it is), so a position noted for one bot is never used for another.
- */
-export function telegramPosition(store: Store, now: () => Date = () => new Date(), bot = ''): { get(): number; set(next: number): void } {
-  const key = bot ? `${POSITION_KEY}:${createHash('sha256').update(bot).digest('hex').slice(0, 12)}` : POSITION_KEY;
-  return {
-    get() {
-      try {
-        const v = JSON.parse(store.getKv(key) ?? 'null') as { next?: unknown; at?: unknown } | null;
-        if (!v || typeof v.next !== 'number' || !Number.isSafeInteger(v.next) || v.next < 0 || typeof v.at !== 'number') return 0;
-        const age = now().getTime() - v.at;
-        return age >= 0 && age <= POSITION_MAX_MS ? v.next : 0;
-      } catch {
-        return 0;
-      }
-    },
-    set(next: number) {
-      try {
-        store.setKv(key, JSON.stringify({ next, at: now().getTime() }));
-      } catch {
-        // A busy store: the message was handed on, and its id still keeps it from being answered twice.
-      }
-    },
-  };
-}
 
 /** The fields of a message that can be written down. Bytes, fetchers and a tap are never kept. */
 function plain(m: InboundMessage, hide = false): string {

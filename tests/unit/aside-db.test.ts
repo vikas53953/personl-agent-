@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { Store } from '../../src/store.js';
+import { Scheduler } from '../../src/scheduler.js';
 import { TelegramAdapter } from '../../src/channels/telegram.js';
 import { Approvals } from '../../src/actions/approvals.js';
 import { Executors, type ExecResult } from '../../src/actions/execute.js';
@@ -270,6 +271,100 @@ test('JIG-117 g: what he approved is done only once his tap is on disk, and then
   await tap;
   assert.equal(runs, 1);
   assert.equal(await s.saved(5000), true);
+  s.close();
+});
+
+/** An approved reminder card with a counting action behind it, on a held file. */
+async function heldCard(path: string) {
+  const s = new Store(path, {});
+  const channel = new FakeChannel();
+  const did: string[] = [];
+  const does = { kind: 'reminder' as const, run: async (): Promise<ExecResult> => (did.push('done'), s.addJob(later(7200), 'none', 'pay', false), { ok: true, at: T0 }) };
+  const a = new Approvals(s, channel, () => T0, 'Asia/Kolkata', new Executors().register(does));
+  await a.proposeTurn('telegram', '5', [{ at: later(7200), repeat: 'none', text: 'pay', urgent: false }], undefined, true);
+  await s.saved();
+  const tap = (): Promise<void> => a.tap(tapMsg(a.open()[0]!.id, 'approve', '5'), true);
+  const card = (): string => channel.edits.at(-1)?.text ?? '';
+  return { s, a, did, tap, card };
+}
+
+test('JIG-117 l (review 1, 2): a tap the disk cannot take is never called "not sent"; it is done when the disk is back, dropped by /stop, or let go when that took too long', async (t) => {
+  const dir = folder(t);
+  for (const [n, way] of ['back', 'stop', 'late'].entries()) {
+    const path = join(dir, `${n}.sqlite`);
+    const c = await heldCard(path);
+    c.a.waits.noted = 300;
+    if (way === 'late') c.a.waits.tooLate = 500;
+    const release = hold(path);
+    const tap = c.tap();
+    await sleep(900);
+    assert.match(c.card(), /Not done yet/);
+    if (way === 'stop') assert.equal(await c.a.stopAll(), 1);
+    release();
+    await tap;
+    assert.deepEqual(c.did, way === 'back' ? ['done'] : [], way);
+    assert.match(c.card(), way === 'back' ? /^Reminder set/ : way === 'stop' ? /[Ss]topped/ : /Not done: my PC could not save/);
+    await c.s.saved();
+    c.s.close();
+  }
+});
+
+test('JIG-117 m (review 6): a card says "set" with a word more when that is not on disk yet', async (t) => {
+  const path = join(folder(t), 'x.sqlite');
+  const c = await heldCard(path);
+  c.a.waits.kept = 300;
+  let release = (): void => undefined;
+  const add = c.s.addJob.bind(c.s);
+  c.s.addJob = (...x) => ((release = hold(path)), add(...x));
+  await c.tap();
+  assert.match(c.card(), /^Reminder set.*slow to save this/s);
+  release();
+  await c.s.saved();
+  c.s.close();
+});
+
+test('JIG-117 n (review 5, 7): held past the wait, a reminder goes out and says it may come once more; one he cancelled during the wait does not', async (t) => {
+  const path = join(folder(t), 'x.sqlite');
+  const s = new Store(path, {});
+  s.setOwner('telegram', '5', T0);
+  s.addJob(T0, 'none', 'pay rent', false);
+  const off = s.addJob(T0, 'none', 'call bank', false);
+  await s.saved();
+  const release = hold(path);
+  const channel = new FakeChannel();
+  const tick = new Scheduler(s, channel, 'Asia/Kolkata', () => later(1)).tick();
+  await sleep(1000);
+  assert.equal(channel.sent.length, 0);
+  s.deleteJob(Number(off));
+  await tick;
+  release();
+  assert.deepEqual(channel.sent.map((m) => m.text), ['Reminder: pay rent\n(My PC is slow to save right now. If it restarts, this may come once more.)']);
+  await s.saved();
+  s.close();
+});
+
+test('JIG-117 o (review 8, 9): the tool and the bot removing the same login do not stop the bot, and a login the tool saved while the file was reopened is seen', async (t) => {
+  const path = join(folder(t), 'x.sqlite');
+  const seed = new Store(path);
+  seed.putLogin('a.in', 'u', 'sealed', T0);
+  seed.close();
+  const why: string[] = [];
+  const s = new Store(path, { broken: (w) => why.push(w) });
+  s.setKv('up', '1');
+  await s.saved();
+  const tool = new Store(path);
+  tool.deleteLogin('a.in');
+  assert.equal(s.deleteLogin('a.in'), true);
+  assert.equal(await s.saved(5000), true);
+  const release = hold(path);
+  s.setKv('up', '2');
+  await sleep(6500); // past one try: the file is opened afresh
+  release();
+  tool.putLogin('b.in', 'u', 'sealed', T0);
+  tool.close();
+  for (let i = 0; i < 80 && s.logins().length === 0; i++) await sleep(100);
+  assert.deepEqual(s.logins().map((l) => l.site), ['b.in']);
+  assert.deepEqual(why, []);
   s.close();
 });
 

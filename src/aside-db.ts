@@ -23,8 +23,8 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
  * Held for two minutes, he is told, and told again when it is over. Nothing is thrown away meanwhile: a change is some hundred
  * bytes in memory, and all that waited goes to the disk in one transaction.
  */
-type Op = { sql: string; args: SQLInputValue[]; changes?: number | bigint; id?: number | bigint };
-type Down = { t: 'batch'; ops: Op[] } | { t: 'close' };
+type Op = { /** On the logins, which the login tool may change in the same moment: a difference there is looked at again, not a reason to stop. */ loose?: boolean; sql: string; args: SQLInputValue[]; changes?: number | bigint; id?: number | bigint };
+type Down = { t: 'batch'; ops: Op[] } | { t: 'look' } | { t: 'close' };
 type LoginRow = Record<string, SQLInputValue>;
 type Up = { t: 'saved'; ms: number; step: string } | { t: 'trouble'; why: string } | { t: 'broken'; why: string } | { t: 'logins'; rows: LoginRow[] };
 
@@ -98,7 +98,7 @@ export class AsideDb {
   private flyingTo = 0;
   private kept = 0;
   private waiters: { upTo: number; done: (ok: boolean) => void }[] = [];
-  private logins: LoginRow[] | undefined;
+  private again = false;
   private closed = false;
   private dead = false;
 
@@ -154,7 +154,7 @@ export class AsideDb {
       run: (...args) => {
         const r = st.run(...args);
         if (!writes) return r;
-        if (Number(r.changes) > 0) this.add({ sql, args, changes: r.changes, ...(NEW_ROW.test(sql) ? { id: r.lastInsertRowid } : {}) });
+        if (Number(r.changes) > 0) this.add({ sql, args, ...(/\blogins\b/i.test(sql) ? { loose: true } : {}), changes: r.changes, ...(NEW_ROW.test(sql) ? { id: r.lastInsertRowid } : {}) });
         return r;
       },
       get: (...args) => read(() => st.get(...args)),
@@ -200,14 +200,19 @@ export class AsideDb {
       this.opts.back?.();
     }
     if (this.waiting.length > 0) this.pass();
-    else if (this.logins) this.takeLogins(this.logins);
+    else if (this.again) {
+      this.again = false;
+      this.worker.postMessage({ t: 'look' } satisfies Down);
+    }
     if (m.ms >= SLOW_MS) this.opts.note?.(`database: a save took ${Math.round(m.ms)} ms (${m.step}); the bot went on meanwhile`);
   }
 
-  /** The login tool changed the saved logins in the file while the bot runs. While something of ours is on its way they wait for it. */
+  /** The login tool changed the saved logins in the file while the bot runs. */
   private takeLogins(rows: LoginRow[]): void {
-    this.logins = this.made === this.kept ? undefined : rows;
-    if (this.logins || this.closed) return;
+    if (this.closed) return;
+    // Read before something of ours was put on disk, so older than it: read again after that.
+    this.again = this.made !== this.kept;
+    if (this.again) return;
     this.mem.exec('BEGIN');
     this.mem.exec('DELETE FROM logins');
     for (const r of rows) {
@@ -279,13 +284,14 @@ function serve(path: string): void {
   const pause = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   let db: DatabaseSync | undefined;
   let version: unknown;
+  let look = false;
   const file = (): DatabaseSync => {
     if (db) return db;
     const d = new DatabaseSync(path);
     d.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
     // As the store itself sets it: what is deleted is wiped from the file.
     d.exec('PRAGMA secure_delete = ON');
-    version = (d.prepare('PRAGMA data_version').get() as { data_version: unknown }).data_version;
+    version = undefined; // another program may have changed it while it was not open: the logins are read at the next look
     return (db = d);
   };
   /** Which step of a save took longest, for the log: the cause is looked for with it. */
@@ -306,7 +312,8 @@ function serve(path: string): void {
         if (op.changes === undefined) step('the changes', () => d.exec(op.sql));
         else {
           const r = step('the changes', () => d.prepare(op.sql).run(...op.args));
-          if (Number(r.changes) !== Number(op.changes) || (op.id !== undefined && Number(r.lastInsertRowid) !== Number(op.id))) throw new Apart();
+          if (op.loose) look = true;
+          else if (Number(r.changes) !== Number(op.changes) || (op.id !== undefined && Number(r.lastInsertRowid) !== Number(op.id))) throw new Apart();
         }
       }
       step('the write to disk', () => d.exec('COMMIT'));
@@ -329,6 +336,10 @@ function serve(path: string): void {
         // going anyway
       }
       return process.exit(0); // ends this thread only
+    }
+    if (m.t === 'look') {
+      look = true;
+      return compare();
     }
     const began = performance.now();
     for (let told = false; ; pause(RETRY_MS)) {
@@ -353,17 +364,19 @@ function serve(path: string): void {
       }
     }
   });
-  setInterval(() => {
+  const compare = (): void => {
     try {
       const d = file();
       const v = (d.prepare('PRAGMA data_version').get() as { data_version: unknown }).data_version;
-      if (v === version) return;
-      version = v;
+      if (v === version && !look) return;
       say({ t: 'logins', rows: d.prepare('SELECT rowid AS rowid, * FROM logins').all() as LoginRow[] });
+      version = v;
+      look = false;
     } catch {
       // held or locked: looked at again in five seconds
     }
-  }, LOOK_MS);
+  };
+  setInterval(compare, LOOK_MS);
 }
 
 class Apart extends Error {}

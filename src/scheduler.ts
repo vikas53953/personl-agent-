@@ -209,8 +209,14 @@ export class Scheduler {
           this.going.add(sentKey);
           this.store.setKv(going, job.dueAt.toISOString());
           // On disk before it goes out, so that a stop in the middle never sends it a second time as if it were new.
-          await this.store.savedSoon(MARK_WAIT_MS);
-          await this.remind(owner, text, job, now);
+          const marked = await this.store.savedSoon(MARK_WAIT_MS);
+          // Cancelled or moved by him during that wait: it does not go out.
+          if (!this.store.dueJobs(now).some((j) => jobKey(j) === sentKey)) {
+            this.store.deleteKv(going);
+            this.going.delete(sentKey);
+            continue;
+          }
+          await this.remind(owner, marked ? text : `${text}\n(My PC is slow to save right now. If it restarts, this may come once more.)`, job, now);
         } catch (e) {
           // It stays pending and is tried again next tick. Other jobs still go out.
           this.store.deleteKv(going);

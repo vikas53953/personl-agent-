@@ -15,7 +15,8 @@ import { Watchers } from '../../src/watchers.js';
 import { ERRAND_KEY, ERRAND_UNTOLD_KEY, restartLine } from '../../src/errand/errand.js';
 import { canonical, hashOf } from '../../src/actions/proposal.js';
 import { extractReminders } from '../../src/reminders.js';
-import { COMMAND_CUT_TEXT, CUT_CARD_NOTE, CUT_PLAIN_NOTE, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_OFF_NOTE, GAVE_UP_TEXT, RESUME_TRIES, TASKS_MAX, WorkLog, resumeNote, telegramPosition } from '../../src/work.js';
+import { COMMAND_CUT_TEXT, CUT_CARD_NOTE, CUT_PLAIN_NOTE, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_OFF_NOTE, GAVE_UP_TEXT, RESUME_TRIES, TASKS_MAX, WorkLog, resumeNote } from '../../src/work.js';
+import { telegramPosition } from '../../src/telegram-position.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 

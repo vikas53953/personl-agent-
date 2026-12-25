@@ -137,6 +137,30 @@ test('JIG-117 h: with its file held for 8 s the whole bot answers, reminds on ti
   await reply(/reminder/i, again, 15_000);
   assert.equal(sent.filter((s) => /^Reminder/.test(s.text)).length, 1, 'the reminder is not sent twice');
 
+  // A plain stop while the file is held (review 3): what he sent last is done once, not again after the start.
+  bot.kill('SIGKILL');
+  await sleep(300);
+  const three = new Store(path);
+  for (const x of ['A', 'B', 'C']) three.addJob(new Date(Date.now() + 3_600_000), 'none', `thing ${x}`, false);
+  three.close();
+  bot = start();
+  await reply(/thing C/, write('/reminders'), 15_000);
+  await sleep(300);
+  release = hold();
+  await reply(/thing A/i, write('/reminders cancel 1'), 25_000).catch(() => undefined);
+  const ended = new Promise((r) => bot!.once('exit', r));
+  bot.kill('SIGTERM');
+  await sleep(500);
+  release();
+  await ended;
+  bot = start();
+  const list = write('/reminders');
+  await reply(/thing C/, list, 15_000);
+  await sleep(500);
+  const after = new Store(path);
+  assert.deepEqual(after.pendingJobs().map((j) => j.text).sort(), ['thing B', 'thing C']);
+  after.close();
+
   // Killed in the moment a reminder went out, with the file held so that "sent" cannot be noted: it comes once more, and says why.
   bot.kill('SIGKILL');
   await sleep(300);

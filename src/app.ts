@@ -889,6 +889,7 @@ export class App {
     }
     if (opts.logins) {
       this.logins = new LoginDesk({
+      kept: () => this.store.savedSoon(KEPT_MS),
         vault: opts.logins.vault,
         ...(opts.logins.page ? { page: opts.logins.page } : {}),
         send: (out) => this.channel.send(out),
@@ -2172,6 +2173,7 @@ export class App {
 
   /** The owner pasted the address from the Google sign-in. Only the outcome is logged. */
   private async finishSignIn(m: InboundMessage, pasted: string, epoch: number): Promise<void> {
+    this.of(m).keeps = true;
     // S6-A1: two sign-ins can wait at once. The pasted address goes to the one whose state value it carries, never by order.
     const box = this.errandMail?.box;
     if (box?.pending()) {
@@ -2215,6 +2217,7 @@ export class App {
    * yet: then kept, unchecked, and not used until it is). Only the outcome is logged.
    */
   private async finishBoxSignIn(m: InboundMessage, pasted: string, epoch: number): Promise<void> {
+    this.of(m).keeps = true;
     const mail = this.errandMail!;
     const box = mail.box!;
     const before = mail.boxAddress();
@@ -4671,6 +4674,7 @@ export class App {
       // He is the owner from this moment: what he sends while the line below is on its way must count as "he wrote".
       const at = { epoch: this.epoch, seq: this.ownerSeq };
       if (this.welcomeOn) this.armWelcome();
+      this.of(m).keeps = true;
       await this.send(m, TEXT.paired);
       if (this.welcomeOn) this.welcome(m, at);
       return;

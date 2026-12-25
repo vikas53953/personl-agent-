@@ -45,7 +45,7 @@ import { browserPrinter } from './pdf.js';
 import { errandBrowser } from './errand/errand.js';
 import { ErrandRunner } from './errand/runner.js';
 import { WarmBrowser } from './warm-browser.js';
-import { telegramPosition } from './work.js';
+import { telegramPosition } from './telegram-position.js';
 
 /** How far the trial's clock stands from the real one, so that it reads `hour`:00 today (local time) right now. 0 when no hour is named. */
 function trialShift(hour: string | undefined): number {
