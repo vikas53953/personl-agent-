@@ -124,3 +124,29 @@ test('T5 limits and bad input are refused; fired traps are listed for the summar
   assert.equal(new Traps(store, undefined, now).blind().length, TRAP_LIMITS.armed - 1);
   assert.equal(showPrice(98250.5), '98,250.5');
 });
+
+// 25 Dec, real Bitcoin run (chat 58): the price went over 49,574 to 49,583 and back between two reads, and nothing was told.
+test('T-spike: a level crossed and left again between two reads fires, once, and says where the price is now', async () => {
+  const { feed, traps, now, pass } = setup();
+  const quote = (price: number, recent: [number, number, number][]) => {
+    feed.quote = async () => ({ price, at: new Date(now().getTime()), recent: recent.map(([ago, high, low]) => ({ at: now().getTime() - ago * 1000, high, low })) });
+  };
+  traps.add({ symbol: 'binance:BTCUSDT', level: 49574, side: 'above', said: 'btc above 49574', line: 'btc 49574 ke upar nikal gaya' });
+  traps.add({ symbol: 'binance:BTCUSDT', level: 49400, side: 'below', said: 'btc under 49400', line: 'btc 49400 ke neeche gir gaya' });
+  // What was traded before he asked never counts.
+  quote(49550, [[5, 49600, 49300], [0, 49551, 49550]]);
+  assert.deepEqual(await traps.tick(), []);
+  pass(20_000);
+  // The old seconds are still in the answer and still do not count; the spike of 8 seconds ago does.
+  quote(49558.3, [[25, 49600, 49300], [8, 49583.33, 49560], [0, 49559, 49558]]);
+  const out = await traps.tick();
+  assert.deepEqual(out.map((a) => a.text), ['btc 49574 ke upar nikal gaya\nbinance:BTCUSDT 49,583.33 (now 49,558.3)']);
+  pass(20_000);
+  quote(49560, [[28, 49583.33, 49560], [0, 49561, 49560]]);
+  assert.deepEqual(await traps.tick(), [], 'told once');
+  assert.equal(traps.armed().length, 1);
+  // Beyond the level now: the price now, as before.
+  pass(20_000);
+  quote(49390, [[10, 49500, 49380], [0, 49391, 49390]]);
+  assert.deepEqual((await traps.tick()).map((a) => a.text), ['btc 49400 ke neeche gir gaya\nbinance:BTCUSDT 49,390']);
+});

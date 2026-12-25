@@ -59,6 +59,8 @@ export interface Quote {
   price: number;
   /** When the exchange or feed says this price was true. */
   at: Date;
+  /** Where the feed has it: the highest and lowest trade of each of the last seconds, oldest first, on the same clock as `at`. */
+  recent?: { at: number; high: number; low: number }[];
 }
 
 export interface PriceFeed {
@@ -215,14 +217,22 @@ export class Traps {
         t.lastAt = q.at.getTime();
         continue;
       }
+      // What was traded between this read and the last one of this trap counts too: a spike that is over again before the next
+      // read did cross his level (25 Dec, real Bitcoin run: 49,583 against a level of 49,574 was missed). Never from before the
+      // trap's first read, so nothing that happened before he asked can fire it.
+      const since = t.lastAt;
+      const between = since === undefined ? [] : (q.recent ?? []).filter((r) => r.at >= since);
+      const far = t.side === 'above' ? Math.max(q.price, ...between.map((r) => r.high)) : Math.min(q.price, ...between.map((r) => r.low));
       t.lastPrice = q.price;
       t.lastAt = q.at.getTime();
-      const hit = t.side === 'above' ? q.price >= t.level : q.price <= t.level;
-      if (!hit) continue;
+      const beyond = (p: number) => (t.side === 'above' ? p >= t.level : p <= t.level);
+      if (!beyond(far)) continue;
+      const still = beyond(q.price);
       t.state = 'fired';
       t.firedAt = now;
-      t.firedPrice = q.price;
-      alerts.push({ trap: { ...t }, text: `${t.line}\n${this.shown(t.symbol)} ${showPrice(q.price)}` });
+      t.firedPrice = still ? q.price : far;
+      // Over again by now: he is told both, so the alert does not read as if the price were still there.
+      alerts.push({ trap: { ...t }, text: `${t.line}\n${this.shown(t.symbol)} ${still ? showPrice(q.price) : `${showPrice(far)} (now ${showPrice(q.price)})`}` });
       this.store.audit('job', `trap ${t.id} fired`);
     }
     this.write(all.filter((t) => t.state === 'armed' || now - (t.firedAt ?? now) <= TRAP_LIMITS.keepMs));

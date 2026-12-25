@@ -254,3 +254,20 @@ test('L9 a day of his that is due is told inside the brief, and marked as told o
   const broken = new Dashboard(store, new ScriptBrain('<text>x</text>'), TZ, now, { days: () => { throw new Error('x'); } });
   assert.equal(await broken.compose(), undefined);
 });
+
+test('25 Dec: a coin is read with the seconds before it; without them, or when they are nonsense, the price alone still works', async () => {
+  let bars: unknown = [[1000, '1', '10.5', '9.5', '10', '3'], [2000, '1', '11', '10', '10.8', '3'], ['x'], [3000, '1', '9', '12', '1', '1']];
+  let ok = true;
+  const get = (async (u: string | URL | Request) => {
+    const url = String(u);
+    if (url.includes('/klines')) return ok ? new Response(JSON.stringify(bars)) : new Response('no', { status: 451 });
+    return new Response(JSON.stringify({ symbol: 'BTCUSDT', price: '10.8' }));
+  }) as typeof fetch;
+  const at = new Date('2026-12-25T15:00:00Z');
+  const feed = new FreeFeed(get, () => at);
+  assert.deepEqual(await feed.quote('binance:BTCUSDT'), { price: 10.8, at: new Date(2000), recent: [{ at: 1000, high: 10.5, low: 9.5 }, { at: 2000, high: 11, low: 10 }] });
+  bars = { code: -1 };
+  assert.deepEqual(await feed.quote('binance:BTCUSDT'), { price: 10.8, at });
+  ok = false;
+  assert.deepEqual(await feed.quote('binance:BTCUSDT'), { price: 10.8, at });
+});
