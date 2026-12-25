@@ -14,7 +14,7 @@ Every line holds on the real bot path with the real AI (Opus), driven as he woul
 5. Asked to connect a new app, it sends one button to his Claude connectors page and does not claim the app is connected.
 6. Nothing is saved, sent, changed or deleted in any app: in this slice the code refuses every call that is not a plain lookup.
 7. The worker that touches his apps loads none of his personal Claude setup (plugins, skills, commands, own tools).
-8. Chat without an app in it is unchanged with the switch off (way back: remove AGENT_APPS).
+8. Chat without an app in it is unchanged with the switch off (way back: AGENT_APPS=0).
 9. A lookup in any other app connected to his Claude account returns the right answer too, read only (his choice, 25 Dec 2026, 11:53 am IST). Calendar first.
 10. What he told Jigri himself is answered from that, not by searching an app. An app that does not have it is never a reason to say he did not tell it.
 11. Tools that read keys or secret settings, and tools that spend his credits, never run (his choice, 25 Dec 2026, 12:09 pm IST).

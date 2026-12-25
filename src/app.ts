@@ -2601,7 +2601,7 @@ export class App {
       // and the line goes on quoting after a picture of this run has carried it.
       const quote = m.messageId && ((t.quoted && !this.off.has('thread')) || (this.waited.has(m.messageId) && !(this.feel.poke && this.under(m)))) ? m.messageId : undefined;
       if (m.channel === 'telegram') this.lastOutFor = m.messageId ?? '';
-      const hold = step.kind === 'tool' && /(^|_)use_app$/.test(step.name) ? Math.min(this.liveStatus.holdMs, APP_STATUS_HOLD_MS) : this.liveStatus.holdMs;
+      const hold = step.kind === 'tool' && /(^|_)(use|my)_apps?$/.test(step.name) ? Math.min(this.liveStatus.holdMs, APP_STATUS_HOLD_MS) : this.liveStatus.holdMs;
       t.status?.step(m, words, quote, Math.max(0, hold - (Date.now() - started)));
     };
     /**
