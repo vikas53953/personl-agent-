@@ -53,8 +53,14 @@ export const CARD = {
   replaced: 'Replaced by a newer version.',
   stopped: 'Stopped. Nothing was sent.',
   reminderDone: 'Reminder set.',
-  mailDone: (time: string) => `Sent at ${time}.`,
-  eventDone: (time: string) => `Added at ${time}.`,
+  /** S5-R1: who it went to, and that Gmail taking it is all the app can know. Without addresses, the old short line. */
+  mailDone: (time: string, to: string[] = []) =>
+    to.length === 0 ? `Sent at ${time}.` : `Sent at ${time} to ${to.join(', ')}. Gmail took it; I cannot see whether it arrived or was read.`,
+  /**
+   * S5-R1: what was added and when, and Google's own link to it when it gave one that checks out. One line: on WhatsApp
+   * only a card's last line is sent.
+   */
+  eventDone: (time: string, what?: string, link?: string) => `Added at ${time}${what ? `: ${what}` : ''}.${link ? ` ${link}` : ''}`,
   failed: 'Google did not accept it, so nothing was sent. Try again in a minute.',
   notConnected: 'Google is not connected, so nothing was sent. Send /connect google.',
   changed: 'This card changed after I showed it, so nothing was sent.',

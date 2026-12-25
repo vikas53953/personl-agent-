@@ -42,9 +42,9 @@ test('ST-4 the style holds none of the locked test messages', () => {
 });
 
 test('ST-5 the dot line is asked for only with the switch, and only where the reaction is the first line', () => {
-  assert.equal(agentPrompt(true, true, undefined, false), agentPrompt(true, true));
-  assert.ok(agentPrompt(true, true, undefined, true).includes('a single dot instead'));
-  assert.equal(agentPrompt(true, false, undefined, true), agentPrompt(true, false));
+  assert.equal(agentPrompt(true, true, undefined, [], false), agentPrompt(true, true));
+  assert.ok(agentPrompt(true, true, undefined, [], true).includes('a single dot instead'));
+  assert.equal(agentPrompt(true, false, undefined, [], true), agentPrompt(true, false));
 });
 
 test('ST-6 a dot alone on the first line is the reaction line: never sent, no tap', () => {

@@ -152,6 +152,7 @@ test('bubbles in the app: a question with buttons sends its lead line first, and
   const out = await on.say('remind me later to pay the bill', 'not a time, that\naaj raat ya kal subah?\n[[CHOICES {"options":["tonight 10 pm","tomorrow 8 am"]}]]');
   assert.deepEqual(out, ['not a time, that', 'aaj raat ya kal subah?']);
   assert.equal(on.channel.buttonsOf(on.channel.sent.at(-2)).length, 0);
-  assert.equal(on.channel.buttonsOf(on.channel.sent.at(-1)).length, 2);
+  // His two answers and the app's own "Something else" (Sprint 4, S4-T3).
+  assert.equal(on.channel.buttonsOf(on.channel.sent.at(-1)).length, 3);
   assert.deepEqual(on.store.recentMessages(2).map((m) => m.text), ['not a time, that', 'aaj raat ya kal subah?']);
 });

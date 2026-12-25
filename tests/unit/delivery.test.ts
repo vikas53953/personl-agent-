@@ -313,9 +313,16 @@ test('D-10: the workings part says how words and deliveries reach him, stays sho
   assert.match(workings, /It is delivered once/);
   assert.match(workings, /That line is the confirmation/);
   // Before this change the whole prompt was 12,040 characters. It may grow by about 600, no more.
-  // 19 Dec 2026: one more line, for the diary look-up (recall), about 140 characters; two lines for price traps and the
-  // morning brief (page v10, C4 and G16) add about 270 more; 25 Dec: no / command, 50.
-  assert.ok(AGENT_PROMPT.length <= 12_040 + 650 + 280 + 200, `the prompt is now ${AGENT_PROMPT.length} characters`);
+  // 19 Dec: two lines for price traps and the morning brief (page v10, C4 and G16) add about 270 more.
+  // Sprint 5, milestone 2 (S5-W10, S5-W7): the spec adds one line and one command name to the workings, 156 characters.
+  // Sprint 5, milestone 3 (S5-R2, S5-R4): "Correction: ..." in the list of app lines, and the sentence on proof and "not checked live" extended, 136 characters.
+  // Sprint 5, milestone 4 (S5-L1, S5-L2): send_pdf named beside send_file (47 characters) and the one line on long results (197 with its line end), 244 characters.
+  // Sprint 5, milestone 4 review (lead's decision 8): the line on long results now says where the edge is (what he keeps or looks at goes as a file, what he copies stays in the chat), 112 characters more.
+  // Sprint 6, milestone 2 (S6-E9): the one line on errands in the workings, 264 characters with its line end.
+  // Sprint 6, milestone 3 (S6-V9): the one line on logins in the workings (never ask for a password, PIN or card number; point to save_login), 229 characters with its line end.
+  // Sprint 6, milestone 3 fixes (S6R-6 on his PC): the errand line says the app itself asks for a code or a login in the middle, so the task holds no stop rule for those, 147 characters.
+  // Memory lane: one line for the diary look-up (recall) and no / command, about 200.
+  assert.ok(AGENT_PROMPT.length <= 12_040 + 650 + 280 + 156 + 136 + 244 + 112 + 264 + 229 + 147 + 200, `the prompt is now ${AGENT_PROMPT.length} characters`);
   // Nothing from the recording is wired in as a phrase to avoid.
   assert.ok(!/take your time|page is up|broken on your end|one word|stll/i.test(workings));
   // No "never say" list of its own: the only one is in his part.
