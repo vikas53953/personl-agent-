@@ -882,6 +882,33 @@ test('W6-c (B4 review): thirty watchers whose checks all fail give one line, not
   assert.ok(s.store.watchers('active').every((w) => w.failTold));
 });
 
+test('W6-d (B4 review): nine watchers made ten minutes apart, then the web goes down: still one line', async () => {
+  const s = await setup();
+  for (let i = 0; i < 9; i++) {
+    s.clock.t = new Date(T0.getTime() + i * 600_000);
+    await s.watch({ ...PHONE, tell_if: `thing ${i + 1} happens` }, `watch thing ${i + 1}`);
+  }
+  s.reader.fail = true;
+  const said: string[] = [];
+  for (let min = 90; min <= 19 * 60; min += 10) said.push(...(await s.tickAt(new Date(T0.getTime() + min * 60_000))));
+  // Told at the first third failure; at 10 pm the quiet hours start, so all of it is in the evening or the next morning, once.
+  const failing = said.filter((t) => t.startsWith('I could not check'));
+  assert.equal(failing.length, 1, failing.join(' | '));
+  assert.match(failing[0]!, /^I could not check 9 of your watchers/);
+});
+
+test('B4 review: watch calls made side by side in one run each hear of the ones before', async () => {
+  const s = await setup();
+  s.brain.confirm = 'YES';
+  s.hands.steps.push(async (call) => {
+    await Promise.all([1, 2, 3].map((i) => tryCall(call, 'watch', { ...PHONE, tell_if: `thing ${i} happens` })));
+    return 'on it';
+  });
+  await s.say('watch thing 1 for me');
+  const asked = s.brain.asked.filter((q) => q.note.includes('keep watching')).map((q) => q.note);
+  assert.deepEqual(asked.map((n) => n.includes('already started')), [false, true, true]);
+});
+
 test('B4 review: a second watcher in the same run is asked about with the first one named, so one ask cannot start a row of them', async () => {
   const s = await setup();
   s.brain.confirm = 'YES';

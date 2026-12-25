@@ -284,7 +284,8 @@ export class Approvals {
       res = await executor.run(p, payload, this.now());
     } catch (e) {
       this.store.audit('error', `${p.kind} ${p.id}: ${errText(e)}`);
-      res = { ok: false as const, why: 'google' as const };
+      // Something broke around the send, on this side: for a mail or an event it may already have gone.
+      res = { ok: false as const, why: p.kind === 'mail' || p.kind === 'event' ? ('unknown' as const) : ('google' as const) };
     }
     if (!res.ok && res.why === 'unknown') {
       this.store.moveProposal(p.id, 'executing', 'unknown');

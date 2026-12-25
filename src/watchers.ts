@@ -778,13 +778,17 @@ export class Watchers {
       }
     }
     // S5-W6: said once. A check that works clears it, so a later run of failures may say it again. Checks run one after
-    // another, so the line waits for the round to end and names them all; one more failure and it waits no longer.
-    const failing = this.active().filter((w) => w.fails >= WATCH_LIMITS.failsToTell && !w.failTold);
-    if (failing.length > 0 && !night && (!this.working || failing.some((w) => w.fails > WATCH_LIMITS.failsToTell))) {
+    // another, so the line waits for the round to end; one more failure and it waits no longer. It names every watcher whose
+    // last check failed, not only the ones at their third: watchers made at different times fail at different times, and one
+    // outage is one line.
+    const failing = this.active().filter((w) => w.fails > 0 && !w.failTold);
+    const most = Math.max(0, ...failing.map((w) => w.fails));
+    if (most >= WATCH_LIMITS.failsToTell && !night && (!this.working || most > WATCH_LIMITS.failsToTell)) {
       const [one] = failing;
       const line = failing.length === 1 ? WATCH_TEXT.failing(one!.tellIf, formatWhen(one!.lastChecked ?? one!.created, this.tz)) : WATCH_TEXT.failingMany(failing.map((w) => w.tellIf));
       await send(line, { outside: failing.some((w) => w.outside) });
-      for (const w of failing) this.store.changeWatcher(w.id, { failTold: true });
+      // One that was checked and worked while the line went out is healthy again: its next outage is told.
+      for (const w of failing) if ((this.store.getWatcher(w.id)?.fails ?? 0) > 0) this.store.changeWatcher(w.id, { failTold: true });
       this.store.audit('job', `watchers: told him the checks fail (${failing.length})`);
     }
     if (day) await this.deliverClashes(now, send);

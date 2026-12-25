@@ -1,6 +1,6 @@
 import type { Proposal, ProposalKind, Store } from '../store.js';
 import { APPROVAL_TTL_MS, type ReminderPayload } from './proposal.js';
-import { EVENT_INSERT_URL, MAIL_SEND_URL, type GoogleAuth } from '../google/oauth.js';
+import { EVENT_INSERT_URL, MAIL_SEND_URL, NOT_SENT, type GoogleAuth } from '../google/oauth.js';
 import { errText } from '../errors.js';
 import {
   checkEvent,
@@ -85,6 +85,7 @@ abstract class GoogleWrite implements Executor {
       this.store.audit('error', `${this.kind} ${p.id}: ${why}`);
       // The sign-in was refused before the request left: nothing went out and nothing is counted.
       if (/google (is not connected|sign-in expired)/.test(why)) return { ok: false, why: 'not-connected' };
+      if (why.includes(NOT_SENT)) return { ok: false, why: 'google' };
       // No answer: it may have gone. It is counted, and he is told to check before asking again,
       // so a second card cannot quietly send the same mail twice.
       countSend(this.store, this.kind, now, this.tz, 1);

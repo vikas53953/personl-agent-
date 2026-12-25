@@ -482,6 +482,30 @@ test('25 Dec: an event Google answered with 503 is "not sure", points to the cal
   assert.equal(s.g.writes().length, 1);
 });
 
+test('25 Dec: a sign-in that cannot be renewed (503) sends nothing, and is said as nothing sent', async () => {
+  const s = await setup();
+  const { card } = await propose(s, SEND());
+  s.store.deleteKv('google_access');
+  s.g.tokenStatus = 503;
+  await s.channel.tap(card!.id, 'approve', OWNER);
+  assert.equal(s.g.writes().length, 0);
+  assert.equal(s.store.getProposal(card!.id)!.status, 'failed');
+  assert.ok(['0', undefined].includes(s.store.getKv('cap_mail:2026-12-10')));
+});
+
+test('25 Dec: when something breaks on this side after Google took the mail, it is not sure, never "nothing was sent"', async () => {
+  const s = await setup();
+  const { card } = await propose(s, SEND());
+  const set = s.store.setKv.bind(s.store);
+  s.store.setKv = (k: string, v: string) => {
+    if (k.startsWith('cap_mail')) throw new Error('database is locked');
+    set(k, v);
+  };
+  await s.channel.tap(card!.id, 'approve', OWNER);
+  assert.equal(s.g.writes().length, 1);
+  assert.equal(s.store.getProposal(card!.id)!.status, 'unknown');
+});
+
 // ---- S2-M7: read-only sign-ins ----------------------------------------------
 
 test('S2-M7: a Sprint 1 sign-in (refresh token, no stored scopes) keeps reading with no re-consent, and a send ask gets the exact re-consent text and no card', async () => {
