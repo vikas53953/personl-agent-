@@ -9,6 +9,8 @@ import type { Store } from './store.js';
 export interface Waited {
   text: string;
   at: number;
+  /** His brief is off: replies that asked something else while this line was offered. */
+  passed?: number;
 }
 
 const KEY = 'poll_waited';
@@ -37,10 +39,26 @@ export function clearWaited(store: Store, upTo: Date): void {
   store.setKv(KEY, JSON.stringify(left));
 }
 
-/** One line that was asked in the chat instead, because his brief is off. */
-export function dropWaited(store: Store, one: Waited, now: Date): void {
-  store.setKv(KEY, JSON.stringify(readWaited(store, now).filter((w) => w.text !== one.text || w.at !== one.at)));
-  store.audit('job', 'poll: a held line was asked in the chat, his brief is off');
+const PASSES = 3;
+const SMALL = new Set('the and you your did how was were are for that this with what when which has have had from now not but out get got its hai tha thi kya aur kaisi kaisa kaise raha rahi rahe gaya gayi'.split(' '));
+const words = (text: string): string[] => (text.toLowerCase().match(/[\p{L}\p{M}\p{N}]{3,}/gu) ?? []).filter((w) => !SMALL.has(w));
+
+/**
+ * His brief is off and a held line was offered to the reply. It goes once a question in the reply names the same thing.
+ * Another question ("which date?") leaves it for his next message; after three of those it goes, so it cannot be asked for days.
+ */
+export function offeredWaited(store: Store, one: Waited, reply: string, now: Date): void {
+  // He is texted like a friend, so a question may come without its mark ("so how'd the CIO thing go").
+  const asks = (reply.match(/[^.!?\n]+\??/g) ?? []).filter((q) => /\?|\b(how|how'd|kaisi|kaisa|kaise)\b/i.test(q));
+  if (asks.length === 0) return;
+  const about = new Set(words(one.text));
+  const asked = asks.some((q) => words(q).some((w) => about.has(w)));
+  const passed = (one.passed ?? 0) + 1;
+  const all = readWaited(store, now);
+  const same = (w: Waited): boolean => w.text === one.text && w.at === one.at;
+  if (!asked && passed < PASSES) return void store.setKv(KEY, JSON.stringify(all.map((w) => (same(w) ? { ...w, passed } : w))));
+  store.setKv(KEY, JSON.stringify(all.filter((w) => !same(w))));
+  store.audit('job', asked ? 'poll: a held line was asked in the chat, his brief is off' : `poll: a held line was offered ${PASSES} times and not asked, his brief is off`);
 }
 
 const NEWS = 'news_topics';

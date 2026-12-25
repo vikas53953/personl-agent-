@@ -443,9 +443,19 @@ test('A13 a question held for the brief is not lost when his brief is off: it is
   s.store.setKv('brief_time', 'off');
   assert.match(await turn('18% of 2400?', '432'), /You kept this to ask him: "CIO presentation kaisi rahi\?"/);
   assert.equal(readWaited(s.store, s.now()).length, 1, 'not asked yet, so it stays');
+  await turn('remind me to pay rent', 'which date?');
+  assert.equal(readWaited(s.store, s.now()).length, 1, 'another question is not this one');
   assert.match(await turn('thanks', 'btw CIO wali kaisi rahi?'), /CIO presentation/);
   assert.equal(readWaited(s.store, s.now()).length, 0);
   assert.doesNotMatch(await turn('mast', 'badhiya'), /CIO presentation/, 'asked once');
+  addWaited(s.store, 'CIO presentation kaisi rahi?', s.now());
+  await turn('ok', "so how'd the CIO thing go");
+  assert.equal(readWaited(s.store, s.now()).length, 0, 'asked without a question mark');
+  addWaited(s.store, 'CIO presentation kaisi rahi?', s.now());
+  for (const left of [1, 1, 0]) {
+    await turn('hmm', 'aur kuch?');
+    assert.equal(readWaited(s.store, s.now()).length, left, 'offered three times at most');
+  }
 });
 
 test('A14 a question due while the PC was off all night still reaches his brief; sent on its own it would be dropped as too late', async () => {
