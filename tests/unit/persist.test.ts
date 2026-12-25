@@ -14,7 +14,7 @@ import { TelegramAdapter } from '../../src/channels/telegram.js';
 import { Watchers } from '../../src/watchers.js';
 import { ERRAND_KEY, ERRAND_UNTOLD_KEY, restartLine } from '../../src/errand/errand.js';
 import { canonical, hashOf } from '../../src/actions/proposal.js';
-import { COMMAND_CUT_TEXT, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_OFF_NOTE, GAVE_UP_TEXT, RESUME_TRIES, TASKS_MAX, WorkLog, telegramPosition } from '../../src/work.js';
+import { COMMAND_CUT_TEXT, CUT_CARD_NOTE, CUT_PLAIN_NOTE, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_OFF_NOTE, GAVE_UP_TEXT, RESUME_TRIES, TASKS_MAX, WorkLog, telegramPosition } from '../../src/work.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
@@ -1061,6 +1061,90 @@ test('P-15p (D2): a PDF that was on its way when the bot was killed is not sent 
   assert.match(first, /^REFUSED: Not sent/);
   assert.equal(files, 0);
   assert.match(b.hands.runs[0]!.note, /may or may not have reached him: a file/);
+});
+
+test('P-15q: a card of a message he sends while a restart is still sending takes the place of the card shown again', async () => {
+  clock = new Date('2026-12-14T18:30:00Z').getTime();
+  const path = dbFile();
+  const a = await boot(path);
+  cutRow(a.store, ['l1', 'l2'], 0, { requests: [mom] });
+  const store = new Store(path);
+  const slow = new Chat();
+  const sendNow = slow.send.bind(slow);
+  slow.send = async (m) => (await tick(30), sendNow(m));
+  const hands = new FakeHands();
+  const app = new App(store, new FakeBrain(), slow, now, { timeZone: TZ, feel: LIVE, hands, earlyCheck: false });
+  const started = app.start();
+  await tick(10);
+  hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T10:00', text: 'call dad' }), 'it waits for your tap'));
+  await Promise.all([started, app.enqueue(say('ten tomorrow, dad'))]);
+  await app.idle();
+  await tick(80);
+  assert.deepEqual(store.proposalsWith('pending').map((p) => /call \w+/.exec(p.payload)![0]), ['call dad']);
+});
+
+test('P-15r: /stop while a card is on its way or the "could not finish" line is next: no mail card and no such line follow', async () => {
+  for (const withMail of [true, false]) {
+    const path = dbFile();
+    const a = await boot(path);
+    if (withMail) cutRow(a.store, [], 0, { requests: [], write: mail });
+    else for (const n of ['9901', '9902']) a.store.openWork('telegram', n, JSON.stringify({ channel: 'telegram', senderId: OWNER, text: n === '9901' ? '/memory forget 1' : 'old job', at: now().toISOString() }), undefined, new Date(now().getTime() - 25 * 3_600_000));
+    const store = new Store(path);
+    const slow = new Chat();
+    const sendNow = slow.send.bind(slow);
+    slow.send = async (m) => (await tick(30), sendNow(m));
+    const app = new App(store, new FakeBrain(), slow, now, { timeZone: TZ, feel: LIVE, hands: new FakeHands() });
+    if (withMail) {
+      // A stop that lands between the check in the app and the making of the card.
+      let live = true;
+      const turn = app['approvals'].proposeTurn('telegram', OWNER, [], mail as never, true, () => live, 1, [], [], true);
+      await turn;
+      assert.equal(slow.sent.filter((x) => x.buttons).length, 1, 'shown while nothing was stopped');
+      live = false;
+      await app['approvals'].proposeTurn('telegram', OWNER, [], mail as never, true, () => live, 2, [], [], true);
+      assert.equal(slow.sent.filter((x) => x.buttons).length, 1, 'none after the stop');
+      continue;
+    }
+    const started = app.start();
+    await tick(10);
+    await app.enqueue(say('/stop'));
+    await started;
+    await tick(100);
+    assert.ok(!slow.sent.some((x) => x.text === GAVE_UP_TEXT), JSON.stringify(slow.sent.map((x) => x.text)));
+  }
+});
+
+test('P-15s: a cut-off row with no answer parts counts its tries too: after two failing starts it is closed, and the chat says that a card was lost beside the errand line', async () => {
+  clock = new Date('2026-12-14T18:30:00Z').getTime();
+  const path = dbFile();
+  const a = await boot(path);
+  cutRow(a.store, [], 0, { requests: [mom], errands: 1 });
+  a.store.setWorkSaid(a.store.openWorkRows()[0]!.id, null);
+  for (let i = 0; i < RESUME_TRIES; i++) {
+    const down = new Chat();
+    down.send = async () => {
+      throw new Error('telegram sendMessage failed');
+    };
+    await new App(new Store(path), new FakeBrain(), down, now, { timeZone: TZ, feel: LIVE, hands: new FakeHands() }).start();
+  }
+  const b = await boot(path);
+  assert.deepEqual(b.all(), []);
+  assert.equal(b.store.openWorkRows().length, 0);
+  const chat = b.store.recentMessages(10).map((t) => t.text);
+  assert.equal(chat.filter((t) => t === CUT_CARD_NOTE).length, 1);
+  assert.equal(chat.filter((t) => t === ERRAND_CARD_CUT_TEXT).length, 1);
+  assert.equal(chat.filter((t) => t === CUT_PLAIN_NOTE).length, 1);
+});
+
+test('P-15t: a line shaped like a code that the errand did not take has its words on record at once, before its turn begins', async () => {
+  const a = await boot(dbFile(), { ...LIVE, burstMs: 1000 });
+  waitsForCode(a.app);
+  void a.app.enqueue(say('hello', { chatId: OWNER }));
+  const row = a.store.openWorkRows();
+  assert.equal(row.length, 1);
+  assert.equal(row[0]!.rowIn, false, 'its turn has not begun');
+  assert.match(row[0]!.message, /hello/);
+  assert.doesNotMatch(row[0]!.message, /secret/);
 });
 
 test('P-16: the work_note tool is offered to the brain', () => {

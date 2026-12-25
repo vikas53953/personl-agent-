@@ -828,6 +828,8 @@ export class App {
     }
     // An answer that was going out: the parts that had not gone are sent now, and the cards that were to follow it are shown.
     const epoch = this.epoch;
+    // The cards shown again below take their place now, so a message he sends meanwhile counts as the newer one.
+    for (const c of left.cutAnswers) if (c.m) this.of(c.m);
     for (const c of left.cutAnswers) {
       // /stop came meanwhile: nothing more of what was left goes out.
       if (epoch !== this.epoch) return;
@@ -849,8 +851,11 @@ export class App {
         }
         // An errand card is never shown late (decided 25 Dec): one that had not reached him is withdrawn, and he gets one plain line.
         let errandCut = false;
+        let others = false;
         if (c.cards) {
-          const had = (JSON.parse(c.cards) as { errands?: number }).errands ?? 0;
+          const all = JSON.parse(c.cards) as { errands?: number; requests?: unknown[]; watches?: unknown[]; write?: unknown };
+          const had = all.errands ?? 0;
+          others = had === 0 || (all.requests?.length ?? 0) > 0 || (all.watches?.length ?? 0) > 0 || all.write !== undefined;
           errandCut = had > 0 && !this.approvals.withdrawUnseen('errand', c.since);
         }
         if (epoch !== this.epoch) return;
@@ -882,7 +887,7 @@ export class App {
               watches.some((w) => !this.approvals.shown('watch', w, c.since)));
           if (missing) throw new Error('a card could not be shown');
           this.store.audit('job', 'restart: the card(s) that were to follow an answer are shown now');
-        } else if (c.cards && !errandCut) this.store.addMessage(c.channel, { role: 'assistant', text: CUT_CARD_NOTE }, this.now());
+        } else if (c.cards && others) this.store.addMessage(c.channel, { role: 'assistant', text: CUT_CARD_NOTE }, this.now());
         this.work.settle(c.id, 'done');
       } catch (e) {
         // It could not be sent now either: the row stays open, and the next start tries the rest once more (RESUME_TRIES in all).
@@ -3740,7 +3745,7 @@ export class App {
       // a record that cannot be read has nothing to say
     }
     const last = this.store.getKv(ERRAND_KEY);
-    if (last) untold.push(last);
+    if (last && !untold.includes(last)) untold.push(last); // both: killed between the two writes below
     if (untold.length === 0) return;
     const keep = (): void => (untold.length > 0 ? this.store.setKv(ERRAND_UNTOLD_KEY, JSON.stringify(untold.slice(-5))) : this.store.deleteKv(ERRAND_UNTOLD_KEY));
     // On its own record first: a new errand writes over the other one.
