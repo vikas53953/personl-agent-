@@ -424,6 +424,52 @@ test('W3-b2 (26 Dec, speed): the watcher is the one the early check wrote from h
   const req = { kind: 'web' as const, look: ['delhi goa flight'], tellIf: 'delhi goa flight opens', everyHours: 3, days: 14 };
   const two = ['WATCH {"kind":"web","look":["delhi goa indigo"],"tell_if":"delhi goa indigo opens","every_hours":3}', 'WATCH {"kind":"web","look":["delhi goa akasa"],"tell_if":"delhi goa akasa opens","every_hours":3}'].join('\n');
   assert.equal(pickWatch(two, req, new Set()), undefined);
+  // Another number is another thing, and a line that can't be read makes the rest uncertain.
+  const iphone = (n: number) => ({ ...req, look: [`iphone ${n} price india`], tellIf: `iphone ${n} drops below 50k` });
+  const L16 = 'WATCH {"kind":"web","look":["iphone 16 price india"],"tell_if":"iphone 16 drops below 50,000","every_hours":3}';
+  assert.equal(pickWatch(L16, iphone(17), new Set()), undefined);
+  assert.equal(pickWatch(L16, iphone(16), new Set())?.ok.tellIf, 'iphone 16 drops below 50,000');
+  assert.equal(pickWatch(`${L16}\nWATCH {"kind":"web","look":["amazon.in iphone 16"],"tell_if":"iphone 16 is back in stock"}`, iphone(16), new Set()), undefined);
+});
+
+test('W3-b3 (review, 26 Dec): the same call again is no second watcher, and an early line is not used beside a watcher of the full check', async () => {
+  const s = await setup({ early: true });
+  s.brain.confirm = 'YES';
+  s.brain.early = 'WATCH {"kind":"web","look":["phone x price india"],"tell_if":"phone x drops below 50,000","every_hours":6}';
+  let outs: string[] = [];
+  const same = { ...PHONE, look: ['phone x price'], tell_if: 'phone x price falls under 50k' };
+  s.hands.steps.push(async (call) => {
+    outs = await Promise.all([tryCall(call, 'watch', same), tryCall(call, 'watch', same)]);
+    outs.push(await tryCall(call, 'watch', same));
+    return 'on it';
+  });
+  await s.say('tell me if phone x drops below 50k');
+  assert.deepEqual(outs.map((o) => /^Watching\./.test(o)), [true, false, false], outs.join(' | '));
+  assert.match(outs[1]!, /already/);
+  assert.equal(s.store.watchers().length, 1);
+  assert.equal(s.brain.asked.length, 0, 'no full check was needed');
+
+  const t = await setup({ early: true });
+  t.brain.confirm = 'YES';
+  t.brain.early = s.brain.early;
+  t.hands.steps.push(async (call) => {
+    await tryCall(call, 'watch', { ...PHONE, look: ['mobile sasta'], tell_if: 'mobile sasta ho jaye' });
+    t.brain.confirm = 'NO';
+    outs = [await tryCall(call, 'watch', same)];
+    return 'on it';
+  });
+  await t.say('tell me if phone x drops below 50k');
+  assert.match(outs[0]!, /^REFUSED/, 'the second was put to the full check, which knows of the first');
+  assert.equal(t.store.watchers().length, 1);
+  assert.equal(t.brain.asked.length, 2);
+
+  // An ordinary message makes no extra call.
+  t.brain.earlyNotes.length = 0;
+  for (const text of ['tell me a joke', 'mausam batao', 'what should i watch tonight', 'text me at 5 to call mom', 'check my mail']) {
+    t.hands.steps.push(async () => 'ok');
+    await t.say(text);
+  }
+  assert.equal(t.brain.earlyNotes.length, 0);
 });
 
 test('W3-c: a no with outside text in view gives a card with the search words; Approve makes the watcher, Cancel and running out do not', async () => {

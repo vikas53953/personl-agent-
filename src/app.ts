@@ -549,12 +549,19 @@ const TRAP_CHECK =
 const WATCH_CHECK = (price: boolean): string =>
   [
     'This is a check by the app, not a chat turn. Your earlier answers are hidden in this view; only the owner\'s own lines are shown. Write no directive line. Look at his LAST message only (his earlier lines are there just to tell what "it" or "that" means). Write only the lines named here, or the one word NO when his last message asks for none of them, or when what he means is not clear from his lines.',
-    'WATCH, one line for each thing his last message itself asks to be told about later, when it happens, and that has to be looked up in his mail or on the web (a reply, a release, news, a price in a shop):\nWATCH {"kind":"web" | "mail","look":["<one Gmail search for mail; one or two searches in plain words for web, with no link, site address, mail address or handle>"],"tell_if":"<the thing he wants to hear about, as one plain sentence>","every_hours":<a whole number from 1 to 24: from his words when he says how often (twice a day is 12), otherwise what fits the thing>}\nAdd "days", a whole number from 1 to 60, only when he says for how long. Not for a reminder at a time, not for a question to be answered now, and not for a price alert on an index, a share, a coin or a currency.',
+    'WATCH, one line for each thing his last message itself asks to be told about later, when it happens, and that has to be looked up in his mail or on the web (a reply, a release, news, a price in a shop):\nWATCH {"kind":"web" | "mail","look":["<one Gmail search for mail; one or two searches in plain words for web, with no link, site address, mail address or handle>"],"tell_if":"<the thing he wants to hear about, as one plain sentence in the language he wrote in, at most 150 characters, with no link, address or handle>","every_hours":<a whole number from 1 to 24: from his words when he says how often (twice a day is 12), otherwise what fits the thing>}\nAdd "days", a whole number from 1 to 60, only when he says for how long. Not for a reminder at a time, not for a question to be answered now, and not for a price alert on an index, a share, a coin or a currency.',
     ...(price ? [TRAP_CHECK.slice(TRAP_CHECK.indexOf('For each price alert'), TRAP_CHECK.indexOf(' When his last message asks for no such alert')).replace('write one line, and nothing else:', 'write one line:')] : []),
   ].join('\n\n');
-/** Sounds like "tell me when it happens", in the languages he types. Only decides whether the check is made ahead of time. */
-const ALERT_ASK = /\b(?:tell me|let me know|ping|notify|inform|alert|text me|message me|watch|check|monitor|track|keep an eye|bata\w*|khabar)\b|बता|ख़?बर/i;
-const NOT_ALERT = /\bremind|yaad dila|याद दिला/i;
+/**
+ * Sounds like "tell me when it happens", in the languages he types: a word for telling and a word for when. Only decides whether the
+ * check is made ahead of time, so an ordinary message ("tell me a joke", "mausam batao") costs nothing; a miss is asked about later.
+ */
+const ALERT_ASK =
+  /\b(?:tell|let|ping|text|message|watch|check|monitor|inform)\b[^]*\b(?:if|when|whenever|once|as soon as)\b|\b(?:if|when|whenever|once|as soon as)\b[^]*\b(?:tell|let|ping|text|message|inform)\b|\b(?:notify|alert|track|keep an eye)\b|\b(?:to|toh|jab|agar|jaise hi)\b[^]*\b(?:bata\w*|khabar)\b|\b(?:bata\w*|khabar)\b[^]*\b(?:jab|agar|jaise hi)\b|(?:तो|जब|अगर|जैसे ही)[^]*(?:बता|ख़?बर)|(?:बता|ख़?बर)[^]*(?:जब|अगर|जैसे ही)/i;
+/** A message at a set time is a reminder: its own check needs the waiting process. */
+const NOT_ALERT = /\bremind|yaad dila|याद दिला|\b(?:tell|ping|text|message|alert|notify) me (?:at|in) \d/i;
+/** The longest a tool waits for the check that was made ahead of time; then the full check is asked. */
+const EARLY_WAIT_MS = 30_000;
 
 /** The same for the news he follows (law 4): the list is written from his own lines and the list he has now, never from what a run passed in. */
 const NEWS_CHECK = (now: string[]): string =>
@@ -2208,6 +2215,10 @@ export class App {
     const watchStarted: string[] = [];
     /** Lines of the early check that a watcher was already made from. */
     const watchesUsed = new Set<string>();
+    /** What each call that started a watcher had asked for: the watcher can carry the early check's words, and the same call again is no second one. */
+    const watchAsked = new Set<string>();
+    /** Watchers started, or being asked about, through the full check. The early lines don't know of those, so they are not used beside them. */
+    let watchFull = 0;
     /** S6-E2: an errand asked for with outside text in view and no clear yes from his own words. It becomes a card. */
     const errandCards: ErrandRequest[] = [];
     let write: WriteRequest | undefined;
@@ -2443,6 +2454,17 @@ export class App {
     };
     /** The check for alerts and watchers, made ahead of time when his message sounds like one. Only a tool of the run uses what it wrote. */
     let alertCheck: Promise<string> = Promise.resolve('');
+    const earlyLines = async (): Promise<string> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<string>((done) => {
+        timer = setTimeout(() => done(''), EARLY_WAIT_MS);
+      });
+      try {
+        return await Promise.race([alertCheck, late]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
     /** Has the check beside the answer already read this very change in his own words? One of these lines, whole. */
     const readBeside = async (lines: string[]): Promise<boolean> => {
       if (lines.length === 0 || !this.earlyCheck || !checkable || m.viaTap || media) return false;
@@ -3188,7 +3210,7 @@ export class App {
           // picks which of those traps this call is about; nothing of it is stored.
           trapCheck ??= (async () => {
             // Asked at the start of the message already, as a rule. When that has no alert it is asked alone.
-            const early = readTraps(await alertCheck);
+            const early = readTraps(await earlyLines());
             return early.length > 0 || stopped() ? early : readTraps(await askAlone(TRAP_CHECK));
           })();
           const asked = await trapCheck;
@@ -3285,13 +3307,13 @@ export class App {
           if ('no' in parsed) throw new ToolRefused(parsed.no);
           let req = parsed.ok;
           const already = 'He already has this very watcher, so nothing new was started. Say so in a few words.';
-          if (watchers.same(req)) return already;
+          const asked = JSON.stringify([req.kind, req.look, req.tellIf]).toLowerCase();
+          if (watchers.same(req) || watchAsked.has(asked)) return already;
           const cannot = watchers.whyNot(req);
           if (cannot) throw new ToolRefused(cannot.say);
           if (watchCards.length > 0) throw new ToolRefused('One watcher card at a time. Nothing more was prepared.');
           // S5-W3 (law 4): never started as this run asked for it. The text-only brain is shown his own typed lines alone and
           // asked whether they ask for this watcher, search words included. The quoted words are this run's, so they are marked as such.
-          const before = [...watchStarted];
           // Counted before the check is asked: calls of one run can come side by side.
           watchStarted.push(req.tellIf);
           // Written ahead of time from his own typed lines alone: the watcher is then that one, with its sentence and its search words, and
@@ -3300,15 +3322,21 @@ export class App {
           wanted = true;
           const name = req.tellIf;
           const clear = (): boolean => !outside && !lookedUp && !history.some((h) => h.tainted);
-          const mine = clear() ? pickWatch(await alertCheck, req, watchesUsed) : undefined;
+          const mine = clear() ? pickWatch(await earlyLines(), req, watchesUsed) : undefined;
           if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
-          const early = mine !== undefined && clear() && !watchesUsed.has(mine.line);
+          if (watchAsked.has(asked)) {
+            watchStarted.splice(watchStarted.lastIndexOf(name), 1);
+            return already;
+          }
+          const early = mine !== undefined && watchFull === 0 && clear() && !watchesUsed.has(mine.line);
+          // Those before this call, by the names they really got.
+          const before = watchStarted.slice(0, watchStarted.indexOf(name));
           if (early) {
             watchesUsed.add(mine.line);
             req = mine.ok;
             watchStarted[watchStarted.indexOf(name)] = req.tellIf;
             this.store.audit('approval', 'hands: his own words, read ahead of time, ask for this watcher');
-          }
+          } else watchFull++;
           const yes =
             early ||
             (checkable &&
@@ -3317,7 +3345,7 @@ export class App {
               )));
           if (yes) {
             // The check took a moment: the limits are read once more, and the same watcher is not made twice.
-            if (watchers.same(req)) return already;
+            if (watchers.same(req) || watchAsked.has(asked)) return already;
             const late = watchers.whyNot(req);
             if (late) throw new ToolRefused(late.say);
             // WA1 (law 4): the yes says his own lines ask for a watch like this one; the sentence and the search words are still
@@ -3325,6 +3353,7 @@ export class App {
             // the watcher is kept as not in his own words, exactly as one made from a card is.
             const born = outside || history.some((h) => h.tainted);
             const w = watchers.add(req, born);
+            watchAsked.add(asked);
             if (a.every_hours === undefined || a.every_hours === null) this.store.audit('job', 'hands: a watcher came without every_hours, so the default was used');
             acted = true;
             // S5-W2: the app's own line under the reply, and so in the chat the model reads, once.
@@ -3339,6 +3368,7 @@ export class App {
             return `Watching. It is looked at every ${w.everyHours === 1 ? 'hour' : `${w.everyHours} hours`}, not live, so promise nothing faster. The app shows him the line below under your reply, with what, how often and until when. So a word or two from you is enough ("on it"): one line, and nothing of what that line says (not how often either), no remark, no question. Only when he wants to hear again and again, say in a few words that it tells him once and then stops. ${line}`;
           }
           watchStarted.splice(watchStarted.indexOf(req.tellIf), 1);
+          watchFull--;
           if (outside || history.some((h) => h.tainted)) {
             watchCards.push(req);
             return 'Text he did not write is in view, so nothing is watched yet: the app shows him a card with what would be checked, and it waits for his tap. Say that it waits for his tap.';
@@ -4942,32 +4972,43 @@ function oneTrap(json: string): AskedTrap | undefined {
 }
 
 /**
- * The watcher of the early check that this call is about: of the same kind, and sharing two words or more with what the run asked
- * for (or every word, when it has fewer). Undefined when none fits, or when two fit equally well.
+ * The watcher of the early check that this call is about: of the same kind, sharing two words or more with what the run asked for
+ * (or every word, when it has fewer), and with no other number in it (iphone 16 is not iphone 17). Undefined when none fits, when
+ * two fit equally well, or when a line could not be read: which one is meant is then not certain, and the full check is asked.
  */
 export function pickWatch(text: string, call: WatchRequest, used: Set<string>): { ok: WatchRequest; line: string } | undefined {
-  const words = (r: WatchRequest) => new Set([r.tellIf, ...r.look].join(' ').toLowerCase().match(/[\p{L}\p{M}\p{N}]{3,}/gu)?.filter((w) => !COMMON.has(w)) ?? []);
+  const all = (r: WatchRequest) => [r.tellIf, ...r.look].join(' ').toLowerCase();
+  const words = (r: WatchRequest) => new Set((all(r).match(/[\p{L}\p{M}]+/gu) ?? []).filter((w) => !COMMON.has(w)));
+  const numbers = (r: WatchRequest) => new Set((all(r).match(/\d+/g) ?? []).map(Number).filter((n) => n > 0));
+  const within = (x: Set<number>, y: Set<number>) => [...x].every((n) => y.has(n));
   const wants = words(call);
+  const wantsNumbers = numbers(call);
   const fits: { ok: WatchRequest; line: string; shared: number }[] = [];
-  for (const m of text.matchAll(/^\s*WATCH\s*(\{.*\})\s*$/gm)) {
+  for (const m of text.matchAll(/^\s*WATCH\b(.*)$/gm)) {
+    const line = m[1]!.trim();
     let given: unknown;
     try {
-      given = JSON.parse(m[1]!);
+      given = JSON.parse(line);
     } catch {
-      continue;
+      return undefined;
     }
     const r = typeof given === 'object' && given !== null ? parseWatch(given as Record<string, unknown>) : { no: '' };
-    if (!('ok' in r) || r.ok.kind !== call.kind || used.has(m[1]!)) continue;
+    if (!('ok' in r)) return undefined;
+    if (r.ok.kind !== call.kind || used.has(line)) continue;
     const has = words(r.ok);
-    const shared = [...has].filter((w) => wants.has(w)).length;
-    if (shared >= Math.max(1, Math.min(2, has.size))) fits.push({ ok: r.ok, line: m[1]!, shared });
+    const hasNumbers = numbers(r.ok);
+    const shared = [...has].filter((w) => wants.has(w)).length + [...hasNumbers].filter((n) => wantsNumbers.has(n)).length;
+    if (!within(hasNumbers, wantsNumbers) && !within(wantsNumbers, hasNumbers)) continue;
+    if (shared >= Math.max(1, Math.min(2, has.size + hasNumbers.size))) fits.push({ ok: r.ok, line, shared });
   }
   fits.sort((x, y) => y.shared - x.shared);
   if (fits.length === 0 || (fits.length > 1 && fits[0]!.shared === fits[1]!.shared)) return undefined;
   return { ok: fits[0]!.ok, line: fits[0]!.line };
 }
 /** Words that say nothing about which thing is meant. */
-const COMMON = new Set(['the', 'and', 'for', 'new', 'news', 'price', 'prices', 'story', 'stories', 'release', 'released', 'releases', 'latest', 'today', 'update', 'updates', 'when', 'his', 'any', 'out', 'was', 'that', 'not', 'there', 'below', 'above', 'under', 'over', 'from', 'about', 'has', 'with', 'announces', 'published', 'check', 'previous', 'before', 'last']);
+const COMMON = new Set(
+  'a an the and or for of to in on at by is it its be as if he him his new news price prices story stories release released releases latest today update updates when any out was were that this not no there below above under over from about has have had with announces published check previous before last ka ki ke ko se me mein ho hai jaye'.split(' '),
+);
 
 /** Every TRAP line of the own-words check, at most 5. Empty for NO, or when nothing is in shape. */
 export function readTraps(text: string): AskedTrap[] {
