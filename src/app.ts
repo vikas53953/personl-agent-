@@ -3593,9 +3593,15 @@ export class App {
         reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), ...(deep && hard ? { hard: true } : {}), call: timed, onStep, ...(onText ? { onText } : {}) });
         if (lead && attempt === 1 && !reacted && !asked && !spoken && !didSomething() && !stopped() && (emojiAsked ? strayLead(reply.text) : askAgain(reply.text))) {
           this.store.audit('job', strayLead(reply.text) ? 'lead: the reaction line came after other words, the reply is asked for once more' : 'lead: an emoji that cannot be tapped stood alone, the reply is asked for once more');
+          // Its emoji is known already, so his message gets it now: the second try can take many seconds (14.7 and 18.9 on 25 Dec).
+          // Not with a card waiting: a bare emoji would read as done (law 5).
+          const early = emojiAsked || this.cardWaits() ? undefined : strayLead(reply.text);
+          if (early?.emoji && (m.channel !== 'telegram' || TELEGRAM_REACTIONS.has(early.emoji))) tap(early.emoji);
           strayed = reply;
           reply = undefined;
         }
+        // A second try with nothing in it at all is a failed one: the first reply is used.
+        else if (strayed && !reply.text.trim() && !asked && !spoken && !didSomething() && !stopped()) reply = undefined;
       } catch (e) {
         if (stopped()) return; // halted by /stop
         if (restart) {

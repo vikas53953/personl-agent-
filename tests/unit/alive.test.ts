@@ -198,6 +198,44 @@ test('AL-S4: a second try that fails leaves him the first reply, never "brain do
   assert.deepEqual(texts(), ['ok']);
 });
 
+test('AL-S7: his message gets the emoji before the second try, which only settles the words, and gets no second one', async () => {
+  const { app, hands, channel, texts } = await paired();
+  const reacts = (): string[] => channel.log.filter((l) => l.startsWith('react')).map((l) => l.split(' ')[2]!);
+  let n = 0;
+  let before: string[] = [];
+  hands.next = async () => {
+    if (++n === 1) return 'Conversation ender. React only.\n😁';
+    await new Promise((r) => setTimeout(r, 20));
+    before = reacts();
+    return '👍\nsee you';
+  };
+  await app.enqueue(say('haha fair'));
+  assert.equal(n, 2);
+  assert.deepEqual(before, ['😁']);
+  assert.deepEqual(reacts(), ['😁']);
+  assert.deepEqual(texts(), ['see you']);
+
+  // He asked for an emoji itself: the last line may be the answer, so nothing is tapped ahead.
+  n = 0;
+  hands.next = async () => {
+    if (++n === 1) return 'this one\n🔥';
+    await new Promise((r) => setTimeout(r, 20));
+    before = reacts();
+    return '👍\nthis one 🔥';
+  };
+  await app.enqueue(say('give me one emoji for hot'));
+  assert.deepEqual(before, ['😁']);
+});
+
+test('AL-S8: a second try with nothing in it leaves him the first reply', async () => {
+  const { app, hands, texts } = await paired();
+  let n = 0;
+  hands.next = async () => (++n === 1 ? '391\n👍' : '');
+  await app.enqueue(say('what is 17 times 23'));
+  assert.equal(n, 2);
+  assert.deepEqual(texts(), ['391']);
+});
+
 test('AL-S5: a run that did something is never started again for its reaction line', async () => {
   const { app, hands, store, texts } = await paired();
   let n = 0;
