@@ -1,3 +1,4 @@
+import { ClaudeAppRunner } from './apps/app-runner.js';
 import { Traps } from './traps.js';
 import { FileFeed, FreeFeed, shownSymbol } from './price-feed.js';
 import { TrapWatch } from './trap-watch.js';
@@ -130,6 +131,22 @@ async function main(): Promise<void> {
   if (hands) hands.without = leftOut(extras);
   // 18 Dec (page v10, G5): 2 to 4 s sooner per answer. AGENT_EARLY_END=0 waits for Claude Code's own closing line, as before.
   if (hands) hands.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
+  // Apps: the apps connected to his Claude account, used through a second Claude Code process with an Approve card before
+  // anything is sent or changed there.
+  // With nothing set it is "look": the first slice, lookups only (nothing saved, sent or changed, no card), which passed its first
+  // check on his PC on 25 Dec. AGENT_APPS=0 switches his apps off. AGENT_APPS=1 (with cards for saving and sending) is NOT the
+  // default: it has not passed its real tests.
+  // Skills: what he teaches Jigri once (docs/skills/goal-and-done.md). Off unless AGENT_SKILLS=1 until it has passed its real tests.
+  const skills = hands !== undefined && process.env.AGENT_SKILLS?.trim() === '1';
+  if (hands && skills) hands.skills = true;
+  // AGENT_APPS_MODEL: another model for the worker that reaches his apps (it only carries out one task; every call still goes
+  // through the gate). Not set: the same model as the chat.
+  const appsMode = process.env.AGENT_APPS?.trim() || 'look';
+  const apps = hands && (appsMode === '1' || appsMode === 'look') ? new ClaudeAppRunner(process.env.AGENT_APPS_MODEL?.trim() || config.model) : undefined;
+  // With the old Google link not made, mail and calendar go through his apps alone.
+  if (hands && apps) hands.appsNow = () => (google?.connected() ? true : 'only');
+  // The first look at his apps takes 11 to 19 s on his PC: made once here, so his first ask does not wait for it and the brain knows their names.
+  void apps?.apps().catch(() => undefined);
   if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
   procNotes.note = (line) => store.audit('job', `process: ${line}`);
   // A bot that cannot move (its own work, or the PC holding it) shows him nothing and reads no answer. Said in the log, numbers only.
@@ -235,6 +252,9 @@ async function main(): Promise<void> {
     friend,
     hands,
     picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`)) : undefined,
+    apps,
+    appsLookOnly: appsMode === 'look',
+    skills,
     // Sprint 5, milestone 4 (CR-11): a long result as a PDF, printed by the same browser under the same lock as a picture.
     pdf: extras.pdf && browser ? browserPrinter(browser) : undefined,
     traps,
@@ -340,6 +360,7 @@ async function main(): Promise<void> {
       hands?.close();
       warmBrowser?.close();
       reader.close();
+      apps?.close();
       store.close();
       // A process whose start was still under way would be left behind: wait, briefly, until all are gone.
       void allGone().finally(() => process.exit(0));

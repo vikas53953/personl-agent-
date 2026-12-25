@@ -90,6 +90,8 @@ export interface Attachment {
 export interface Button {
   label: string;
   data: string;
+  /** A button that opens this https address instead of sending a tap. Only the app sets it, never the model. */
+  url?: string;
 }
 
 export interface OutboundMessage {
@@ -194,4 +196,4 @@ export interface WebReader {
   search(query: string, signal?: AbortSignal): Promise<WebResult>;
 }
 
-export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'job' | 'command' | 'memory' | 'web' | 'mail' | 'approval' | 'voice' | 'errand' | 'login';
+export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'job' | 'command' | 'memory' | 'web' | 'mail' | 'approval' | 'voice' | 'errand' | 'login' | 'app' | 'skill';
