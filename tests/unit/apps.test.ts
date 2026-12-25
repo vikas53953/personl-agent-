@@ -1,7 +1,7 @@
 import { deploymentsIn, eventsIn, namesLast, namesNext } from '../real-ai/app-results.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,6 +50,8 @@ class FakeRunner implements AppRunner {
   said: GateAnswer[] = [];
   looked = 0;
   failAfter = false;
+  /** After its calls the worker says nothing more, as on his PC on 25 Dec: it ends only when it is stopped. */
+  hang = false;
   private seen: AppInfo[] | undefined;
   known() {
     return this.seen;
@@ -61,6 +63,7 @@ class FakeRunner implements AppRunner {
   async run(app: AppInfo, task: string, opts: AppRunOptions): Promise<string> {
     this.ran.push({ app: app.name, task });
     for (const c of this.calls.splice(0)) this.said.push(await opts.gate(c));
+    if (this.hang) await new Promise((_, fail) => opts.signal?.addEventListener('abort', () => fail(new Error('stopped')), { once: true }));
     if (this.failAfter) throw new Error('max turns');
     return this.said.map((s) => (s.allow ? 'done' : `not done: ${s.message}`)).join('; ') || 'nothing to do';
   }
@@ -776,6 +779,74 @@ test('AP-35: in the bot, a task that asks for a key gets nothing more after it; 
   assert.deepEqual(runner.said.map((s) => s.allow), [false, true, false, false]);
   const log = store.auditRows().filter((r) => r.kind === 'app').map((r) => r.detail);
   assert.equal(log.filter((l) => l === 'Vercel: a read of a key or secret setting was refused').length, 2);
+});
+
+test('AP-37: a refusal gives its true reason, also when the worker hangs or fails after it, and never invites a retry', async () => {
+  const ask = async (app: 'Vercel' | 'Firecrawl', tools: string[], how: 'hang' | 'fail' | 'ends'): Promise<string> => {
+    const store = new Store(':memory:');
+    const hands = new FakeHands();
+    const runner = new FakeRunner();
+    runner.list = [{ ...GMAIL, name: `claude.ai ${app}`, label: app }];
+    runner.hang = how === 'hang';
+    runner.failAfter = how === 'fail';
+    const bot = new App(store, new FakeBrain(), new FakeChannel(), () => T0, { timeZone: TZ, feel: LIVE, hands, apps: runner, appsLookOnly: true, appRefusedMs: 50 });
+    await bot.start();
+    const code = bot.gate.newPairingCode();
+    await bot.enqueue(msg(OWNER, '/start'));
+    await bot.enqueue(msg(OWNER, code));
+    let told = '';
+    hands.steps.push(async (use) => (told = await tryCall(use, 'use_app', { app, task: 'x' })));
+    runner.calls.push(...tools.map((t) => ({ tool: `mcp__claude_ai_${app}__${t}`, input: {} })));
+    const began = Date.now();
+    await bot.enqueue(say(`look in ${app}`));
+    assert.ok(Date.now() - began < 5000, 'a refused task ends at once, it does not wait for its time limit');
+    return told;
+  };
+  for (const how of ['hang', 'fail', 'ends'] as const) {
+    const key = await ask('Vercel', ['get_project_env'], how);
+    assert.match(key, /keys and secret settings are never read/i, how);
+    assert.match(key, /see (it|them) in Vercel itself/i, how);
+    const paid = await ask('Firecrawl', ['firecrawl_search'], how);
+    assert.match(paid, /would spend his credits/i, how);
+    for (const t of [key, paid]) {
+      assert.doesNotMatch(t, /took too long|did not work this time|time-?out/i, how);
+      assert.match(t, /do not ask him to send it again/i, how);
+    }
+  }
+  // Only turned to another way: a failure after that still gives the reason; a look that then went through does not carry it.
+  assert.match(await ask('Vercel', ['list_projects'], 'fail'), /keys and secret settings are never read/i);
+  assert.doesNotMatch(await ask('Vercel', ['list_projects', 'list_deployments'], 'ends'), /never read/i);
+});
+
+test('AP-38: the very first process switches off his plugins and local servers, and names seen once are kept for the next start', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'his-setup-'));
+  const was = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  try {
+    mkdirSync(join(dir, 'plugins'));
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'telegram@shop': true }, env: { KEY: 'do-not-copy' } }));
+    writeFileSync(join(dir, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'other@shop': [{}] } }));
+    writeFileSync(join(dir, '.claude.json'), JSON.stringify({ mcpServers: { mine: { env: { KEY: 'do-not-copy' } } } }));
+    const seen = join(dir, 'apps-seen.json');
+    writeFileSync(seen, JSON.stringify({ servers: ['plugin:old:old', 'claude.ai Gmail'], plugins: ['old@synced'] }));
+    const settings = (r: ClaudeAppRunner, only?: AppInfo): string => readFileSync(r.args('t', only).files[1]!, 'utf8');
+    const runner = new ClaudeAppRunner('m', 'claude', 'gate.js', [], undefined, seen);
+    for (const text of [settings(runner), settings(runner, GMAIL)]) {
+      const s = JSON.parse(text) as { enabledPlugins: object; deniedMcpServers: { serverName: string }[] };
+      assert.deepEqual(s.enabledPlugins, { 'old@synced': false, 'telegram@shop': false, 'other@shop': false });
+      assert.deepEqual(s.deniedMcpServers.map((x) => x.serverName).sort(), ['mine', 'plugin:old:old'], 'a connector of his account is never shut out by a kept name');
+      assert.doesNotMatch(text, /do-not-copy/);
+    }
+    runner.close();
+    writeFileSync(join(dir, 'settings.json'), '{ broken');
+    const bare = new ClaudeAppRunner('m', 'claude', 'gate.js');
+    assert.match(settings(bare), /other@shop/, 'one file that cannot be read does not hide the others');
+    bare.close();
+  } finally {
+    if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = was;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('AP-36: the Vercel check passes only the project of the newest deployment', () => {
