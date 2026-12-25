@@ -2,7 +2,7 @@ import type { Extra } from './extras.js';
 import type { Attachment, Brain, BrainReply, Channel, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, OutboundMessage, WebReader } from './types.js';
 import type { Store, Watcher } from './store.js';
 import { Gate } from './gate.js';
-import { SEEN, TYPING_EVERY_MS, leadReaction, leadSettled, strayLead, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
+import { SEEN, TYPING_EVERY_MS, leadReaction, leadSettled, strayLead, askAgain, tuckEmoji, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
 import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
 import { Burst } from './burst.js';
@@ -568,7 +568,7 @@ export const DEEP_NOTE = 'You asked for more thinking time for this message, and
 const DEEP_REACTED_NOTE = 'Your reaction is already on his message.';
 
 /** Hands: said to a run that was started again because the first try's reaction line stood after other words. It asks for no workings: Opus declines that. */
-const STRAY_NOTE = 'Your last try at this reply was not sent: its reaction line stood after other words. The first line is the reaction, one emoji or a single dot; after it comes only what you say to him, and an answer he asked for is always said. When nothing needs saying, that one line is the whole reply.';
+const STRAY_NOTE = 'Your last try at this reply was not sent: its reaction line stood after other words, or its emoji is not one the chat app takes. The first line is the reaction, one emoji from the list or a single dot; after it comes only what you say to him, and an answer he asked for is always said. When nothing needs saying, that one line is the whole reply.';
 
 /** How many of the latest chat messages are checked for outside text: about three exchanges. */
 const TAINT_CARRY = 6;
@@ -3719,6 +3719,8 @@ export class App {
         : undefined;
 
     let reply: BrainReply | undefined;
+    /** He asks for an emoji itself: one alone on its line is then the answer. */
+    const emojiAsked = /\b(?:emojis?|emoticons?|smileys?)\b/i.test(ownerText);
     /** A complete reply whose reaction line stood after other words: asked for once more, and used as it is when that fails. */
     let strayed: BrainReply | undefined;
     /** A run that already sent, set or looked up something is not started again: it would do it twice. */
@@ -3737,8 +3739,8 @@ export class App {
       firstAt = 0;
       try {
         reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), ...(deep && hard ? { hard: true } : {}), call: timed, onStep, ...(onText ? { onText } : {}) });
-        if (lead && attempt === 1 && !reacted && !asked && !spoken && !didSomething() && !stopped() && strayLead(reply.text)) {
-          this.store.audit('job', 'lead: the reaction line came after other words, the reply is asked for once more');
+        if (lead && attempt === 1 && !reacted && !asked && !spoken && !didSomething() && !stopped() && (emojiAsked ? strayLead(reply.text) : askAgain(reply.text))) {
+          this.store.audit('job', strayLead(reply.text) ? 'lead: the reaction line came after other words, the reply is asked for once more' : 'lead: an emoji that cannot be tapped stood alone, the reply is asked for once more');
           strayed = reply;
           reply = undefined;
         }
@@ -3798,6 +3800,7 @@ export class App {
     if (opened && opened.emoji && !reacted && (m.channel !== 'telegram' || TELEGRAM_REACTIONS.has(opened.emoji))) tap(opened.emoji);
     if (opened?.dropped) this.store.audit('job', `lead: ${opened.dropped.length} chars written before the reaction line were not sent`);
     let text = clean(withoutReact((opened ? opened.rest : reply.text).slice(0, MAX_REPLY))).trim();
+    if (lead && !emojiAsked) text = tuckEmoji(text, !!reacted);
     const tail = own.lines.filter(Boolean);
     /** As shown to him: the look-up line is for the chat the model reads only. */
     const tailShown = tail.filter((l) => !LOOKED_UP.test(l));
