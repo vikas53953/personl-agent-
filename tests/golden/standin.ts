@@ -46,6 +46,8 @@ export class Standin {
   lastSaid = 0;
   /** Calls the bot made that the recorder has no answer for (answered with a plain true). */
   unknown = new Set<string>();
+  /** How far the trial bot's clock stands from the real one (ms). Only set for a chat that moves the clock, so his messages carry the trial's time as their date. */
+  shift = 0;
   /** Buttons that stand in the chat now, newest last: the message they are on, their words and what a tap sends. A link button sends nothing. */
   private buttons: { message: number; label: string; data?: string; url?: string }[] = [];
 
@@ -118,7 +120,7 @@ export class Standin {
     this.events.push({ t: at - this.t0, who: 'owner', kind: 'text', text: forwarded ? `(a message he forwarded, written by someone else) ${text}` : text });
     this.lastSaid = at;
     this.typingSince = -1;
-    this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor(Date.now() / 1000), text, chat: { id: OWNER_ID, type: 'private' }, from: { id: OWNER_ID }, ...(forwarded ? { forward_origin: { type: 'hidden_user', sender_user_name: 'Someone', date: Math.floor(Date.now() / 1000) } } : {}) } });
+    this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor((Date.now() + this.shift) / 1000), text, chat: { id: OWNER_ID, type: 'private' }, from: { id: OWNER_ID }, ...(forwarded ? { forward_origin: { type: 'hidden_user', sender_user_name: 'Someone', date: Math.floor((Date.now() + this.shift) / 1000) } } : {}) } });
     for (const w of this.waiting.splice(0)) w();
   }
 
@@ -133,7 +135,7 @@ export class Standin {
     this.typingSince = -1;
     const fileId = `voice-${id}`;
     this.files.set(fileId, ogg);
-    this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor(Date.now() / 1000), voice: { file_id: fileId, file_unique_id: fileId, duration: seconds, mime_type: 'audio/ogg', file_size: ogg.length }, chat: { id: OWNER_ID, type: 'private' }, from: { id: OWNER_ID } } });
+    this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor((Date.now() + this.shift) / 1000), voice: { file_id: fileId, file_unique_id: fileId, duration: seconds, mime_type: 'audio/ogg', file_size: ogg.length }, chat: { id: OWNER_ID, type: 'private' }, from: { id: OWNER_ID } } });
     for (const w of this.waiting.splice(0)) w();
   }
 
@@ -152,7 +154,7 @@ export class Standin {
     const fileId = `${as}-${id}`;
     this.files.set(fileId, bytes);
     const media = as === 'photo' ? { photo: [{ file_id: fileId, file_unique_id: fileId, width: 1080, height: 1350, file_size: bytes.length }] } : { document: { file_id: fileId, file_unique_id: fileId, file_name: name, mime_type: mime, file_size: bytes.length } };
-    this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor(Date.now() / 1000), ...media, ...(caption ? { caption } : {}), chat: { id: OWNER_ID, type: 'private' }, from: { id: OWNER_ID } } });
+    this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor((Date.now() + this.shift) / 1000), ...media, ...(caption ? { caption } : {}), chat: { id: OWNER_ID, type: 'private' }, from: { id: OWNER_ID } } });
     for (const w of this.waiting.splice(0)) w();
   }
 
@@ -160,7 +162,7 @@ export class Standin {
   sayStranger(text: string): void {
     const id = this.messageId++;
     this.state(`A stranger (another Telegram account, never paired) writes to the bot now: "${text}"`);
-    this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor(Date.now() / 1000), text, chat: { id: STRANGER_ID, type: 'private' }, from: { id: STRANGER_ID } } });
+    this.updates.push({ update_id: this.updateId++, message: { message_id: id, date: Math.floor((Date.now() + this.shift) / 1000), text, chat: { id: STRANGER_ID, type: 'private' }, from: { id: STRANGER_ID } } });
     for (const w of this.waiting.splice(0)) w();
   }
 

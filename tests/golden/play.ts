@@ -48,7 +48,7 @@ if (args.includes('--help') || args.includes('-h')) {
 }
 /** Photos and files he sends in a chat are kept in tests/golden/fixtures (made-up content only, nothing of his). */
 const FIXTURES = fileURLToPath(new URL('../../../tests/golden/fixtures/', import.meta.url));
-const MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf', csv: 'text/csv', txt: 'text/plain', yaml: 'application/yaml', yml: 'application/yaml', json: 'application/json' };
+const MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf', csv: 'text/csv', txt: 'text/plain', yaml: 'application/yaml', yml: 'application/yaml', json: 'application/json', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
 /** "@photo:<file> <caption>" and "@file:<file> <caption>": the file must be in the fixtures folder. */
 const sentFile = (line: string): { as: 'photo' | 'document'; name: string; caption: string } | undefined => {
   const m = /^@(photo|file):(\S+)(?:\s+([\s\S]+))?$/.exec(line);
@@ -182,13 +182,23 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     if (first) prices[first[1]!] = Number(first[2]);
   }
   writeFileSync(pricesFile, JSON.stringify(prices));
+  // "@clock:+7h" moves the trial bot's clock on (src/main.ts reads this file), so hours of quiet pass in a moment.
+  const clockFile = join(data, 'trial-clock');
+  let moved = 0;
   const tg = new Standin(dir);
+  if (c.send.some((l) => l.startsWith('@clock:'))) {
+    // His messages then carry the trial's time as their date, as they would on a real day (the bot keeps that date as "when he last wrote").
+    const hour = Number(c.env?.AGENT_TRIAL_HOUR ?? process.env.AGENT_TRIAL_HOUR ?? '10');
+    const want = new Date();
+    want.setHours(hour, 0, 0, 0);
+    tg.shift = want.getTime() - Date.now();
+  }
   const api = await tg.start();
   let printed = '';
   let errors = '';
   const boot = (): ChildProcess => {
     const b = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', ...(process.env.GOLDEN_NODE_ARGS?.trim().split(/\s+/).filter(Boolean) ?? []), main], {
-      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: data, AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, ...(c.env ?? {}) },
+      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: data, AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, AGENT_TRIAL_CLOCK: clockFile, ...(c.env ?? {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     startedBots.push(b);
@@ -284,6 +294,17 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         tg.state(`The price of ${price[1]} was set to ${price[2]} now.`);
         continue;
       }
+      const clock = /^@clock:\+(\d+)(h|m)$/.exec(line);
+      if (clock) {
+        const ms = Number(clock[1]) * (clock[2] === 'h' ? 3_600_000 : 60_000);
+        moved += ms;
+        tg.shift += ms;
+        writeFileSync(clockFile, String(moved));
+        tg.state(`The clock was moved on by ${clock[1]} ${clock[2] === 'h' ? 'hour(s)' : 'minute(s)'} now, as if that long had passed with nothing said.`);
+        // The bot reads the file at most once a second.
+        await sleep(1500);
+        continue;
+      }
       if (line === '@rest') {
         if (sent > 0) await rest(tg, data);
         continue;
@@ -366,6 +387,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     }
     // His own world: the rows themselves, read back from the bot's database (the stored value, not what the bot said about it).
     for (const table of ['trades', 'dates']) if (checks.includes(table)) tg.state(`${table === 'trades' ? 'Trades' : 'Yearly days'} in the bot's own records now: ${rows(join(data, 'agent.sqlite'), table)}.`);
+    if (checks.includes('checkin')) tg.state(`Check-in: last sent on ${kv('checkin_last')}, its words: ${kv('checkin_last_text')}.`);
     if (checks.includes('facts')) tg.state(factState);
     if (checks.includes('drops')) tg.state(dropState);
     if (checks.includes('followups')) tg.state(followState);

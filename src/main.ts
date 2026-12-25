@@ -4,7 +4,7 @@ import { TrapWatch } from './trap-watch.js';
 import { Dashboard } from './dashboard.js';
 import { allGone } from './agent/off-thread.js';
 import { procNotes, spareCounts, stopWarming } from './agent/claude-proc.js';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataPaths, loadConfig, loadEnv, vaultPage } from './config.js';
 import { Vault } from './vault.js';
@@ -56,7 +56,26 @@ async function main(): Promise<void> {
   // Only under the golden-chat player: the day starts at the hour the player names, so "remind me at 7pm" means
   // the same thing at whatever time of day the chats are played. The live bot always uses the real clock.
   const shift = process.env.AGENT_TELEGRAM_API?.trim() ? trialShift(process.env.AGENT_TRIAL_HOUR) : 0;
-  const clock = (): Date => new Date(Date.now() + shift);
+  // Also only under the player: "@clock:+7h" in a golden chat writes how far its clock has been moved on (milliseconds) into this file,
+  // so a rule that needs hours of quiet (a follow-up, the daily check-in) is tested as it is, not loosened. Read at most once a second.
+  const jumpFile = process.env.AGENT_TELEGRAM_API?.trim() ? process.env.AGENT_TRIAL_CLOCK?.trim() : undefined;
+  let jump = 0;
+  let jumpRead = 0;
+  const jumped = (): number => {
+    if (!jumpFile) return 0;
+    const t = Date.now();
+    if (t - jumpRead >= 1000) {
+      jumpRead = t;
+      try {
+        const n = Number(readFileSync(jumpFile, 'utf8').trim());
+        jump = Number.isFinite(n) && n > 0 ? n : 0;
+      } catch {
+        jump = 0;
+      }
+    }
+    return jump;
+  };
+  const clock = (): Date => new Date(Date.now() + shift + jumped());
   loadEnv(); // AGENT_DATA_DIR may be set in .env
   const lock = takeLock(dataPaths().lockPath);
   if (!lock.ok) {

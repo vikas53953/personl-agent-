@@ -2193,6 +2193,9 @@ export class App {
             return plainOne
               ? `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry that time and nothing else about the day, the way a friend texts back ("done, 10am"). Nothing more is needed.`
               : `Done. The app shows him this under your reply: ${this.pokeTail('', own).join(' | ')}. So a word or two from you is enough ("done"): no time and no day from you, and nothing after it.`;
+          // 25 Dec: a note kept or dropped is told in the reply's own words; the app adds its line only when the reply has none.
+          if ((kind === 'REMEMBER' || kind === 'FORGET') && done.every((l) => l.startsWith('Saved: ') || l.startsWith('Forgot: ')))
+            return `Done: ${done.join(' | ')}. Tell him so in a word or two of your own, the way a friend texts back ("noted", "got it", "gone"). Write no "Saved" or "Forgot" line, and no question or comment after it.`;
           return `Done. The app shows him this line under your reply, so do not repeat it: ${done.join(' | ')}. A word or two from you is enough, with no question or comment after it.`;
         }
         if (!outside) return done.length > 0 ? `Done. The app shows him this line under your reply, so do not repeat it: ${done.join(' | ')}` : 'Done, quietly or already. Say nothing about it.';
@@ -3225,7 +3228,12 @@ export class App {
         this.store.audit('job', 'lead: a dot and no words, nothing sent');
       } else await this.say(m, TEXT.noAnswer, fromUntrusted);
     } else if (fromUntrusted) {
-      await this.say(m, [text, ...tail].filter(Boolean).join('\n'), true);
+      // 25 Dec: under the Poke look a reminder set from his own caption is told by the reply's words when they carry the stored time,
+      // as on a plain turn. The chat the model reads keeps the app's full lines.
+      const shown = this.feel.poke && !fwd ? this.pokeTail(text, own) : tail;
+      await this.say(m, [text, ...shown].filter(Boolean).join('\n'), true);
+      const unseen = tail.filter((l) => !shown.includes(l));
+      if (shown.length < tail.length && unseen.length > 0 && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen.join('\n'), tainted: true }, this.now());
     } else if (this.feel.poke) {
       // M11: the reply's own words tell a reminder set. The chat the model reads keeps the app's full lines.
       const shown = this.pokeTail(text, own);
@@ -3270,6 +3278,10 @@ export class App {
         // 18 Dec (page v10, C1 and G8): a reminder cancelled on his ask is told in the reply's own few words, not by a form line under it.
         // The chat the model reads keeps the line. With no words in the reply the line is shown, so a cancel is never silent.
         if (line.startsWith('Cancelled: ') && text.trim() !== '') continue;
+        // 25 Dec (his done line for the Poke look: no app lines in chat): a note kept or dropped on his ask is told the same way,
+        // in the reply's own few words. With no words in the reply the line is shown, so a save or a forget is never silent.
+        // Only when it is the one thing this turn did: a few words cannot be taken to tell two things.
+        if ((line.startsWith('Saved: ') || line.startsWith('Forgot: ')) && text.trim() !== '' && own.lines.filter(Boolean).length === 1) continue;
         out.push(line);
         continue;
       }

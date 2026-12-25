@@ -62,7 +62,7 @@ class CheckBrain extends FakeBrain {
   }
 }
 
-async function paired(opts: { reader?: WebReader; google?: boolean } = {}) {
+async function paired(opts: { reader?: WebReader; google?: boolean; feel?: Feel } = {}) {
   const store = new Store(':memory:');
   const brain = new CheckBrain();
   brain.delayMs = 1;
@@ -72,7 +72,7 @@ async function paired(opts: { reader?: WebReader; google?: boolean } = {}) {
   const google = opts.google ? new GoogleAuth(store, 'test-client-id', 'test-client-secret', g.fetch, () => T0) : undefined;
   const app = new App(store, brain, channel, () => T0, {
     timeZone: TZ,
-    feel: LIVE,
+    feel: opts.feel ?? LIVE,
     hands,
     ...(opts.reader ? { reader: opts.reader } : {}),
     ...(google ? { google } : {}),
