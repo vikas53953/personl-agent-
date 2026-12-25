@@ -101,6 +101,8 @@ export class StatusLine {
     /** Fixed words only. A chat app's error can carry an address with the bot token in it. */
     private audit: (kind: 'send' | 'error', detail: string) => void = () => {},
     private steps?: StepOptions,
+    /** Which lines are on show, for a start after the bot was ended in the middle: nothing else would ever take them away. */
+    private open_?: { on(to: string, id: string): void; off(id: string): void },
   ) {}
 
   /** True while a line is on show that nothing has replaced or closed yet. */
@@ -134,6 +136,7 @@ export class StatusLine {
     const id = (async () => this.channel.send({ channel, to, text, ...(replyTo ? { replyTo } : {}), ...(silent ? { silent: true } : {}) }))().then(
       (sent) => {
         this.audit('send', `${channel} ${text.length} chars`);
+        if (sent) this.open_?.on(to, sent);
         return sent ? sent : undefined;
       },
       () => undefined,
@@ -254,10 +257,13 @@ export class StatusLine {
     }
     // From here the answer owns the message: a /stop that lands now leaves it alone.
     this.live = undefined;
+    // Off the list first: a start after a cut right here must never take the answer away.
+    this.open_?.off(id);
     try {
       await this.channel.edit!(l.to, id, text);
     } catch {
       this.audit('error', 'status line could not be edited into the answer, so the answer went as a new message');
+      this.open_?.on(l.to, id);
       this.live ??= l; // still claiming to search: end() tries once more to close it
       return false;
     }
@@ -284,7 +290,7 @@ export class StatusLine {
     if (!l) return;
     this.live = undefined;
     this.quiet(l);
-    void l.id.then((id) => (id === undefined ? undefined : l.tail.then(() => this.channel.edit!(l.to, id, STATUS.stopped)))).catch(() => undefined);
+    void l.id.then((id) => (id === undefined ? undefined : l.tail.then(() => this.channel.edit!(l.to, id, STATUS.stopped)).finally(() => this.open_?.off(id)))).catch(() => undefined);
   }
 
   /** The turn is over. A line still on show is closed, so it never hangs there claiming to search. */
@@ -312,7 +318,8 @@ export class StatusLine {
       // Tried twice: one dropped connection must not leave a stray "Done." beside the answer (seen on his PC, 20 Dec).
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          return await this.channel.remove(l.to, id);
+          await this.channel.remove(l.to, id);
+          return this.open_?.off(id);
         } catch {
           if (attempt === 0) await new Promise((r) => setTimeout(r, 600));
         }
@@ -324,5 +331,6 @@ export class StatusLine {
     } catch {
       // Best effort. The answer, if there was one, has gone out on its own.
     }
+    this.open_?.off(id);
   }
 }

@@ -1556,6 +1556,29 @@ test('P-15zf (D1): a reminder refused as passed is not on record as set; a clock
   b.app.freeze();
 });
 
+test('P-15zk (D2): the progress line a killed run left on show is taken away at the next start', async () => {
+  const path = dbFile();
+  const more = { liveStatus: { holdMs: 0, gapMs: 1 } };
+  const a = await boot(path, { ...LIVE, searching: true } as Feel, more);
+  a.hands.steps.push(async (_call, _h, o) => ((o as BrainOptions & { onStep?: (s: { kind: 'tool'; name: string }) => void }).onStep?.({ kind: 'tool', name: 'send_picture' }), NEVER));
+  void a.app.enqueue(say('draw tcp vs udp'));
+  await until(() => a.store.getKv('status_open') !== undefined, 'the line on show');
+  const [line] = JSON.parse(a.store.getKv('status_open')!) as { to: string; id: string }[];
+  a.app.freeze();
+  const gone: string[] = [];
+  const store = new Store(path);
+  const channel = new Chat() as Chat & { remove(to: string, id: string): Promise<void> };
+  channel.remove = async (_to, id) => void gone.push(id);
+  const hands = new FakeHands();
+  hands.steps.push(async () => 'here it is');
+  const app = new App(store, new FakeBrain(), channel, now, { timeZone: TZ, feel: LIVE, hands, earlyCheck: false });
+  await app.start();
+  await app.idle();
+  assert.deepEqual(gone, [line!.id]);
+  assert.equal(store.getKv('status_open'), undefined);
+  assert.equal(channel.sent.filter((m) => m.text === 'here it is').length, 1);
+});
+
 test('P-16: the work_note tool is offered to the brain', () => {
   assert.ok(handTools(['👍']).some((t) => t.name === 'work_note'));
 });

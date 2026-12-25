@@ -133,7 +133,7 @@ test('F3-2: a repeating reminder with a very old start lands in the future, with
 test('F3: one reminder that fails to send does not block the others, and is tried again', async () => {
   const { store, channel, scheduler, clock, app } = await paired();
   await app.enqueue(msg(OWNER, '/brief off'));
-  store.addJob(new Date('2026-12-10T10:30:00Z'), 'none', 'A', false);
+  store.addJob(new Date('2026-12-10T10:30:45Z'), 'none', 'A', false);
   store.addJob(new Date('2026-12-10T10:31:00Z'), 'none', 'B', false);
   clock.set(new Date('2026-12-10T10:31:30Z'));
   const realSend = channel.send.bind(channel);
@@ -172,7 +172,7 @@ test('F3-6: a repeating reminder due 21:59 and caught at 22:00 goes out at once;
   const before = channel.sent.length;
   clock.set(new Date('2026-12-10T16:30:05Z')); // 10:00:05 pm
   await scheduler.tick();
-  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), ['Reminder: x']);
+  assert.deepEqual(channel.sent.slice(before).map((m) => m.text), ['Reminder (late, was due Thu 10 Dec, 9:59 pm IST): x']);
   assert.equal(store.getKv(`held:${id}`), undefined);
   clock.set(new Date('2026-12-11T01:30:05Z')); // 7:00 am
   await scheduler.tick();

@@ -6,7 +6,7 @@ import { SEEN, TYPING_EVERY_MS, leadReaction, leadSettled, strayLead, reactAsk, 
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
 import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
 import { Burst } from './burst.js';
-import { StatusLine, type StepOptions } from './status-line.js';
+import { STEP_DONE, StatusLine, type StepOptions } from './status-line.js';
 import { STOP_SAYS_NO_TEXT, stopSays } from './stop-says.js';
 import { guardLinks, guardRawReply, pickSources, readerLinks, sourcesBlock } from './links.js';
 import { sentRow, sentSays, waitNote } from './job-notes.js';
@@ -560,6 +560,10 @@ const askedAt = (m: InboundMessage): Date | undefined => (m.resumed ? m.at : und
 /** Nothing was set or kept, only a reminder or a fact refused: not on record as done, or a run that carries the message on would call it set. */
 const onlyRefused = (r: { lines: string[]; set: ReminderRequest[] }): boolean => r.set.length === 0 && r.lines.length > 0 && r.lines.every((l) => l === TEXT.reminderRejected || l === TEXT.memoryRejected);
 
+/** Where the progress lines on show are kept, and how many at most. */
+const LINES_KEY = 'status_open';
+const LINES_KEPT = 10;
+
 const HIDDEN_NOTE =
   'Some of your earlier answers are hidden in this view. If the owner\'s last message needs one of them (a date, a name or a number from it), write no REMIND, REMEMBER or FORGET line and say in a few words what you need. Otherwise answer as usual.';
 
@@ -921,6 +925,45 @@ export class App {
     }
   }
 
+  /** The "drawing the picture, 30s in" lines on show now, kept in the database: a bot ended in the middle cannot take its own away. */
+  private linesOpen = {
+    on: (to: string, id: string): void => this.keepLines([...this.linesKept().filter((l) => l.id !== id), { to, id }].slice(-LINES_KEPT)),
+    off: (id: string): void => this.keepLines(this.linesKept().filter((l) => l.id !== id)),
+  };
+
+  private linesKept(): { to: string; id: string }[] {
+    try {
+      const v: unknown = JSON.parse(this.store.getKv(LINES_KEY) ?? '[]');
+      return Array.isArray(v) ? v.filter((l): l is { to: string; id: string } => typeof l?.to === 'string' && typeof l?.id === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Never throws: a line that cannot be noted is still shown. */
+  private keepLines(lines: { to: string; id: string }[]): void {
+    try {
+      if (lines.length > 0) this.store.setKv(LINES_KEY, JSON.stringify(lines));
+      else this.store.deleteKv(LINES_KEY);
+    } catch {
+      // busy or read-only
+    }
+  }
+
+  /** After a restart: the lines the run before left on show are taken away. */
+  private async clearLines(lines: { to: string; id: string }[]): Promise<void> {
+    for (const l of lines) {
+      if (!this.gate.isOwner('telegram', l.to)) continue;
+      try {
+        if (!this.raw.remove) throw new Error('no remove');
+        await this.raw.remove(l.to, l.id);
+      } catch {
+        await this.raw.edit?.(l.to, l.id, STEP_DONE).catch(() => undefined);
+      }
+    }
+    if (lines.length > 0) this.store.audit('job', `restart: ${lines.length} progress line(s) of the run before taken away`);
+  }
+
   async start(): Promise<void> {
     // A card that was running when the agent stopped is never run again (S2-A10).
     await this.approvals.recover();
@@ -932,7 +975,11 @@ export class App {
     } catch (e) {
       this.store.audit('error', `restart: what was left open could not be read (${errText(e)})`);
     }
+    // Read before anything new can put a line of its own on the list.
+    const lines = this.linesKept();
+    this.keepLines([]);
     await this.channel.start((m) => this.enqueue(m));
+    void this.clearLines(lines).catch(() => undefined);
     this.aliveTimer = setInterval(() => this.work.beat(), ALIVE_EVERY_MS);
     this.aliveTimer.unref();
     if (left) await this.carryOn(left);
@@ -2604,8 +2651,8 @@ export class App {
         if (found.requests.length === 0) throw new ToolRefused(TEXT.reminderRejected);
         cards.push(...found.requests.filter((r) => !cards.some((c) => sameDue(c.at, r.at) && c.text === r.text)));
         return outside
-          ? 'Text he did not write is in view, so this reminder is not set yet: the app shows him a card and it waits for his tap. Say that it waits for his tap.'
-          : 'The app could not match this reminder to his own words, so it is not set yet: the app shows him a card and it waits for his tap. Say that it waits for his tap.';
+          ? 'Text he did not write is in view, so this reminder is not set yet: the app shows him a card and it waits for his tap. Say that it waits for his tap, and never that you set it or set it up.'
+          : 'The app could not match this reminder to his own words, so it is not set yet: the app shows him a card and it waits for his tap. Say that it waits for his tap, and never that you set it or set it up.';
       }
       return outside
         ? 'Not changed: text he did not write is in view in this chat. If he asked for this himself, he can say it again in a plain message. Tell him so in a few words only if he asked for it.'
@@ -4196,7 +4243,7 @@ export class App {
   private beginErrand(r: ErrandRequest, channel: Channel, to: string, outside: boolean): string | undefined {
     const setup = this.errands;
     if (!setup || (this.errand && !this.errand.e.over)) return undefined;
-    const status = this.feel.searching && channel === 'telegram' ? new StatusLine(this.raw, (kind, detail) => this.store.audit(kind, detail), this.hands ? this.liveStatus.steps : undefined) : undefined;
+    const status = this.feel.searching && channel === 'telegram' ? new StatusLine(this.raw, (kind, detail) => this.store.audit(kind, detail), this.hands ? this.liveStatus.steps : undefined, this.linesOpen) : undefined;
     const where: InboundMessage = { channel, senderId: to, text: '', at: this.now() };
     let kept: string | undefined;
     const io: ErrandIO = {
@@ -4750,7 +4797,7 @@ export class App {
     const t: Turn = { m, seq, epoch, answered: false, ownDone: [], rowIn: false, speech: undefined, note: undefined, status: undefined, quoting: undefined, sourcesNow: undefined, job: undefined, detach };
     // Each turn has its own line. With hands it also follows the steps of the run (live status).
     if (this.feel.searching) {
-      t.status = new StatusLine(this.raw, (kind, detail) => this.store.audit(kind, detail), this.hands ? this.liveStatus.steps : undefined);
+      t.status = new StatusLine(this.raw, (kind, detail) => this.store.audit(kind, detail), this.hands ? this.liveStatus.steps : undefined, this.linesOpen);
     }
     this.turns.set(m, t);
     const whole = this.wholeTurn(t).catch((e) => {

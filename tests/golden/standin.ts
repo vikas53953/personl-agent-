@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http';
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Event } from './transcript.js';
@@ -337,7 +337,10 @@ export class Standin {
         const kind = method === 'sendPhoto' ? 'picture' : method === 'sendVoice' ? 'voice' : 'file';
         let saved = '';
         if (upload) {
-          const name = `${String(++this.pictures).padStart(2, '0')}-${upload.name.replace(/[^\w.-]/g, '_')}`;
+          // The chats of one run share the folder: a name already taken by an earlier chat is passed over, never written over.
+          let name: string;
+          do name = `${String(++this.pictures).padStart(2, '0')}-${upload.name.replace(/[^\w.-]/g, '_')}`;
+          while (existsSync(join(this.dir, name)));
           writeFileSync(join(this.dir, name), upload.bytes);
           // What he sees: a picture in the chat, or a file with its name. The recorder's own file name is not part of the chat.
           saved = kind === 'picture' ? 'a picture, shown in the chat' : kind === 'voice' ? 'a voice note' : `a file named ${upload.name}, ${Math.round(upload.bytes.length / 1024)} KB`;

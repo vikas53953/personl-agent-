@@ -20,7 +20,8 @@ const SECOND_MS = 1_000;
 const ON_TIME_MS = TICK_MS + 5_000;
 /** A reminder waits this long at most for its mark to be on disk. A reminder that may come twice is better than one that comes much later. */
 const MARK_WAIT_MS = 10_000;
-const LATE_MS = 120_000;
+/** A reminder goes out in the second it is due, so over a minute is late, and it says so (PC run, 25 Dec: one 73 s late did not). */
+const LATE_MS = 60_000;
 const BRIEF_LATEST_H = 12;
 export const DEFAULT_BRIEF = '07:30';
 /** The last day whose brief had nothing in it, so none was sent. `brief_last` holds that day too: nothing is tried again. */

@@ -202,6 +202,16 @@ test('M3-6: a repeating reminder gets a new token each time it fires; Done on on
   assert.deepEqual(t.store.pendingJobs().map((j) => j.repeat).sort(), ['daily', 'none']);
 });
 
+test('M3-7b: a reminder over a minute late says so; one a few seconds late does not (PC run, 25 Dec: 73 s late, not said)', async () => {
+  for (const [late, says] of [[75_000, true], [20_000, false]] as const) {
+    const t = await setup();
+    t.store.addJob(T0, 'none', 'drink water', false);
+    t.clock.plus(late);
+    await t.scheduler.tick();
+    assert.equal(/late, was due/.test(t.channel.sent.at(-1)!.text), says);
+  }
+});
+
 test('M3-7: a late reminder keeps its buttons, and Done or snooze show only its own words', async () => {
   const t = await setup();
   t.store.addJob(T0, 'none', 'call Sharma ji', false);
