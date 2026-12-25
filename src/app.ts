@@ -3633,6 +3633,8 @@ export class App {
     if (opened?.dropped) this.store.audit('job', `lead: ${opened.dropped.length} chars written before the reaction line were not sent`);
     let text = clean(withoutReact((opened ? opened.rest : reply.text).slice(0, MAX_REPLY))).trim();
     const tail = own.lines.filter(Boolean);
+    // 25 Dec (real run): a watcher was confirmed in three messages: "done", a remark, the app's line. His own few words go as one.
+    if (tail.length > 0 && tail.every((l) => l.startsWith('Watching: '))) text = oneLine(text);
     if (webText !== undefined) {
       // A web answer: the app, not the model, decides which links are shown (src/links.ts).
       // From every search of the run, the sites the answer names first.
@@ -3643,8 +3645,6 @@ export class App {
       text = out;
       if (out) await this.say(m, out, true, undefined, block);
     }
-    // 25 Dec (real run): a watcher was confirmed in three messages: "done", a remark, the app's line. His own few words go as one.
-    if (own.lines.length > 0 && own.lines.every((l) => l.startsWith('Watching: '))) text = oneLine(text);
     if (webText !== undefined && text) {
       // said above
     } else if (!text && tail.length === 0) {
@@ -4825,7 +4825,7 @@ export function saysBriefTime(reply: string, line: string): boolean {
 /** Two or three short chat lines as one ("done." + "slow one, that" is one message). Longer text, a block, a list or a link stays as it is. */
 export function oneLine(reply: string): string {
   const rows = reply.split('\n').map((l) => l.trim()).filter(Boolean);
-  if (rows.length < 2 || rows.length > 3 || reply.length > 200 || /<\/?block>|https?:\/\//i.test(reply) || rows.some((l) => /^([-*•]|\d{1,2}[.)])\s/.test(l))) return reply;
+  if (rows.length < 2 || rows.length > 3 || reply.length > 200 || /<\/?block>|https?:\/\/|```/i.test(reply) || rows.some((l) => /^([-*•]|\d{1,2}[.)])\s/.test(l))) return reply;
   return rows.map((l, i) => (i < rows.length - 1 && /[\p{L}\p{N})]$/u.test(l) ? `${l}.` : l)).join(' ');
 }
 

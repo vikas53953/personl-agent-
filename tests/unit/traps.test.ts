@@ -219,4 +219,10 @@ test('T-spike 3 (second review): the seconds unreadable for long while the plain
   pass(20_000);
   assert.equal((await traps.tick()).length, 2);
   assert.equal(asked.at(-1), 1_230_000);
+  // The PC's clock set back an hour: how old the place is cannot be known, so it is not used.
+  traps.add({ ...coin, level: 200, seen: 1_240_000 });
+  pass(-3_600_000);
+  answer = { price: 90, at, recent: [{ at: 1_250_000, high: 300, low: 90 }] };
+  assert.deepEqual(await traps.tick(), []);
+  assert.equal(asked.at(-1), undefined);
 });

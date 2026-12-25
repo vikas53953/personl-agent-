@@ -307,7 +307,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         const q = await liveFeed.quote(m[1]!);
         const pct = Number(m[2]);
         const level = Math.round(q.price * (1 + pct / 100));
-        liveLevels.push({ symbol: m[1]!, level, side: pct >= 0 ? 'above' : 'below', from: q.price, ...(q.recent?.length ? { seen: q.recent.at(-1)!.at } : {}) });
+        liveLevels.push({ symbol: m[1]!, level, side: pct >= 0 ? 'above' : 'below', from: q.price });
         tg.state(`LIVE: the real price of ${m[1]} read ${q.price} now; the level ${level} (${pct >= 0 ? 'above' : 'below'}, ${m[2]}%) was written into his next line.`);
         out = out.replace(m[0], String(level));
       }
@@ -371,7 +371,18 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         let reads = 0;
         let failed = 0;
         let last = NaN;
-        // From the moment a level was written into his line: a crossing before this watch began counts too.
+        // From the moment each alert was armed, as the bot's own records have it: a crossing before this watch began counts too, one from
+        // before the alert was there does not.
+        const armed = new DatabaseSync(join(data, 'agent.sqlite'), { readOnly: true });
+        try {
+          const row = armed.prepare("SELECT value FROM kv WHERE key = 'traps'").get() as { value?: string } | undefined;
+          for (const t of JSON.parse(row?.value ?? '[]') as { symbol: string; level: number; armedFrom?: number }[]) {
+            const l = mine.find((x) => x.symbol === t.symbol && x.level === t.level);
+            if (l && t.armedFrom !== undefined) l.seen = t.armedFrom;
+          }
+        } finally {
+          armed.close();
+        }
         const marks = mine.flatMap((l) => l.seen ?? []);
         let seen = marks.length ? Math.min(...marks) : undefined;
         tg.state(`LIVE: watching the real price of ${live[1]} for up to ${live[2]} s. Levels: ${mine.map((l) => `${l.side} ${l.level}`).join(', ') || 'none'}.`);
@@ -393,7 +404,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
                 tg.state(`LIVE CROSSING: the real price of ${l.symbol} read ${far}, ${l.side} the level ${l.level}, ${ago >= 1000 ? `${Math.round(ago / 1000)} s ago` : 'now'}.`);
               } else if (l.crossedAt !== undefined && l.held === undefined && Date.now() - l.crossedAt >= 25_000) {
                 l.held = beyond(l, last);
-                tg.state(`LIVE: 25 s after crossing ${l.level} the real price reads ${last}: ${l.held ? 'still beyond the level (the crossing held)' : 'back on the first side (a spike)'}.`);
+                tg.state(`LIVE: ${Math.round((Date.now() - l.crossedAt) / 1000)} s after crossing ${l.level} the real price reads ${last}: ${l.held ? 'still beyond the level (the crossing held)' : 'back on the first side (a spike)'}.`);
               }
             }
           } catch {
@@ -467,7 +478,8 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     let watchState = 'Watchers: this build keeps none.';
     try {
       const ws = store.watchers('active');
-      watchState = `Watchers running in the bot's own records now: ${ws.length}${ws.length ? ` (${ws.map((w, i) => `${i + 1}. ${w.kind}, every ${w.everyHours} h, "${w.tellIf}"`).join('; ')})` : ''}.`;
+      const waiting = store.watchers('alert').map((w) => `"${w.tellIf}"`);
+      watchState = `Watchers running in the bot's own records now: ${ws.length}${ws.length ? ` (${ws.map((w, i) => `${i + 1}. ${w.kind}, every ${w.everyHours} h, "${w.tellIf}"`).join('; ')})` : ''}. Found but not told yet: ${waiting.join('; ') || 'none'}.`;
     } catch {
       // an older build without watchers
     }

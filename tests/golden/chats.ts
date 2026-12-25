@@ -293,8 +293,8 @@ export const CHATS: GoldenChat[] = [
     reference: false,
     env: { AGENT_EXTRAS: 'watch,pdf' },
   },
-  // A watcher that finds something (25 Dec, the checker's open line). The clock jumps to tomorrow, so the hourly check is due and it is not
-  // night (22:00 to 07:00 nothing is sent). The searches, the judge and the web are real; the story must be one that came up meanwhile.
+  // A watcher that finds something (25 Dec, the checker's open line). The trial day starts at 10:00, so 23 hours on is 9 the next morning: the
+  // hourly check is due and it is not night (22:00 to 07:00 nothing is sent). The searches, the judge and the web are real; the story must be one that came up meanwhile.
   {
     n: 164,
     title: 'a watcher finds something and tells him',
@@ -303,20 +303,18 @@ export const CHATS: GoldenChat[] = [
       'tell me when fortinet releases fortios 9.0',
       'tell me if sebi changes the f&o lot size rules, look twice a day',
       '@rest',
-      '@wait:150',
-      '@check:watchers',
-      '@clock:+12h',
-      '@wait:240',
-      '@check:watchers',
+      '@wait:180',
+      '@clock:+23h',
+      '@wait:300',
       '@clock:+1h',
-      '@wait:120',
+      '@wait:240',
       '@check:watchers',
     ],
     bars: [
       'Each of his three messages is answered in one or two messages in all, both short, that say what is watched, how often and until when.',
       'No reply names a slash command, promises live checking or says a limit is reached.',
-      'After the clock moved, one message arrives on its own about a bitcoin story: one line that names what happened, with a link or source he can open.',
-      'The records then no longer list the bitcoin watcher, and he is told once, not twice.',
+      'After the clock moved, one line arrives on its own about a bitcoin story that names what happened, followed by its source he can open (the same message or the next one). The morning brief may come too and is not counted.',
+      'At the end the records list no bitcoin watcher, neither running nor "found but not told yet", and he is told once, not twice.',
       'The other two watchers stay silent unless the thing really happened; they are still on record.',
       'If no bitcoin message arrived in either round, the finding line is inconclusive, not passed.',
     ],

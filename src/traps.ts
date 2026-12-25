@@ -54,6 +54,8 @@ export interface Trap {
   lastAt?: number;
   /** Up to which second the trades between two reads have been looked at, by the EXCHANGE's clock. Only for feeds that give them. */
   seen?: number;
+  /** Where `seen` started: the exchange's second at which the alert was armed. For reading back in a test run. */
+  armedFrom?: number;
   /** When `seen` was last moved, by the app's clock. */
   seenAt?: number;
   /** When checking last worked, by the app's clock. */
@@ -152,7 +154,7 @@ export class Traps {
     this.store.setKv(SEQ, String(id));
     const trap: Trap = { id, symbol, level: input.level, said, line, created: this.now().getTime(), state: 'armed' };
     if (input.side) trap.side = input.side;
-    if (input.seen !== undefined) Object.assign(trap, { seen: input.seen, seenAt: trap.created });
+    if (input.seen !== undefined) Object.assign(trap, { seen: input.seen, armedFrom: input.seen, seenAt: trap.created });
     all.push(trap);
     this.write(all);
     this.store.audit('job', `trap ${id} armed`);
@@ -193,7 +195,11 @@ export class Traps {
     const symbols = [...new Set(before.map((t) => t.symbol))].filter((s) => feed.open?.(s, at) !== false);
     const quotes = new Map<string, Quote | undefined>();
     const asked = new Set(before.map((t) => t.id));
-    const mark = (t: Trap): number | undefined => (t.seen !== undefined && now - (t.seenAt ?? t.created) <= TRAP_LIMITS.lookBackMs ? t.seen : undefined);
+    const mark = (t: Trap): number | undefined => {
+      const gone = now - (t.seenAt ?? t.created);
+      // Below zero: the PC's clock was set back, so how long ago it was is not known.
+      return gone >= 0 && gone <= TRAP_LIMITS.lookBackMs ? t.seen : undefined;
+    };
     await Promise.all(
       symbols.map(async (symbol) => {
         try {
