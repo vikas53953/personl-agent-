@@ -11,6 +11,7 @@ import { dataPaths, loadConfig, loadEnv, vaultPage } from './config.js';
 import { Vault } from './vault.js';
 import { extrasFrom, leftOut } from './extras.js';
 import { Store } from './store.js';
+import { watchHolds } from './hold-watch.js';
 import { App } from './app.js';
 import { ALIVE_ON, FEEL_ON, POKE_ON } from './feel.js';
 import { ClaudeBrain } from './agent/brain.js';
@@ -171,12 +172,7 @@ async function main(): Promise<void> {
   if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
   procNotes.note = (line) => store.audit('job', `process: ${line}`);
   // A bot that cannot move (its own work, or the PC holding it) shows him nothing and reads no answer. Said in the log, numbers only.
-  let beatAt = Date.now();
-  setInterval(() => {
-    const late = Date.now() - beatAt - 500;
-    beatAt = Date.now();
-    if (late > 2000) store.audit('job', `held: the bot itself could not move for ${late} ms`);
-  }, 500).unref();
+  watchHolds((line) => store.audit('job', line));
   if (hands) await hands.start();
   // M9 (his choice, 15 Dec): what Jigri writes on its own (the check-in, the morning brief) comes from the same brain, with its tools off.
   const writer = hands ?? brain;
