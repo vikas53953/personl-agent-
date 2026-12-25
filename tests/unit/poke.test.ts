@@ -318,7 +318,7 @@ test('P-14b: a corrected fact is one change: the reply tells it, with no app lin
   c.hands.steps.push(async (call) => (await call('remember', { fact: 'Offsite is in Udaipur.' }), 'udaipur, got it'));
   await c.app.enqueue(say('no wait, the offsite is in udaipur, remember that'));
   assert.deepEqual(c.texts(), ['udaipur, got it']);
-  assert.deepEqual(c.store.facts().map((f) => f.text), ['Offsite is in Udaipur.']);
+  assert.deepEqual(c.store.facts().map((f) => f.fact), ['Offsite is in Udaipur.']);
   assert.ok(chat(c.store).some((t) => /Forgot: .*Jaipur/.test(t) && /Saved: .*Udaipur/.test(t)));
 });
 
