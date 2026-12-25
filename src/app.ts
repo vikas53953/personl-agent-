@@ -52,7 +52,7 @@ import { statusText as stepWords } from './live-status.js';
 import { ToolRefused } from './agent/hands-host.js';
 import { TELEGRAM_REACTIONS } from './channels/telegram.js';
 import type { Renderer } from './picture.js';
-import { GATE_SKIPPED, pickApp, type AppInfo, type AppRunner } from './apps/app-runner.js';
+import { APP_BLOCKED, GATE_SKIPPED, pickApp, type AppInfo, type AppRunner } from './apps/app-runner.js';
 import { AppCards } from './apps/app-cards.js';
 import { appKey, actionWords, callCard, judge, parseTool } from './apps/policy.js';
 import { checkSkill, dropSkill, findSkill, readSkills, saveSkill, skillsList, skillsNote } from './skills.js';
@@ -2844,9 +2844,12 @@ export class App {
             });
           } catch (e) {
             const late = life.signal.aborted && !stopped();
+            // Said in the log also when he stopped it: a step may have run unasked.
+            if (stopped() && e instanceof Error && e.message === GATE_SKIPPED) this.store.audit('error', `app run: ${GATE_SKIPPED}, then stopped by him`);
             if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
             this.store.audit('error', `app run: ${late ? 'out of time' : errText(e)}`);
-            if (e instanceof Error && e.message === GATE_SKIPPED) throw new ToolRefused(`${picked.label} was stopped: a step ran there without the app's safety check. Do not try again. Tell him plainly that it was stopped for safety, and that he should look in ${picked.label} for anything he did not ask for.`);
+            if (e instanceof Error && e.message === GATE_SKIPPED) throw new ToolRefused(`${picked.label} was stopped: a step may have run there without the app's safety check. Do not try again. Tell him plainly that it was stopped for safety, that one step may have run unchecked, and that he should look in ${picked.label} for anything he did not ask for.`);
+            if (approved.length === 0 && e instanceof Error && e.message === APP_BLOCKED) throw new ToolRefused(`Not done: a rule in his own Claude Code settings on the PC blocks this in ${picked.label}. That step did not run. Do not try again. Tell him plainly that his own settings block it.`);
             // He tapped Approve and the worker then failed: the thing may have gone through. He is never told a plain "did not work".
             if (approved.length > 0) throw new ToolRefused(`${picked.label} stopped before the worker finished. He had approved: ${approved.join(', ')}. That may have gone through. Tell him exactly that, and to check in ${picked.label} before asking again.`);
             throw new ToolRefused(`${picked.label} ${late ? 'took too long and was stopped; nothing was sent or changed' : 'did not work this time'}. Tell him plainly; do not answer as if it had.`);
