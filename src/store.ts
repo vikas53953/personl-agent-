@@ -3,6 +3,26 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { AuditKind, Channel, ChatTurn } from './types.js';
 
+/** The columns of a card, in the order they are copied when the table is rebuilt (see migrate). */
+const PROPOSAL_COLUMNS = 'id, kind, payload, hash, tainted, created, expires, status, channel, chat, turn, card, message_id';
+
+/** Sprint 5: a card can also be for a watcher. SQLite cannot change a CHECK, so an older file gets the table rebuilt (see migrate). */
+const PROPOSALS_TABLE = `CREATE TABLE IF NOT EXISTS proposals (
+  id         TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL CHECK (kind IN ('mail','event','reminder','watch','errand')),
+  payload    TEXT NOT NULL,
+  hash       TEXT NOT NULL,
+  tainted    INTEGER NOT NULL DEFAULT 0,
+  created    TEXT NOT NULL,
+  expires    TEXT NOT NULL,
+  status     TEXT NOT NULL CHECK (status IN ('pending','executing','sent','cancelled','expired','replaced','failed','unknown')),
+  channel    TEXT NOT NULL,
+  chat       TEXT NOT NULL,
+  turn       TEXT NOT NULL,
+  card       TEXT NOT NULL,
+  message_id TEXT
+);`;
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS owner (
   channel   TEXT PRIMARY KEY,
@@ -47,20 +67,30 @@ CREATE TABLE IF NOT EXISTS kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS proposals (
-  id         TEXT PRIMARY KEY,
-  kind       TEXT NOT NULL CHECK (kind IN ('mail','event','reminder')),
-  payload    TEXT NOT NULL,
-  hash       TEXT NOT NULL,
-  tainted    INTEGER NOT NULL DEFAULT 0,
-  created    TEXT NOT NULL,
-  expires    TEXT NOT NULL,
-  status     TEXT NOT NULL CHECK (status IN ('pending','executing','sent','cancelled','expired','replaced','failed','unknown')),
-  channel    TEXT NOT NULL,
-  chat       TEXT NOT NULL,
-  turn       TEXT NOT NULL,
-  card       TEXT NOT NULL,
-  message_id TEXT
+${PROPOSALS_TABLE}
+CREATE TABLE IF NOT EXISTS watchers (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind         TEXT NOT NULL CHECK (kind IN ('mail','web')),
+  look         TEXT NOT NULL,
+  tell_if      TEXT NOT NULL,
+  every_hours  INTEGER NOT NULL,
+  until        TEXT NOT NULL,
+  created      TEXT NOT NULL,
+  last_checked TEXT,
+  last_tried   TEXT,
+  note         TEXT NOT NULL DEFAULT '',
+  fails        INTEGER NOT NULL DEFAULT 0,
+  fail_told    INTEGER NOT NULL DEFAULT 0,
+  status       TEXT NOT NULL CHECK (status IN ('active','alert','over')),
+  outside      INTEGER NOT NULL DEFAULT 0,
+  alert        TEXT,
+  mail         TEXT
+);
+CREATE TABLE IF NOT EXISTS logins (
+  site     TEXT PRIMARY KEY,
+  user     TEXT NOT NULL,
+  secret   TEXT NOT NULL,
+  created  TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS work (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -91,7 +121,7 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 `;
 
-export type ProposalKind = 'mail' | 'event' | 'reminder';
+export type ProposalKind = 'mail' | 'event' | 'reminder' | 'watch' | 'errand';
 export type ProposalStatus = 'pending' | 'executing' | 'sent' | 'cancelled' | 'expired' | 'replaced' | 'failed' | 'unknown';
 
 export interface Proposal {
@@ -290,6 +320,99 @@ interface FollowupRow {
   sent_at: string | null;
 }
 
+/**
+ * Sprint 5 (CR-9): something the app keeps checking for him, read only, and texts him about once.
+ * `active`: being checked. `alert`: it happened and the line waits to go out. `over`: its days ran
+ * out and the closing line waits to go out. A watcher that has told him is deleted.
+ */
+export interface Watcher {
+  id: number;
+  kind: 'mail' | 'web';
+  /** The search words: one Gmail search, or one or two web searches. */
+  look: string[];
+  /** The thing he wants to hear about, one plain sentence. */
+  tellIf: string;
+  everyHours: number;
+  until: Date;
+  created: Date;
+  /** When the last check that worked was made (a mail watcher: or when it was made). What "last checked" shows him. */
+  lastChecked?: Date;
+  /** The last check that was started, worked or not. The next one is due `everyHours` after it. */
+  lastTried?: Date;
+  /** What the last check noted. Written from text he did not write: never shown to the brain with tools. */
+  note: string;
+  /** Checks that failed in a row. */
+  fails: number;
+  /** He has been told once that the checks fail; nothing more is said until one works. */
+  failTold: boolean;
+  status: 'active' | 'alert' | 'over';
+  /** Made while text he did not write was in view (on his yes, or from a card): its words are not his (law 4). */
+  outside: boolean;
+  /** The line waiting to go out, as JSON, while status is `alert`. */
+  alert?: string;
+  /** A mail watcher's place in his mail, as JSON: which mail it has read so far (see src/watchers.ts). */
+  mail?: string;
+}
+
+interface WatcherRow {
+  id: number;
+  kind: Watcher['kind'];
+  look: string;
+  tell_if: string;
+  every_hours: number;
+  until: string;
+  created: string;
+  last_checked: string | null;
+  last_tried: string | null;
+  note: string;
+  fails: number;
+  fail_told: number;
+  status: Watcher['status'];
+  outside: number;
+  alert: string | null;
+  mail: string | null;
+}
+
+function toWatcher(r: WatcherRow): Watcher {
+  let look: string[] = [];
+  try {
+    const v: unknown = JSON.parse(r.look);
+    if (Array.isArray(v)) look = v.filter((x): x is string => typeof x === 'string');
+  } catch {
+    // a row that cannot be read has no search words, so its checks find nothing
+  }
+  return {
+    id: Number(r.id),
+    kind: r.kind,
+    look,
+    tellIf: r.tell_if,
+    everyHours: Number(r.every_hours),
+    until: new Date(r.until),
+    created: new Date(r.created),
+    ...(r.last_checked ? { lastChecked: new Date(r.last_checked) } : {}),
+    ...(r.last_tried ? { lastTried: new Date(r.last_tried) } : {}),
+    note: r.note,
+    fails: Number(r.fails),
+    failTold: r.fail_told === 1,
+    status: r.status,
+    outside: r.outside === 1,
+    ...(r.alert ? { alert: r.alert } : {}),
+    ...(r.mail ? { mail: r.mail } : {}),
+  };
+}
+
+/** What may be changed on a watcher after it is made. `null` clears the value. */
+export interface WatcherChange {
+  lastChecked?: Date;
+  lastTried?: Date | null;
+  note?: string;
+  fails?: number;
+  failTold?: boolean;
+  status?: Watcher['status'];
+  alert?: string | null;
+  mail?: string;
+}
+
 export class Store {
   private db: DatabaseSync;
 
@@ -320,6 +443,32 @@ export class Store {
     const work = this.db.prepare('PRAGMA table_info(work)').all() as unknown as { name: string }[];
     if (!work.some((c) => c.name === 'steps')) this.db.exec('ALTER TABLE work ADD COLUMN steps TEXT');
     if (!work.some((c) => c.name === 'out')) this.db.exec('ALTER TABLE work ADD COLUMN out TEXT');
+    // Sprint 5, milestone 2 review (WB5, WB6): a mail watcher keeps which mail it has read. A file from the first build has no such column.
+    const watchers = this.db.prepare('PRAGMA table_info(watchers)').all() as unknown as { name: string }[];
+    if (!watchers.some((c) => c.name === 'mail')) this.db.exec('ALTER TABLE watchers ADD COLUMN mail TEXT');
+    this.allowWatchCards();
+  }
+
+  /**
+   * Sprint 5: a file from before watchers only takes mail, event and reminder cards (a CHECK on `kind`).
+   * The table is made again with the new rule and every card is copied over, in one step that either
+   * happens whole or not at all. Safe to run on every start: a table that already takes 'watch' is left alone.
+   */
+  private allowWatchCards(): void {
+    const made = this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'proposals'").get() as { sql: string } | undefined;
+    // Sprint 6: and errand cards. A table from Sprint 5 takes watchers but not errands: it is made again the same way.
+    if (!made || made.sql.includes("'errand'")) return;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.exec('ALTER TABLE proposals RENAME TO proposals_before_watch');
+      this.db.exec(PROPOSALS_TABLE);
+      this.db.exec(`INSERT INTO proposals (${PROPOSAL_COLUMNS}) SELECT ${PROPOSAL_COLUMNS} FROM proposals_before_watch`);
+      this.db.exec('DROP TABLE proposals_before_watch');
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
   }
 
   getOwner(channel: Channel): string | undefined {
@@ -352,6 +501,14 @@ export class Store {
       .prepare('SELECT role, text, tainted FROM messages ORDER BY id DESC LIMIT ?')
       .all(limit) as unknown as { role: ChatTurn['role']; text: string; tainted: number }[];
     return rows.reverse().map((r) => (r.tainted === 1 ? { role: r.role, text: r.text, tainted: true } : { role: r.role, text: r.text }));
+  }
+
+  /** The turns since `since`, oldest first, each with its time. At most `limit`, the newest ones. For the morning brief. */
+  messagesSince(since: Date, limit: number): (ChatTurn & { at: Date })[] {
+    const rows = this.db
+      .prepare('SELECT role, text, tainted, at FROM messages WHERE at >= ? ORDER BY id DESC LIMIT ?')
+      .all(since.toISOString(), limit) as unknown as { role: ChatTurn['role']; text: string; tainted: number; at: string }[];
+    return rows.reverse().map((r) => ({ role: r.role, text: r.text, ...(r.tainted === 1 ? { tainted: true } : {}), at: new Date(r.at) }));
   }
 
   addProposal(p: Proposal): void {
@@ -620,6 +777,72 @@ export class Store {
   /** Open work nobody touched since `before` is dropped, so the list cannot grow for ever. */
   pruneTasks(before: Date): number {
     return Number(this.db.prepare('DELETE FROM tasks WHERE updated < ?').run(before.toISOString()).changes);
+  }
+
+  /** Sprint 5. Returns the new watcher's id. Ids are never used twice. */
+  addWatcher(w: Pick<Watcher, 'kind' | 'look' | 'tellIf' | 'everyHours' | 'until' | 'created' | 'outside'> & { lastChecked?: Date }): number {
+    const r = this.db
+      .prepare("INSERT INTO watchers (kind, look, tell_if, every_hours, until, created, last_checked, status, outside) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)")
+      .run(w.kind, noNul(JSON.stringify(w.look)), noNul(w.tellIf), w.everyHours, w.until.toISOString(), w.created.toISOString(), w.lastChecked?.toISOString() ?? null, w.outside ? 1 : 0);
+    return Number(r.lastInsertRowid);
+  }
+
+  /** Every watcher kept, oldest first. With a status, only those. */
+  watchers(status?: Watcher['status']): Watcher[] {
+    const rows = (status ? this.db.prepare('SELECT * FROM watchers WHERE status = ? ORDER BY id').all(status) : this.db.prepare('SELECT * FROM watchers ORDER BY id').all()) as unknown as WatcherRow[];
+    return rows.map(toWatcher);
+  }
+
+  getWatcher(id: number): Watcher | undefined {
+    const r = this.db.prepare('SELECT * FROM watchers WHERE id = ?').get(id) as unknown as WatcherRow | undefined;
+    return r ? toWatcher(r) : undefined;
+  }
+
+  /** Changes the given parts of one watcher. With `from`, only while it still has that status: true when it was changed. */
+  changeWatcher(id: number, c: WatcherChange, from?: Watcher['status']): boolean {
+    const set: string[] = [];
+    const values: (string | number | null)[] = [];
+    const put = (column: string, value: string | number | null) => (set.push(`${column} = ?`), values.push(value));
+    if (c.lastChecked !== undefined) put('last_checked', c.lastChecked.toISOString());
+    if (c.lastTried !== undefined) put('last_tried', c.lastTried === null ? null : c.lastTried.toISOString());
+    if (c.note !== undefined) put('note', noNul(c.note));
+    if (c.fails !== undefined) put('fails', c.fails);
+    if (c.failTold !== undefined) put('fail_told', c.failTold ? 1 : 0);
+    if (c.status !== undefined) put('status', c.status);
+    if (c.alert !== undefined) put('alert', c.alert === null ? null : noNul(c.alert));
+    if (c.mail !== undefined) put('mail', noNul(c.mail));
+    if (set.length === 0) return false;
+    const r = this.db.prepare(`UPDATE watchers SET ${set.join(', ')} WHERE id = ?${from ? ' AND status = ?' : ''}`).run(...values, id, ...(from ? [from] : []));
+    return Number(r.changes) === 1;
+  }
+
+  deleteWatcher(id: number): void {
+    this.db.prepare('DELETE FROM watchers WHERE id = ?').run(id);
+  }
+
+  /**
+   * Sprint 6, milestone 3 (S6-V1): the saved logins. The password is kept only as the vault encrypted it
+   * (src/vault.ts); nothing here reads it in clear. Saving under a site that has one replaces it.
+   */
+  putLogin(site: string, user: string, secret: string, created: Date): void {
+    this.db
+      .prepare('INSERT INTO logins (site, user, secret, created) VALUES (?, ?, ?, ?) ON CONFLICT(site) DO UPDATE SET user = excluded.user, secret = excluded.secret, created = excluded.created')
+      .run(site, noNul(user), secret, created.toISOString());
+  }
+
+  /** Every saved login, by site name, without its password. */
+  logins(): { site: string; user: string; created: Date }[] {
+    const rows = this.db.prepare('SELECT site, user, created FROM logins ORDER BY site').all() as unknown as { site: string; user: string; created: string }[];
+    return rows.map((r) => ({ site: r.site, user: r.user, created: new Date(r.created) }));
+  }
+
+  /** One login with its encrypted password, for the vault only. */
+  loginRow(site: string): { site: string; user: string; secret: string } | undefined {
+    return this.db.prepare('SELECT site, user, secret FROM logins WHERE site = ?').get(site) as { site: string; user: string; secret: string } | undefined;
+  }
+
+  deleteLogin(site: string): boolean {
+    return Number(this.db.prepare('DELETE FROM logins WHERE site = ?').run(site).changes) > 0;
   }
 
   getKv(key: string): string | undefined {

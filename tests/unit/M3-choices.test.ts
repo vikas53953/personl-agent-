@@ -108,12 +108,16 @@ test('M3-C3: clean() removes CHOICES everywhere, whole or cut off', () => {
 });
 
 test('M3-C4: buttons are laid out one per option, short ones in one row, else two per row', () => {
-  assert.deepEqual(choiceRows('abcd1234', ['Yes', 'No']), [[{ label: 'Yes', data: 'ch:abcd1234:0' }, { label: 'No', data: 'ch:abcd1234:1' }]]);
+  // Sprint 4 (S4-T3): the app's own "Something else" is the last button, on a row of its own.
+  assert.deepEqual(choiceRows('abcd1234', ['Yes', 'No']), [
+    [{ label: 'Yes', data: 'ch:abcd1234:0' }, { label: 'No', data: 'ch:abcd1234:1' }],
+    [{ label: 'Something else', data: 'ch:abcd1234:2' }],
+  ]);
   assert.deepEqual(
     choiceRows('abcd1234', OPTIONS).map((r) => r.map((b) => b.label)),
-    [['Tonight 8 pm', 'Tomorrow 9 am'], ['Saturday 10 am']],
+    [['Tonight 8 pm', 'Tomorrow 9 am'], ['Saturday 10 am'], ['Something else']],
   );
-  assert.equal(choiceRows('abcd1234', ['a', 'b', 'c', 'd']).length, 2);
+  assert.equal(choiceRows('abcd1234', ['a', 'b', 'c', 'd']).length, 3);
   for (const b of choiceRows('abcd1234', OPTIONS).flat()) assert.ok(Buffer.byteLength(b.data) <= 64 && /^[\w:.-]+$/.test(b.data));
 });
 
@@ -130,14 +134,15 @@ test('M3-C6: a question from his own words goes out with its answers as buttons;
   const a = await asked(s);
   assert.equal(a.m.text, Q);
   assert.equal(a.m.buttons, undefined, 'choices must use buttonRows');
-  assert.deepEqual(s.channel.buttonsOf(a.m).map((b) => b.label), OPTIONS);
+  // Sprint 4 (S4-T3): his answers, then the app's own "Something else".
+  assert.deepEqual(s.channel.buttonsOf(a.m).map((b) => b.label), [...OPTIONS, 'Something else']);
   for (const [i, d] of a.data.entries()) assert.match(d, new RegExp(`^ch:[0-9a-f]{8}:${i}$`));
   assert.equal(s.store.pendingJobs().length, 0);
   const last = s.store.recentMessages(2);
   assert.deepEqual(last.at(-1), { role: 'assistant', text: Q });
   // Kept app-side: the options, never trusted from a tap.
   const kept = JSON.parse(s.store.getKv(CHOICES_KEY)!) as { options: string[]; messageId: string }[];
-  assert.deepEqual(kept.at(-1)!.options, OPTIONS);
+  assert.deepEqual(kept.at(-1)!.options, [...OPTIONS, 'Something else']);
   assert.equal(kept.at(-1)!.messageId, a.id);
 });
 
@@ -355,7 +360,8 @@ test('M3-C24: data the app never made, a wrong token or an index out of range: d
   for (const d of ['ch:', 'ch:zz', `ch:${token}`, `ch:${token}:x`, `ch:${token}:10`, `ch:${token.toUpperCase()}:0`]) {
     await s.channel.press(d, OWNER, OWNER, a.id);
   }
-  await s.channel.press(`ch:${token}:3`, OWNER, OWNER, a.id);
+  // Index 3 is the app's own "Something else" since Sprint 4 (S4-T3), so the first index out of range is 4.
+  await s.channel.press(`ch:${token}:4`, OWNER, OWNER, a.id);
   await s.channel.press('ch:00000000:0', OWNER, OWNER, a.id);
   assert.equal(modelCalls(s.brain), calls);
   assert.equal(s.channel.acks.length, 8, 'every tap of his is answered');

@@ -130,6 +130,15 @@ export function cleanName(name: string | undefined): string {
   return [...n].slice(0, NAME_MAX).join('') || 'file';
 }
 
+/**
+ * A file's name as it is given to a chat app and kept in the history: letters, digits and marks of any script
+ * (LB4: a name in Devanagari or Gurmukhi stays a name), spaces and "_ . -". Everything else becomes "_": a path
+ * part, a control character, a character that turns the reading direction round. Joiners that show nothing are dropped.
+ */
+export function plainName(name: string): string {
+  return name.replace(/[\u200c\u200d]/g, '').replace(/[^\p{L}\p{M}\p{N}_.\- ]/gu, '_');
+}
+
 /** His stored line with every file name taken out of its labels: the name is the file maker's text, not his. */
 export function unnamed(text: string): string {
   return text.replace(/\[(PDF|file): [^\]]*\]/g, (_, kind: string) => (kind === 'PDF' ? '[PDF]' : '[file]'));

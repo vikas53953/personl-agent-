@@ -413,7 +413,8 @@ test('F-3c: a question with answer buttons', async () => {
   await t.app.enqueue(say('get me a drink'));
   const out = t.sent().slice(before);
   assert.equal(out.length, 1, 'the question is the only message of that turn');
-  assert.deepEqual(t.channel.buttonsOf(out[0]).map((b) => b.label), ['Tea', 'Coffee']);
+  // Sprint 4 (S4-T3): the app adds "Something else" as the last button.
+  assert.deepEqual(t.channel.buttonsOf(out[0]).map((b) => b.label), ['Tea', 'Coffee', 'Something else']);
   await passedBy(t, j, job, id, (x) => x.endsWith(': Tea or coffee?'));
 });
 

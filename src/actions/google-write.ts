@@ -176,6 +176,30 @@ export function eventWhen(p: EventPayload): string {
   return `${longDay(start, p.tz)}, ${formatTime(start, p.tz)} to ${to} ${zone}`;
 }
 
+/** S5-R1: "Dentist, Fri 18 Dec, 5:00 pm", or "Audit week, Fri 18 Dec, all day": what an approved event card says was added. */
+export function eventShort(p: EventPayload): string {
+  const at = p.date ? wallToUtc(parseLocal(`${p.date}T12:00`)!, p.tz) : wallToUtc(parseLocal(p.start ?? '')!, p.tz);
+  const day = formatWhen(at, p.tz).split(',')[0] ?? '';
+  return `${p.title}, ${day}, ${p.date ? 'all day' : formatTime(at, p.tz)}`;
+}
+
+/**
+ * S5-R1: the event's own link as Google gave it, only when it is a plain https address on Google Calendar
+ * (calendar.google.com, or www.google.com under /calendar). Anything else is left out, never shown.
+ */
+export function calendarLink(v: unknown): string | undefined {
+  if (typeof v !== 'string' || v.length > 500 || /[\s<>"'`\\\u0000-\u001f\u007f]|%2e/i.test(v)) return undefined;
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    return undefined;
+  }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port) return undefined;
+  const ok = u.hostname === 'calendar.google.com' || (u.hostname === 'www.google.com' && /^\/calendar(\/|$)/.test(u.pathname));
+  return ok ? u.href : undefined;
+}
+
 /** S2-M9: the line for an address never approved before. */
 export const FIRST_MAIL = 'First mail from me to this address.';
 

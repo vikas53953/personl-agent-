@@ -522,7 +522,8 @@ test('H-30: a question goes out with tap-to-answer buttons, and a tap is taken a
   await app.enqueue(say('i need to study both'));
   assert.deepEqual(texts(), ['two things on your plate', 'which one first?']);
   const q = channel.sent.at(-1)!;
-  assert.deepEqual(q.buttonRows?.flat().map((b) => b.label), ['Azure', 'Fortinet']);
+  // Sprint 4 (S4-T3): the app adds "Something else" as the last button.
+  assert.deepEqual(q.buttonRows?.flat().map((b) => b.label), ['Azure', 'Fortinet', 'Something else']);
 });
 
 test('H-31: answers that cannot be buttons are refused to the brain, and no buttons go out beside other people\'s text', async () => {

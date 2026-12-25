@@ -149,6 +149,9 @@ function busy(data: string): { working: boolean; at: number } | undefined {
  * seconds in which quick lines are still read as one, and nothing has been sent for a moment. A bot that does not
  * say (an older build) is given the long quiet wait instead. Never longer than ANSWER_MAX_MS.
  */
+/** The data folders of trial bots that have written their trial-busy note at least once. */
+const spoke = new Set<string>();
+
 async function rest(tg: Standin, data: string): Promise<'rested' | 'gave up'> {
   const start = Date.now();
   let calm = 0;
@@ -157,12 +160,14 @@ async function rest(tg: Standin, data: string): Promise<'rested' | 'gave up'> {
     const now = Date.now();
     const quiet = now - tg.lastCall;
     const b = busy(data);
+    // Once the bot has said whether it works, a read that finds its note half written is not a bot that does not say.
+    if (b !== undefined) spoke.add(data);
     // The bot's word counts only when it is fresh and was written well after his last line: a bot whose
     // process is too busy to write (a loaded PC) is still working, whatever its last note said.
     const atRest = b !== undefined && !b.working && now - b.at < 1500 && b.at - tg.lastSaid >= SETTLE_MS && quiet >= QUIET_MS;
     calm = atRest ? calm + 1 : 0;
     if (calm >= 4) return 'rested';
-    if (b === undefined && tg.answered() && quiet >= REST_MS) return 'rested';
+    if (b === undefined && !spoke.has(data) && tg.answered() && quiet >= REST_MS) return 'rested';
     if (now - start > ANSWER_MAX_MS) return 'gave up';
   }
 }
@@ -410,7 +415,12 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     await stopBot(bot);
     tg.stop();
     recorders++;
-    rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+    try {
+      rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+    } catch (e) {
+      // A folder that cannot be removed yet (a browser still holding its profile) must not cost the chat that was recorded.
+      console.error(`  the trial's data folder was left behind: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`);
+    }
   }
 }
 

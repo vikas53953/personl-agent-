@@ -747,7 +747,7 @@ test('P-18 (D4, T4): after a restart the bot reads on from where it stood, so wh
   await withTelegram(
     (c, n) => (c.method === 'getMe' ? { ok: true, result: {} } : n === 2 ? { ok: true, result: [text(41, 'before the stop')] } : 'hang'),
     async (calls) => {
-      const t = new TelegramAdapter('TEST-TOKEN', undefined, undefined, undefined, pos);
+      const t = new TelegramAdapter('TEST-TOKEN', undefined, undefined, { position: pos });
       await t.start(async (m) => void got.push(m.text));
       await tick(50);
       t.stop();
@@ -758,7 +758,7 @@ test('P-18 (D4, T4): after a restart the bot reads on from where it stood, so wh
   await withTelegram(
     (c, n) => (c.method === 'getMe' ? { ok: true, result: {} } : n === 2 ? { ok: true, result: [text(42, 'sent while it was off')] } : 'hang'),
     async (calls) => {
-      const t = new TelegramAdapter('TEST-TOKEN', undefined, undefined, undefined, pos);
+      const t = new TelegramAdapter('TEST-TOKEN', undefined, undefined, { position: pos });
       await t.start(async (m) => void got.push(m.text));
       await tick(50);
       t.stop();

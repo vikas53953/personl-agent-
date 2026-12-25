@@ -1,8 +1,14 @@
+import { Traps } from './traps.js';
+import { FileFeed, FreeFeed, shownSymbol } from './price-feed.js';
+import { TrapWatch } from './trap-watch.js';
+import { Dashboard } from './dashboard.js';
 import { allGone } from './agent/off-thread.js';
 import { procNotes, spareCounts, stopWarming } from './agent/claude-proc.js';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { dataPaths, loadConfig, loadEnv } from './config.js';
+import { dataPaths, loadConfig, loadEnv, vaultPage } from './config.js';
+import { Vault } from './vault.js';
+import { extrasFrom, leftOut } from './extras.js';
 import { Store } from './store.js';
 import { App } from './app.js';
 import { ALIVE_ON, FEEL_ON, POKE_ON } from './feel.js';
@@ -12,7 +18,8 @@ import { ClaudeCodeReader } from './agent/reader.js';
 import { ClaudeCodeReactor } from './agent/reactor.js';
 import { Scheduler } from './scheduler.js';
 import { TelegramAdapter, telegramApi } from './channels/telegram.js';
-import { GoogleAuth } from './google/oauth.js';
+import { ERRAND_SCOPES, GoogleAuth } from './google/oauth.js';
+import { ErrandMail } from './errand-mail.js';
 import { BriefWriter } from './brief.js';
 import { takeLock } from './lock.js';
 import { findClaude } from './agent/find-claude.js';
@@ -24,9 +31,14 @@ import { baileysBackend } from './channels/whatsapp/baileys-socket.js';
 import { sweepVoiceTemp, voiceFromSettings, voiceSettings, voiceTmpDir } from './voice/voice.js';
 import { imessageRoute } from './channels/imessage/backend.js';
 import { Friend } from './followups.js';
+import { Watchers } from './watchers.js';
+import { Receipts, forgetReceipts } from './receipts.js';
 import { sweepTemp } from './temp-sweep.js';
 import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
+import { browserPrinter } from './pdf.js';
+import { errandBrowser } from './errand/errand.js';
+import { ErrandRunner } from './errand/runner.js';
 import { WarmBrowser } from './warm-browser.js';
 import { telegramPosition } from './work.js';
 
@@ -55,6 +67,10 @@ async function main(): Promise<void> {
   process.on('exit', lock.release);
   const config = loadConfig();
   const store = new Store(config.dbPath);
+  // The chat-feel features of Sprints 4 and 5 are off unless AGENT_EXTRAS in .env names them (src/extras.ts): the owner's
+  // locked chat style was set on the build without them. Errands, logins and Jigri's own mail address are not among them.
+  const { on: extras, unknown: unknownExtras } = extrasFrom(process.env.AGENT_EXTRAS);
+  if (unknownExtras.length) console.error(`AGENT_EXTRAS names something this build does not have: ${unknownExtras.join(', ')}. It was left out.`);
   // S3-V10: a voice note's WAV left by a crash is deleted at every start.
   const tmpDir = voiceTmpDir(config.dataDir);
   sweepVoiceTemp(tmpDir);
@@ -67,9 +83,9 @@ async function main(): Promise<void> {
       watch?.onTelegramLog(line);
     },
     (detail) => store.audit('drop', detail),
-    telegramApi(process.env.AGENT_TELEGRAM_API),
+    // Sprint 5 (S5-F5), with the extra "nudge": his reactions reach the app, so a thumbs-down on a line sent on its own means fewer of that kind.
     // Persistence: where reading stood is kept, so an update handed on before a stop is not handed on again after it.
-    telegramPosition(store, undefined, config.telegramToken),
+    { reactions: extras.nudge, api: telegramApi(process.env.AGENT_TELEGRAM_API), position: telegramPosition(store, undefined, config.telegramToken) },
   );
   const brain =
     config.brain === 'api'
@@ -104,12 +120,15 @@ async function main(): Promise<void> {
   // Normal chat runs at AGENT_EFFORT; a picture the brain asks more thinking time for runs at AGENT_EFFORT_DEEP; research, a plan or a hard question at AGENT_EFFORT_HARD (default high; his pick E3, 21 Dec).
   // 19 Dec (page v10, G5; his pick, relayed): medium by default. A picture came in 53 to 55 s at medium and 104 to 123 s at high on his PC, complete at both. AGENT_EFFORT_DEEP=high = as before.
   const deepEffort = process.env.AGENT_EFFORT_DEEP?.trim() || 'medium';
-  const hands = config.brain === 'plan' && process.env.AGENT_HANDS?.trim() !== '0' ? new AgentBrain(config.model, config.effort, undefined, true, undefined, deepEffort) : undefined;
+  // Sprint 6, milestone 4: its own mail address (below) is on with Google only with AGENT_ERRAND_MAIL=1 (off by default since 25 Dec 2026: not in the first combined release); the brain's read_mail then has its box.
+  const errandMailOn = Boolean(google) && process.env.AGENT_ERRAND_MAIL?.trim() === '1';
+  const hands = config.brain === 'plan' && process.env.AGENT_HANDS?.trim() !== '0' ? new AgentBrain(config.model, config.effort, undefined, true, undefined, deepEffort, undefined, undefined, errandMailOn) : undefined;
   // M11: texting like Poke. AGENT_POKE=0 goes back to the look before it.
   // 18 Dec (page v10): no eyes on every message, the brain's own reaction tapped as it starts to write. AGENT_ALIVE=0 goes back to M11 as it was.
   const feel = process.env.AGENT_POKE?.trim() === '0' ? FEEL_ON : process.env.AGENT_ALIVE?.trim() === '0' ? POKE_ON : ALIVE_ON;
   if (hands) hands.poke = feel.poke === true;
   if (hands) hands.lead = feel.lead === true;
+  if (hands) hands.without = leftOut(extras);
   // 18 Dec (page v10, G5): 2 to 4 s sooner per answer. AGENT_EARLY_END=0 waits for Claude Code's own closing line, as before.
   if (hands) hands.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
   if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
@@ -137,13 +156,58 @@ async function main(): Promise<void> {
   // With one reaction per message (feel.oneReaction) there is no second model to ask, so none is started.
   const reactor = config.brain === 'plan' && !feel.oneReaction ? new ClaudeCodeReactor(process.env.AGENT_REACT_MODEL?.trim() || 'haiku', undefined, true) : undefined;
   const friend = new Friend(store, config.timeZone, clock, writer);
+  // Sprint 5, milestone 2 (CR-9): watchers and calendar clash flags. Only with the plan brain, like web search and
+  // Google: its checks read the web and his mail, and the judge of what came back is the brain with its tools off.
+  // The app and the scheduler share the one object. AGENT_WATCHERS=0 in .env leaves them out.
+  const watchers = extras.watch && config.brain === 'plan' && process.env.AGENT_WATCHERS?.trim() !== '0' ? new Watchers(store, config.timeZone, clock, writer, { reader, google }) : undefined;
+  // Sprint 5, milestone 3 (CR-10, S5-R2): after a mail he approved went out, his inbox is looked at five times in the next day
+  // for Gmail's own failure notice in the mail's thread, read only, and a correction in fixed words goes out once per address. Needs Google, so only with the plan
+  // brain. The app and the scheduler share the one object. AGENT_RECEIPTS=0 in .env leaves the checks out.
+  const receipts = extras.receipts && google && process.env.AGENT_RECEIPTS?.trim() !== '0' ? new Receipts(store, config.timeZone, clock, google) : undefined;
+  // Switched off (or no Google): mails left waiting by an earlier start are forgotten, so their addresses do not stay.
+  if (!receipts) forgetReceipts(store);
+  // 19 Dec (page v10: C4 trap and poll, G14 dashboard brief, G16 price traps; his picks of 19 Dec). AGENT_TRAPS=0 goes back to
+  // how it was: follow-ups and check-ins sent on their own, the brief as a short text, no price traps.
+  const trapsOn = hands !== undefined && process.env.AGENT_TRAPS?.trim() !== '0';
+  // The shared verification script hands its trial bot a price file, so a level can break at a known second. Never on the live bot.
+  const trialPrices = process.env.AGENT_TELEGRAM_API?.trim() ? process.env.AGENT_TRIAL_PRICES?.trim() : undefined;
+  const feed = !trapsOn ? undefined : trialPrices ? new FileFeed(trialPrices, clock) : new FreeFeed(fetch, clock);
+  const traps = trapsOn ? new Traps(store, feed, clock, shownSymbol) : undefined;
+  if (trapsOn) friend.checkins = false;
   // Working folders left in the temp folder by earlier starts are cleared, a little after start so it never slows the first message.
   setTimeout(() => {
     const n = sweepTemp();
     if (n > 0) store.audit('job', `temp: ${n} old working folder(s) removed`);
   }, 30_000).unref();
   const browser = findBrowser();
-  if (hands && !browser) console.error('No Edge or Chrome found: pictures are off. Set AGENT_BROWSER in .env to the browser program to turn them on.');
+  if (hands && !browser) console.error('No Edge or Chrome found: pictures and PDFs are off. Set AGENT_BROWSER in .env to the browser program to turn them on.');
+  // Sprint 6, milestone 2 (CR-12): errands. A site opened and operated by a second Claude process (the runner) in a locked
+  // browser of the app's own, a new profile under the data folder for every errand. Only with the brain with tools and a
+  // browser on the PC. AGENT_ERRANDS=0 in .env leaves them out. The runner runs at the brain's normal effort.
+  const errandsSwitch = process.env.AGENT_ERRANDS?.trim() !== '0';
+  const errands =
+    hands && browser && errandsSwitch
+      ? { browser: errandBrowser({ profileDir: join(config.dataDir, 'errand-profile'), bin: browser }), runner: new ErrandRunner(config.model, config.effort, undefined, undefined, [], config.timeZone), writer }
+      : undefined;
+  const errandsOff = errands ? undefined : !errandsSwitch ? 'errands are switched off in this setup' : !browser ? 'no browser was found on the PC' : 'errands need the brain with tools';
+  // Sprint 6, milestone 3 (CR-13): saved logins. The vault's key file is made only when the first login is saved.
+  // AGENT_VAULT_PAGE is the published secure page (docs/SETUP-VAULT.md); without it logins are typed at the PC
+  // with npm run agent:login. Only with AGENT_LOGINS=1 in .env (off by default since 25 Dec 2026: not in the first combined release).
+  // A wrong AGENT_VAULT_PAGE never stops the bot: logins by page are off, and the audit and the console say why.
+  let page: string | undefined;
+  try {
+    page = vaultPage(process.env.AGENT_VAULT_PAGE);
+  } catch (e) {
+    const why = e instanceof Error ? e.message : 'AGENT_VAULT_PAGE is not usable';
+    store.audit('login', `secure page off: ${why}`);
+    console.error(`${why} Logins by the secure page are off; they can be typed at the PC.`);
+  }
+  // Sprint 6, milestone 4 (CR-14): Jigri's own mail address, "+jigri" on his own Gmail until he connects a mailbox of its own
+  // with /connect errands (a second sign-in, read only, with its own keys). Needs Google, so only with the plan brain. The app
+  // and the scheduler share the one object. AGENT_ERRAND_MAIL=0 in .env leaves it out.
+  const errandBox = google && process.env.AGENT_ERRAND_MAIL?.trim() === '1' ? new GoogleAuth(store, config.googleClientId, config.googleClientSecret, undefined, undefined, { prefix: 'errandbox', read: ERRAND_SCOPES, markEnd: true }) : undefined;
+  const errandMail = errandBox ? new ErrandMail(store, google, errandBox, config.timeZone) : undefined;
+  const logins = process.env.AGENT_LOGINS?.trim() === '1' ? { vault: new Vault(store, join(config.dataDir, 'vault.key')), page } : undefined;
   // 18 Dec (page v10, G5): one browser is kept running for pictures. AGENT_WARM_BROWSER=0 starts one per drawing, as before.
   // On Windows it is off unless AGENT_WARM_BROWSER=1: measured on the owner's PC (runs 5 to 18) the kept browser never drew a picture
   // there, and starting it is done by the bot itself, which stood still for it (21 Dec).
@@ -169,9 +233,31 @@ async function main(): Promise<void> {
     friend,
     hands,
     picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`)) : undefined,
+    // Sprint 5, milestone 4 (CR-11): a long result as a PDF, printed by the same browser under the same lock as a picture.
+    pdf: extras.pdf && browser ? browserPrinter(browser) : undefined,
+    traps,
+    feed,
+    poll: trapsOn,
     // The check of his own words is asked for beside every message of his, so a reminder does not wait for it (one more small model call per message).
     // AGENT_EARLY_CHECK=0 asks for it only when a reminder or memory change is on its way: fewer calls on his plan, a few seconds slower then.
     earlyCheck: process.env.AGENT_EARLY_CHECK?.trim() !== '0',
+    // Sprint 4: a welcome after pairing, and one nudge the next day if he has not written.
+    welcome: extras.welcome,
+    // What of Sprints 4 and 5 is switched off changes nothing that was there before it.
+    without: leftOut(extras),
+    // Sprint 5, milestone 1: one line the next day about a question or card he left open, and his thumbs on such lines.
+    leftOpen: extras.nudge,
+    // Sprint 5, milestone 2: "tell me when ..." watchers, checked every few hours, and a heads-up when two events overlap.
+    watchers,
+    // Sprint 5, milestone 3: a mail that comes back undelivered gets one correction, by itself.
+    receipts,
+    // Sprint 6, milestone 2: errands, or why there are none.
+    errands,
+    errandsOff,
+    // Sprint 6, milestone 3: saved logins (/logins, save_login, use_login in an errand).
+    logins: logins ? { vault: logins.vault, ...(logins.page ? { page: logins.page } : {}) } : undefined,
+    // Sprint 6, milestone 4: its own mail address (/errandmail, /connect errands, read_my_mail in an errand).
+    errandMail,
   });
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,
@@ -179,7 +265,21 @@ async function main(): Promise<void> {
   });
   const deadman = new DeadMan(config.deadmanUrl);
   // Through the app's own way out, so a reminder that comes due while a job runs is known to sit below that job's status line.
-  const scheduler = new Scheduler(store, app.outbound, config.timeZone, clock, google, brief, { buttons: true }, friend);
+  const dashboard = trapsOn ? new Dashboard(store, writer, config.timeZone, clock, { reader, google, traps, shown: shownSymbol, picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`)) : undefined }) : undefined;
+  app.dashboard = dashboard;
+  const scheduler = new Scheduler(
+    store,
+    app.outbound,
+    config.timeZone,
+    clock,
+    google,
+    brief,
+    { buttons: true, poll: trapsOn, ...(traps ? { traps: new TrapWatch(store, traps, config.timeZone, shownSymbol, clock) } : {}), ...(dashboard ? { dashboard } : {}) },
+    friend,
+    watchers,
+    receipts,
+    errandMail,
+  );
 
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();
@@ -222,11 +322,17 @@ async function main(): Promise<void> {
     channels.stop(); // take no new messages, on Telegram or WhatsApp
     scheduler.stop();
     friend.stop(); // a check-in being written is not sent
+    watchers?.stop(); // a watcher's check being made is given up; it runs again after the next start
+    receipts?.stop(); // an inbox check being made is given up; it runs again after the next start
+    errandMail?.stop(); // a look for new mail at its own address is given up; it runs again after the next start
     watch?.stop();
     deadman.stop();
+    // S6-E8: an errand's runner and browser end now (the runner's process tree ended, the browser closed, their folders
+    // removed) and the app waits for that before it leaves; after the restart one line says it was cut off.
+    const errandDown = app.stopErrand().catch(() => undefined);
     // A message already taken from Telegram will not be sent again, so it is answered before leaving, within reason.
     const wait = new Promise((r) => setTimeout(r, 20_000));
-    void Promise.race([app.idle(), wait]).finally(() => {
+    void Promise.race([Promise.all([app.idle(), errandDown]), wait]).finally(() => {
       // Work of his still running stays on record: the next start carries it on (src/work.ts).
       app.freeze();
       if (brain instanceof ClaudeCodeBrain) brain.close();

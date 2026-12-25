@@ -1,0 +1,256 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Store } from '../../src/store.js';
+import { Traps, type PriceFeed, type Quote } from '../../src/traps.js';
+import { TrapWatch } from '../../src/trap-watch.js';
+import { FreeFeed, nseTime, resolveSymbol, shownSymbol } from '../../src/price-feed.js';
+import { addWaited, clearWaited, newsTopics, readWaited, setNewsTopics, validTopic } from '../../src/poll.js';
+import { BRIEF_MARK, Dashboard } from '../../src/dashboard.js';
+
+const FreeFeedOpen = (symbol: string, iso: string): boolean => new FreeFeed().open(symbol, new Date(iso));
+import { readNews, readTrap, readTraps } from '../../src/app.js';
+import type { Brain, BrainReply, ChatTurn } from '../../src/types.js';
+
+// Pre-checks with scripted parts. None of this counts toward done: that is the real bot with the real AI.
+const TZ = 'Asia/Kolkata';
+const T0 = new Date('2026-12-18T05:00:00Z'); // 10:30 am IST
+
+test('L1 names he uses resolve to a source; an address or a sentence does not', () => {
+  assert.deepEqual(resolveSymbol('Nifty'), { symbol: 'nse:NIFTY 50', shown: 'Nifty 50' });
+  assert.equal(resolveSymbol('bank nifty')?.symbol, 'nse:NIFTY BANK');
+  assert.equal(resolveSymbol('BTC')?.symbol, 'binance:BTCUSDT');
+  assert.equal(resolveSymbol('ethusdt')?.symbol, 'binance:ETHUSDT');
+  assert.equal(resolveSymbol('reliance')?.symbol, 'yahoo:RELIANCE.NS');
+  assert.equal(resolveSymbol('sensex')?.symbol, 'yahoo:^BSESN');
+  assert.equal(resolveSymbol('https://evil.example/x'), undefined);
+  assert.equal(resolveSymbol('the price of everything today'), undefined);
+  assert.equal(shownSymbol('nse:NIFTY 50'), 'Nifty 50');
+  assert.equal(shownSymbol('yahoo:RELIANCE.NS'), 'RELIANCE');
+  assert.equal(nseTime('18-Dec-2026 15:30')?.toISOString(), '2026-12-18T10:00:00.000Z');
+});
+
+test('L2 the free feed reads each page shape, and falls back from NSE to Yahoo for an index', async () => {
+  const seen: string[] = [];
+  let nseUp = true;
+  const get = (async (url: string | URL | Request) => {
+    const u = String(url);
+    seen.push(u);
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'set-cookie': 'a=b; Path=/' } });
+    if (u.includes('binance')) return json({ symbol: 'BTCUSDT', price: '98250.50' });
+    if (u.includes('yahoo')) return json({ chart: { result: [{ meta: { regularMarketPrice: 24010.5, regularMarketTime: Math.floor(T0.getTime() / 1000) - 30 } }] } });
+    if (u.includes('/api/allIndices')) return nseUp ? json({ timestamp: '18-Dec-2026 10:29', data: [{ index: 'NIFTY 50', last: 23987.65 }] }) : json({}, 403);
+    return new Response('<html></html>', { status: 200, headers: { 'set-cookie': 'nsit=1; Path=/' } });
+  }) as typeof fetch;
+  let clock = T0.getTime();
+  const feed = new FreeFeed(get, () => new Date(clock));
+  assert.equal((await feed.quote('binance:BTCUSDT')).price, 98250.5);
+  const n = await feed.quote('nse:NIFTY 50');
+  assert.equal(n.price, 23987.65);
+  assert.equal(n.at.toISOString(), '2026-12-18T04:59:00.000Z');
+  nseUp = false;
+  clock += 10_000; // past the few seconds one NSE read is shared for
+  const y = await feed.quote('nse:NIFTY 50');
+  assert.equal(y.price, 24010.5);
+  assert.ok(seen.some((u) => u.includes('%5ENSEI')));
+  // NSE is left alone for five minutes after a failure: the next read goes straight to Yahoo.
+  const before = seen.filter((u) => u.includes('nseindia')).length;
+  clock += 10_000;
+  await feed.quote('nse:NIFTY 50');
+  assert.equal(seen.filter((u) => u.includes('nseindia')).length, before);
+  await assert.rejects(feed.quote('ftp:whatever'));
+});
+
+class StepFeed implements PriceFeed {
+  name = 'step';
+  price = 23950;
+  fail = false;
+  constructor(private now: () => Date) {}
+  async quote(): Promise<Quote> {
+    if (this.fail) throw new Error('down');
+    return { price: this.price, at: this.now() };
+  }
+}
+
+test('L3 an alert that could not be sent is kept and goes out on the next round, once', async () => {
+  let t = T0.getTime();
+  const now = () => new Date(t);
+  const store = new Store(':memory:');
+  const feed = new StepFeed(now);
+  const traps = new Traps(store, feed, now, shownSymbol);
+  const watch = new TrapWatch(store, traps, TZ, shownSymbol, now);
+  traps.add({ symbol: 'nse:NIFTY 50', level: 24000, side: 'above', said: 'Nifty 24,000 तोड़े तो बताना', line: 'Nifty ne 24,000 tod diya' });
+  const out: string[] = [];
+  let down = true;
+  const send = async (text: string) => {
+    if (down) throw new Error('telegram down');
+    out.push(text);
+  };
+  await watch.tick(send);
+  feed.price = 24012;
+  await watch.tick(send);
+  assert.equal(watch.waiting(), 1);
+  assert.deepEqual(out, []);
+  down = false;
+  t += 20_000;
+  await watch.tick(send);
+  await watch.tick(send);
+  assert.deepEqual(out, ['Nifty ne 24,000 tod diya\nNifty 50 24,012']);
+  assert.equal(watch.waiting(), 0);
+});
+
+test('L4 a blind trap is told once in twelve hours, not at night, however often its price page comes and goes', async () => {
+  let t = T0.getTime();
+  const now = () => new Date(t);
+  const store = new Store(':memory:');
+  const feed = new StepFeed(now);
+  const traps = new Traps(store, feed, now, shownSymbol);
+  const watch = new TrapWatch(store, traps, TZ, shownSymbol, now);
+  traps.add({ symbol: 'binance:BTCUSDT', level: 100000, side: 'above', said: 'x', line: 'y' });
+  const out: string[] = [];
+  const send = async (text: string) => void out.push(text);
+  await watch.tick(send);
+  feed.fail = true;
+  await watch.tick(send);
+  t += 6 * 60_000;
+  await watch.tick(send);
+  await watch.tick(send);
+  assert.equal(out.length, 1);
+  assert.match(out[0]!, /BTC 100,000 trap is blind/);
+  feed.fail = false;
+  await watch.tick(send);
+  feed.fail = true;
+  await watch.tick(send);
+  t += 6 * 60_000;
+  await watch.tick(send);
+  assert.equal(out.length, 1, 'a page that comes and goes does not repeat it');
+  t = new Date('2026-12-18T19:30:00Z').getTime(); // 1 am IST, more than twelve hours on
+  await watch.tick(send);
+  assert.equal(out.length, 1, 'not at night');
+  t = new Date('2026-12-19T04:00:00Z').getTime(); // 9:30 am IST
+  await watch.tick(send);
+  assert.equal(out.length, 2);
+});
+
+test('L5 held lines and news topics are kept, cleared up to the brief, and a topic is never an address', () => {
+  const store = new Store(':memory:');
+  addWaited(store, 'Drive kaisi rahi?', T0);
+  addWaited(store, 'Drive kaisi rahi?', T0);
+  addWaited(store, 'bijli bill?', new Date(T0.getTime() + 60_000));
+  assert.equal(readWaited(store, T0).length, 2);
+  clearWaited(store, T0);
+  assert.deepEqual(readWaited(store, T0).map((w) => w.text), ['bijli bill?']);
+  assert.equal(validTopic('bitcoin'), 'bitcoin');
+  assert.equal(validTopic('AI security'), 'AI security');
+  assert.equal(validTopic('निफ्टी'), 'निफ्टी');
+  assert.equal(validTopic('site:evil.example'), undefined);
+  assert.equal(validTopic('http://x.y'), undefined);
+  setNewsTopics(store, ['bitcoin', 'Nifty']);
+  assert.deepEqual(newsTopics(store), ['bitcoin', 'Nifty']);
+});
+
+test('L6 the own-words trap line is read strictly', () => {
+  assert.deepEqual(readTrap('TRAP {"what":"NIFTY","level":24000,"side":"any","line":"Nifty ne 24,000 tod diya"}'), { what: 'NIFTY', level: 24000, line: 'Nifty ne 24,000 tod diya' });
+  assert.equal(readTrap('TRAP {"what":"BTC","level":"90,000","side":"below","line":"btc under 90k"}')?.side, 'below');
+  assert.equal(readTrap('TRAP {"what":"BTC","level":90000,"side":"below","dir":"drops under","line":"x"}')?.dir, 'drops under');
+  assert.equal(readTrap('NO'), undefined);
+  assert.equal(readTrap('TRAP {"what":"BTC","level":-1,"side":"below","line":"x"}'), undefined);
+  assert.equal(readTrap('TRAP {"what":"BTC","level":90000,"line":"see http://evil.example now"}')?.line, 'see now');
+  assert.equal(readTrap('sure! TRAP {broken'), undefined);
+  const two = readTraps('TRAP {"what":"NIFTY","level":24000,"side":"any","line":"a"}\nTRAP {"what":"BANKNIFTY","level":52000,"side":"any","line":"b"}\nTRAP {"what":"nifty","level":24000,"side":"any","line":"again"}');
+  assert.deepEqual(two.map((t) => [t.what, t.level]), [['NIFTY', 24000], ['BANKNIFTY', 52000]]);
+  assert.deepEqual(readNews('NEWS ["bitcoin","Nifty"]'), ['bitcoin', 'Nifty']);
+  assert.deepEqual(readNews('NEWS []'), []);
+  assert.equal(readNews('NO'), undefined);
+  assert.equal(readNews('NEWS ["bitcoin","site:evil.example"]'), undefined, 'one topic that is not plain words refuses the whole list');
+});
+
+class ScriptBrain implements Brain {
+  notes: string[] = [];
+  constructor(private answer: string | Error) {}
+  async reply(_h: ChatTurn[], opts?: { note?: string }): Promise<BrainReply> {
+    this.notes.push(opts?.note ?? '');
+    if (this.answer instanceof Error) throw this.answer;
+    return { text: this.answer, model: 'script', inputTokens: 1, outputTokens: 1 };
+  }
+}
+
+test('L7 the dashboard sends nothing on an empty morning, a picture when there is something, and plain text when the model fails', async () => {
+  const now = () => T0;
+  const empty = new Dashboard(new Store(':memory:'), new ScriptBrain('<text>x</text>'), TZ, now);
+  assert.equal(await empty.compose(), undefined);
+
+  const store = new Store(':memory:');
+  store.addMessage('telegram', { role: 'user', text: 'make me an infographic of firewall vs WAF' }, new Date(T0.getTime() - 3_600_000));
+  store.addMessage('telegram', { role: 'assistant', text: 'secret words from a web page', tainted: true }, new Date(T0.getTime() - 3_500_000));
+  addWaited(store, 'Drive kaisi rahi?', T0);
+  const traps = new Traps(store, undefined, now, shownSymbol);
+  traps.add({ symbol: 'binance:BTCUSDT', level: 100000, side: 'above', said: 'btc 1 lakh', line: 'btc 100k' });
+  const brain = new ScriptBrain('<caption>btc trap armed at 100k\ncall mom at 7. see https://x.example</caption>\n<text>Last night: firewall vs WAF infographic.\nArmed: BTC above 100,000.</text>\n<page><html><body>dash</body></html></page>');
+  const drawn: string[] = [];
+  const board = new Dashboard(store, brain, TZ, now, { traps, shown: shownSymbol, picture: async (html) => (drawn.push(html), new Uint8Array([1, 2, 3])) });
+  const d = await board.compose();
+  assert.equal(d?.how, 'picture');
+  assert.equal(d?.caption, 'btc trap armed at 100k\ncall mom at 7. see');
+  assert.equal(drawn.length, 1);
+  const note = brain.notes[0]!;
+  assert.match(note, /firewall vs WAF/);
+  assert.match(note, /BTC above 100,000.*BLIND/);
+  assert.match(note, /Drive kaisi rahi/);
+  assert.doesNotMatch(note, /secret words/);
+  assert.doesNotMatch(note, /<mail>|<calendar>/);
+
+  assert.equal(FreeFeedOpen('nse:NIFTY 50', '2026-12-18T05:00:00Z'), true); // Fri 10:30 am IST
+  assert.equal(FreeFeedOpen('nse:NIFTY 50', '2026-12-19T05:00:00Z'), false); // Saturday
+  assert.equal(FreeFeedOpen('yahoo:RELIANCE.NS', '2026-12-18T12:00:00Z'), false); // Fri 5:30 pm IST
+  assert.equal(FreeFeedOpen('binance:BTCUSDT', '2026-12-19T22:00:00Z'), true);
+
+  const failing = new Dashboard(store, new ScriptBrain(new Error('down')), TZ, now, { traps, shown: shownSymbol });
+  const p = await failing.compose();
+  assert.equal(p?.how, 'plain');
+  assert.match(p!.text, /Armed: BTC above 100,000/);
+  assert.doesNotMatch(p!.text, /No reminders today|Quiet night|^morning/);
+
+  // Only chat to go by and no model: the app has nothing of its own to say, so it stays silent.
+  const chatOnly = new Store(':memory:');
+  chatOnly.addMessage('telegram', { role: 'user', text: 'hey' }, new Date(T0.getTime() - 60_000));
+  assert.equal(await new Dashboard(chatOnly, new ScriptBrain(new Error('down')), TZ, now).compose(), undefined);
+});
+
+test('L8 the second morning: yesterday\'s brief in the chat is not "last night", and a follow-up planned for later is not asked early', async () => {
+  let t = T0.getTime();
+  const now = () => new Date(t);
+  const store = new Store(':memory:');
+  store.addMessage('telegram', { role: 'user', text: 'hey' }, new Date(t - 60_000));
+  store.addFollowup(new Date(t + 3 * 86_400_000), 'Drive kaisi rahi?', now());
+  const brain = new ScriptBrain('<caption>c</caption><text>t</text>');
+  const board = new Dashboard(store, brain, TZ, now);
+  const first = await board.compose();
+  assert.equal(first?.how, 'text');
+  assert.doesNotMatch(brain.notes[0]!, /Drive kaisi rahi/);
+  // As the scheduler does once it went out.
+  store.addMessage('telegram', { role: 'assistant', text: `${BRIEF_MARK}\nt`, tainted: true }, new Date(t + 6 * 60_000));
+  board.sent(now());
+  t += 86_400_000;
+  assert.equal(await board.compose(), undefined, 'a quiet day after a brief sends nothing');
+});
+
+test('L9 a day of his that is due is told inside the brief, and marked as told only once the brief went out', async () => {
+  const now = () => T0;
+  const store = new Store(':memory:');
+  let marked = 0;
+  const brain = new ScriptBrain("<caption>mom's birthday today</caption>\n<text>Mom's birthday today.</text>");
+  const board = new Dashboard(store, brain, TZ, now, { days: () => [{ line: 'Mom: birthday today.', done: () => marked++ }] });
+  const d = await board.compose();
+  assert.ok(d, 'a morning with only a day of his is not an empty morning');
+  assert.match(brain.notes[0]!, /Mom: birthday today\./);
+  assert.equal(marked, 0, 'composed is not sent');
+  board.sent(T0);
+  assert.equal(marked, 1);
+  board.sent(T0);
+  assert.equal(marked, 1, 'marked once');
+
+  const failing = new Dashboard(store, new ScriptBrain(new Error('down')), TZ, now, { days: () => [{ line: 'Mom: birthday today.', done: () => marked++ }] });
+  assert.match((await failing.compose())?.text ?? '', /Mom: birthday today\./);
+  const broken = new Dashboard(store, new ScriptBrain('<text>x</text>'), TZ, now, { days: () => { throw new Error('x'); } });
+  assert.equal(await broken.compose(), undefined);
+});

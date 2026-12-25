@@ -30,6 +30,25 @@ export interface InboundMessage {
   resumed?: { rowIn: boolean; tries: number; cutAt?: Date };
   /** Made by the app from his tap on a choice button: it is his answer, and never waits to be merged with what he types next. */
   viaTap?: boolean;
+  /**
+   * Sprint 5 (S5-F5): not a message but his reaction on one, as it changed. The text is then empty.
+   * The app reads it only for the lines it sent on its own; it is never a message, a run, a tool or a card.
+   */
+  reaction?: Reaction;
+  /**
+   * Sprint 6, milestone 3 (S6-V2): the data a page opened from a `web_app` keyboard button sent back (Telegram's
+   * `web_app_data` service message). Only the secure login page sends it: an encrypted block. Never a message: it
+   * goes to the login desk only, and is never kept in the chat, shown to a brain or written to the audit.
+   */
+  webAppData?: { data: string; buttonText: string };
+}
+
+export interface Reaction {
+  /** The id of the message the reaction is on. */
+  messageId: string;
+  /** The emoji on it before and after the change. Custom and paid reactions are left out. */
+  before: string[];
+  after: string[];
 }
 
 export interface InboundFile {
@@ -91,6 +110,13 @@ export interface OutboundMessage {
   sources?: boolean;
   /** Sent without a sound on his phone (the live status line). An adapter without that ignores it. */
   silent?: boolean;
+  /**
+   * Sprint 6, milestone 3 (S6-V2): one keyboard button under the chat's text field that opens this https page as a
+   * Telegram Web App (a reply keyboard with one `web_app` button; private chats only). Only Telegram has it.
+   */
+  webApp?: { label: string; url: string };
+  /** Takes the keyboard of `webApp` away again (Telegram's ReplyKeyboardRemove). */
+  removeKeyboard?: boolean;
 }
 
 /** One per chat app. All app-specific rules stay inside the adapter. */
@@ -105,10 +131,13 @@ export interface ChannelAdapter {
   remove?(to: string, messageId: string): Promise<void>;
   /** Sends a voice note (Ogg Opus bytes). Only Telegram has it; the bytes are not kept (S3-T6). */
   sendVoice?(to: string, ogg: Uint8Array): Promise<void>;
-  /** Hands: sends a picture (PNG or JPEG bytes) with an optional caption. Resolves to the sent message's id when there is one. */
-  sendPhoto?(to: string, image: Uint8Array, caption?: string, channel?: Channel): Promise<string | undefined>;
-  /** Hands: sends a file he can open or save, with an optional caption. */
-  sendFile?(to: string, name: string, bytes: Uint8Array, caption?: string, channel?: Channel): Promise<string | undefined>;
+  /**
+   * Hands: sends a picture (PNG or JPEG bytes) with an optional caption. Resolves to the sent message's id when there is one.
+   * `replyTo` is the id of the owner's message it answers, shown as a quote. An adapter without quotes ignores it.
+   */
+  sendPhoto?(to: string, image: Uint8Array, caption?: string, channel?: Channel, replyTo?: string): Promise<string | undefined>;
+  /** Hands: sends a file he can open or save, with an optional caption, and `replyTo` as for a picture. */
+  sendFile?(to: string, name: string, bytes: Uint8Array, caption?: string, channel?: Channel, replyTo?: string): Promise<string | undefined>;
   /** Answers a tap so the button stops spinning, with an optional short toast. */
   ack?(ackId: string, text?: string): Promise<void>;
   /** Puts one emoji reaction on the owner's message. Best effort: a failure is never an error for the turn. */
@@ -150,6 +179,8 @@ export interface BrainOptions {
   signal?: AbortSignal;
   /** Photos and files sent with the owner's last message. In memory for this turn only (S2 law 12). */
   attachments?: Attachment[];
+  /** A text-only call that needs longer than usual (the morning dashboard writes a whole page). A brain may ignore it. */
+  timeoutMs?: number;
 }
 
 /** The model behind the agent. The real one calls Claude. */
@@ -169,4 +200,4 @@ export interface WebReader {
   search(query: string, signal?: AbortSignal): Promise<WebResult>;
 }
 
-export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'job' | 'command' | 'memory' | 'web' | 'mail' | 'approval' | 'voice';
+export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'job' | 'command' | 'memory' | 'web' | 'mail' | 'approval' | 'voice' | 'errand' | 'login';
