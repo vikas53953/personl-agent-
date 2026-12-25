@@ -318,3 +318,16 @@ test('AL-S6: an emoji Telegram does not take as a reaction is never a bubble of 
   await b.app.enqueue(say('interview tomorrow'));
   assert.deepEqual(b.texts(), ['all the best 🤞']);
 });
+
+test('AL-11 (26 Dec): only the first try has the short limit for the model to start; when it runs out he is answered by the second', async () => {
+  const { app, hands, texts } = await paired();
+  const limits: (boolean | undefined)[] = [];
+  hands.next = async (o) => {
+    limits.push((o as { stall?: boolean }).stall);
+    if (limits.length === 1) throw new Error('the model had not started 26000 ms after the message went in');
+    return '👍\n120';
+  };
+  await app.enqueue(say('15% of 800'));
+  assert.deepEqual(limits, [true, undefined]);
+  assert.deepEqual(texts(), ['120']);
+});

@@ -178,6 +178,12 @@ function feed(r: Running): void {
   }
 }
 
+/** How long a request waits for the process's first line, and from that line for the model's start, before it is given up. Only for output with partial messages. */
+export interface Stall {
+  lineMs: number;
+  modelMs: number;
+}
+
 /**
  * Runs one headless Claude Code process per request. Claude Code takes many
  * seconds to start, most of it before it reads its input. With `warm` on, the
@@ -309,8 +315,9 @@ export class ClaudeProc {
    * Sends one request and resolves to the whole output. `onLine`, when given, gets every complete
    * output line as it arrives (lines a spare printed while it waited come first), never a part of one.
    * `onTake`, when given, is told the tag of the process that serves this request, before it gets its input.
+   * `stall`, when given, ends a request whose model has not started in time. Nothing was done yet then, so it can be asked again.
    */
-  run(input: string, signal: AbortSignal | undefined, timeoutMs: number, blocks: object[] = [], onLine?: (line: string) => void, onTake?: (tag: string | undefined) => void, endOf?: (line: string) => string | undefined): Promise<string> {
+  run(input: string, signal: AbortSignal | undefined, timeoutMs: number, blocks: object[] = [], onLine?: (line: string) => void, onTake?: (tag: string | undefined) => void, endOf?: (line: string) => string | undefined, stall?: Stall): Promise<string> {
     if (this.closed) return Promise.reject(new Error('stopped'));
     if (signal?.aborted) return Promise.reject(new Error('stopped')); // no process is spent on a cancelled request
     // The one that has waited longest: it is the surest to be past its slow start.
@@ -336,12 +343,23 @@ export class ClaudeProc {
     let sentAt = 0;
     let firstLine = -1;
     let modelAt = -1;
-    if (this.timing) {
+    let watch: NodeJS.Timeout | undefined;
+    let stalled = (): void => undefined;
+    if (this.timing || stall) {
       const inner = onLine;
       onLine = (line) => {
         if (sentAt) {
-          if (firstLine < 0) firstLine = Date.now() - sentAt;
-          if (modelAt < 0 && line.includes('"message_start"')) modelAt = Date.now() - sentAt;
+          if (firstLine < 0) {
+            firstLine = Date.now() - sentAt;
+            if (stall) {
+              clearTimeout(watch);
+              watch = setTimeout(() => stalled(), stall.modelMs);
+            }
+          }
+          if (modelAt < 0 && line.includes('"message_start"')) {
+            modelAt = Date.now() - sentAt;
+            clearTimeout(watch);
+          }
         }
         inner?.(line);
       };
@@ -354,6 +372,7 @@ export class ClaudeProc {
         if (done) return;
         done = true;
         clearTimeout(timer);
+        clearTimeout(watch);
         signal?.removeEventListener('abort', onAbort);
         running.onLine = undefined; // nothing more is given out once the request is over
         // A process that printed its answer but does not exit is ended here.
@@ -371,6 +390,7 @@ export class ClaudeProc {
       };
       const onAbort = () => finish(new Error('stopped'));
       const timer = setTimeout(() => finish(new Error(`${this.label} timed out`)), timeoutMs);
+      stalled = () => finish(new Error(`the model had not started ${Date.now() - sentAt} ms after the message went in`));
       const settle = () => (running.ended instanceof Error && !running.hasResult ? finish(running.ended) : finish());
       signal?.addEventListener('abort', onAbort, { once: true });
       if (onLine) {
@@ -381,6 +401,7 @@ export class ClaudeProc {
       if (running.ended) return settle();
       running.onEnd = settle;
       sentAt = Date.now();
+      if (stall) watch = setTimeout(() => stalled(), stall.lineMs);
       running.child.end(userLine(input, blocks));
     });
   }

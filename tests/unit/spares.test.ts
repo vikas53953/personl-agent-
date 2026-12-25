@@ -80,3 +80,21 @@ test('SP-4 (25 Dec): with little memory free only one answer process waits, and 
     brain.close();
   }
 });
+
+test('SP-5 (26 Dec): a request whose model does not start in time ends early; one that has started is left alone', async () => {
+  const file = join(dir, 'slow.mjs');
+  // Prints its first line when the message is in, the model's start after START ms, the answer 150 ms after that.
+  writeFileSync(file, `let t = ''; process.stdin.on('data', (d) => (t += d)); process.stdin.on('end', async () => { const wait = (n) => new Promise((r) => setTimeout(r, n));
+    const [line, start] = /T(\\d+)-(\\d+)/.exec(t).slice(1).map(Number); await wait(line); console.log(JSON.stringify({ type: 'system' })); await wait(start);
+    console.log(JSON.stringify({ type: 'stream_event', event: { type: 'message_start' } })); await wait(600); console.log(JSON.stringify({ type: 'result', result: 'answer' })); });`);
+  const proc = new ClaudeProc(process.execPath, () => [file], dir, 'fake', false);
+  const run = (text: string, stall?: { lineMs: number; modelMs: number }): Promise<string> => proc.run(text, undefined, 10_000, [], undefined, undefined, undefined, stall);
+  try {
+    await assert.rejects(run('T0-5000', { lineMs: 3000, modelMs: 200 }), /the model had not started \d+ ms after/);
+    await assert.rejects(run('T5000-0', { lineMs: 300, modelMs: 5000 }), /the model had not started/);
+    assert.match(await run('T0-50', { lineMs: 3000, modelMs: 500 }), /answer/, 'started in time, and then as long as it takes');
+    assert.match(await run('T0-900'), /answer/, 'no limit when none is given');
+  } finally {
+    proc.close();
+  }
+});
