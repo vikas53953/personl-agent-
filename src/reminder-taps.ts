@@ -47,6 +47,9 @@ export const FIRED_KEY = 'reminders:fired';
 export const UNDO_KEY = 'reminders:undo';
 
 /** One reminder that went out with buttons. Kept in kv, because a one-off job is deleted when it fires. */
+/** Where the id of the photo or file message a reminder is about is kept, so the reminder can answer it. */
+export const aboutKey = (jobId: number): string => `about:${jobId}`;
+
 export interface Fired {
   /** The reminder's own words. */
   text: string;
@@ -58,6 +61,8 @@ export interface Fired {
   urgent: boolean;
   /** The reminder's words came from a card made with outside text in view: a snooze keeps that mark. */
   outside?: boolean;
+  /** The photo or file message it is about: a snooze answers the same one. */
+  about?: string;
   state: 'open' | 'done' | 'snoozed';
 }
 
@@ -270,7 +275,8 @@ export class ReminderTaps {
     if (minutes !== undefined) {
       const at = new Date(now.getTime() + minutes * 60_000);
       // A snooze is a new one-off reminder from now, whatever the first one was.
-      this.store.addJob(at, 'none', rec.text, rec.urgent, rec.outside === true);
+      const id = this.store.addJob(at, 'none', rec.text, rec.urgent, rec.outside === true);
+      if (rec.about) this.store.setKv(aboutKey(id), rec.about);
       // "12:30 am" alone would hide that it is tomorrow, so past midnight the day is named too.
       toast = TAP_TEXT.snoozed(dayKey(at, this.tz) === dayKey(now, this.tz) ? formatTime(at, this.tz) : formatWhen(at, this.tz));
       line = `${toast}: ${rec.text}`;
@@ -378,6 +384,7 @@ export class ReminderTaps {
     }
     this.store.deleteJob(id);
     this.store.deleteKv(`held:${id}`);
+    this.store.deleteKv(aboutKey(id));
     const removed = `Removed: ${item.text}`;
     // Its own line, by its place in the message: another reminder's line may start with the same words.
     const at = typeof item.pos === 'number' && group.text.startsWith(item.line, item.pos) ? item.pos : -1;
@@ -428,6 +435,7 @@ export class ReminderTaps {
     if (job) {
       this.store.deleteJob(id);
       this.store.deleteKv(`held:${id}`);
+      this.store.deleteKv(aboutKey(id));
       // Into the chat the model reads: it cannot see the list, so without this it would still think the reminder is on.
       this.store.addMessage(m.channel, { role: 'assistant', text: `Cancelled: ${job.text}` }, this.now());
       this.store.audit('job', 'reminder cancelled by button');

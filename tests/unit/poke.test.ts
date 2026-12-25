@@ -274,6 +274,19 @@ test('P-8c: with the time it is now, a bare 12 hour time counts when it is the n
   }
 });
 
+test('P-8d: the time it is now said in passing, and a "wait" that takes nothing back, do not bring the time a second time (26 Dec)', () => {
+  const at = (iso: string) => new Date(`${iso}:00+05:30`);
+  const three = at('2026-12-26T03:01');
+  const now = at('2026-12-26T02:58');
+  assert.equal(saysTime("done, 3:01. it's 3am and you're still up, so drink a big glass", three, TZ, now), true);
+  assert.equal(saysTime("done, 5:11am for mom\nudp's faster: no handshake, no acks, it just fires packets and doesn't wait", at('2026-12-26T05:11'), TZ, now), true);
+  for (const no of ["done, 3:01. it's 5am though", "it's 3am", 'done, 3:01\nwait no', 'done, 3:01\nno wait', 'done, 3:01\nnahi, wait', "done, 3:01. it's 3pm there"]) {
+    assert.equal(saysTime(no, three, TZ, now), false, no);
+  }
+  // The reminder's own time, said this way, still counts.
+  assert.equal(saysTime("done, it's 3:01am", three, TZ, now), true);
+});
+
 test('P-8b: namesDay', () => {
   assert.equal(namesDay('done, agle din 5 baje'), true);
   for (const yes of ['done, tomorrow 10am', 'kal 10 baje', 'wed 10am', 'done, 17 Dec 5pm', '17/12 at 5pm', 'on the 17th']) assert.equal(namesDay(yes), true, yes);
