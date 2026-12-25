@@ -21,6 +21,8 @@ const ON_TIME_MS = TICK_MS + 5_000;
 const LATE_MS = 120_000;
 const BRIEF_LATEST_H = 12;
 export const DEFAULT_BRIEF = '07:30';
+/** The last day whose brief had nothing in it, so none was sent. `brief_last` holds that day too: nothing is tried again. */
+export const BRIEF_EMPTY = 'brief_empty';
 
 export interface SchedulerOptions {
   /** M3: a reminder that goes out on Telegram carries [Done] [10 min] [1 hour]. Off by default, on in src/main.ts. */
@@ -333,6 +335,7 @@ export class Scheduler {
     const made = this.dash.made;
     try {
       if (made) await this.sendDash(owner, made);
+      else this.store.setKv(BRIEF_EMPTY, today);
       this.store.setKv('brief_last', today); // only after it really went out, or when there was nothing to send
       board.sent(this.dash.from);
       clearWaited(this.store, this.dash.from);
@@ -376,6 +379,7 @@ export class Scheduler {
   private emptyDay(text: string, today: string): boolean {
     if (text.trim() !== '') return false;
     this.store.setKv('brief_last', today);
+    this.store.setKv(BRIEF_EMPTY, today);
     this.store.audit('job', 'brief: nothing to show today, nothing sent');
     return true;
   }

@@ -16,7 +16,7 @@ import { addAll, asksForReminderList, confirmation, extractReminders, listText, 
 import { asksToKeep, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS } from './memory.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
-import { DEFAULT_BRIEF } from './scheduler.js';
+import { BRIEF_EMPTY, DEFAULT_BRIEF } from './scheduler.js';
 import { dayKey, formatWhen, localIso, namesDay, saysTime, shortWhen, wall } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type HeldSignIn, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
@@ -3135,7 +3135,8 @@ export class App {
             const w = wall(this.now(), this.tz);
             const [bh = 0, bm = 0] = at.split(':').map(Number);
             const gone = this.store.getKv('brief_last') === dayKey(this.now(), this.tz);
-            today = gone ? ' Fact: today\'s brief has already gone out, so the new time starts tomorrow.' : w.h * 60 + w.mi < bh * 60 + bm ? ` Fact: today's brief has not gone out yet and comes at ${at} today.` : w.h < 12 ? ' Fact: today\'s brief has not gone out yet and that time has passed, so it comes in the next few minutes.' : ' Fact: it is past noon, so the next brief is tomorrow at the new time.';
+            const empty = gone && this.store.getKv(BRIEF_EMPTY) === this.store.getKv('brief_last');
+            today = empty ? ' Fact: there was nothing to put in today\'s brief, so none was sent; the new time starts tomorrow.' : gone ? ' Fact: today\'s brief has already gone out, so the new time starts tomorrow.' : w.h * 60 + w.mi < bh * 60 + bm ? ` Fact: today's brief has not gone out yet and comes at ${at} today.` : w.h < 12 ? ' Fact: today\'s brief has not gone out yet and that time has passed, so it comes in the next few minutes.' : ' Fact: it is past noon, so the next brief is tomorrow at the new time.';
           }
           const once = this.feel.poke && at && at !== 'off' && !place;
           return `${once ? `Changed: his morning brief now comes at ${at}. Tell him in a few words of your own, with the time in them; the app adds nothing under your reply then.` : `Changed. The app shows him this line under your reply, so do not repeat it: ${line}`}${today}`;
