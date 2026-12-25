@@ -122,7 +122,7 @@ function fromPlain(json: string): (InboundMessage & { secret?: boolean }) | unde
 }
 
 /** Commands that only show something: run a second time they change nothing, so one cut off by a restart is simply answered. */
-const READ_ONLY = new Set(['reminders', 'status', 'help', 'pending', 'log']);
+const READ_ONLY = new Set(['reminders', 'skills', 'status', 'help', 'pending', 'log']);
 /** A command with nothing after its name. With words after it ("/reminders cancel 1") the same name can change something. */
 const bare = (m: InboundMessage): boolean => /^\s*\/\S+\s*$/.test(m.text);
 /** The name of a command, or undefined. A forwarded message is never a command (law 4), as in App.handle. */
@@ -144,9 +144,23 @@ export interface Steps {
   watched?: number;
   /** The run started an errand on his ask. */
   errand?: boolean;
-  /** Steps in his connected apps that he approved with a tap during the run, in the app's own plain words: they may have gone through. */
-  approved?: string[];
+  /** Of `outside`: some of it came from elsewhere than a connected app. */
+  elsewhere?: boolean;
+  /** The connected apps the run read from. */
+  appsRead?: string[];
+  /** Cards for steps in his connected apps, in the app's own plain words, and how each stands. An approved one may have gone through. */
+  apps?: AppStep[];
 }
+
+export interface AppStep {
+  step: string;
+  state: 'waiting' | 'approved' | 'cancelled' | 'expired';
+}
+
+/** The steps in his apps that he approved, by their plain words. */
+export const approvedSteps = (s: Steps): string[] => (s.apps ?? []).filter((x) => x.state === 'approved').map((x) => x.step);
+/** The line that names them where it is not known how they ended. */
+export const appUnsureText = (steps: readonly string[]): string => `You had approved: ${steps.join(', ')}. That may have gone through, so check the app before asking again.`;
 
 /** An answer going out: its parts in order, and how many of them the chat app has confirmed. */
 interface Out {
@@ -163,6 +177,8 @@ export interface GivenUp {
   rowIn: boolean;
   /** A command that changes something: he is asked to send it once more. */
   command: boolean;
+  /** Steps in his apps that he had approved for it. */
+  approved: string[];
 }
 
 /** An answer that was going out when the app stopped. */
@@ -268,15 +284,17 @@ export class WorkLog {
     }
   }
 
-  private setSteps(m: InboundMessage, change: (s: Steps) => void): void {
+  /** False: the message has a row and the change could not be written to it. */
+  private setSteps(m: InboundMessage, change: (s: Steps) => void): boolean {
     const id = this.ids.get(m);
-    if (id === undefined) return;
+    if (id === undefined) return true;
     try {
       const s = this.steps(m);
       change(s);
       this.store.setWorkSteps(id, JSON.stringify(s));
+      return true;
     } catch {
-      // as in arrive()
+      return false; // as in arrive()
     }
   }
 
@@ -285,9 +303,13 @@ export class WorkLog {
     this.setSteps(m, (s) => (s.own = true));
   }
 
-  /** The run has read text he did not write. */
-  sawOutside(m: InboundMessage): void {
-    this.setSteps(m, (s) => (s.outside = true));
+  /** The run has read text he did not write. `app`: it came from this connected app of his. */
+  sawOutside(m: InboundMessage, app?: string): void {
+    this.setSteps(m, (s) => {
+      s.outside = true;
+      if (app === undefined) s.elsewhere = true;
+      else if (!s.appsRead?.includes(app)) s.appsRead = [...(s.appsRead ?? []), app];
+    });
   }
 
   /** The run cancelled one reminder on his ask. */
@@ -300,9 +322,9 @@ export class WorkLog {
     this.setSteps(m, (s) => (s.watched = (s.watched ?? 0) + 1));
   }
 
-  /** He approved a step in one of his apps during the run. On record before the step is let through. */
-  appApproved(m: InboundMessage, words: string): void {
-    this.setSteps(m, (s) => (s.approved = [...(s.approved ?? []), words]));
+  /** A card for a step in one of his apps is shown, or was answered. One waits at a time. False: it could not be written down. */
+  appStep(m: InboundMessage, step: string, state: AppStep['state']): boolean {
+    return this.setSteps(m, (s) => (s.apps = [...(s.apps ?? []).filter((x) => x.state !== 'waiting'), { step, state }]));
   }
 
   /** The run started an errand on his ask. */
@@ -489,7 +511,8 @@ export class WorkLog {
       const command = commandOf(m);
       const changes = command !== undefined && !(READ_ONLY.has(command) && bare(m));
       if (changes || row.tries >= RESUME_TRIES || now.getTime() - row.takenAt.getTime() > RESUME_MAX_MS) {
-        out.gaveUp.push({ id: row.id, m, rowIn: row.rowIn, command: changes });
+        this.ids.set(m, row.id);
+        out.gaveUp.push({ id: row.id, m, rowIn: row.rowIn, command: changes, approved: approvedSteps(this.steps(m)) });
         continue;
       }
       m.resumed = { rowIn: row.rowIn, tries: row.tries + 1, ...(aliveAt ? { cutAt: aliveAt } : {}) };
@@ -538,18 +561,23 @@ export function resumeNote(m: InboundMessage, what: string, now: Date, tz: strin
   const named = (x: { kind: string; label: string }): string => `a ${x.kind}${x.label && !steps.outside ? ` ("${x.label}")` : ''}`;
   const sent = (steps.sent ?? []).filter((x) => x.sent).map(named);
   const unsure = (steps.sent ?? []).filter((x) => !x.sent).map(named);
+  const approved = approvedSteps(steps);
+  const waiting = steps.apps?.find((x) => x.state === 'waiting');
+  const declined = steps.apps?.find((x) => x.state === 'cancelled' || x.state === 'expired');
   const record = [
     sent.length > 0 ? `That run sent him: ${sent.join(', ')}.` : '',
     unsure.length > 0 ? `Going out at the very moment the app stopped, so it may or may not have reached him: ${unsure.join(', ')}. Do not send it again unseen: ask him in one short line whether it arrived.` : '',
     steps.cancelled ? `That run already cancelled ${steps.cancelled === 1 ? 'one reminder' : `${steps.cancelled} reminders`} on his ask: gone from his list above. Cancel no further one for the same words of his.` : '',
     steps.watched ? `That run already started ${steps.watched === 1 ? 'one alert watcher' : `${steps.watched} alert watchers`} on his ask: in the list above. Start none again for the same words of his.` : '',
-    steps.approved?.length ? `During that run he approved with a tap: ${steps.approved.join(', ')}. That may have gone through. Do not do it again by yourself: tell him so and to check in the app before asking again.` : '',
+    approved.length > 0 ? `During that run he approved with a tap: ${approved.join(', ')}. That may have gone through. Do not do it again by yourself: tell him so and to check in the app before asking again. A different step his message asks for can still be done.` : '',
+    waiting ? `The card for a step in his app (${waiting.step}) had no tap when the app stopped. That card is dead and nothing of it was done: ask for that step again, and the app shows him a new card.` : '',
+    declined ? `The card for a step in his app (${declined.step}) ${declined.state === 'cancelled' ? 'was cancelled by him' : 'ended without his tap'}: it was not done. Do not ask for it again.` : '',
     steps.errand ? 'That run had started an errand for this message, and it is not running any more. The chat shows how it ended: its own line that it finished, or a line that a restart cut it off, and he has that line already. If the chat shows neither, say that you do not know whether it finished. Do not start it again by yourself: only if he says so.' : '',
     steps.own ? 'The reminders and facts his message asks for were already set or kept by that run: they are in the lists above. Set none of them again.' : '',
   ]
     .filter(Boolean)
     .join(' ');
-  return `${asked}${cut} You were working on it when the app stopped, and that run is gone. Whatever it finished is on record and he has it: a "[picture sent ...]" or "[file sent ...]" line after his message in the chat, a reminder in his list, a fact in what you know, a "Card shown" line. ${record ? `${record} ` : ''}Do none of that a second time. Do only what his message asks for that is not on record yet, and then answer him. He has not written since: this is the same request, not a new one. Nothing needs saying about the restart unless the delay matters for what he asked.`;
+  return `${asked}${cut} You were working on it when the app stopped, and that run is gone. Whatever it finished is on record and he has it: a "[picture sent ...]" or "[file sent ...]" line after his message in the chat, a reminder in his list, a fact in what you know, a "Card shown" line. ${record ? `${record} ` : ''}Do none of that a second time. Do only what his message asks for that is not on record yet, and then answer him. A span he gave ("in 10 minutes") counts from when he sent the message: give it as he said it, the app does the sum. He has not written since: this is the same request, not a new one. Nothing needs saying about the restart unless the delay matters for what he asked.`;
 }
 
 const tidy = (text: unknown, max: number): string => (typeof text === 'string' ? text.replace(/\s+/g, ' ').trim().slice(0, max) : '');

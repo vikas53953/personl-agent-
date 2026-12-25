@@ -80,7 +80,7 @@ import {
   type VoiceOut,
 } from './voice/voice.js';
 
-import { ALIVE_EVERY_MS, COMMAND_CUT_TEXT, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_CARD_NOTE, CUT_OFF_NOTE, CUT_PLAIN_NOTE, GAVE_UP_TEXT, WorkLog, resumeNote, takeTaskNote, tasksNote } from './work.js';
+import { ALIVE_EVERY_MS, COMMAND_CUT_TEXT, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_CARD_NOTE, CUT_OFF_NOTE, CUT_PLAIN_NOTE, GAVE_UP_TEXT, WorkLog, appUnsureText, approvedSteps, resumeNote, takeTaskNote, tasksNote } from './work.js';
 
 const HISTORY_TURNS = 20;
 /** How many recent chat lines the reaction picker sees. */
@@ -951,8 +951,10 @@ export class App {
         this.work.settle(g.id, 'gave_up');
         continue;
       }
-      const text = g.command ? COMMAND_CUT_TEXT : GAVE_UP_TEXT;
-      const key = `${g.m.channel} ${g.command}`;
+      // A step in his app that he had approved is named: "continue" must not have it done a second time unseen.
+      const unsure = g.approved.length > 0 ? appUnsureText(g.approved) : '';
+      const text = g.command ? COMMAND_CUT_TEXT : [GAVE_UP_TEXT, unsure].filter(Boolean).join(' ');
+      const key = `${g.m.channel} ${g.command} ${unsure}`;
       try {
         if (!told.has(key)) {
           await this.channel.send({ channel: g.m.channel, to: g.m.senderId, text });
@@ -961,7 +963,7 @@ export class App {
         if (!g.command) {
           // His words stay in the chat the model reads, so "continue" has something to go on. A forwarded one stays marked.
           if (!g.rowIn && g.m.text.trim()) this.store.addMessage(g.m.channel, g.m.forwarded ? { role: 'user', text: `${FORWARDED_TEXT_LABEL} ${g.m.text.trim()}`, tainted: true } : { role: 'user', text: g.m.text }, g.m.at);
-          this.store.addMessage(g.m.channel, { role: 'assistant', text: CUT_OFF_NOTE }, this.now());
+          this.store.addMessage(g.m.channel, { role: 'assistant', text: unsure ? `${CUT_OFF_NOTE} (He had approved in his apps: ${g.approved.join(', ')}. That may have gone through: not again unless he says so.)` : CUT_OFF_NOTE }, this.now());
         }
         if (!told.has(key)) this.store.addMessage(g.m.channel, { role: 'assistant', text }, this.now());
         told.add(key);
@@ -1940,6 +1942,8 @@ export class App {
     viaTool = false,
     /** Hands: the chat as the run saw it. Lines he sent after its message are another run's. */
     seen?: ChatTurn[],
+    /** When he asked, for a message carried on after a restart. */
+    from?: Date,
   ): { text: string; lines: string[]; set: ReminderRequest[]; ids: number[] } {
     const now = this.now();
     // M5 law 4: with outside text anywhere in the chat the model read, or a forwarded message, nothing is planned or saved unseen.
@@ -1947,7 +1951,7 @@ export class App {
     // M5: the one place a FOLLOWUP line is acted on. Nothing is shown for it, planned or not.
     // Hands: a follow-up is planned by its own tool call, so the list the model was shown is not used up here.
     const fu = viaTool ? undefined : this.friend?.take(replyText, !outside);
-    const found = extractReminders(fu?.text ?? replyText, this.tz, now);
+    const found = extractReminders(fu?.text ?? replyText, this.tz, now, from);
     const ids = addAll(this.store, found.requests);
     const facts = this.store.facts();
     const mem = extractMemory(found.text, facts);
@@ -2338,7 +2342,18 @@ export class App {
     if (before.outside) {
       outside = true;
       fromUntrusted = true;
+      if (before.elsewhere) untrustedElsewhere = true;
+      for (const k of before.appsRead ?? []) appsRead.add(k);
     }
+    /** "In 10 minutes" counts from when he asked, not from when the app was back. */
+    const askedAt = m.resumed ? m.at : undefined;
+    // A card he cancelled or let run out before the restart is not put in front of him a second time for the same message.
+    const no = before.apps?.find((x) => x.state === 'cancelled' || x.state === 'expired')?.state;
+    if (no === 'cancelled' || no === 'expired') appDeclined = no;
+    /** Steps in his apps he approved before the restart: how they ended is not known. */
+    const approvedBefore = approvedSteps(before);
+    /** The same, with those of this run: named to him if the brain fails before it could say how they went. */
+    const appsApproved = [...approvedBefore];
     let warnedCancel = false;
     let warnedWatch = false;
     let warnedApp = false;
@@ -2426,7 +2441,7 @@ export class App {
         // What this run already did from his words before the outside text came into view is not done a second time.
         const have = new Set(this.store.facts().map((f) => f.fact));
         const again = (l: string): boolean => {
-          const r = extractReminders(l, this.tz, this.now()).requests[0];
+          const r = extractReminders(l, this.tz, this.now(), askedAt).requests[0];
           // Also not what a run beside this one has set from the same words of his.
           if (r) return [own.set, ...[...job.peers].map((j) => j.set)].some((set) => set.some((o) => o.at.getTime() === r.at.getTime() && o.text === r.text));
           return extractMemory(l, this.store.facts()).remember.some((f) => have.has(f));
@@ -2438,7 +2453,7 @@ export class App {
           .map((x) => sameFact(x.d, x.raw))
           .join('\n');
         if (!lines) return [];
-        const r = this.applyOwnDirectives(lines, false, ownerText, typed, true, history);
+        const r = this.applyOwnDirectives(lines, false, ownerText, typed, true, history, askedAt);
         this.work.ownDone(m);
         own.lines.push(...r.lines);
         own.set.push(...r.set);
@@ -2471,7 +2486,7 @@ export class App {
         return `Text he did not write is in view, so the app went by his own words alone and did this: ${done.join(' | ') || 'what he asked, already done or kept quietly'}. Nothing else was changed. The app shows him those lines; do not repeat them.`;
       }
       if (kind === 'REMIND') {
-        const found = extractReminders(line, this.tz, this.now());
+        const found = extractReminders(line, this.tz, this.now(), askedAt);
         if (found.requests.length === 0) throw new ToolRefused(TEXT.reminderRejected);
         cards.push(...found.requests.filter((r) => !cards.some((c) => c.at.getTime() === r.at.getTime() && c.text === r.text)));
         return outside
@@ -2994,14 +3009,17 @@ export class App {
                   this.store.audit('app', `${picked.label} ${tool}: not a plain lookup, refused (lookups only)`);
                   return { allow: false, message: v.kind === 'look' ? 'Not now: text he did not write is in view, and only plain lookups are switched on. Stop and tell him to ask again in a fresh message.' : 'Saving, sending or changing things in his apps is not switched on yet; only looking things up is. Nothing was done. Stop and tell him exactly that.' };
                 }
-                // Carried on after a restart: he had already approved a step for this same message, and it may have gone through. Held back once.
-                if (v.kind !== 'look' && before.approved?.length && !warnedApp) {
+                const step = actionWords(tool, picked.name);
+                // Carried on after a restart: he had already approved this step for this same message, and it may have gone through. Held back once.
+                if (v.kind !== 'look' && approvedBefore.includes(step) && !warnedApp) {
                   warnedApp = true;
-                  return { allow: false, message: `Not done. Before a restart he had already approved for this same message: ${before.approved.join(', ')}. That may have gone through. Stop and say exactly that, and that he should check in the app first.` };
+                  return { allow: false, message: `Not done. Before a restart he had already approved for this same message: ${approvedBefore.join(', ')}. That may have gone through. If this is that one, stop and say exactly that, and that he should check in the app first. Only if the task asks for a further, different one, make the call once more: he then gets a card.` };
                 }
                 // Anything that is not plainly a lookup waits for his tap, on a card the app writes from the call itself.
                 if (m.channel !== 'telegram') return { allow: false, message: 'This needs his tap on a card, and this chat app cannot show one. Tell him to ask on Telegram.' };
-                const body = callCard(picked.name, tool, c.input);
+                const shown = callCard(picked.name, tool, c.input);
+                // Whatever is asked for after that, his tap is an informed one: the card itself says what may already be done.
+                const body = shown && v.kind !== 'look' && approvedBefore.length > 0 ? `${shown}\n\nBefore I restarted you had already approved: ${approvedBefore.join(', ')}. It may have gone through. Check the app first.` : shown;
                 if (!body) {
                   this.store.audit('app', `${picked.label} ${tool}: too long to show whole on a card, not done`);
                   return { allow: false, message: 'This is too long to show him whole on a card, so it was not done. Make it shorter, with fewer people or less text, or do it in parts. Stop and tell him so.' };
@@ -3012,16 +3030,24 @@ export class App {
                 if (left < 15_000) return { allow: false, message: 'There was no time left to ask him, so it was not done. Stop and tell him he can ask again.' };
                 carded = true;
                 cardUp = true;
+                if (v.kind !== 'look') this.work.appStep(m, step, 'waiting');
                 const said = await cards.ask(m.channel, m.senderId, picked.name, tool, body, read, { waitMs: left, signal: life.signal, live }).finally(() => (cardUp = false));
                 stillTyping();
                 if (said === 'approved' && live()) {
                   if (v.kind === 'look') read = true;
-                  approved.push(actionWords(tool, picked.name));
-                  if (v.kind !== 'look') this.work.appApproved(m, actionWords(tool, picked.name));
+                  else {
+                    // On record before it is let through, or not let through: a restart must never do it twice unseen.
+                    if (!this.work.appStep(m, step, 'approved')) return { allow: false, message: 'The app could not note his tap, so it was not done. Stop and say that he can ask again.' };
+                    appsApproved.push(step);
+                  }
+                  approved.push(step);
                   this.store.audit('app', `${picked.label} ${tool}: approved by his tap`);
                   return { allow: true };
                 }
-                if (said === 'cancelled' || said === 'expired') appDeclined = said;
+                if (said === 'cancelled' || said === 'expired') {
+                  appDeclined = said;
+                  if (v.kind !== 'look') this.work.appStep(m, step, said);
+                }
                 return { allow: false, message: said === 'cancelled' ? 'He tapped Cancel, so it was not done. Stop and say it was cancelled.' : said === 'expired' ? 'He did not tap in time, so it was not done and the card has expired. Stop and say that he can ask again.' : 'It was not done. Stop and say so.' };
               },
             });
@@ -3043,7 +3069,7 @@ export class App {
           }
           if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
           this.store.audit('app', `${picked.label}: task done in ${Date.now() - began} ms`);
-          this.work.sawOutside(m);
+          this.work.sawOutside(m, key);
           outside = true;
           fromUntrusted = true;
           appsRead.add(key);
@@ -3145,6 +3171,9 @@ export class App {
           return `Stopped. The app shows him this under your reply, so do not repeat it: ${told.join(' | ')}. What that work had already sent stays in the chat. If he wants something else instead, do it now.`;
         }
         case 'set_reminder':
+          if (askedAt && typeof a.in_minutes === 'number' && a.in_minutes > 0 && askedAt.getTime() + a.in_minutes * 60_000 <= this.now().getTime()) {
+            throw new ToolRefused(`Not set: counted from when he asked, that was ${formatWhen(new Date(askedAt.getTime() + a.in_minutes * 60_000), this.tz)}, and it passed while the app was off. Tell him so now, with what he wanted to be reminded of.`);
+          }
           return act('REMIND', { at: a.at, ...(typeof a.in_minutes === 'number' ? { in_minutes: a.in_minutes } : {}), repeat: typeof a.repeat === 'string' ? a.repeat : 'none', text: a.text, urgent: a.urgent === true });
         case 'remember':
           return act('REMEMBER', a.quiet === true ? { fact: a.fact, quiet: true } : { fact: a.fact });
@@ -3704,7 +3733,9 @@ export class App {
     if (!reply) {
       // What was done is still said; the rest is one honest line.
       if (own.lines.length > 0) await this.say(m, own.lines.join('\n'), fromUntrusted);
-      if (delivered === 0 || own.lines.length === 0) await this.send(m, TEXT.brainDown);
+      // A step in his app that he approved is named: without it "try again in a minute" would have it done twice.
+      if (appsApproved.length > 0) await this.send(m, `I lost my brain halfway through that. ${appUnsureText(appsApproved)}`);
+      else if (delivered === 0 || own.lines.length === 0) await this.send(m, TEXT.brainDown);
       if (cards.length > 0 || write || watchCards.length > 0 || errandCards.length > 0) await this.propose(m, cards, write, true, () => epoch === this.epoch, watchCards, errandCards);
       return;
     }

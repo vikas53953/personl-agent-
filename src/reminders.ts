@@ -26,12 +26,13 @@ export interface Extracted {
  * The app, not the model, validates it, stores it and writes the confirmation.
  * Call this only for replies to the owner's own words: a turn that read mail
  * or a web page must not be able to create reminders.
+ * `from`: when he asked, if that was well before `now` (a message carried on after a restart). "In 10 minutes" counts from there.
  */
-export function extractReminders(reply: string, tz: string, now: Date): Extracted {
+export function extractReminders(reply: string, tz: string, now: Date, from: Date = now): Extracted {
   const requests: ReminderRequest[] = [];
   let rejected = 0;
   for (const m of reply.matchAll(DIRECTIVE)) {
-    const req = parseOne(m[1] ?? '', tz, now);
+    const req = parseOne(m[1] ?? '', tz, now, from);
     if (req && requests.length < MAX_PER_REPLY) requests.push(req);
     else rejected++;
   }
@@ -42,7 +43,7 @@ export function extractReminders(reply: string, tz: string, now: Date): Extracte
 /** The longest "in N minutes" taken as a count from now: a week. Anything longer is given as a clock time. */
 const MAX_IN_MIN = 7 * 24 * 60;
 
-function parseOne(json: string, tz: string, now: Date): ReminderRequest | undefined {
+function parseOne(json: string, tz: string, now: Date, from: Date): ReminderRequest | undefined {
   let raw: unknown;
   try {
     raw = JSON.parse(json);
@@ -57,7 +58,10 @@ function parseOne(json: string, tz: string, now: Date): ReminderRequest | undefi
   if (!REPEATS.includes(repeat) || !text || text.length > MAX_TEXT) return undefined;
   // "in 2 minutes": counted from this second, not from the clock's whole minute, so it never comes up to a minute early.
   const within = typeof o.in_minutes === 'number' && Number.isFinite(o.in_minutes) && o.in_minutes > 0 && o.in_minutes <= MAX_IN_MIN ? o.in_minutes : undefined;
-  if (within !== undefined && repeat === 'none') return { at: new Date(now.getTime() + Math.round(within * 60_000)), repeat, text, urgent: o.urgent === true };
+  if (within !== undefined && repeat === 'none') {
+    const at = new Date(from.getTime() + Math.round(within * 60_000));
+    return at.getTime() > now.getTime() ? { at, repeat, text, urgent: o.urgent === true } : undefined;
+  }
   if (!local) return undefined;
   let at = wallToUtc(local, tz);
   if (at.getTime() <= now.getTime()) {

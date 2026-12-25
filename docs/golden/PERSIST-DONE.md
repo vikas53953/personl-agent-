@@ -37,3 +37,5 @@ Code checks that never count as done on their own: tests/unit/persist.test.ts.
 - On WhatsApp a carried-on answer can be tried before the link is up again; that answer is then lost (the log says so). Telegram is not affected.
 - Notes on open work are refused while text he did not write is within the last 40 messages. A retelling of such text that outlives that is not caught (same limit as tests P4a, P4b).
 - A card for an errand that a restart cut off before it was shown is not shown late: he gets one line that it stopped and nothing was sent. An alert (watcher) card is shown again and waits for his tap.
+- A step in a connected app that he approved just before a restart: the app cannot know whether it went through. It says so, and never does it again without a new tap on a card that says the same. (Only matters with AGENT_APPS=1; lookups are not affected.)
+- The button to connect an app can be sent a second time after a restart. Tapping either one opens the same page.

@@ -1190,6 +1190,157 @@ test('P-15u (D2, law 4): a step in his app that he approved just before the kill
   assert.match(note, /^Not noted/);
 });
 
+/** His Gmail with one worker that asks for the steps in `steps`, one after the other, and tells what became of each. */
+function gmail(steps: string[], o: { hangs?: boolean } = {}) {
+  const app = { name: 'claude.ai Gmail', label: 'Gmail', state: 'connected' };
+  const done: string[] = [];
+  return {
+    o,
+    done,
+    known: () => [app],
+    apps: async () => [app],
+    close: () => {},
+    run: async (_a: unknown, _t: string, r: { signal: AbortSignal; gate: (c: { tool: string; input: object }) => Promise<{ allow: boolean; message?: string }> }) => {
+      const said: string[] = [];
+      for (const tool of steps) {
+        const g = await r.gate({ tool: `mcp__claude_ai_Gmail__${tool}`, input: { to: 'a@example.com', subject: 'hi', body: 'x' } });
+        if (!g.allow) {
+          said.push(`${tool}: ${g.message}`);
+          continue;
+        }
+        done.push(tool);
+        said.push(`${tool} done`);
+        if (o.hangs) return new Promise<string>((_r, no) => r.signal.addEventListener('abort', () => no(new Error('ended'))));
+      }
+      return said.join('\n');
+    },
+  };
+}
+const useGmail: Step = (call) => call('use_app', { app: 'Gmail', task: 'do it' });
+
+test('P-15v (D1): an app card he had not tapped before the kill is dead, says so when tapped, and is asked for again', async () => {
+  const path = dbFile();
+  const g = gmail(['create_draft']);
+  const a = await boot(path, LIVE, { apps: g });
+  a.hands.steps.push(useGmail);
+  void a.app.enqueue(say('save a draft to a'));
+  await until(() => a.channel.lastCard() !== undefined, 'the card');
+  const old = a.channel.lastCard()!.id;
+  const b = await boot(path, LIVE, { apps: g });
+  b.hands.steps.push(useGmail);
+  await until(() => b.channel.lastCard() !== undefined, 'a new card');
+  assert.match(b.hands.runs[0]!.note, /create draft\) had no tap when the app stopped\. That card is dead/);
+  await b.channel.tap(old, 'approve', OWNER);
+  assert.equal(b.channel.acks.at(-1)?.text, 'This has expired.');
+  assert.deepEqual(g.done, [], 'the old card approves nothing');
+  assert.doesNotMatch(b.channel.lastCard()!.text, /already approved/);
+  await b.channel.tap(b.channel.lastCard()!.id, 'approve', OWNER);
+  await b.app.idle();
+  assert.deepEqual(g.done, ['create_draft']);
+  a.app.freeze();
+});
+
+test('P-15w (D2): after a restart the approved step is held back once, another step is not, and every card says what may already be done', async () => {
+  const path = dbFile();
+  const g = gmail(['create_draft'], { hangs: true });
+  const a = await boot(path, LIVE, { apps: g });
+  a.hands.steps.push(useGmail);
+  void a.app.enqueue(say('save a draft to a, and make a label'));
+  await until(() => a.channel.lastCard() !== undefined, 'the card');
+  void a.channel.tap(a.channel.lastCard()!.id, 'approve', OWNER);
+  await until(() => g.done.length === 1, 'the step let through');
+  const h = gmail(['create_label', 'create_draft', 'create_draft']);
+  const b = await boot(path, LIVE, { apps: h });
+  let said = '';
+  b.hands.steps.push(async (call) => (said = await call('use_app', { app: 'Gmail', task: 'do it' })));
+  await until(() => b.channel.lastCard() !== undefined, 'the card for the other step, not held back');
+  const first = b.channel.lastCard()!;
+  assert.match(first.text, /Before I restarted you had already approved: create draft\. It may have gone through\. Check the app first\./);
+  await b.channel.tap(first.id, 'approve', OWNER);
+  await until(() => b.channel.lastCard()!.id !== first.id, 'the card for the same step, asked for twice');
+  assert.match(b.channel.lastCard()!.text, /already approved: create draft/);
+  await b.channel.tap(b.channel.lastCard()!.id, 'approve', OWNER);
+  await b.app.idle();
+  assert.deepEqual(h.done, ['create_label', 'create_draft']);
+  assert.match(said, /^create_label done\ncreate_draft: Not done\. Before a restart[^]*create_draft done$/m);
+  assert.equal(said.match(/Not done/g)?.length, 1, 'only the same step, and once');
+  a.app.freeze();
+});
+
+test('P-15x (D2): a card he cancelled before the restart is not shown again for the same message', async () => {
+  const path = dbFile();
+  const g = gmail(['create_draft']);
+  const a = await boot(path, LIVE, { apps: g });
+  let cancelled = false;
+  a.hands.steps.push(async (call) => (await useGmail(call, [], {} as BrainOptions), (cancelled = true), NEVER));
+  void a.app.enqueue(say('save a draft to a'));
+  await until(() => a.channel.lastCard() !== undefined, 'the card');
+  void a.channel.tap(a.channel.lastCard()!.id, 'cancel', OWNER);
+  await until(() => cancelled, 'the cancel');
+  const b = await boot(path, LIVE, { apps: g });
+  b.hands.steps.push(useGmail);
+  await b.app.idle();
+  assert.equal(b.channel.lastCard(), undefined);
+  assert.match(b.hands.runs[0]!.note, /create draft\) was cancelled by him/);
+  a.app.freeze();
+});
+
+test('P-15y (D2): an approved step is named when the brain fails, and when a request is given up after restarts', async () => {
+  const path = dbFile();
+  const g = gmail(['create_draft']);
+  const a = await boot(path, LIVE, { apps: g });
+  const fail: Step = async (call) => {
+    await call('use_app', { app: 'Gmail', task: 'do it' });
+    throw new Error('brain gone');
+  };
+  a.hands.steps.push(fail, fail, fail);
+  const turn = a.app.enqueue(say('save a draft to a'));
+  await until(() => a.channel.lastCard() !== undefined, 'the card');
+  await a.channel.tap(a.channel.lastCard()!.id, 'approve', OWNER);
+  await turn;
+  assert.match(a.texts().at(-1)!, /You had approved: create draft\. That may have gone through, so check the app before asking again\./);
+  assert.equal(a.texts().some((t) => /try again in a minute/.test(t)), false);
+
+  g.o.hangs = true;
+  a.hands.steps.length = 0;
+  a.hands.steps.push(useGmail);
+  const seen = a.channel.lastCard()!.id;
+  void a.app.enqueue(say('one more draft'));
+  await until(() => a.channel.lastCard()!.id !== seen, 'the second card');
+  void a.channel.tap(a.channel.lastCard()!.id, 'approve', OWNER);
+  await until(() => g.done.length === 2, 'the second step let through');
+  clock += 25 * 3_600_000; // too long ago to carry on
+  const b = await boot(path, LIVE, { apps: g });
+  await b.app.idle();
+  assert.equal(b.hands.runs.length, 0);
+  assert.ok(b.all().some((t) => /Say continue/.test(t) && /You had approved: create draft/.test(t)));
+  assert.ok(b.store.recentMessages(10).some((t) => /He had approved in his apps: create draft/.test(t.text)));
+  a.app.freeze();
+});
+
+test('P-15z (D1): "in 40 minutes" counts from when he asked, not from the restart; a time that has passed is said and not set', async () => {
+  for (const [mins, set] of [[40, true], [10, false]] as const) {
+    const path = dbFile();
+    const a = await boot(path);
+    a.hands.steps.push(async () => NEVER);
+    const asked = clock;
+    void a.app.enqueue(say(`remind me in ${mins} minutes to call mom`));
+    await until(() => a.hands.runs.length === 1, 'the run');
+    clock += 30 * 60_000;
+    const b = await boot(path);
+    b.brain.script.push(`[[REMIND {"at":"2030-01-01T00:00","in_minutes":${mins},"repeat":"none","text":"call mom","urgent":false}]]`);
+    let said = '';
+    b.hands.steps.push(async (call) => {
+      said = await call('set_reminder', { at: '2030-01-01T00:00', in_minutes: mins, text: 'call mom' }).catch((e: Error) => e.message);
+      return 'ok';
+    });
+    await b.app.idle();
+    assert.deepEqual(b.store.pendingJobs().map((j) => j.dueAt.getTime()), set ? [asked + 40 * 60_000] : []);
+    if (!set) assert.match(said, /passed while the app was off/);
+    a.app.freeze();
+  }
+});
+
 test('P-16: the work_note tool is offered to the brain', () => {
   assert.ok(handTools(['👍']).some((t) => t.name === 'work_note'));
 });

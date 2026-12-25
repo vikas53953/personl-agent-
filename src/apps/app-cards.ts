@@ -17,6 +17,10 @@ export const APP_CARD = {
   warning: 'Careful: I wrote this after reading text from the app or the web. Check every word.',
 } as const;
 
+/** Ids of the cards still without an answer, so that one left over from before a restart can say it is dead. Ids only. */
+const OPEN_KEY = 'app_cards_open';
+const OPEN_MAX = 20;
+
 export type CardAnswer = 'approved' | 'cancelled' | 'expired' | 'stopped' | 'unsent';
 
 interface Waiting {
@@ -56,8 +60,27 @@ export class AppCards {
     return this.waiting.size > 0;
   }
 
+  /** Ours: waiting now, or left without an answer by a run of the app that is gone. */
   has(id: string): boolean {
-    return this.waiting.has(id);
+    return this.waiting.has(id) || this.left().includes(id);
+  }
+
+  private left(): string[] {
+    try {
+      const v = JSON.parse(this.store.getKv(OPEN_KEY) ?? '[]') as unknown;
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private note(id: string, open: boolean): void {
+    try {
+      const rest = this.left().filter((x) => x !== id);
+      this.store.setKv(OPEN_KEY, JSON.stringify((open ? [...rest, id] : rest).slice(-OPEN_MAX)));
+    } catch {
+      // A busy store: a tap on the card after a restart then gets no word, and still approves nothing.
+    }
   }
 
   /**
@@ -72,9 +95,11 @@ export class AppCards {
     const expires = this.now().getTime() + waitMs;
     const card = [body, ...(afterReading ? ['', APP_CARD.warning] : []), '', APP_CARD.ask].join('\n');
     let messageId: string | undefined;
+    this.note(id, true);
     try {
       messageId = await this.channel.send({ channel, to: chat, text: card, buttons: [{ label: CARD.approve, data: `ap:${id}` }, { label: CARD.cancel, data: `cx:${id}` }] });
     } catch (e) {
+      this.note(id, false);
       this.store.audit('error', `app card not sent: ${errText(e)}`);
       return 'unsent';
     }
@@ -93,6 +118,7 @@ export class AppCards {
         settle: (a) => {
           if (!this.waiting.delete(id)) return;
           clearTimeout(w.timer);
+          this.note(id, false);
           life.signal?.removeEventListener('abort', onEnd);
           this.store.audit('approval', `app card ${id} ${a}`);
           this.store.addMessage(channel, { role: 'assistant', text: `Card result: ${a}` }, this.now());
@@ -117,6 +143,8 @@ export class AppCards {
     const ack = async (text?: string) => {
       if (tap.ackId && this.channel.ack) await this.channel.ack(tap.ackId, text).catch(() => undefined);
     };
+    // From before a restart: the step that waited for it is gone, so it can approve nothing, and it says so.
+    if (!w && m.chatId === m.senderId) return ack(CARD.toastExpired);
     if (!w || w.channel !== m.channel || w.chat !== m.senderId || m.chatId !== m.senderId) return ack(CARD.toastDone);
     if (this.now().getTime() >= w.expires) {
       await ack(CARD.toastExpired);
