@@ -5,7 +5,7 @@ import { Store } from '../../src/store.js';
 import type { BrainReply } from '../../src/types.js';
 import { FakeBrain, FakeChannel } from './helpers.js';
 
-// 26 Dec 2026: a check made beside the answer that hangs never holds the answer for its whole 90 s (chat 154, "15% of 800": 174 s).
+// 26 Dec 2026: a check made beside the answer that hangs is not waited for its whole 90 s (one did hang in chat 154, 25 Dec).
 const good = (text: string): BrainReply => ({ text, model: 'fake', inputTokens: 1, outputTokens: 1 });
 /** Hangs until it is ended, like a process that never speaks. */
 const hang = (signal: AbortSignal): Promise<BrainReply> => new Promise((_, no) => signal.addEventListener('abort', () => no(new Error('stopped')), { once: true }));

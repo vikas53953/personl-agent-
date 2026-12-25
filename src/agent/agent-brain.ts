@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from './find-claude.js';
-import { ClaudeProc, STREAM_ARGS, resultOf, whyFailed, spareCounts, type Spawn } from './claude-proc.js';
+import { ClaudeProc, STREAM_ARGS, resultOf, whyFailed, spareCounts, type Spawn, type Stall } from './claude-proc.js';
 import { escapeTags, mediaBlocks } from './claude-code-brain.js';
 import { agentPrompt, chatStyle } from './agent-prompt.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
@@ -21,6 +21,8 @@ const DEEP_TIMEOUT_MS = 420_000;
 /** E3 (his pick, 21 Dec): research, plans and hard questions think at this level; pictures at AGENT_EFFORT_DEEP. AGENT_EFFORT_HARD changes it. */
 /** Read when a brain is made, not when this file loads: the settings file is read after the imports. */
 const hardEffort = (): string => process.env.AGENT_EFFORT_HARD?.trim() || 'high';
+/** A model that has not started by then is asked afresh, once: "15% of 800" waited 170.8 s for its start (chat 154, 25 Dec). Usual on his PC: 1 to 5 s after the first line. */
+const STALL: Stall = { lineMs: 45_000, modelMs: 25_000 };
 const TEXT_TIMEOUT_MS = 90_000;
 /** How many steps (a tool call and its result is one) the brain may take for one message. */
 export const MAX_STEPS = 14;
@@ -43,10 +45,11 @@ const warmDeepLanes = (): number => spareCounts().deep;
 export interface HandsRunner {
   /**
    * `deep`: this run thinks harder (the brain asked for it with think_deeper).
+   * `stall`: a run whose model does not start in time fails early, so it can be started again.
    * `onStep`: called for each step the run takes while it works (a tool it starts, text it writes).
    * Several runs may be going at the same time; each one's tool calls reach its own `call` only.
    */
-  run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; hard?: boolean; onStep?: (s: Step) => void; onText?: (soFar: string) => void }): Promise<BrainReply>;
+  run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; hard?: boolean; stall?: boolean; onStep?: (s: Step) => void; onText?: (soFar: string) => void }): Promise<BrainReply>;
 }
 
 /**
@@ -307,7 +310,7 @@ export class AgentBrain implements HandsRunner, Brain {
     this.waiting.shift()?.();
   }
 
-  async run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; hard?: boolean; onStep?: (s: Step) => void; onText?: (soFar: string) => void }): Promise<BrainReply> {
+  async run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall; deep?: boolean; hard?: boolean; stall?: boolean; onStep?: (s: Step) => void; onText?: (soFar: string) => void }): Promise<BrainReply> {
     await this.start();
     const lane = await this.take(opts.deep === true, opts.signal);
     try {
@@ -345,7 +348,7 @@ export class AgentBrain implements HandsRunner, Brain {
           : undefined;
       // From the moment the process is taken to end(), its tool calls, and no other process's, reach this run's `call`.
       const bind = (token: string | undefined) => lane.host.begin(opts.call, token);
-      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, watch ? (line) => watch.see(line) : undefined);
+      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, watch ? (line) => watch.see(line) : undefined, opts.stall ? STALL : undefined);
       const parsed = resultOf(out);
       if (!parsed) throw new Error('claude -p returned something that is not JSON');
       // A run that used its tools and wrote no closing words is a complete answer (a picture, a reaction).

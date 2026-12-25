@@ -3891,7 +3891,7 @@ export class App {
       runAt = Date.now();
       firstAt = 0;
       try {
-        reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), ...(deep && hard ? { hard: true } : {}), call: timed, onStep, ...(onText ? { onText } : {}) });
+        reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), ...(deep && hard ? { hard: true } : {}), ...(attempt === 1 && !media ? { stall: true } : {}), call: timed, onStep, ...(onText ? { onText } : {}) });
         if (lead && attempt === 1 && !reacted && !asked && !spoken && !didSomething() && !stopped() && (emojiAsked ? strayLead(reply.text) : askAgain(reply.text))) {
           this.store.audit('job', strayLead(reply.text) ? 'lead: the reaction line came after other words, the reply is asked for once more' : 'lead: an emoji that cannot be tapped stood alone, the reply is asked for once more');
           // Its emoji is known already, so his message gets it now: the second try can take many seconds (14.7 and 18.9 on 25 Dec).
@@ -4383,8 +4383,8 @@ export class App {
 
   /**
    * Hands: a check made beside the answer, which a tool of the run may be waiting for. It only reads and answers, so when the first
-   * call fails, or has said nothing for a while, a second one is asked beside it and the first good answer counts. One call that hung
-   * for its whole 90 s made "15% of 800" take 174 s (chat 154, 25 Dec). Undefined: both failed, or nobody waits any more.
+   * call fails, or has said nothing for a while, a second one is asked beside it and the first good answer counts. Before, one
+   * that hung was waited for its whole 90 s (seen in chat 154, 25 Dec). Undefined: both failed, or nobody waits any more.
    */
   private askBeside(epoch: number, call: (signal: AbortSignal) => Promise<BrainReply>, signal?: AbortSignal): Promise<BrainReply | undefined> {
     if (signal?.aborted) return Promise.resolve(undefined);
