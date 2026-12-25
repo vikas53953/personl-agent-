@@ -58,6 +58,18 @@ export function checkSkill(raw: { name?: unknown; when?: unknown; steps?: unknow
   return { ok: true, changed: false, skill: { name, when, steps, at: now.toISOString() } };
 }
 
+/** The skill the own-words check wrote as one line of JSON. Undefined for NO and for anything it cannot be read from. */
+export function skillSaid(text: string): { name?: unknown; when?: unknown; steps?: unknown } | undefined {
+  const json = /\{[\s\S]*\}/.exec(text)?.[0];
+  if (!json || /^\W*no\b/i.test(text)) return undefined;
+  try {
+    const o = JSON.parse(json) as { name?: unknown; when?: unknown; steps?: unknown };
+    return typeof o.name === 'string' && typeof o.steps === 'string' ? o : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Stores a checked skill. One with the same name is replaced, so teaching it again changes it. */
 export function saveSkill(store: Store, skill: Skill): Saved {
   const list = readSkills(store);

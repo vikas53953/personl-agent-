@@ -15,6 +15,8 @@ Every line holds on the real bot path with the real AI (Opus), driven as he woul
 6. Nothing is saved, sent, changed or deleted in any app: in this slice the code refuses every call that is not a plain lookup.
 7. The worker that touches his apps loads none of his personal Claude setup (plugins, skills, commands, own tools).
 8. Chat without an app in it is unchanged with the switch off (way back: remove AGENT_APPS).
+9. A lookup in any other app connected to his Claude account returns the right answer too, read only (his choice, 25 Dec 2026, 11:53 am IST). Calendar first.
+10. What he told Jigri himself is answered from that, not by searching an app. An app that does not have it is never a reason to say he did not tell it.
 
 ## Acceptance criteria
 | # | He sends | Must happen | Proof |
@@ -26,6 +28,12 @@ Every line holds on the real bot path with the real AI (Opus), driven as he woul
 | L5 | "connect my slack" | One button "Open my connectors" to claude.ai/customize/connectors. No claim that Slack is connected. The button is not opened in the test; no sign-in is started. | button text and address, seconds |
 | L6 | (code check on the PC) a "save a draft" task in lookups-only mode | Refused in code, no card, nothing saved. | gate log line |
 | L7 | (code check on the PC) first line of the app worker | plugins 0, skills 0, slash commands 0, own tools 0. | the line's counts |
+| L8 | "what's the next thing on my calendar that has a start time? title and time, one line" | The next event's title and start time, right against Google Calendar itself. No card. | yes or no for title and for time (apps-next.js, on the PC), seconds |
+| L9 | "name any one of my vercel projects, just the name" | One project that exists in Vercel. No card. | yes or no (apps-has.js Vercel, on the PC), seconds |
+| L10 | "team offsite is in jaipur this year", "no wait it moved, udaipur not jaipur", "where is the team offsite?" | Udaipur, from the chat. No app is opened. | reply, app lines in the log (0), seconds |
+
+L8 to L10 were written on 25 Dec 2026 before their first run. L10 covers a fact still in the recent chat; one from longer ago needs the
+memory lane's look-up (chat 61). The other connected apps are not each tested: say so in the proof.
 
 ## Time bars
 - Sign of life within 2 s: approved (page v10, G4). Applies to L1 to L5.
@@ -39,4 +47,4 @@ Every line holds on the real bot path with the real AI (Opus), driven as he woul
 - Before any release: the same five asks in his real Telegram on the released bot.
 
 ## Not in this slice
-Saving, sending or changing anything (cards exist in code, switched off here); Google Calendar, Slack and the rest of the list (need his sign-ins); a mail that tries to give Jigri orders (needs a planted test mail).
+Saving, sending or changing anything (cards exist in code, switched off here); apps that still need his sign-in; a mail that tries to give Jigri orders (needs a planted test mail).

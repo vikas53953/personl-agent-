@@ -1,3 +1,4 @@
+import { eventsIn, namesNext } from '../real-ai/app-results.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -718,4 +719,22 @@ test('AP-32: a blocked call does not hide another that ran unasked, and an unask
   w.line(got('1', 'saved', false));
   await new Promise((r) => setTimeout(r, 2_100));
   assert.equal(w.open(), true, 'now nothing stands before the second one');
+});
+
+test('AP-33: the calendar check finds the next event in the tool answer and compares title and time, and does not pass a wrong one', () => {
+  const now = Date.parse('2026-12-25T06:30:00Z'); // 12:00 in India
+  const body = JSON.stringify({ events: [
+    { summary: 'Dentist', start: { dateTime: '2026-12-26T16:30:00+05:30' } },
+    { summary: 'Christmas', start: { date: '2026-12-25' } },
+    { summary: 'Early call', start: { dateTime: '2026-12-25T09:00:00+05:30' } },
+    { summary: 'Sync', start: { dateTime: '2026-12-25T17:00:00+05:30' } },
+  ] });
+  const events = eventsIn([body, 'done', body]);
+  assert.equal(events.length, 4);
+  const say = (r: string) => namesNext(r, events, now, 'Asia/Kolkata');
+  for (const r of ['Sync, 5 pm today', 'sync at 17:00', '"Sync" 5:00 PM']) assert.deepEqual(say(r), { next: 1, title: true, time: true }, r);
+  assert.deepEqual(say('Dentist, 4:30 pm tomorrow'), { next: 1, title: false, time: false });
+  assert.deepEqual(say('Sync at 15:00'), { next: 1, title: true, time: false });
+  assert.equal(say('Sync at 5:30 pm').time, false);
+  assert.equal(namesNext('x', [], now, 'Asia/Kolkata').next, 0);
 });
