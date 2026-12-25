@@ -35,6 +35,8 @@ export function testEnv(shell: NodeJS.ProcessEnv, liveFile: NodeJS.ProcessEnv, o
   if (live.some((k) => botId(k) === botId(own.key))) throw new Error("This is the live Jigri's key. The test bot needs its own: make a second bot with /newbot in @BotFather.");
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of [...Object.entries(liveFile), ...Object.entries(shell)]) if (!NEVER.test(k)) env[k] = v;
+  // His connected apps are the real ones: looked at only, as by default, unless the run itself asks for the cards.
+  if (env.AGENT_APPS?.trim() === '1' && shell.AGENT_APPS?.trim() !== '1') env.AGENT_APPS = 'look';
   return { ...env, TELEGRAM_BOT_TOKEN: own.key, AGENT_TELEGRAM_API: own.api, AGENT_DATA_DIR: own.data, AGENT_HOST_LABEL: 'Jigri test bot' };
 }
 

@@ -40,6 +40,26 @@ test("T2: it gets the live bot's model and feel, and nothing that leads to the l
   assert.deepEqual(env, { PATH: '/bin', AGENT_MODEL: 'from-shell', AGENT_POKE: '1', VOICE_ENABLED: '1', TELEGRAM_BOT_TOKEN: KEY, AGENT_TELEGRAM_API: 'http://127.0.0.1:1234', AGENT_DATA_DIR: '/own/data', AGENT_HOST_LABEL: 'Jigri test bot' });
 });
 
+test('T2: his real apps are only looked at, unless the run itself asks for the cards', () => {
+  const own = { key: KEY, api: 'a', data: 'd' };
+  assert.equal(testEnv({}, { TELEGRAM_BOT_TOKEN: LIVE, AGENT_APPS: '1' }, own).AGENT_APPS, 'look');
+  assert.equal(testEnv({ AGENT_APPS: '1' }, { TELEGRAM_BOT_TOKEN: LIVE }, own).AGENT_APPS, '1');
+  assert.equal(testEnv({}, { TELEGRAM_BOT_TOKEN: LIVE, AGENT_APPS: '0' }, own).AGENT_APPS, '0');
+});
+
+test('T6: a record that cannot be written never costs the bot its answer', async () => {
+  const tg = new Fake();
+  const relay = new Relay(KEY, join(tmpdir(), 'no-such-folder-here', 'x.jsonl'), await tg.start());
+  try {
+    const res = await fetch(`${await relay.start()}/bot${KEY}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    assert.deepEqual(await res.json(), { ok: true, result: { message_id: 77 } });
+    assert.equal(tg.calls.length, 1);
+  } finally {
+    relay.stop();
+    tg.stop();
+  }
+});
+
 test("T2: its data folder is never the live bot's, inside it or around it", () => {
   const home = resolve('/u/jigri-test-bot');
   assert.equal(dataDir(home, [resolve('/u/agent'), resolve('/u/agent/data')]), join(home, 'data'));

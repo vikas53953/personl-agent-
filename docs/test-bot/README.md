@@ -20,6 +20,9 @@ folder that holds the live `.env` (it is only read, for the model and feel setti
 - `test-bot.js stop` ends it from another window. It also ends by itself when the minutes are over.
 - A setting to compare is set in the shell (`AGENT_STYLE=d`), as for the golden-chat player.
 - Google sign-in, WhatsApp, saved logins and Jigri's own mail are always off here: they belong to the live bot.
+- The apps connected to his Claude account are his real ones. The test bot may only look things up in them. With `AGENT_APPS=1`
+  set in the shell its cards are real too: tap Cancel only.
+- File paths in `.env` (voice) must be full paths: the test bot runs from its own folder.
 
 ## Send the test messages
 By hand in Telegram web, in his Chrome, in the test bot's chat only. No sign-in, no other chat.

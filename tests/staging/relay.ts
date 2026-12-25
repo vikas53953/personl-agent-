@@ -63,7 +63,12 @@ export class Relay {
 
   private write(l: Omit<Line, 'at' | 's'>, when = Date.now()): void {
     const line: Line = { at: new Date(when).toISOString(), s: (when - this.t0) / 1000, ...l };
-    appendFileSync(this.file, `${JSON.stringify(line).split(this.key).join('<key>')}\n`);
+    try {
+      appendFileSync(this.file, `${JSON.stringify(line).split(this.key).join('<key>')}\n`);
+    } catch (e) {
+      // Telegram has the call already: the bot must still get its answer, or it would send the same thing again.
+      console.error(`The record missed a line: ${l.what} (${(e as NodeJS.ErrnoException).code ?? 'error'})`);
+    }
   }
 
   private async pass(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -108,7 +113,7 @@ export class Relay {
 
   private note(method: string | undefined, type: string | undefined, body: Buffer, began: number, got: { status: number; answer: Buffer; type: string } | undefined, failed: string | undefined): void {
     const ms = Date.now() - began;
-    if (method === undefined) return this.write({ who: 'bot', what: 'download', ms, ok: got?.status === 200, ...(failed ? { error: failed } : {}), detail: { bytes: got?.answer.length ?? 0 } });
+    if (method === undefined) return this.write({ who: 'bot', what: 'download', ms, ok: got?.status === 200, ...(failed || got?.status !== 200 ? { error: failed ?? `${got?.status} ${got?.answer.toString('utf8').slice(0, 200) ?? ''}` } : {}), detail: { bytes: got?.answer.length ?? 0 } });
     let reply: Json = {};
     try {
       if (got) reply = obj(JSON.parse(got.answer.toString('utf8')));

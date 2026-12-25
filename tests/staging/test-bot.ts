@@ -57,15 +57,21 @@ function liveSettings(): NodeJS.ProcessEnv {
 /** Does this process number still belong to a test bot of this tool, and not to some other program that got the number since? */
 function isTestBot(pid: number, program: string): boolean {
   if (!pidAlive(pid)) return false;
+  let cmd = '';
   try {
-    const cmd =
+    cmd =
       process.platform === 'win32'
         ? execFileSync('powershell', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}').CommandLine`], { encoding: 'utf8' })
         : readFileSync(`/proc/${pid}/cmdline`, 'utf8');
-    return cmd.includes(program);
   } catch {
-    return false;
+    // it may have ended while it was being looked at: asked again below
   }
+  if (cmd.trim() === '') {
+    if (!pidAlive(pid)) return false;
+    // Never taken for "not running": its data would be removed under it, or it would be left behind.
+    throw new Error(`Process ${pid} may be the test bot of an earlier run, but Windows did not say what it is. End it in Task Manager if it is a node program of the test bot, then try again.`);
+  }
+  return cmd.includes(program);
 }
 
 function endTree(pid: number): void {
