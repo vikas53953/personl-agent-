@@ -130,7 +130,7 @@ export type Verdict =
    * Never runs in this task. `why` is said to the runner. `log`: what the log says of it, when it is one of the two kinds he
    * closed. `stop`: no other call of this task runs after it, so the same thing is not fetched another way.
    */
-  | { kind: 'refuse'; why: string; log?: string; stop?: true };
+  | { kind: 'refuse'; why: string; log?: string; stop?: true; reason?: 'secret' | 'paid' };
 
 /**
  * What happens to one call of a run that was started for `app`.
@@ -142,10 +142,10 @@ export function judge(full: string, app: string): Verdict {
   if (!/^claude[._ ]?ai[._ ]/i.test(t.server)) return { kind: 'refuse', why: 'That tool is not one of his connected apps.' };
   if (appKey(t.server) !== appKey(app)) return { kind: 'refuse', why: `This task is for ${appLabel(app)} only. Use only its tools.` };
   const secret = 'a read of a key or secret setting';
-  if (readsSecret(t.tool, app)) return { kind: 'refuse', log: secret, stop: true, why: 'That would read a key or a secret setting, and those never come into this chat. Nothing was read. Do not try another way. Stop and tell him that he can see it in the app itself.' };
+  if (readsSecret(t.tool, app)) return { kind: 'refuse', log: secret, reason: 'secret', stop: true, why: 'That would read a key or a secret setting, and those never come into this chat. Nothing was read. Do not try another way. Stop and tell him that he can see it in the app itself.' };
   const holds = appKey(app).startsWith('vercel') && Object.entries(HOLDS_SECRETS).find(([n]) => n === wordsOf(t.tool).join('_'));
-  if (holds) return { kind: 'refuse', log: secret, why: `That answer can hold keys and secret settings, and those never come into this chat. Nothing was read. ${holds[1] || 'Stop and tell him that he can see it in the app itself.'}` };
-  if (spendsCredits(t.tool, app)) return { kind: 'refuse', log: 'a call that spends credits', stop: true, why: `That would spend credits of his ${appLabel(app)} account, and he has switched that off. Nothing was spent. Do not try another way. Stop and tell him so.` };
+  if (holds) return { kind: 'refuse', log: secret, reason: 'secret', why: `That answer can hold keys and secret settings, and those never come into this chat. Nothing was read. ${holds[1] || 'Stop and tell him that he can see it in the app itself.'}` };
+  if (spendsCredits(t.tool, app)) return { kind: 'refuse', log: 'a call that spends credits', reason: 'paid', stop: true, why: `That would spend credits of his ${appLabel(app)} account, and he has switched that off. Nothing was spent. Do not try another way. Stop and tell him so.` };
   return looksOnly(t.tool, app) ? { kind: 'look' } : { kind: 'card' };
 }
 
