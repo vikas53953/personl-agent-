@@ -1,12 +1,14 @@
 // Turns a scanner's JSON result into a short summary: printed, and added to the run's summary page on GitHub.
 // Usage: node tools/report.mjs <lint|deps|secrets|code> <result.json>
-// Report only: a finding never changes the exit code. The one failure is a result that is missing or unreadable,
-// because that means the scan did not run. It never prints the text of a secret.
+// Two kinds of finding end with exit code 1, so that the check goes red: a key in this branch, and a package with a
+// high or critical weakness. Lint and code findings are only reported. A result that is missing or unreadable also
+// ends with 1, because that means the scan did not run. It never prints the text of a secret.
 import fs from 'node:fs';
 import path from 'node:path';
 
 const [kind, file] = process.argv.slice(2);
 const lines = [];
+let stop = false;
 const say = (s = '') => lines.push(s);
 
 function read() {
@@ -70,6 +72,8 @@ if (data === null) {
   say(`Critical ${v.critical ?? 0}, high ${v.high ?? 0}, moderate ${v.moderate ?? 0}, low ${v.low ?? 0}. ` +
     `Checked ${data.metadata?.dependencies?.total ?? '?'} packages from package-lock.json.`);
   say();
+  stop = (v.critical ?? 0) + (v.high ?? 0) > 0;
+  if (stop) say('**Do not merge:** update the packages marked high or critical first.\n');
   const rows = Object.values(data.vulnerabilities ?? {}).map((x) => [
     x.name, x.severity, x.isDirect ? 'ours' : 'pulled in by another package', x.fixAvailable ? 'yes' : 'no',
   ]);
@@ -79,12 +83,14 @@ if (data === null) {
   if (data.length) {
     say('The text of each one is hidden on purpose. This repository is public: treat a real one as leaked and change it.');
     say();
+    stop = data.some((x) => x.here && !x.known);
+    if (stop) say('**Do not merge:** this branch holds a key. Change the key first; docs/CHECKS.md says what to do next.\n');
     const seen = {};
     for (const x of data) {
-      const k = `${x.RuleID} | ${hide(x.File)} | ${String(x.Commit ?? '').slice(0, 7)}`;
+      const k = `${x.RuleID} | ${hide(x.File)} | ${String(x.Commit ?? '').slice(0, 7)} | ${x.known ? 'dealt with' : x.here ? 'this branch' : 'another branch'}`;
       seen[k] = (seen[k] ?? 0) + 1;
     }
-    table(['Kind', 'File', 'Commit', 'Count'], top(seen, 50).map(([k, n]) => [...k.split(' | '), n]));
+    table(['Kind', 'File', 'Commit', 'Where', 'Count'], top(seen, 50).map(([k, n]) => [...k.split(' | '), n]));
   }
 } else if (kind === 'code') {
   const found = (data.runs ?? []).flatMap((x) => x.results ?? []);
@@ -101,4 +107,4 @@ if (data === null) {
 const out = lines.join('\n') + '\n';
 process.stdout.write(out);
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out);
-if (data === null) process.exitCode = 1;
+if (data === null || stop) process.exitCode = 1;

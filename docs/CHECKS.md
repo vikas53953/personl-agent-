@@ -9,8 +9,25 @@ Four checks run on GitHub for every push, on every branch that has `.github/work
 | Package scan | npm audit | Packages in `package-lock.json` with a known weakness |
 | Code scan | CodeQL | Unsafe code in `src` and in the login page, `docs/vault` (results are in the repository's Security tab) |
 
-**Report only, for now.** A finding never fails a job. Each job writes what it found to the run's summary page.
-A job goes red only when its scan could not run or did not cover everything. What should block a merge is Vikas's choice.
+## What stops a merge
+
+| Finding | What happens |
+|---------|--------------|
+| A key in the branch | The check goes red: do not merge |
+| A package with a high or critical weakness | The check goes red: do not merge |
+| Anything from lint or the code scan, or a moderate or low package | Reported on the run's summary page only |
+| A key in some other branch | Reported only, so one lane's leak does not stop the others |
+
+A job also goes red when its scan could not run or did not cover everything.
+
+A red check is a stop sign, not a lock: GitHub does not refuse the merge by itself, whoever merges has to look.
+
+Chosen on 25 Dec 2026 by the project's coordinator, not by Vikas, as a small choice that can be undone. To undo it,
+drop the two `stop = ` lines in `tools/report.mjs`.
+
+**If a key is found:** change the key first, because it is already public. Deleting it in a new commit does not help: it
+stays in the history. Once the key is changed, add a line with the full commit number and the kind to
+`tools/known-secrets.txt`, and the check goes green again. The same goes for a false alarm. Never write the key there.
 
 This repository is public, and so are its logs. The secret scan hides the text of anything it finds.
 

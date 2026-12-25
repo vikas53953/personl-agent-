@@ -1,7 +1,8 @@
 # Lint and security scan for every push, on every branch (the lanes work on pushed branches, not on pull requests).
 #
-# REPORT ONLY: no finding fails a job. Each job writes what it found to the run's summary page. A job goes red only
-# when the scanner itself could not run, so that "not run" is never read as "nothing found".
+# Two findings turn a job red, and a red branch is not merged: a leaked key in the branch, and a package with a high or
+# critical weakness. Lint and code findings are only reported. Each job writes what it found to the run's summary page.
+# A job also goes red when its scan could not run, so that "not run" is never read as "nothing found".
 # This repository is public, and so are these logs: the secret scan hides the text of anything it finds.
 # Free tools, no account and no key: ESLint, gitleaks, npm audit, CodeQL. No AI runs here.
 name: Lint and security scan
@@ -69,8 +70,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      # Reads package-lock.json only: nothing is installed. npm audit ends with 1 when it finds something; the
-      # summary step decides what to show, and "|| true" keeps a finding from failing the job.
+      # Reads package-lock.json only: nothing is installed. npm audit ends with 1 for any finding, however
+      # small; "|| true" leaves it to the summary step to go red for high and critical ones only.
       - name: Check packages against known weaknesses
         run: npm audit --package-lock-only --json > "$RUNNER_TEMP/audit.json" || true
       - name: Summary
