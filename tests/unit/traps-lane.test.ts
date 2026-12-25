@@ -265,7 +265,7 @@ test('25 Dec: a coin is read with the seconds before it; without them, or when t
   }) as typeof fetch;
   const at = new Date('2026-12-25T15:00:00Z');
   const feed = new FreeFeed(get, () => at);
-  assert.deepEqual(await feed.quote('binance:BTCUSDT'), { price: 10.8, at: new Date(2000), recent: [{ at: 1000, high: 10.5, low: 9.5 }, { at: 2000, high: 11, low: 10 }] });
+  assert.deepEqual(await feed.quote('binance:BTCUSDT', undefined, 1000), { price: 10.8, at, recent: [{ at: 1000, high: 10.5, low: 9.5 }, { at: 2000, high: 11, low: 10 }] });
   bars = { code: -1 };
   assert.deepEqual(await feed.quote('binance:BTCUSDT'), { price: 10.8, at });
   ok = false;

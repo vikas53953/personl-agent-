@@ -371,15 +371,21 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         let reads = 0;
         let failed = 0;
         let last = NaN;
+        let seen: number | undefined;
         tg.state(`LIVE: watching the real price of ${live[1]} for up to ${live[2]} s. Levels: ${mine.map((l) => `${l.side} ${l.level}`).join(', ') || 'none'}.`);
         while (Date.now() < until) {
           try {
-            last = (await liveFeed.quote(live[1]!)).price;
+            const q = await liveFeed.quote(live[1]!, undefined, seen);
+            last = q.price;
+            // What was traded between two reads of the player counts as a crossing too, as it does for the bot.
+            const between = seen === undefined ? [] : (q.recent ?? []).filter((r) => r.at >= seen!);
+            seen = q.recent?.at(-1)?.at ?? seen;
             reads++;
             for (const l of mine) {
-              if (l.crossedAt === undefined && beyond(l, last)) {
+              const far = [last, ...between.map((r) => (l.side === 'above' ? r.high : r.low))].find((x) => beyond(l, x));
+              if (l.crossedAt === undefined && far !== undefined) {
                 l.crossedAt = Date.now();
-                tg.state(`LIVE CROSSING: the real price of ${l.symbol} read ${last}, ${l.side} the level ${l.level}, now.`);
+                tg.state(`LIVE CROSSING: the real price of ${l.symbol} read ${far}, ${l.side} the level ${l.level}, now.`);
               } else if (l.crossedAt !== undefined && l.held === undefined && Date.now() - l.crossedAt >= 25_000) {
                 l.held = beyond(l, last);
                 tg.state(`LIVE: 25 s after crossing ${l.level} the real price reads ${last}: ${l.held ? 'still beyond the level (the crossing held)' : 'back on the first side (a spike)'}.`);

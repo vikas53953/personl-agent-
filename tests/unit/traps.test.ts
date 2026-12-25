@@ -131,8 +131,9 @@ test('T-spike: a level crossed and left again between two reads fires, once, and
   const quote = (price: number, recent: [number, number, number][]) => {
     feed.quote = async () => ({ price, at: new Date(now().getTime()), recent: recent.map(([ago, high, low]) => ({ at: now().getTime() - ago * 1000, high, low })) });
   };
-  traps.add({ symbol: 'binance:BTCUSDT', level: 49574, side: 'above', said: 'btc above 49574', line: 'btc 49574 ke upar nikal gaya' });
-  traps.add({ symbol: 'binance:BTCUSDT', level: 49400, side: 'below', said: 'btc under 49400', line: 'btc 49400 ke neeche gir gaya' });
+  const seen = now().getTime();
+  traps.add({ symbol: 'binance:BTCUSDT', level: 49574, side: 'above', said: 'btc above 49574', line: 'btc 49574 ke upar nikal gaya', seen });
+  traps.add({ symbol: 'binance:BTCUSDT', level: 49400, side: 'below', said: 'btc under 49400', line: 'btc 49400 ke neeche gir gaya', seen });
   // What was traded before he asked never counts.
   quote(49550, [[5, 49600, 49300], [0, 49551, 49550]]);
   assert.deepEqual(await traps.tick(), []);
@@ -149,4 +150,50 @@ test('T-spike: a level crossed and left again between two reads fires, once, and
   pass(20_000);
   quote(49390, [[10, 49500, 49380], [0, 49391, 49390]]);
   assert.deepEqual((await traps.tick()).map((a) => a.text), ['btc 49400 ke neeche gir gaya\nbinance:BTCUSDT 49,390']);
+});
+
+test('T-spike 2 (review): nothing from before he asked fires, whatever the clocks say, and a read without the seconds loses nothing', async () => {
+  const { feed, traps, pass } = setup();
+  const coin = { symbol: 'binance:BTCUSDT', level: 100, side: 'above' as const, said: 'x', line: 'l' };
+  const asked: (number | undefined)[] = [];
+  let answer: Quote | undefined;
+  let gate: Promise<void> | undefined;
+  feed.quote = async (_s: string, _g?: AbortSignal, since?: number) => {
+    asked.push(since);
+    const mine = answer!;
+    await gate;
+    return mine;
+  };
+  // The exchange's clock is an hour off the app's: only its own seconds are compared. An alert without a mark (set by an older build) starts at the first read.
+  const ex = 5_000_000;
+  const at = new Date(0);
+  traps.add(coin);
+  answer = { price: 90, at, recent: [{ at: ex, high: 105, low: 90 }] };
+  assert.deepEqual(await traps.tick(), []);
+  // The seconds could not be read this time: the mark stays, and the next read goes back to it and finds the spike.
+  pass(20_000);
+  answer = { price: 91, at };
+  assert.deepEqual(await traps.tick(), []);
+  pass(20_000);
+  answer = { price: 92, at, recent: [{ at: ex + 9000, high: 101, low: 91 }, { at: ex + 40_000, high: 92, low: 92 }] };
+  assert.equal((await traps.tick())[0]?.text, 'l\nbinance:BTCUSDT 101 (now 92)');
+  assert.deepEqual(asked, [undefined, ex, ex]);
+  // Set while a round is reading: that round's price is from before he asked.
+  traps.add({ ...coin, level: 200, seen: ex + 40_000 });
+  let open = () => {};
+  gate = new Promise<void>((r) => (open = r));
+  answer = { price: 150, at, recent: [{ at: ex + 41_000, high: 150, low: 90 }] };
+  const round = traps.tick();
+  traps.add({ ...coin, level: 140, seen: ex + 50_000 });
+  open();
+  assert.deepEqual(await round, []);
+  gate = undefined;
+  // The same seconds again: both alerts look only at what came after their own mark.
+  answer = { price: 130, at, recent: [{ at: ex + 45_000, high: 150, low: 90 }, { at: ex + 60_000, high: 131, low: 130 }] };
+  assert.deepEqual(await traps.tick(), []);
+  // After a long sleep what was traded meanwhile is not looked up.
+  pass(3 * 3_600_000);
+  answer = { price: 130, at, recent: [{ at: ex + 70_000, high: 500, low: 90 }] };
+  assert.deepEqual(await traps.tick(), []);
+  assert.equal(asked.at(-1), undefined);
 });

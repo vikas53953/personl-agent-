@@ -43,7 +43,7 @@ import { siteName } from './errand/site.js';
 import { ERRAND_MAIL_TEXT, NoErrandAddress, jigriText, type ErrandMail, type ErrandMailWay } from './errand-mail.js';
 import type { Vault } from './vault.js';
 import { WELCOME_ASK, WELCOME_NOTE, WELCOME_TEXT, armNudge, capBubbles, dropNudge, welcomeText } from './welcome.js';
-import { showPrice, TRAP_LIMITS, type PriceFeed, type TrapSide, type Traps } from './traps.js';
+import { showPrice, TRAP_LIMITS, type PriceFeed, type Quote, type TrapSide, type Traps } from './traps.js';
 import { resolveSymbol, shownSymbol } from './price-feed.js';
 import { NEWS_MAX, newsTopics, setNewsTopics, validTopic } from './poll.js';
 import { LANES, type HandsRunner } from './agent/agent-brain.js';
@@ -3174,7 +3174,7 @@ export class App {
           const found = pick.f;
           const sym = pick.sym;
           if (!sym) throw new ToolRefused(`Nothing was armed: the app does not know a price called "${found.what.slice(0, 40)}". Ask him which index, share or coin he means.`);
-          let first: { price: number; at: Date };
+          let first: Quote;
           try {
             first = await feed.quote(sym.symbol, job.check.signal);
           } catch {
@@ -3194,7 +3194,7 @@ export class App {
           if (price === found.level || (side === 'above' ? price > found.level : price < found.level)) {
             return `Nothing was armed: ${sym.shown} is at ${showPrice(price)} right now, already ${side === 'above' ? 'above' : 'below'} ${showPrice(found.level)}. Tell him that in one line and ask which level he wants instead.`;
           }
-          const added = traps.add({ symbol: sym.symbol, level: found.level, side, said: ownerText || found.line, line: found.line });
+          const added = traps.add({ symbol: sym.symbol, level: found.level, side, said: ownerText || found.line, line: found.line, seen: first.recent?.at(-1)?.at });
           if (!added.ok) {
             if (added.why === 'same') return `That one is armed already: ${sym.shown} ${side} ${showPrice(found.level)}. Nothing new was set. Tell him it is already on, in a few words.`;
             throw new ToolRefused(added.why === 'full' ? `Nothing was armed: ${TRAP_LIMITS.armed} traps are armed already, which is the most. Tell him, and that cancelling one makes room.` : 'Nothing was armed: the level or the name could not be used. Ask him for it again in a few words.');
