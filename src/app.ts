@@ -545,8 +545,8 @@ const NEWS_CHECK = (now: string[]): string =>
 /** When he asked, for a message carried on after a restart: a span he gave counts from then. */
 const askedAt = (m: InboundMessage): Date | undefined => (m.resumed ? m.at : undefined);
 
-/** Nothing was set or kept, only a reminder refused: not on record as done, or a run that carries the message on would call it set. */
-const onlyRefused = (r: { lines: string[]; set: ReminderRequest[] }): boolean => r.set.length === 0 && r.lines.length > 0 && r.lines.every((l) => l === TEXT.reminderRejected);
+/** Nothing was set or kept, only a reminder or a fact refused: not on record as done, or a run that carries the message on would call it set. */
+const onlyRefused = (r: { lines: string[]; set: ReminderRequest[] }): boolean => r.set.length === 0 && r.lines.length > 0 && r.lines.every((l) => l === TEXT.reminderRejected || l === TEXT.memoryRejected);
 
 const HIDDEN_NOTE =
   'Some of your earlier answers are hidden in this view. If the owner\'s last message needs one of them (a date, a name or a number from it), write no REMIND, REMEMBER or FORGET line and say in a few words what you need. Otherwise answer as usual.';
@@ -1584,7 +1584,7 @@ export class App {
         ? // Carried on after a restart: the reply that was cut off had already set and kept what his words ask for. Its lines are only taken out here.
           { text: clean(extractMemory(extractReminders(reply.text, this.tz, this.now()).text, this.store.facts()).text), lines: [], set: [], ids: [] }
         : this.applyOwnDirectives(reply.text, m.forwarded === true, m.text, m.viaTap !== true && !m.text.startsWith(VOICE_PREFIX), false, undefined, askedAt(m), m.resumed !== undefined);
-    if (!tainted && (own.set.length > 0 || own.lines.length > 0) && !onlyRefused(own)) this.work.ownDone(m);
+    if (!tainted && (own.set.length > 0 || own.lines.length > 0) && !onlyRefused(own)) this.work.ownDone(m, own.lines.includes(TEXT.reminderRejected));
     const setByOwn = own.set;
     if (!query && !asked) {
       // M3: this reply saw his own words only, so a question in it may carry its answers as buttons (src/choices.ts).
@@ -2428,16 +2428,26 @@ export class App {
     const approvedBefore = approvedSteps(before);
     /** The same, with those of this run: named to him if the brain fails before it could say how they went. */
     const appsApproved = [...approvedBefore];
-    let warnedCancel = false;
-    let warnedBrief = false;
-    let warnedWatch = false;
-    let warnedApp = false;
+    /**
+     * Carried on after a restart: what this try was already told about work of the cut-off run ("cancel 12", "brief 08:30"). Each
+     * thing is held back once, not each kind: several calls made at the same moment have all not read the answer yet. After three of
+     * a kind the model has read it, and says the same thing in other words.
+     */
+    const held = new Set<string>();
+    const holdOnce = (kind: string, which: string): boolean => {
+      const key = `${kind} ${which}`;
+      if (held.has(key) || [...held].filter((k) => k.startsWith(`${kind} `)).length >= 3) return false;
+      held.add(key);
+      return true;
+    };
+    /** And its cancels go one after the other, so that each question carries the true number of those gone already. */
+    /** It wrote or closed a note of open work. */
+    let noted = false;
+    let cancelLine: Promise<void> = Promise.resolve();
     /** A picture or file asked for again on a carried-on message is held back once: the run is told what he already has. */
-    let warned = false;
-    const heldBack = (kind: 'picture' | 'file'): void => {
+    const heldBack = (kind: 'picture' | 'file', label: string): void => {
       const had = before.sent ?? [];
-      if (warned || had.length === 0) return;
-      warned = true;
+      if (had.length === 0 || !holdOnce(kind, label)) return;
       const list = had.map((x) => `a ${x.kind}${x.label && !before.outside ? ` ("${x.label}")` : ''}${x.sent ? '' : ', which was going out when the app stopped and may not have reached him'}`).join('; ');
       throw new ToolRefused(`Not sent. Before the restart this same message of his already got: ${list}. If this ${kind} is that one again, do not send it: he has it (or ask him in one short line whether it arrived). Only if his message asks for a further, different ${kind} call the tool once more.`);
     };
@@ -2534,7 +2544,7 @@ export class App {
           .join('\n');
         if (!lines) return [];
         const r = this.applyOwnDirectives(lines, false, ownerText, typed, true, history, spansFrom, carriedOn);
-        if (!onlyRefused(r)) this.work.ownDone(m);
+        if (!onlyRefused(r)) this.work.ownDone(m, r.lines.includes(TEXT.reminderRejected));
         own.lines.push(...r.lines);
         own.set.push(...r.set);
         own.ids.push(...r.ids);
@@ -2775,7 +2785,7 @@ export class App {
           if (!html.trim()) throw new ToolRefused('No page given to draw.');
           if (!this.channel.sendPhoto || m.channel !== 'telegram') throw new ToolRefused('This chat app cannot take a picture from here. Tell him so once.');
           if (!this.picture) throw new ToolRefused('No browser was found on the PC to draw with. Tell him: Edge or Chrome is needed, or AGENT_BROWSER in .env must point to one.');
-          heldBack('picture');
+          heldBack('picture', s(a.caption, 600));
           const ctl = new AbortController();
           const onStop = () => ctl.abort();
           const flight = job.flight;
@@ -2833,7 +2843,7 @@ export class App {
           const fileName = s(a.name, 80).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '');
           if (!content || !fileName) throw new ToolRefused('A file needs a name and its content.');
           if (content.length > 1_000_000) throw new ToolRefused('That file is too long to send. Make it shorter.');
-          heldBack('file');
+          heldBack('file', fileName);
           if (!this.channel.sendFile || m.channel !== 'telegram') throw new ToolRefused('This chat app cannot take a file from here. Tell him so once.');
           sending = true;
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
@@ -2860,7 +2870,7 @@ export class App {
           const stem = s(a.name, 80).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').replace(/\.pdf$/i, '').slice(0, 76).replace(/[. ]+$/, '');
           // A name with no letter or digit in it (dots, dashes, what the cleaning left) names nothing.
           if (!html.trim() || !/[\p{L}\p{N}]/u.test(stem)) throw new ToolRefused('A PDF needs a name and its page.');
-          heldBack('file');
+          heldBack('file', stem);
           if (!this.channel.sendFile || m.channel !== 'telegram') throw new ToolRefused('This chat app cannot take a file from here. Tell him so once.');
           if (!this.pdf) throw new ToolRefused('No browser was found on the PC to make a PDF with. Tell him: Edge or Chrome is needed, or AGENT_BROWSER in .env must point to one.');
           const fileName = `${stem}.pdf`;
@@ -3122,7 +3132,7 @@ export class App {
             appSpent += Date.now() - began;
             this.store.audit('app', `${picked.label}: not started, text he did not write is in view (lookups only)`);
             const others = [...appsRead].filter((k) => k !== key).length > 0;
-            throw new ToolRefused(`${picked.label} was not opened. For his safety only one ${others ? 'app' : 'outside source'} is read for one message, and ${others ? 'another app' : 'a web page or other outside text'} was already read for this one. Give him what you have, say plainly that ${picked.label} is not in it, and that he can ask for ${picked.label} in his next message.`);
+            throw new ToolRefused(`${picked.label} was not opened. For his safety only one ${others ? 'app' : 'outside source'} is read for one message, and ${others ? 'another app' : 'a web page or other outside text'} was already read for this one. Give him what you have, say plainly that ${picked.label} is not in it, and that he can ask for ${picked.label} in his next message.${before.outside ? ' Some of it was read before the restart and you do not have it: for that part say plainly that the restart cut it off, and that he can ask again.' : ''}`);
           }
           /** What his tap let through, by its plain words. Named to him if the run then fails, so he checks before asking again. */
           const approved: string[] = [];
@@ -3184,8 +3194,7 @@ export class App {
                 }
                 const step = actionWords(tool, picked.name);
                 // Carried on after a restart: he had already approved this step for this same message, and it may have gone through. Held back once.
-                if (v.kind !== 'look' && approvedBefore.includes(step) && !warnedApp) {
-                  warnedApp = true;
+                if (v.kind !== 'look' && approvedBefore.includes(step) && holdOnce('app', step)) {
                   return { allow: false, message: `Not done. Before a restart he had already approved for this same message: ${approvedBefore.join(', ')}. That may have gone through. If this is that one, stop and say exactly that, and that he should check in the app first. Only if the task asks for a further, different one, make the call once more: he then gets a card.` };
                 }
                 // Anything that is not plainly a lookup waits for his tap, on a card the app writes from the call itself.
@@ -3381,19 +3390,26 @@ export class App {
           const job = shown ? this.store.getJob(shown.id) : undefined;
           if (!job) throw new ToolRefused('There is no such number in the list you were shown, or that reminder is already gone. Nothing was changed.');
           // Carried on after a restart: the run that was cut off had already cancelled for these same words of his. Held back once.
-          if (before.cancelled && !warnedCancel) {
-            warnedCancel = true;
+          if (before.cancelled && holdOnce('cancel', String(job.id))) {
             throw new ToolRefused(`Not cancelled. Before the restart this same message of his already had ${before.cancelled === 1 ? 'one reminder' : `${before.cancelled} reminders`} cancelled: gone from the list you were shown. Only if his message asks for a further one to go, call the tool once more.`);
           }
           // Its words came from outside text, so the check would see a time alone and could not tell that he means another one.
           if (job.outside && afterOutside()) throw new ToolRefused(`Nothing was changed: that reminder was written from text he did not write, and such text is in view. If he himself asked to cancel it, tell him in a few words to send ${cmd}, which always works.`);
           // Words of a reminder that came from outside text are not put in front of the check either.
           // The check beside the answer sees the list as it is now and cannot know what the cut-off run took from it, so its line does not count then.
-          const gone = before.cancelled ? ` For this same message the app has already cancelled ${before.cancelled === 1 ? 'one other reminder' : `${before.cancelled} other reminders`}: say YES only when it asks for one more than that.` : '';
-          await ownAsks(`cancel his reminder ${job.outside ? '' : `${JSON.stringify(job.text)} `}that is due ${formatWhen(job.dueAt, this.tz)}.${gone}`, cmd, true, job.outside || gone ? [] : [`CANCEL ${n}`]);
-          if (!this.store.getJob(job.id)) throw new ToolRefused('That reminder is already gone. Nothing was changed.');
-          this.dropReminder(job.id);
-          this.work.cancelled(m);
+          const cancel = async (): Promise<void> => {
+            const already = before.cancelled ? (this.work.steps(m).cancelled ?? before.cancelled) : 0;
+            const gone = already ? ` For this same message the app has already cancelled ${already === 1 ? 'one other reminder' : `${already} other reminders`}: say YES only when it asks for one more than that.` : '';
+            await ownAsks(`cancel his reminder ${job.outside ? '' : `${JSON.stringify(job.text)} `}that is due ${formatWhen(job.dueAt, this.tz)}.${gone}`, cmd, true, job.outside || gone ? [] : [`CANCEL ${n}`]);
+            if (!this.store.getJob(job.id)) throw new ToolRefused('That reminder is already gone. Nothing was changed.');
+            // Gone and on record in one step: a kill between the two would have the next run cancel one more.
+            this.store.together(() => {
+              this.dropReminder(job.id);
+              this.work.cancelled(m);
+            });
+          };
+          if (before.cancelled) await (cancelLine = cancelLine.catch(() => undefined).then(cancel));
+          else await cancel();
           acted = true;
           // The app's own line under the reply, and so in the chat the model reads, once (reminders() writes its own for /reminders).
           // The words of a reminder that came from outside text are not handed back to the brain, and the run counts as having read such text from here on.
@@ -3421,8 +3437,7 @@ export class App {
           if (city && !place) throw new ToolRefused('Nothing was changed: a city is letters, spaces and hyphens only, up to 40 characters.');
           if (afterOutside() && place && place !== 'off' && !ownerText.toLowerCase().includes(place.toLowerCase())) throw new ToolRefused('Nothing was changed: he did not write that city in his message. If he asked for a time or for off as well, call this again without the city. If the city is what he asked for, tell him in a few words to send /brief city and its name, which always works.');
           // Carried on after a restart: "one hour later" would be added to a time the cut-off run has moved already. Held back once.
-          if (before.brief && !warnedBrief) {
-            warnedBrief = true;
+          if (before.brief && holdOnce('brief', `${at} ${place}`)) {
             throw new ToolRefused('Not changed. Before the restart this same message of his already changed his morning brief: what you were shown is the changed setting. Only if his message asks for something about the brief that is not in it yet, call the tool once more.');
           }
           await ownAsks(`${at === 'off' ? 'switch his morning brief off' : at ? `have his morning brief come at ${at}` : 'change his morning brief'}${place ? (place === 'off' ? ', with no weather' : `, with the weather for ${place}`) : ''}.${before.brief ? ' For this same message the app has already changed his morning brief once: say YES only when it asks for one more change than that.' : ''}`, '/brief and a time from 07:00 to 11:59, /brief off, /brief city and the city, or /brief city off', true, at && !place && !before.brief ? [`BRIEF ${at}`] : []);
@@ -3557,8 +3572,7 @@ export class App {
           if (cannot) throw new ToolRefused(cannot.say);
           if (watchCards.length > 0) throw new ToolRefused('One watcher card at a time. Nothing more was prepared.');
           // Carried on after a restart: the run that was cut off had already started a watcher for these same words of his. Held back once.
-          if (before.watched && !warnedWatch) {
-            warnedWatch = true;
+          if (before.watched && holdOnce('watch', req.tellIf)) {
             throw new ToolRefused(`Nothing new is watched. Before the restart this same message of his already had ${before.watched === 1 ? 'one alert watcher' : `${before.watched} alert watchers`} started: in the list you were shown. Only if his message asks for a further, different one call the tool once more.`);
           }
           // S5-W3 (law 4): never started as this run asked for it. The text-only brain is shown his own typed lines alone and
@@ -3729,6 +3743,7 @@ export class App {
           // Its own note of where longer work stands. Never beside a forwarded message, a photo or a file: the list is not shown there either.
           if (fwd || media) return 'Not noted: a forwarded message, a photo or a file is in view.';
           // Law 4: also not while such text stands anywhere in twice the chat the model reads: an answer that retold it can still be in view after its marked rows have left.
+          noted = true;
           return takeTaskNote(this.store, shownTasks, a, outside || this.store.recentMessages(HISTORY_TURNS * 2).some((x) => x.tainted), this.now());
         }
         case 'propose_mail':
@@ -3889,8 +3904,8 @@ export class App {
     /** A complete reply whose reaction line stood after other words: asked for once more, and used as it is when that fails. */
     let strayed: BrainReply | undefined;
     /** A run that already sent, set or looked up something is not started again: it would do it twice. */
-    const changed = (): boolean => sending || delivered > 0 || acted || own.lines.length > 0 || cards.length > 0 || watchCards.length > 0 || errandCards.length > 0 || !!write;
-    const didSomething = (): boolean => changed() || lookedUp || !!wanted;
+    const changed = (): boolean => sending || delivered > 0 || acted || own.lines.length > 0 || cards.length > 0 || watchCards.length > 0 || errandCards.length > 0 || !!write || appsApproved.length > approvedBefore.length;
+    const didSomething = (): boolean => changed() || lookedUp || !!wanted || noted;
     for (let attempt = 1; attempt <= 2 && !reply; attempt++) {
       const ctl = new AbortController();
       job.flight = ctl;
@@ -3899,7 +3914,7 @@ export class App {
       tries++;
       drafted = 0;
       // Carried on after a restart: a try that is started again has not read what the one before it was told, so it is held back once too.
-      warned = warnedCancel = warnedBrief = warnedWatch = warnedApp = false;
+      held.clear();
       // A run started again for more thinking time is told so: it does not ask for it, or react, a second time.
       const noteNow = [note, deep ? `${DEEP_NOTE}${reacted ? ` ${DEEP_REACTED_NOTE}` : ''}` : '', strayed ? STRAY_NOTE : ''].filter(Boolean).join('\n\n');
       runAt = Date.now();

@@ -1419,8 +1419,9 @@ test('P-15zd (D2): "cancel the first two", both gone before the kill: the check 
   await until(() => a.store.pendingJobs().length === 2, 'both cancels');
   a.app.freeze();
   const b = await boot(path, LIVE, early);
-  b.brain.script.push('CANCEL 1\nCANCEL 2', 'NO'); // the check beside the answer, then the single question
+  b.brain.script.push('CANCEL 1\nCANCEL 2', 'NO', 'NO'); // the check beside the answer, then the single question
   b.hands.steps.push(async (call) => {
+    await Promise.allSettled([call('cancel_reminder', { n: 1 }), call('cancel_reminder', { n: 2 })]);
     await Promise.allSettled([call('cancel_reminder', { n: 1 }), call('cancel_reminder', { n: 2 })]);
     return 'both gone';
   });
@@ -1468,6 +1469,64 @@ test('P-15zg (D2): a carried-on reply asked for once more (its reaction line sto
   assert.equal(b.store.getKv('brief_time'), '08:30');
   assert.equal(b.store.openWorkRows().length, 0);
   assert.equal(b.all().filter((t) => /8:30 it is/.test(t)).length, 1);
+});
+
+test('P-15zh (D2): "cancel the first two", one gone before the kill: cancels asked for at the same moment never take a third', async () => {
+  for (const earlyCheck of [false, true]) {
+    const path = dbFile();
+    const a = await boot(path, LIVE, { earlyCheck: false });
+    for (const [i, t] of ['a', 'b', 'c', 'd'].entries()) a.store.addJob(new Date(now().getTime() + (i + 1) * 3_600_000), 'none', t, false);
+    a.brain.script.push('yes');
+    a.hands.steps.push(async (call) => (await call('cancel_reminder', { n: 1 }), NEVER));
+    void a.app.enqueue(say('cancel the first two'));
+    await until(() => a.store.pendingJobs().length === 3, 'the first cancel');
+    a.app.freeze();
+    const b = await boot(path, LIVE, { earlyCheck });
+    // A check that counts honestly: two asked for, so yes only while one is gone.
+    const real = b.brain.reply.bind(b.brain);
+    b.brain.reply = async (h, o) => ({ ...(await real(h, o)), text: /already cancelled one other/.test(o?.note ?? '') ? 'YES' : /already cancelled/.test(o?.note ?? '') ? 'NO' : 'CANCEL 1\nCANCEL 2' });
+    b.hands.steps.push(async (call) => {
+      const both = () => Promise.allSettled([call('cancel_reminder', { n: 1 }), call('cancel_reminder', { n: 2 })]);
+      await both();
+      assert.equal(b.store.pendingJobs().length, 3, 'both are held back first');
+      await both();
+      return 'both gone';
+    });
+    await b.app.idle();
+    assert.deepEqual(b.store.pendingJobs().map((j) => j.text), ['c', 'd'], `earlyCheck ${earlyCheck}`);
+  }
+});
+
+test('P-15zi (D2): two pictures asked for at the same moment after a restart: the one he has is not sent again', async () => {
+  const path = dbFile();
+  const a = await boot(path);
+  a.hands.steps.push(async (call) => (await call('send_picture', { html: '<b>card</b>', caption: 'card' }), NEVER));
+  void a.app.enqueue(say('a card and a chart please'));
+  await until(() => a.channel.photos.length === 1, 'the card sent');
+  await tick();
+  a.app.freeze();
+  const b = await boot(path);
+  b.hands.steps.push(async (call) => {
+    const r = await Promise.allSettled([call('send_picture', { html: '<b>chart</b>', caption: 'chart' }), call('send_picture', { html: '<b>card</b>', caption: 'card' })]);
+    assert.ok(r.every((x) => x.status === 'rejected'));
+    await call('send_picture', { html: '<b>chart</b>', caption: 'chart' });
+    return 'there';
+  });
+  await b.app.idle();
+  assert.deepEqual(b.channel.photos, ['chart']);
+});
+
+test('P-15zj (D1): one reminder set and one refused: a second restart still says which one is missing', async () => {
+  const path = dbFile();
+  const a = await boot(path);
+  a.brain.script.push('[[REMIND {"at":"2099-01-01T09:00","repeat":"none","text":"pay rent","urgent":false}]]\n[[REMIND {"at":"2020-01-01T00:00","repeat":"none","text":"call mom","urgent":false}]]');
+  a.hands.steps.push(async (call) => (await call('set_reminder', { at: '2099-01-01T09:00', text: 'pay rent' }), NEVER));
+  void a.app.enqueue(say('remind me to pay rent and to call mom'));
+  await until(() => a.store.pendingJobs().length === 1, 'one set');
+  a.app.freeze();
+  const b = await boot(path);
+  await b.app.idle();
+  assert.match(b.hands.runs[0]!.note, /One reminder his message asks for could not be set by that run/);
 });
 
 test('P-15zf (D1): a reminder refused as passed is not on record as set; a clock time still ahead is asked for again', async () => {

@@ -132,6 +132,8 @@ const commandOf = (m: InboundMessage): string | undefined => (m.forwarded ? unde
 export interface Steps {
   /** What his own words ask for (reminders, facts to keep or drop) has been carried out, all of it, in one step. */
   own?: boolean;
+  /** Beside that, a reminder he asked for could not be set, and he may not have been told. */
+  refused?: boolean;
   /** Pictures and files: `sent` once the chat app confirmed it, else it was going out when the record was written. */
   sent?: { kind: 'picture' | 'file'; label: string; sent: boolean }[];
   /** Cards that are to follow the answer, as JSON the app can make them from again. Taken out once they are shown. */
@@ -301,8 +303,11 @@ export class WorkLog {
   }
 
   /** What his own words ask for has been carried out. A run that carries this message on does none of it again. */
-  ownDone(m: InboundMessage): void {
-    this.setSteps(m, (s) => (s.own = true));
+  ownDone(m: InboundMessage, refused = false): void {
+    this.setSteps(m, (s) => {
+      s.own = true;
+      if (refused) s.refused = true;
+    });
   }
 
   /** The run has read text he did not write. `app`: it came from this connected app of his. */
@@ -591,6 +596,7 @@ export function resumeNote(m: InboundMessage, what: string, now: Date, tz: strin
     declined ? `The card for a step in his app (${declined.step}) ${declined.state === 'cancelled' ? 'was cancelled by him' : 'ended without his tap'}: it was not done. Do not ask for it again.` : '',
     steps.errand ? 'That run had started an errand for this message, and it is not running any more. The chat shows how it ended: its own line that it finished, or a line that a restart cut it off, and he has that line already. If the chat shows neither, say that you do not know whether it finished. Do not start it again by yourself: only if he says so.' : '',
     steps.own ? 'The reminders and facts his message asks for were already set or kept by that run: they are in the lists above. Set none of them again.' : '',
+    steps.refused ? 'One reminder his message asks for could not be set by that run: its time could not be read or had passed. See which one is missing from his list and tell him so.' : '',
   ]
     .filter(Boolean)
     .join(' ');

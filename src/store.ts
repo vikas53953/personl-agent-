@@ -484,6 +484,18 @@ export class Store {
       .run(channel, senderId, at.toISOString());
   }
 
+  /** Changes that belong together: all of them are kept, or none. */
+  together(change: () => void): void {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      change();
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
   /** Unpairs a channel (/disconnect whatsapp). */
   deleteOwner(channel: Channel): void {
     this.db.prepare('DELETE FROM owner WHERE channel = ?').run(channel);
