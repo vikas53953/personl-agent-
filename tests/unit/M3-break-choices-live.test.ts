@@ -299,7 +299,8 @@ test('BREAK-LIVE-11: forged, odd and oversized button data never acts and never 
   // Index 3 is the app's own "Something else" since Sprint 4 (S4-T3), so the first index out of range is 4.
   const forged = [
     `ch:${token}:4`, `ch:${token}:9`, `ch:${token}:-1`, `ch:${token}:00`, `ch:${token}:0x0`, `ch:${token}:1e0`, `ch:${token}:`, `ch:${token}`,
-    `ch:${token.toUpperCase()}:0`, `ch:${token}:0:0`, `ch:${token}:0 `, `ch:${token}:٠`, 'ch:', 'ch::0', 'ch:__proto__:0', 'ch:constructor:0',
+    // A token that happens to be all digits has no upper case: that line would be the real button (seen 25 Dec, about 1 run in 40).
+    ...(token.toUpperCase() === token ? [] : [`ch:${token.toUpperCase()}:0`]), `ch:${token}:0:0`, `ch:${token}:0 `, `ch:${token}:٠`, 'ch:', 'ch::0', 'ch:__proto__:0', 'ch:constructor:0',
     `CH:${token}:0`, `ch:${token}:${'9'.repeat(40)}`, `ch:${'a'.repeat(70)}:0`,
   ];
   for (const d of forged) await s.channel.press(d, OWNER, OWNER, a.id);
