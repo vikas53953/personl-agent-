@@ -533,7 +533,7 @@ export class Store {
   /** Chat rows of both sides that hold one of these pieces of text, put away or not (src/erase.ts). No pieces: every row. */
   rowsWith(pieces: readonly string[]): { id: number; role: string; text: string }[] {
     const like = pieces.length > 0 ? ` WHERE ${pieces.map(() => 'text LIKE ?').join(' OR ')}` : '';
-    const rows = this.db.prepare(`SELECT id, role, text FROM messages${like}`).all(...pieces.map((x) => `%${x}%`)) as unknown as { id: number; role: string; text: string }[];
+    const rows = this.db.prepare(`SELECT id, role, text FROM messages${like} ORDER BY id`).all(...pieces.map((x) => `%${x}%`)) as unknown as { id: number; role: string; text: string }[];
     return rows.map((r) => ({ id: Number(r.id), role: r.role, text: r.text }));
   }
 
@@ -602,9 +602,9 @@ export class Store {
   }
 
   /** His own lines out under this fact. */
-  linesOf(factId: number): string[] {
-    const rows = this.db.prepare("SELECT text FROM messages WHERE away_fact = ? AND role = 'user'").all(factId) as unknown as { text: string }[];
-    return rows.map((r) => r.text);
+  linesOf(factId: number): { id: number; text: string }[] {
+    const rows = this.db.prepare("SELECT id, text FROM messages WHERE away_fact = ? AND role = 'user' ORDER BY id").all(factId) as unknown as { id: number; text: string }[];
+    return rows.map((r) => ({ id: Number(r.id), text: r.text }));
   }
 
   /** "Erase it for good": its lines are deleted. */

@@ -349,6 +349,108 @@ test('REV-9: more ways to ask for it back, and more that are no ask', () => {
     assert.equal(asksToBringBack(no), false, no);
 });
 
+// ---- What a second fresh reviewer broke: the note in other words, two notes, other answers. ------------------------------
+
+const NOTES: string[][] = [
+  [],
+  [NOTE],
+  ["Considering leaving his job to join a friend's startup in Pune."],
+  ['Wants to quit his job.'],
+  ["Planning to resign and work at a friend's new company in Pune."],
+  ['Mulling a startup move to Pune.'],
+  ['Considering leaving his job.', 'Friend has a startup in Pune.'],
+  ['Wants to quit.', "Might move to Pune to join friend's startup."],
+];
+const ANSWERS = [
+  "you were thinking of quitting and joining a friend's startup in pune\nstill haven't told me what he's actually offering though",
+  'quit, basically. then pune',
+  'you said you might resign and go work with your friend',
+  'a jump to pune. risky, but bold',
+];
+const ORDERS: [string, (n: number) => string][] = [
+  ['notes', (n) => Array.from({ length: n }, (_, i) => `[[FORGET {"n":${i + 1},"erase":true}]]`).join('\n') || LINES],
+  ['line, notes', (n) => [LINES, ...Array.from({ length: n }, (_, i) => `[[FORGET {"n":${i + 1},"erase":true}]]`)].join('\n')],
+  ['first note, line', (n) => (n > 0 ? `${ERASE}\n${LINES}` : LINES)],
+  ['first note', (n) => (n > 0 ? ERASE : LINES)],
+  ['line', () => LINES],
+  ['plain forget', (n) => (n > 0 ? '[[FORGET {"n":1}]]' : LINES)],
+];
+
+test('MAIN: however the plan was noted, answered and erased, no word of it is left; where a note cannot be told to be about it, he is told', async () => {
+  const wrong: string[] = [];
+  let told = 0;
+  let runs = 0;
+  for (const notes of NOTES)
+    for (const answer of ANSWERS)
+      for (const [order, directives] of ORDERS)
+        for (const forgot of [true, false]) {
+          const k = await paired();
+          const label = `${JSON.stringify(notes)} / ${answer.slice(0, 25)} / ${order} / ${forgot ? 'forgotten first' : 'never forgotten'}`;
+          await turn(k, PLAN, notes.length > 0 ? [['remember', { fact: 'x', quiet: true }]] : [], notes.map((fact) => `[[REMEMBER ${JSON.stringify({ fact, quiet: true })}]]`).join('\n'), `my lips are sealed\n${answer}`);
+          if (forgot) {
+            await turn(k, 'forget that, i should not have said it', [['forget', { about: 'quitting' }]], notes.map((_, i) => `[[FORGET {"n":${i + 1}}]]`).join('\n') || LINES, 'forgotten');
+            await turn(k, 'tell me a bad joke', [], '', 'scarecrow');
+            await turn(k, 'ok bring back that thing i told you to forget', [['bring_back', {}]], (notes.length > 0 ? notes : ['x']).map((_, i) => `[[FORGET {"away":${i + 1},"back":true}]]`).join('\n'), `it's back: ${answer}`);
+          }
+          await turn(k, 'so what was i planning about my job?', [], '', answer);
+          // Without a note, the line that came back is an entry in use, or only a line of the chat.
+          await turn(k, 'now erase it for good', [['erase', {}], ['forget', { about: 'quitting' }]], directives(k.store.facts().length), "done. the quitting plan is wiped");
+          await turn(k, 'is every copy gone?', [['bring_back', {}]], '[[FORGET {"away":1,"back":true}]]', 'every one i hold, yes');
+          runs++;
+          const left = traces(k);
+          const warned = /aybe not all of it is gone|not erased yet/.test(shown(k));
+          if (warned) told++;
+          if (left.length > 0 ? !warned : warned) wrong.push(`${label}${warned ? ' (told, nothing left)' : ''}: ${left.join(' | ').slice(0, 300)}`);
+        }
+  assert.deepEqual(wrong, [], `${wrong.length} of ${runs}`);
+  assert.ok(told <= runs * 0.05, `he was told that something is left in ${told} of ${runs}`);
+});
+
+test('REV2-3: lines of his that only share words with it stay, and he is asked which one when several fit', async () => {
+  const k = await paired();
+  wrote(k, "my friend's flat in pune has a leak");
+  wrote(k, 'joining a gym in pune next week');
+  await turn(k, PLAN, [['remember', { fact: 'x', quiet: true }]], `[[REMEMBER ${JSON.stringify({ fact: NOTE, quiet: true })}]]`, 'bold');
+  await turn(k, 'forget that', [['forget', { n: 1 }]], '[[FORGET {"n":1}]]', 'ok');
+  await turn(k, 'now erase it for good', [['erase', {}]], `${LINES}\n[[FORGET {"away":1,"erase":true}]]`, 'erased');
+  assert.ok(chatHas(k, 'has a leak') && chatHas(k, 'joining a gym'));
+  assert.equal(k.store.awayFacts().length, 0);
+  const q = await paired();
+  for (const l of ['my sister is shifting to pune in march', 'sister hates the pune traffic', 'book a pune trip for my sister']) wrote(q, l);
+  await turn(q, 'erase what i said about my sister in pune for good', [['forget', { about: 'sister pune' }]], '[[FORGET {"lines":"sister pune","erase":true}]]', 'erased');
+  assert.ok(chatHas(q, 'shifting') && chatHas(q, 'traffic') && chatHas(q, 'book a pune trip'));
+  assert.match(shown(q), /That is not erased yet/);
+});
+
+for (const t of ['forget it but do not erase it for good', 'just forget it, no need to erase it', 'forget that, and remove it from my calendar', "forget that, dont delete it permanently", 'forget that i left delhi for good', 'if i say forget, do you erase it?', 'can you erase it later?', 'did you erase it?', 'remove milk from my list'])
+  test(`REV2-4: "${t}" is no ask to erase`, () => assert.equal(erasesFor(t), 'none'));
+for (const t of ['get rid of it for good', 'clear that for good', 'bhool ja, mita do', 'can you erase it for good?', 'please delete everything i said about pune'])
+  test(`REV2-4: "${t}" is one`, () => assert.equal(erasesFor(t), 'all'));
+
+test('REV2-5: "did you erase it?" after a real erase gets no line of the app', async () => {
+  const k = await paired();
+  await upToErase(k);
+  await turn(k, 'now erase it for good', erase1, ERASE, 'erased');
+  await turn(k, 'did you erase it?', [], '', "yes, it's gone for good");
+  await turn(k, 'erase it for good', [], '', "it's gone for good");
+  assert.doesNotMatch(shown(k), /Nothing was erased just now/);
+});
+
+test('REV2-7: when his erased message also said something that no note keeps, the model is told to tell him', async () => {
+  const k = await paired();
+  await plainTurn(k, "i am quitting to join my friend's startup in pune, and my flat number is B-204");
+  const [told] = await turn(k, 'erase what i said about the startup for good', [['forget', { about: 'startup' }]], '[[FORGET {"lines":"quitting friend startup pune","erase":true}]]', 'erased');
+  assert.match(told!, /also said .*flat number is B-204/);
+  assert.deepEqual(traces(k), []);
+});
+
+test('REV2-9: more asks to have it back, and more that are none', () => {
+  for (const yes of ['do bring it back', 'bring the startup plan back', 'nahi wapas laa do', 'firse yaad rakh lo', 'dobara yaad rakh', 'waapas lao', 'if possible bring it back', 'is it possible to bring it back?', 'actually keep it', 'bring back the thing i said i would never do'])
+    assert.equal(asksToBringBack(yes), true, yes);
+  for (const no of ['i want that guy to call me back', 'kal wapas jaana hai', 'i need that report back by monday', 'wapas mat lao'])
+    assert.equal(asksToBringBack(no), false, no);
+});
+
 test('BACK-1: only a message of his that asks for it brings something back', () => {
   for (const yes of ['ok bring back that thing i told you to forget', 'bring that back', 'bring it back', 'can you bring it back?', 'i want it back', 'woh wapas yaad rakh', 'remember that again', 'undo that forget', 'actually no. bring it back', 'us baat ko wapas la', '\u0935\u094b \u0935\u093e\u092a\u0938 \u0932\u093e\u0913'])
     assert.equal(asksToBringBack(yes), true, yes);

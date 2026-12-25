@@ -287,15 +287,21 @@ export function asksToForget(ownerText: string | undefined): boolean {
 
 /** His own words ask for it to be gone for good, not only put away. */
 const FOR_GOOD = /\b(for\s+good|for\s*ever|permanent(?:ly)?|completely|hamesha\s+ke?\s+li?ye)\b|\u0939\u092e\u0947\u0936\u093e/i;
-const ERASES = /\b(erase|delete|remove|wipe|hata\w*|mita\w*)\b|\u092e\u093f\u091f\u093e|\u0939\u091f\u093e/i;
+const ERASES = /\b(erase|delete|remove|wipe|get\s+rid\s+of|clear\s+(?:it|that|this)|hata\w*|mita\w*)\b|\u092e\u093f\u091f\u093e|\u0939\u091f\u093e/i;
 const FORGETS = /\b(forget|bhool\w*|bhul\w*)\b|\u092d\u0942\u0932/i;
 /** "it", "that", with no thing named after it ("delete that reminder" is about a reminder). */
 const IT = /\b(it|that|this|them|everything)\b(?=\s*($|[,.!?;:]|for\b|from\b|too\b|also\b|now\b|please\b|and\b|completely\b|perm|as\s+well\b))|\b(isko|usko|ise|use|woh|yeh|inko|unko)\b|\u0909\u0938\u0947|\u0907\u0938\u0947/i;
 /** "what i said about pune", "the thing i told you". */
 const SAID = /\b(what|thing|stuff|anything|everything)\b.*\b(i|we)\s+(just\s+)?(said|told|asked|mentioned|wrote|shared)\b|\b(your\s+)?memory\b/i;
 /** Things of the app's or of his that are erased in another way than a memory. */
-const OTHER_THING = /\b(reminders?|alarms?|alerts?|lists?|events?|meetings?|mails?|emails?|photos?|pictures?|pics?|images?|files?|pdfs?|brief|code|branch|repo|folder|app)\b/i;
-const HOW = /\b(how|kaise)\b/i;
+const OTHER_THING = /\b(reminders?|alarms?|alerts?|lists?|events?|meetings?|mails?|emails?|photos?|pictures?|pics?|images?|files?|pdfs?|brief|code|branch|repo|folder|app|calendar|todo|sheet|cart|watch\w*)\b|\bfrom\s+(my|the)\b/i;
+const HOW = /\b(how|kaise|later|if\s+(i|you))\b|^\s*(so\s+|ok\s+|and\s+|but\s+|wait\s+)*(did|do\s+you|does|have|has|had|is|are|was|were|if|when|why|what\s+happen\w*|kya(?!\s+(tum|tu|aap)\b))\b/i;
+/** "do not erase it", "no need to delete it". */
+const NOT_ERASE = /\b(don'?t|do\s+not|never|no\s+need|not|without|won'?t|mat|nahi+n?)\b/i;
+/** "forget that i left delhi for good": what is for good is the leaving. */
+const FORGET_THAT = /\bforget\s+(that\s+)?(i|he|she|we|they|my)\b/i;
+/** "bhool ja, mita do" */
+const JUST_WIPE = /^\s*(mita|hata)\w*\s*(do|de|dena|dijiye)?\s*$/i;
 /**
  * What he asks to have gone for good. 'all': the matter of this message ("erase it for good", "forget that, delete it
  * permanently"). 'some': one thing forgotten and another erased ("forget the offsite, and erase the job thing for good"):
@@ -304,30 +310,36 @@ const HOW = /\b(how|kaise)\b/i;
  */
 export function erasesFor(ownerText: string | undefined): 'all' | 'some' | 'none' {
   const parts = (ownerText ?? '').replace(NOT_AN_ASK, ' ').split(/[.!?;,\n\u0964]+|\b(?:and|aur|but)\b(?=[^.!?;,\n]*\b(?:forget|erase|delete|remove|wipe|bhool\w*|mita\w*|hata\w*)\b)/i).filter((x) => x.trim() !== '');
-  const wipes = (x: string): boolean => !OTHER_THING.test(x) && !HOW.test(x) && ((ERASES.test(x) && (FOR_GOOD.test(x) || IT.test(x) || SAID.test(x) || /\berase\b/i.test(x))) || (FORGETS.test(x) && FOR_GOOD.test(x)));
+  const wipes = (x: string): boolean => !OTHER_THING.test(x) && !HOW.test(x) && !NOT_ERASE.test(x) && ((ERASES.test(x) && (FOR_GOOD.test(x) || IT.test(x) || SAID.test(x) || JUST_WIPE.test(x) || /\berase\b/i.test(x))) || (FORGETS.test(x) && FOR_GOOD.test(x) && !FORGET_THAT.test(x)));
   const first = parts.findIndex(wipes);
   if (first < 0) return 'none';
   const plain = parts.findIndex((x) => FORGETS.test(x) && !wipes(x));
   if (plain < 0) return 'all';
   // "forget what i said about pune, delete it": one matter. "forget the offsite, and erase the job thing": two.
-  return plain < first && parts.some((x, i) => i > plain && wipes(x) && IT.test(x)) ? 'all' : 'some';
+  return plain < first && parts.some((x, i) => i > plain && wipes(x) && (IT.test(x) || JUST_WIPE.test(x))) ? 'all' : 'some';
 }
 
 /** He asks to have something erased from what Jigri remembers: a reply that says it is done must be true. */
 export const asksToEraseIt = (ownerText: string | undefined): boolean => erasesFor(ownerText) !== 'none';
 /** A reply that tells him something is now erased. "already gone" and "nothing to erase" are not that. */
 export function saysErased(reply: string): boolean {
-  return /\b(erased|wiped|deleted|removed|gone)\b/i.test(reply) && !/\b(already|nothing|not|never|can'?t|couldn'?t)\b[^.\n]*\b(erased?|wiped?|deleted?|removed?|gone)\b|\balready\b/i.test(reply);
+  const none = /\b(already|nothing|not|never|can'?t|couldn'?t|didn'?t)\b/i;
+  return reply.split(/\n+|(?<=[.!?])\s+/).some((x) => /\b(erased|wiped|deleted|removed|gone)\b/i.test(x) && !none.test(x) && !/\?\s*$/.test(x)) && !none.test(reply.split('\n')[0] ?? '');
 }
 
 /** Words that ask for something back, and the ways of only asking about it. */
 const BACK =
-  /\b(bring|get|give|put|take|have|want|need)\b[^.?!\n]*\b(it|that|this|them|thing|one|stuff|memory|note|what\s+i)\b[^.?!\n]*\bback\b|\b(bring|get|give|put|take)\b\s+back\b(?!\s+to\b)|\b(restore|recover|un-?forget)\b|^\s*(please\s+)?undo\b(?=\s*(it|that|this|the\s+forget\w*|please)?\s*$)|\bundo\b[^.?!\n]*\bforget\w*|\bremember\b[^.?!\n]*\b(it|that|this)\b[^.?!\n]*\bagain\b|\b(wapas|vapas|wapis|vapis)\b|\bphir\s*se\s+yaad\b|\u0935\u093e\u092a\u0938|\u0932\u094c\u091f\u093e/i;
-const NOT_BACK = /\b(don'?t|do\s+not|never|won'?t|mat|nahi+n?|no\s+need)\b/i;
-const ASKS_ABOUT_BACK = /^\s*(so\s+|ok\s+|and\s+|but\s+|wait\s+)*(did|do|does|have|has|had|is|are|was|were|what\s+(if|happen\w*|would|will|did|do)|which|when|where|who|why|how|if|kya(?!\s+(tum|tu|aap)\b)|kab|kaise|kyun)\b|\b(can|could|will|would)\s+(it|that|this|they)\b|\blater\b|\b(know|wonder\w*|ask\w*|check)\b/i;
+  /\b(bring|put)\b[^.?!\n]*\bback\b|\b(get|give|take|have|want|need)\b[^.?!\n]*\b(it|that|this|them|(that|the)\s+(thing|one|stuff|memory|note))\s+back\b|\b(restore|recover|un-?forget)\b|^\s*(please\s+)?undo\b(?=\s*(it|that|this|the\s+forget\w*|please)?\s*$)|\bundo\b[^.?!\n]*\bforget\w*|\bremember\b[^.?!\n]*\b(it|that|this)\b[^.?!\n]*\bagain\b|^\s*(no\s+|actually\s+)*keep\s+(it|that)\s*$|\b(wa+pa+s|va+pa+s|wapis|vapis)\b[^.?!\n]*\b(la+\w*|de|do|dedo|chahiye|yaad|rakh\w*|kar\w*)\b|\b(phir\s*se|fir\s*se|dobara)\s+yaad\b|\u0935\u093e\u092a\u0938|\u0932\u094c\u091f\u093e/i;
+const NOT_BACK = /\b(don'?t|do\s+not|never|won'?t|mat|nahi+n?(?!\s+wa+pa+s)|no\s+need)\b/i;
+const ASKS_ABOUT_BACK =
+  /^\s*(so\s+|ok\s+|and\s+|but\s+|wait\s+)*(did|do\s+(you|we|i|they)|does|have|has|had|is(?!\s+it\s+possible)|are|was|were|what\s+(if|happen\w*|would|will|did|do)|which|when|where|who|why|how|if(?!\s+possible)|kya(?!\s+(tum|tu|aap)\b)|kab|kaise|kyun)\b|\b(can|could|will|would)\s+(it|that|this|they)\b|\blater\b|\b(know|wonder\w*|ask\w*|check)\b/i;
 /** In this very message he asks to have something back. A question about it, or about copies of it, is not that. "can you bring it back?" is. */
 export function asksToBringBack(ownerText: string | undefined): boolean {
-  return (ownerText ?? '').split(/[\n.!;,\u0964]+|(?<=\?)/).some((part) => BACK.test(part.replace(/\?/g, '')) && !NOT_BACK.test(part) && !ASKS_ABOUT_BACK.test(part));
+  return (ownerText ?? '').split(/[\n.!;,\u0964]+|(?<=\?)/).some((part) => {
+    const hit = BACK.exec(part.replace(/\?/g, ''));
+    // "bring back the thing i said i would never do": the "never" after the ask is not about it. "wapas mat lao" is inside it.
+    return hit !== null && !NOT_BACK.test(part.slice(0, hit.index + hit[0].length)) && !ASKS_ABOUT_BACK.test(part);
+  });
 }
 
 function activeNote(facts: Fact[], tz?: string): string {
