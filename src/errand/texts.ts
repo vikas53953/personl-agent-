@@ -47,9 +47,13 @@ export function requestOf(payload: unknown): ErrandRequest | undefined {
   return 'ok' in p ? p.ok : undefined;
 }
 
-/** The first 120 characters of a task, as the app's lines quote it, with no closing stop of its own. */
+/** A task as the app's lines quote it: whole when short, else cut at the end of a word with "…"; no closing stop of its own. */
 export function taskShort(task: string): string {
-  return cut(plain(task), 120).replace(/[.!?\s]+$/u, '');
+  const all = plain(task).replace(/[.!?\s]+$/u, '');
+  if (all.length <= 120) return all;
+  const head = all.slice(0, 120);
+  const at = head.lastIndexOf(' ');
+  return `${(at >= 60 ? head.slice(0, at) : head).replace(/[\s.,;:!?"'(\[-]+$/u, '')}…`;
 }
 
 /** Quote marks in page words are turned, so page words can never close the app's own quote (S6-E5, A6). */
@@ -64,7 +68,10 @@ export function whenSaid(at: Date, tz: string, now: Date = new Date()): string {
 
 export const ERRAND_TEXT = {
   /** S6-E3: under the reply that started it. */
-  started: (task: string) => `On it: ${taskShort(task)}. I stop and ask before anything is submitted. /stop ends it.`,
+  started: (task: string) => {
+    const short = taskShort(task);
+    return `On it: ${short}${short.endsWith('…') ? '' : '.'} I stop and ask before anything is submitted.`;
+  },
   /** S6-E7: any ending but finish. */
   stopped: (reason: string) => `The errand stopped: ${reason}.`,
   /** S6-E7, the lines of fact, one per press, from what the browser and the guard saw. */
@@ -291,6 +298,8 @@ export interface PressFact {
   to?: string;
   /** Milestone 3: why a press went without a card, when not rule (b). */
   why?: string;
+  /** Its card already says this fact in the app's own words (the card's last line after the press). */
+  onCard?: boolean;
 }
 
 /** The app's line for one press. `restart`: told after a restart (a press under way is said so). */
@@ -311,9 +320,11 @@ export function pressLine(p: PressFact, tz: string, now?: Date, restart = false)
   }
 }
 
-/** The app's lines of fact (S6-E7): one per press, or "Nothing was sent.", then the last page's address. */
-export function factLines(presses: PressFact[], address: string, tz: string, now?: Date, signIns: readonly string[] = [], loginWanted: readonly string[] = []): string[] {
-  const out = [...signIns.map((h) => ERRAND_TEXT.signedIn(h)), ...(presses.length ? presses.map((p) => pressLine(p, tz, now)) : [signIns.length ? ERRAND_TEXT.nothingElse : ERRAND_TEXT.nothing]), ...loginWanted.map((h) => ERRAND_TEXT.loginWanted(h))];
+/** The app's lines of fact (S6-E7): one per press, or "Nothing was sent.", then the last page's address. `brief` leaves out what a card says already. */
+export function factLines(presses: PressFact[], address: string, tz: string, now?: Date, signIns: readonly string[] = [], loginWanted: readonly string[] = [], brief = false): string[] {
+  // `brief`: a press whose card already says "Approved and pressed at ...; it was sent to ..." is not said a second time.
+  const said = (p: PressFact) => !(brief && p.onCard && p.state === 'sent');
+  const out = [...signIns.map((h) => ERRAND_TEXT.signedIn(h)), ...(presses.length ? presses.filter(said).map((p) => pressLine(p, tz, now)) : [signIns.length ? ERRAND_TEXT.nothingElse : ERRAND_TEXT.nothing]), ...loginWanted.map((h) => ERRAND_TEXT.loginWanted(h))];
   if (address) out.push(ERRAND_TEXT.page(cut(address, 200)));
   return out;
 }

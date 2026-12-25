@@ -204,7 +204,8 @@ test('B5 Telegram fails once on the closing line: the result of the errand (here
     await k.tapPress(card!, 'approve');
     await k.app.errandIdle();
     assert.ok(failed && posted(k, 'https://book.test/book'));
-    const told = k.texts(since).some((t) => /^Pressed "Book now"/m.test(t));
+    // 25 Dec: the card's last line is where the app says the press once.
+    const told = k.texts(since).some((t) => /^Pressed "Book now"/m.test(t)) || k.channel.edits.some((e) => /Approved and pressed at .*; it was sent to book\.test\.$/.test(e.text));
     const kept = k.store.getKv(ERRAND_KEY) !== undefined;
     assert.ok(told || kept, `the booking went out; he was told: ${JSON.stringify(k.texts(since).slice(-3))}`);
   } finally {

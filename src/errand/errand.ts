@@ -498,7 +498,14 @@ export class Errand {
     } finally {
       s.resumeClock();
     }
-    const edit = (line: string) => (mid ? this.o.io.edit(mid, withLastLine(card, line)).catch(() => undefined) : Promise.resolve());
+    /** True when the card now shows the line. */
+    const edit = (line: string): Promise<boolean> =>
+      mid
+        ? this.o.io.edit(mid, withLastLine(card, line)).then(
+            () => true,
+            () => false,
+          )
+        : Promise.resolve(false);
     if (got.kind !== 'approve') {
       const [line, result, reason] =
         got.kind === 'cancel'
@@ -533,7 +540,9 @@ export class Errand {
       if (sent.length) p.to = sent.slice(0, 3).join(' and ');
       this.o.io.save(this.record());
       const time = formatTime(p.at, this.o.tz);
-      await edit(p.state === 'sent' ? PRESS_CARD.sent(time, p.to!) : p.state === 'none' ? PRESS_CARD.notReached(time) : PRESS_CARD.unseen(time));
+      const shown = await edit(p.state === 'sent' ? PRESS_CARD.sent(time, p.to!) : p.state === 'none' ? PRESS_CARD.notReached(time) : PRESS_CARD.unseen(time));
+      // The card says the fact in the app's own words now: the closing lines need not say it a second time.
+      if (shown && p.state === 'sent') p.onCard = true;
       this.o.io.keep('assistant', 'Card result: pressed');
     }
     await this.after(r, 'reading the page');
@@ -758,14 +767,16 @@ export class Errand {
     for (const p of this.presses) if (p.state === 'pressing') p.state = 'unseen';
     if (this.quiet) return this.o.io.save(this.record()); // kept for the restart line
     const fact = factLines(this.presses, address, this.o.tz, this.now(), s?.signIns ? [...s.signIns] : [], this.loginMissing);
-    const told = await this.closing(fact, shot);
+    // After a finished errand, what a card already says is left out; an errand that stopped says everything.
+    const brief = factLines(this.presses, address, this.o.tz, this.now(), s?.signIns ? [...s.signIns] : [], this.loginMissing, true);
+    const told = await this.closing(fact, shot, brief.length ? brief : fact);
     if (this.quiet) return this.o.io.save(this.record());
     this.o.io.save(told ? undefined : { ...this.record(), untold: true });
     if (!told) this.o.io.audit('errand: its lines of fact could not be sent; the next start tells them');
   }
 
   /** The closing parts. True once the lines of fact went out. After his /stop, only the fixed words and the lines of fact. */
-  private async closing(fact: string[], shot: Uint8Array | undefined): Promise<boolean> {
+  private async closing(fact: string[], shot: Uint8Array | undefined, brief: string[] = fact): Promise<boolean> {
     const io = this.o.io;
     const ended = () => [this.endLine ?? ERRAND_TEXT.stopped(this.why ?? 'it ended without saying what it found'), ...fact].join('\n');
     if (this.why || !this.report) {
@@ -782,7 +793,7 @@ export class Errand {
     // Hidden first: a line that held a secret holds "[hidden]" then, and falls back to the fixed words.
     await this.sendPart(() => io.send(jigriLine(written === undefined ? undefined : this.hidden(written)) ?? (r.done ? ERRAND_TEXT.doneFallback : ERRAND_TEXT.notDoneFallback)));
     if (this.halt.signal.aborted) return this.quiet ? false : this.sendPart(() => io.send(ended()));
-    const ok = await this.sendPart(() => io.send(fact.join('\n')));
+    const ok = await this.sendPart(() => io.send(brief.join('\n')));
     if (ok && shot && !this.halt.signal.aborted) await this.sendPart(() => io.photo(shot));
     else if (ok && this.noPicture && !this.halt.signal.aborted) await this.sendPart(() => io.send(ERRAND_TEXT.noPicture));
     return ok;
