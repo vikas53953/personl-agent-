@@ -1,12 +1,16 @@
 # Memory build: release and way back
 
-The memory build marks what he asked Jigri to forget as "put away". Builds without the memory feature (c2022a8 and
-a528e46 among them) do not know that mark: started on the same database they would use every
+The memory build marks what he asked Jigri to forget as "put away". Builds without the memory feature (a8afad2, 2ca2133,
+c2022a8 and a528e46 among them) do not know that mark: started on the same database they would use every
 forgotten thing again. So the way back has one extra step.
 
 Below, `<db>` is the live bot's `agent.sqlite`: `data\agent.sqlite` in the bot's folder, unless `.env` names another
 place (`AGENT_DATA_DIR` or `AGENT_DB`). Run everything from the bot's folder.
 `npm run agent:stop` and `agent:start` are the same as `scripts\agent.ps1 stop` and `start`.
+
+This build also keeps the database file on a thread of its own (the freeze fix, 2ca2133). So before any stop below, run
+`node scripts/file-free.mjs <db>` (where the build that runs has it): it says whether a save is stuck. Stop only when the
+file is free, or what he said last can be lost.
 
 ## Release
 
@@ -16,7 +20,7 @@ place (`AGENT_DATA_DIR` or `AGENT_DB`). Run everything from the bot's folder.
 3. Switch to the new commit, `npm run build`, `npm run agent:start`.
 4. `node dist/src/tools/put-aside.js check <db>` prints two numbers and changes nothing. 0 and 0 on the first day.
 
-## Way back to a build without the memory feature (c2022a8, a528e46 or older)
+## Way back to a build without the memory feature (a8afad2, 2ca2133, c2022a8 or older)
 
 1. `npm run agent:stop`
 2. Still on the memory build: `node dist/src/tools/put-aside.js aside <db>`
@@ -37,6 +41,11 @@ If step 2 was missed and the old build has already run: stop it, switch to the m
 then step 3 again.
 
 While the old build runs, "bring that back" does not work and "forget" deletes for good, as that build always did.
+
+## Only the freeze fix makes trouble
+
+No way back is needed: set `AGENT_DB_ASIDE=0` in `.env` and restart. The bot then writes to the file itself, as before. The
+file is the same either way, and memory stays as it is.
 
 ## Return to the memory build
 

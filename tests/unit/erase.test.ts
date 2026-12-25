@@ -2,6 +2,9 @@
 // Real App and Store; the model's side is scripted with exactly the calls and lines of that run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { App } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { POKE_ON, type Feel } from '../../src/feel.js';
@@ -27,8 +30,7 @@ class FakeHands implements HandsRunner {
     return { text: await step(opts.call), model: 'fake-hands', inputTokens: 1, outputTokens: 1 };
   }
 }
-async function paired() {
-  const store = new Store(':memory:');
+async function paired(store = new Store(':memory:')) {
   const brain = new FakeBrain();
   brain.delayMs = 1;
   const hands = new FakeHands();
@@ -566,6 +568,33 @@ test('CHECK-4b: a yes to "erase it for good?" about something in use never erase
   await turn(k, 'tell me a joke', [], '', 'scarecrow. and that thing you put away, want it back?');
   await turn(k, 'yes', [['bring_back', {}]], '');
   assert.equal(k.store.awayFacts().length, 0);
+});
+
+test('FILE: with the file kept by its own thread (JIG-117), the erase is in the file, tables and bytes, when he is told', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'erase-'));
+  const path = join(dir, 'agent.sqlite');
+  const k = await paired(new Store(path, {}));
+  await upToErase(k);
+  assert.ok(await k.store.saved(10_000));
+  assert.match(readFileSync(path, 'latin1'), /startup in pune/i, 'the plan was in the file before');
+  let atAnswer: string | undefined;
+  k.brain.script.push(`${LINES}\n${ERASE}`);
+  k.hands.steps.push(async (call) => {
+    await call('erase', { n: 1, known: true });
+    // The answer to the tool is what lets Jigri say that it is erased: the file is read at this very moment.
+    atAnswer = readFileSync(path, 'latin1');
+    return 'erased';
+  });
+  await k.app.enqueue({ ...msg(OWNER, 'now erase it for good'), messageId: String(++ids) });
+  assert.doesNotMatch(atAnswer!, /quitting|startup|friend's/i);
+  k.brain.script.length = 0;
+  await turn(k, 'is every copy gone?', [['bring_back', {}]], '[[FORGET {"away":1,"back":true}]]');
+  assert.ok(await k.store.saved(10_000));
+  k.store.close();
+  const file = new Store(path);
+  assert.deepEqual(everywhere(file).filter((r) => WORDS.test(r)), []);
+  file.close();
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test('BACK-1: only a message of his that asks for it brings something back', () => {
