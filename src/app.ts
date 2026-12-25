@@ -2966,7 +2966,9 @@ export class App {
             if (!line) throw new ToolRefused('Nothing was started: an errand is already running. He can end it with /stop.');
             acted = true;
             own.lines.push(line);
-            return `Started. The app shows him this line under your reply, so do not repeat it. It takes minutes; the app sends the result itself when it is done, and asks him before anything is submitted. Your run ends here, so he can keep chatting: ${line}`;
+            // The facts as they stand at this moment (25 Dec: "I've filled in the fake pizza order" was said 17 s before the
+            // browser had started). The answer says what has not happened yet, so the reply cannot claim it.
+            return `Started. Only started: a helper is starting a browser now. No page is open yet, nothing is filled in, nothing is found and nothing is done. If you say anything, say that it has started and is not done yet; never that something was opened, filled in, found or finished. The app shows him this line under your reply, so do not repeat it. It takes minutes; the app sends the result itself when it is done, and asks him before anything is submitted. Your run ends here, so he can keep chatting: ${line}`;
           }
           this.store.audit('approval', 'hands: an errand was not found in his own words; nothing started');
           throw new ToolRefused('Nothing was started: the app did not find him asking for this errand in his own words. If he did ask in his last message, tell him in a few words to say it once more, with every detail. If he did not, say nothing about it.');
