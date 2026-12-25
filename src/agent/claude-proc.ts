@@ -1,3 +1,4 @@
+import { freemem } from 'node:os';
 import { spawnOff, type OffChild } from './off-thread.js';
 
 /**
@@ -12,18 +13,26 @@ const maxWarmMs = (): number => ((n) => (Number.isFinite(n) && n >= 30_000 ? Mat
 /**
  * How many started processes wait ready, as "answer lanes, thinking-harder lanes, own-words checks, web readers".
  * AGENT_SPARES sets it, e.g. AGENT_SPARES=2,2,2,2 (what it was until 21 Dec, and still is off Windows).
- * On Windows the default is 1,0,1,1: measured on the owner's PC, his virus scanner works on every waiting Claude Code
+ * On Windows the default is 2,0,1,1. Not more: measured on the owner's PC, his virus scanner works on every waiting Claude Code
  * process the whole time it waits (8 waiting: 50 to 200% of a core and 25 to 270 MB of disk reading a second, without
  * end), and every program start and every answer is slow meanwhile; with 2 waiting it calmed down within a minute.
  * A kind with no waiting process pays for a start when it is needed.
+ * Two answer lanes, not one, since 25 Dec: when he writes line after line, the one that waits was started only 2 to 6 seconds
+ * ago and is still loading. Same chat, two builds: its first line came after 1.8 and 2.9 s with one waiting, 0.3 and 0.2 s with two.
  */
 export function spareCounts(raw: string | undefined = process.env.AGENT_SPARES, platform: string = process.platform): { lanes: number; deep: number; text: number; reader: number } {
   const parts = (raw ?? '').split(',').map((x) => x.trim());
   const n = parts.map(Number);
   const ok = n.length === 4 && parts.every((x) => /^\d$/.test(x)) && n.every((x) => x <= 4);
-  const [lanes, deep, text, reader] = ok ? (n as [number, number, number, number]) : platform === 'win32' ? [1, 0, 1, 1] : [2, 2, 2, 2];
+  const [lanes, deep, text, reader] = ok ? (n as [number, number, number, number]) : platform === 'win32' ? [2, 0, 1, 1] : [2, 2, 2, 2];
   return { lanes, deep, text, reader };
 }
+
+/** Below this much free memory only one process of a kind waits: his PC ran down to about 1 GB on 25 Dec, and each one holds about 180 MB. */
+export const SPARE_FREE_BYTES = 2.5 * 1024 ** 3;
+const SHORT_AGAIN_MS = 60_000;
+/** The PC's free memory, read each time processes are started ahead. A test sets its own. */
+export const memory = { free: (): number => freemem() };
 
 let leaving = false;
 /** For leaving: from here no process is started ahead of time any more (one would be left behind half started). */
@@ -181,6 +190,11 @@ export class ClaudeProc {
   private spares: Running[] = [];
   private recycle: NodeJS.Timeout | undefined;
   private closed = false;
+  /** Memory was short the last time processes were started ahead. */
+  private short = false;
+  private again: NodeJS.Timeout | undefined;
+  /** The process waiting here is a second one of its kind (another lane has the first): none is kept while memory is short. */
+  extra = false;
   private live = new Set<OffChild>();
 
   constructor(
@@ -205,7 +219,15 @@ export class ClaudeProc {
     for (const old of this.spares.filter((r) => r.ended || !this.fresh(r))) if (!old.ended) this.kill(old.child);
     this.spares = this.spares.filter((r) => !r.ended && this.fresh(r));
     let started = false;
-    while (this.spares.length < this.keep) {
+    const free = this.keep > 1 || this.extra ? memory.free() : Infinity;
+    const short = free < SPARE_FREE_BYTES;
+    // Those already waiting are not ended here: they serve, or go at the next renewal.
+    const keep = !short ? this.keep : this.extra ? 0 : 1;
+    if (short !== this.short) {
+      this.short = short;
+      this.say(`${keep} waiting process${keep === 1 ? '' : 'es'} kept, ${(free / 1024 ** 3).toFixed(1)} GB of memory free`);
+    }
+    while (this.spares.length < keep) {
       try {
         this.spares.push(this.start());
         started = true;
@@ -213,6 +235,12 @@ export class ClaudeProc {
         // Its settings could not be written (a full disk): no spare now, the next request starts its own.
         break;
       }
+    }
+    if (short) {
+      // Looked at again in a while: nothing else would start the one held back once there is room.
+      clearTimeout(this.again);
+      this.again = setTimeout(() => this.warmUp(), SHORT_AGAIN_MS);
+      this.again.unref();
     }
     if (!started) return;
     clearTimeout(this.recycle);
@@ -250,6 +278,7 @@ export class ClaudeProc {
   close(): void {
     this.closed = true;
     clearTimeout(this.recycle);
+    clearTimeout(this.again);
     this.spares = [];
     // Every process this started, the one answering a request too, so none is left behind on exit.
     for (const child of this.live) child.kill();
@@ -262,9 +291,12 @@ export class ClaudeProc {
 
   /** Starting and ending a process can take seconds on his PC (src/agent/off-thread.ts). Said when it is slow. */
   private slow(what: string, ms: number): void {
-    if (ms < 300) return;
+    if (ms >= 300) this.say(`${what} took ${ms} ms`);
+  }
+
+  private say(line: string): void {
     try {
-      (this.timing ?? ((l: string) => procNotes.note?.(`${this.label}: ${l}`)))(`${what} took ${ms} ms`);
+      (this.timing ?? ((l: string) => procNotes.note?.(`${this.label}: ${l}`)))(line);
     } catch {
       // a note only
     }

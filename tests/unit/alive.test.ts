@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { App } from '../../src/app.js';
 import { Store } from '../../src/store.js';
-import { ALIVE_ON, POKE_ON, leadReaction, leadSettled, strayLead, type Feel } from '../../src/feel.js';
+import { ALIVE_ON, POKE_ON, askAgain, asksForWords, leadReaction, leadSettled, strayLead, tuckEmoji, type Feel } from '../../src/feel.js';
 import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../src/types.js';
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
@@ -198,6 +198,72 @@ test('AL-S4: a second try that fails leaves him the first reply, never "brain do
   assert.deepEqual(texts(), ['ok']);
 });
 
+test('AL-S7: his message gets the emoji before the second try, which only settles the words, and gets no second one', async () => {
+  const { app, hands, channel, texts } = await paired();
+  const reacts = (): string[] => channel.log.filter((l) => l.startsWith('react')).map((l) => l.split(' ')[2]!);
+  let n = 0;
+  let before: string[] = [];
+  hands.next = async () => {
+    if (++n === 1) return 'Conversation ender. React only.\n😁';
+    await new Promise((r) => setTimeout(r, 20));
+    before = reacts();
+    return '👍\nsee you';
+  };
+  await app.enqueue(say('haha fair'));
+  assert.equal(n, 2);
+  assert.deepEqual(before, ['😁']);
+  assert.deepEqual(reacts(), ['😁']);
+  assert.deepEqual(texts(), ['see you']);
+
+  // He asked for an emoji itself: the last line may be the answer, so nothing is tapped ahead.
+  n = 0;
+  hands.next = async () => {
+    if (++n === 1) return 'this one\n🔥';
+    await new Promise((r) => setTimeout(r, 20));
+    before = reacts();
+    return '👍\nthis one 🔥';
+  };
+  await app.enqueue(say('give me one emoji for hot'));
+  assert.deepEqual(before, ['😁']);
+});
+
+test('AL-S8: a second try with nothing in it leaves him the first reply', async () => {
+  const { app, hands, texts } = await paired();
+  let n = 0;
+  hands.next = async () => (++n === 1 ? '391\n👍' : '');
+  await app.enqueue(say('what is 17 times 23'));
+  assert.equal(n, 2);
+  assert.deepEqual(texts(), ['391']);
+});
+
+test('AL-S9: a second try with no words never costs him an answer he asked for, and the log says what was left out', async () => {
+  const { app, hands, store, texts, channel } = await paired();
+  const notes: string[] = [];
+  let first = '391\n👍';
+  let n = 0;
+  hands.next = async (o) => {
+    notes.push(o.note ?? '');
+    return ++n === 1 ? first : '👍';
+  };
+  await app.enqueue(say('what is 17 times 23'));
+  assert.deepEqual(texts(), ['391']);
+  assert.match(notes[1]!, /as it stood: "391"/);
+  assert.equal(channel.log.filter((l) => l.endsWith('👍')).length, 1);
+  const lines = (): string[] => store.auditRows().map((r) => r.detail).filter((d) => d.startsWith('lead: the second try'));
+  assert.deepEqual(lines(), ['lead: the second try has no words, the 3 chars of the first were sent']);
+
+  n = 0;
+  first = 'Conversation ender. React only.\n😁';
+  await app.enqueue(say('lol ok'));
+  assert.deepEqual(texts(), ['391']);
+  assert.equal(lines()[1], 'lead: the second try has no words, the 31 chars of the first were not sent');
+});
+
+test('AL-S10: which messages ask for words', () => {
+  for (const t of ['what is 17 times 23', '17*23', 'kal kya plan hai', 'tell me a joke', 'ok and when is it', 'you there?', 'mera schedule batao', 'yaar how do i fix this', 'draft a mail to sam', 'क्या हाल है']) assert.equal(asksForWords(t), true, t);
+  for (const t of ['lol ok', 'haha fair', 'k', 'thanks yaar', 'hmm', 'good night', 'chal nikalta hu', 'kal dekhte hain', 'anyway monday it is', 'my friday deploy got pushed again']) assert.equal(asksForWords(t), false, t);
+});
+
 test('AL-S5: a run that did something is never started again for its reaction line', async () => {
   const { app, hands, store, texts } = await paired();
   let n = 0;
@@ -211,4 +277,44 @@ test('AL-S5: a run that did something is never started again for its reaction li
   assert.ok(!texts().includes('👍'));
   assert.match(texts().join('|'), /done, 8pm/);
   assert.ok(store.pendingJobs().length <= 1);
+});
+
+test('AL-S6: an emoji Telegram does not take as a reaction is never a bubble of its own', async () => {
+  assert.equal(askAgain('🤞'), true);
+  assert.equal(askAgain('.\n🤞'), true);
+  assert.equal(askAgain('all the best\n🤞'), true);
+  for (const t of ['👍', '.', '🤞\nall the best', 'all the best 🤞', 'done, 7pm', '1\n2', '👍\nok', '']) assert.equal(askAgain(t), false, t);
+  assert.equal(tuckEmoji('all the best\n🤞'), 'all the best 🤞');
+  assert.equal(tuckEmoji('🤞\nall the best'), '🤞 all the best');
+  assert.equal(tuckEmoji('🍕\n🍔\n🍟'), '🍕 🍔 🍟');
+  assert.equal(tuckEmoji('all the best\n\n🤞'), 'all the best 🤞');
+  assert.equal(tuckEmoji('here it is\nhttps://x.com/a\n🤞'), 'here it is 🤞\nhttps://x.com/a');
+  assert.equal(tuckEmoji('two of them\n<block>\n🍕\n🍔\n</block>\n🤞'), 'two of them 🤞\n<block>\n🍕\n🍔\n</block>');
+  assert.equal(tuckEmoji('🤞', true), '', 'his message has its reaction already');
+  assert.equal(tuckEmoji('🤞'), '🤞');
+  assert.equal(tuckEmoji('```\n🍕\n```'), '```\n🍕\n```');
+  assert.equal(tuckEmoji('one\n\n2\n#'), 'one\n\n2\n#');
+
+  const a = await paired();
+  let n = 0;
+  a.hands.next = async () => (++n === 1 ? '🤞' : '👍');
+  await a.app.enqueue(say('interview tomorrow'));
+  assert.equal(n, 2);
+  assert.deepEqual(a.texts(), []);
+  assert.equal(a.channel.log.filter((l) => l.endsWith('👍')).length, 1);
+
+  const c = await paired();
+  c.hands.next = async () => '.\n🍕';
+  await c.app.enqueue(say('send me a pizza emoji'));
+  assert.deepEqual(c.texts(), ['🍕']);
+
+  const d = await paired();
+  d.hands.next = async () => '👍\n🤞';
+  await d.app.enqueue(say('interview tomorrow'));
+  assert.deepEqual(d.texts(), []);
+
+  const b = await paired();
+  b.hands.next = async () => 'all the best\n🤞';
+  await b.app.enqueue(say('interview tomorrow'));
+  assert.deepEqual(b.texts(), ['all the best 🤞']);
 });

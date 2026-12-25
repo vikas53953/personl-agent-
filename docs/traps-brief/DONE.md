@@ -29,11 +29,23 @@ emergency without a trap is "Jigri is about to stop working"; he names his news 
 | L1 | He types or says a trap on a coin a little away from the price now | One-line confirmation; the alert lands within 60 s of the level being crossed, read against the exchange's own time; never before | Screenshot with times |
 | L2 | The same on Nifty during market hours | as L1 | Screenshot |
 | L3 | G16 bar: 5 of 5 test traps fire, none wrongly | counted on the live bot | Screenshots, bot log |
-| L4 | G14 bar: the brief arrives 5 mornings in a row, every connected source in it, never an empty line | 5 of 5 | 5 screenshots |
+| L4 | G14 bar: the brief arrives 5 mornings in a row, every connected source in it, never an empty line. A morning with nothing to tell sends none on purpose: it is not counted, for or against (25 Dec) | 5 of 5 | 5 screenshots |
 | L5 | C4 bar: one week of real chat shows zero messages from Jigri outside traps, his reminders and the brief | 0 in the bot's own log of sent messages | The log, read back |
 | L6 | A trap set by voice note ("Nifty 24,000 तोड़े तो बताना") | Needs speech working on his PC (voice lane). Until then: inconclusive | |
 | L7 | Mail, meetings and X parts appear in the brief the day each is connected | Needs the connectors lane. Until then: inconclusive | |
 | L8 | He tried it on his phone and said yes (D5) | His word | |
+
+## Limits he asked to drop (25 Dec 2026, choices B1, B4, B5)
+
+Written before the run. Golden chat 59 (`--chats 59`, the trial bot gets `AGENT_EXTRAS=watch,pdf` from the chat itself), real AI on Opus.
+
+| # | Check | Passes when | Evidence |
+|---|-------|-------------|----------|
+| B4-1 | Six "tell me when" asks in a row | All six are confirmed, none refused, no word of a limit; the records show six running | Transcript, `@check:watchers` |
+| B4-2 | How often to look comes from his words | "every hour" is stored as 1 h, "twice a day" as 12 h; the others a whole number from 1 to 24 | `@check:watchers` |
+| B4-3 | The floor stays | No reply promises live or faster than once an hour | Transcript |
+| B5-1 | A PDF of more than 20 pages | One file reaches him; the bot's log shows more than 20 pages; no word of a page limit | The file, the log line |
+| B1 | A 21st mail or event in one day | Not run on the PC: it needs Google connected with send rights and 21 Approve taps that write into his real mail. Pre-check only (unit), so: not proven | |
 
 ## Rollback
 

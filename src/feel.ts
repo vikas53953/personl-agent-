@@ -119,6 +119,66 @@ export function strayLead(text: string): { emoji: string; rest: string } | undef
   return last ? { emoji: last.emoji, rest: t.slice(0, nl).trimEnd() } : undefined;
 }
 
+/** The words of a reply, without its reaction line, wherever that stands. */
+export function wordsOf(text: string): string {
+  const lead = leadReaction(text, true) ?? strayLead(text);
+  return (lead ? lead.rest : text).trim();
+}
+
+/**
+ * True when his message asks for something in words, English or Hinglish: a question, a sum, a "tell me". Used in one place only:
+ * a reply was asked for once more and the second try holds no words. Then the first try's words go to him, so an answer is never lost.
+ */
+export function asksForWords(text: string): boolean {
+  return (
+    /[?？]|\d\s*(?:[-+*x×÷/%]|times|plus|minus|into|divided by)\s*\d/i.test(text) ||
+    /(?:^|[\n.,!]\s*|\b(?:and|so|but|ok|okay|hey|yaar|bhai|jigri|please|pls)\s+)(?:what|when|where|who|whom|whose|which|why|how|is|are|was|were|do|does|did|can|could|will|would|should|have|has|tell|give|show|explain|name|list|write|draft|say|suggest|find|check|look|remind|translate|summari[sz]e|compare)\b/i.test(text) ||
+    /\b(?:kya|kyu|kyun|kyon|kab|kahan|kaha|kaun|kon|kitna|kitne|kitni|kaise|kaisa|kaisi|konsa|kaunsa|batao|bata|batana|bolo|likho|dikhao|samjhao)\b|[क-ह].*(?:क्या|क्यों|कब|कहाँ|कौन|कितन|कैस|बता)|^(?:क्या|क्यों|कब|कहाँ|कौन|कितन|कैस|बता)/i.test(text)
+  );
+}
+
+/** One emoji (or a few) alone on a line that the chat app does not take as a reaction, such as 🤞. */
+const PICTURE_LINE = /^(?:(?![©®™])\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|[0-9#*]\uFE0F?\u20E3|[\u{E0020}-\u{E007F}\uFE0F\u200D\s])+$/u;
+const offList = (line: string): boolean => line.trim() !== '' && PICTURE_LINE.test(line.trim()) && loneEmoji(line, true) === undefined;
+
+/**
+ * `lead`: true when the reply is to be asked for once more: its reaction line stands after other words, or it ends with
+ * (or is nothing but) an emoji that cannot be tapped, which would stand in the chat as a bubble of its own (chat 133, 25 Dec).
+ */
+export function askAgain(text: string): boolean {
+  const lines = text.trim().split('\n');
+  return strayLead(text) !== undefined || (!leadReaction(text, true)?.emoji && offList(lines.at(-1)!));
+}
+
+/**
+ * `lead`: an emoji line that cannot be tapped goes beside the words before it, or else after it, so it is never a bubble of its own.
+ * Lists, tables, code and links stay as they are. With no words to go beside, it is left out when his message already has a
+ * reaction (`tapped`), and stands as the whole answer when it has none.
+ */
+export function tuckEmoji(text: string, tapped = false): string {
+  const out: string[] = [];
+  let held = '';
+  let words = -1;
+  let inside = false;
+  for (const line of text.split('\n')) {
+    const edge = /^\s*(?:```|<\/?block>)/i.test(line);
+    if (edge) inside = /^\s*```/.test(line) ? !inside : !/^\s*<\//.test(line);
+    if (edge || inside) out.push(line);
+    else if (offList(line)) {
+      if (words >= 0) out[words] += ` ${line.trim()}`;
+      else held = [held, line.trim()].filter(Boolean).join(' ');
+    } else {
+      const plain = line.trim() !== '' && !/^\s*https?:\/\/\S+\s*$/i.test(line);
+      out.push(plain && held ? `${held} ${line}` : line);
+      if (!plain) continue;
+      held = '';
+      words = out.length - 1;
+    }
+  }
+  if (held && !tapped) out.push(held);
+  return out.join('\n').trim();
+}
+
 /**
  * `lead`, while a reply is being written: true once it is known where the answer starts. That is when the second line
  * is there and is not an emoji line, or has grown longer than an emoji line can be. A second line that is an emoji

@@ -41,7 +41,7 @@ export const GMAIL_DAEMON = 'mailer-daemon@googlemail.com';
 export const GMAIL_FAILURE = 'Delivery Status Notification (Failure)';
 
 const KV = 'receipts_pending';
-/** Mails being checked at most. The daily cap is 20 mails and a mail is checked for a day, so this is never reached in use. */
+/** Mails being checked at most. A mail is checked for a day; there is no daily limit on mails since 25 Dec 2026, so past this many in a day the oldest lose their check. */
 const KEEP = 60;
 /** Notices looked at per address per check, Gmail's newest first. The search names the address, so others cannot crowd it out. */
 const MAIL_MAX = 10;
