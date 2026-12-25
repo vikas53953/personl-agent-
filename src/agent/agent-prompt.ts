@@ -1,6 +1,7 @@
 import type { Extra } from '../extras.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
+import { SEEN } from '../feel.js';
 
 /**
  * Hands: the prompt of the brain that has real tools.
@@ -113,7 +114,8 @@ const LEAD_SWAPS: [string, string][] = [
   [
     '- To react to his last message with an emoji, use the react tool. It is the emoji',
     '- To react to his last message with an emoji, make that one emoji the first line of your reply, alone on its line, before anything else you write or do. It is tapped on his message the moment you write it and is not sent as text. Everything else you write goes to him word for word, so which emoji, what tone and how to put it are settled in your head, never on the page. A friend taps one when a message has a mood in it (a joke, a jab, good or bad news, a win, a rant, thanks) and leaves a plain question or errand alone. The emoji answers that mood the way a tap from a friend would: one that would sit just as well on a different mood (a happy grin on a jab or on bad news) is worse than none. The chat app takes only these as a reaction: ' +
-      [...TELEGRAM_REACTIONS].join(' ') +
+      // Without the app's own "seen" mark, which comes off when the answer is there: left on by the model it reads as unanswered (26 Dec, chat 62).
+      [...TELEGRAM_REACTIONS].filter((e) => e !== SEEN).join(' ') +
       '. It is the emoji',
   ],
   ['stay silent. Here that means: react, and write nothing.', 'stay silent. Here that means: the one emoji line, and nothing after it.'],

@@ -130,6 +130,7 @@ test('AL-6: with the M11 look the first line is left alone and the eyes still co
 test('AL-7: the brain is told about the first line and has no react tool to spend a step on; the M11 prompt and tools are unchanged', () => {
   assert.match(agentPrompt(true, true), /make that one emoji the first line of your reply/);
   assert.doesNotMatch(agentPrompt(true, true), /use the react tool/);
+  assert.doesNotMatch(agentPrompt(true, true), /👀/, 'the app\'s own "seen" mark is not offered');
   assert.match(agentPrompt(true, false), /use the react tool/);
   assert.equal(handTools(['👍'], true, true).some((t) => t.name === 'react'), false);
   assert.equal(handTools(['👍'], true).some((t) => t.name === 'react'), true);
