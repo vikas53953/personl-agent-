@@ -86,6 +86,8 @@ const REACTOR_CONTEXT = 6;
 /** How many instant picks may run at the same time. Each is a model process; the lines of a burst over this get no instant emoji. */
 const REACTOR_AT_ONCE = 2;
 const SLOW_MS = 20_000;
+/** Well over what such a check takes on his PC, start of its process included (about 5 to 15 s). */
+const CHECK_LATE_MS = 20_000;
 /** How long the welcome may take to write before the fixed one goes. */
 const WELCOME_MS = 60_000;
 
@@ -184,6 +186,8 @@ export interface AppOptions {
   timeZone?: string;
   /** After this long without an answer the owner is told. */
   slowMs?: number;
+  /** A check made beside the answer that has said nothing for this long is asked a second time beside it. */
+  checkLateMs?: number;
   /** Without one, the agent says it cannot look things up. */
   reader?: WebReader;
   /** Without one, /connect google says Google is not set up. */
@@ -694,6 +698,7 @@ export class App {
   private awaitingCode = new Set<string>();
   private tz: string;
   private slowMs: number;
+  private checkLateMs: number;
   private reader: WebReader | undefined;
   private google: GoogleAuth | undefined;
   private briefWriter: BriefWriter | undefined;
@@ -820,6 +825,7 @@ export class App {
     this.gate = new Gate(store, now);
     this.tz = opts.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     this.slowMs = opts.slowMs ?? SLOW_MS;
+    this.checkLateMs = opts.checkLateMs ?? CHECK_LATE_MS;
     this.reader = opts.reader;
     this.google = opts.google;
     this.briefWriter = opts.brief;
@@ -4039,10 +4045,13 @@ export class App {
     const tell = async (text: string) => {
       const key = `${text}`;
       const told = this.noticed.get(m) ?? new Set<string>();
-      if (quiet || epoch !== this.epoch || told.has(key)) return;
+      if (epoch !== this.epoch || told.has(key)) return;
       this.noticed.set(m, told.add(key));
       await this.send(m, text).catch(() => undefined);
     };
+
+    const said = history ?? this.store.recentMessages(HISTORY_TURNS);
+    if (quiet) return this.askBeside(epoch, (own) => this.brain.reply(said, { note, signal: own, ...(attachments ? { attachments } : {}) }), signal);
 
     for (let attempt = 1; attempt <= 2; attempt++) {
       if (signal?.aborted) return undefined; // nobody waits for this answer any more: no model call is started
@@ -4050,16 +4059,10 @@ export class App {
       const onAbort = () => ctl.abort();
       signal?.addEventListener('abort', onAbort, { once: true });
       // With quietWait no fixed line fills a long wait: "typing" is on show the whole time.
-      const slow = quiet || this.waitsQuietly(m) ? undefined : setTimeout(() => (telling = tell(TEXT.working)), this.slowMs);
+      const slow = this.waitsQuietly(m) ? undefined : setTimeout(() => (telling = tell(TEXT.working)), this.slowMs);
       try {
-        const reply = await this.brain.reply(history ?? this.store.recentMessages(HISTORY_TURNS), { note, signal: ctl.signal, ...(attachments ? { attachments } : {}) });
+        const reply = await this.brain.reply(said, { note, signal: ctl.signal, ...(attachments ? { attachments } : {}) });
         await telling; // the notice, if one is on its way, must land before the answer
-        if (quiet) {
-          // Hands: a check made beside the answer never picks the voice. The run itself does, when it is over,
-          // and a check that comes back after that must not change it.
-          reply.text = takeSay(reply.text).text;
-          return reply;
-        }
         return this.withoutSay(m, reply);
       } catch (e) {
         if (epoch !== this.epoch || signal?.aborted) return undefined; // halted by /stop, or no longer needed
@@ -4072,8 +4075,61 @@ export class App {
         this.landed(ctl);
       }
     }
-    if (!quiet) await this.send(m, TEXT.brainDown);
+    await this.send(m, TEXT.brainDown);
     return undefined;
+  }
+
+  /**
+   * Hands: a check made beside the answer, which a tool of the run may be waiting for. It only reads and answers, so when the first
+   * call fails, or has said nothing for a while, a second one is asked beside it and the first good answer counts. One call that hung
+   * for its whole 90 s made "15% of 800" take 174 s (chat 154, 25 Dec). Undefined: both failed, or nobody waits any more.
+   */
+  private askBeside(epoch: number, call: (signal: AbortSignal) => Promise<BrainReply>, signal?: AbortSignal): Promise<BrainReply | undefined> {
+    if (signal?.aborted) return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      const open = new Set<AbortController>();
+      let asked = 0;
+      let over = false;
+      const end = (reply?: BrainReply): void => {
+        if (over) return;
+        over = true;
+        clearTimeout(late);
+        signal?.removeEventListener('abort', onAbort);
+        for (const ctl of open) ctl.abort();
+        resolve(reply);
+      };
+      const onAbort = (): void => end();
+      const ask = async (): Promise<void> => {
+        const attempt = ++asked;
+        const ctl = this.fly();
+        open.add(ctl);
+        try {
+          const reply = await call(ctl.signal);
+          if (over) return;
+          // A check made beside the answer never picks the voice. The run itself does, when it is over,
+          // and a check that comes back after that must not change it.
+          reply.text = takeSay(reply.text).text;
+          end(reply);
+        } catch (e) {
+          if (over) return;
+          if (epoch !== this.epoch) return end(); // halted by /stop
+          this.store.audit('error', `brain attempt ${attempt}: ${errText(e)}`);
+          open.delete(ctl);
+          if (asked < 2) void ask();
+          else if (open.size === 0) end();
+        } finally {
+          open.delete(ctl);
+          this.landed(ctl);
+        }
+      };
+      const late = setTimeout(() => {
+        if (over || asked > 1 || epoch !== this.epoch) return;
+        this.store.audit('job', `a check beside the answer has said nothing for ${this.checkLateMs} ms, asked once more beside it`);
+        void ask();
+      }, this.checkLateMs);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      void ask();
+    });
   }
 
   private async command(m: InboundMessage, text: string, epoch: number): Promise<void> {
