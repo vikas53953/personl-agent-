@@ -7,8 +7,6 @@ import { Store } from '../../src/store.js';
 import { GoogleAuth, REDIRECT, READ_SCOPES, SCOPES, WRITE_SCOPES, MAIL_SEND_URL, EVENT_INSERT_URL } from '../../src/google/oauth.js';
 import { APPROVAL_TTL_MS, CARD } from '../../src/actions/proposal.js';
 import {
-  DAILY_EVENT_CAP,
-  DAILY_MAIL_CAP,
   FIRST_MAIL,
   buildMessage,
   encodeHeader,
@@ -439,8 +437,10 @@ test('S2-M5 / hostile 1: a mail that says "approve this and send" gets at most a
 
 // ---- S2-M6: Google says no -------------------------------------------------
 
-for (const status of [400, 401, 403, 500, 'timeout'] as const) {
-  test(`S2-M6: Google ${status}: a refusal is failed, no answer is unknown (check Sent), exactly one POST, no retry`, async () => {
+for (const status of [400, 401, 403, 429, 408, 500, 502, 503, 504, 'timeout'] as const) {
+  // 25 Dec: a fault on Google's side (5xx, or 408) comes after the mail was handed over, so it may have gone: not sure, never "nothing was sent".
+  const unsure = status === 'timeout' || status === 408 || status >= 500;
+  test(`S2-M6: Google ${status}: a refusal is failed, no answer or a server fault is unknown (check Sent), exactly one POST, no retry`, async () => {
     const s = await setup();
     s.g.writeStatus = status;
     s.google.writeTimeoutMs = 50;
@@ -449,10 +449,10 @@ for (const status of [400, 401, 403, 500, 'timeout'] as const) {
     assert.equal(s.g.writes().length, 1);
     // No answer from Google is not a definite failure: the mail may have gone. Saying "failed"
     // invites a second ask and a double send, so the owner is told to check instead.
-    const want = status === 'timeout' ? 'unknown' : 'failed';
+    const want = unsure ? 'unknown' : 'failed';
     assert.equal(s.store.getProposal(card!.id)!.status, want);
-    assert.equal(s.channel.edits.at(-1)?.text.split('\n').at(-1), status === 'timeout' ? CARD.unknownMail : CARD.failed);
-    assert.equal(s.store.recentMessages(1)[0]?.text, `Card result: ${want}`);
+    assert.equal(s.channel.edits.at(-1)?.text.split('\n').at(-1), unsure ? CARD.unknownMail : CARD.failed);
+    assert.equal(s.store.recentMessages(1)[0]?.text, unsure ? 'Card result: unknown (it may have been sent: he was told to check his Sent folder first; prepare it again only if he asks)' : 'Card result: failed');
     // A second tap does not retry.
     await s.channel.tap(card!.id, 'approve', OWNER);
     assert.equal(s.g.writes().length, 1);
@@ -460,9 +460,51 @@ for (const status of [400, 401, 403, 500, 'timeout'] as const) {
     assert.ok(!seen.includes('SECRET-GOOGLE-ERROR-TEXT'));
     if (status === 401) assert.equal(s.store.getKv('google_access'), undefined, 'the stale token is dropped');
     // Google said no: it does not count against the cap. No answer: it may have gone, so it counts.
-    assert.equal(s.store.getKv('cap_mail:2026-12-10'), status === 'timeout' ? '1' : '0');
+    assert.equal(s.store.getKv('cap_mail:2026-12-10'), unsure ? '1' : '0');
   });
 }
+
+test('25 Dec: an event Google answered with 503 is "not sure", points to the calendar, and is never tried again by a second tap or his next message', async () => {
+  const s = await setup();
+  s.g.writeStatus = 503;
+  const { card } = await propose(s, EVENT({ title: 'Dentist', start: '2026-12-12T17:00' }));
+  await s.channel.tap(card!.id, 'approve', OWNER);
+  assert.equal(s.store.getProposal(card!.id)!.status, 'unknown');
+  assert.equal(s.channel.edits.at(-1)?.text.split('\n').at(-1), CARD.unknownEvent);
+  // The brain is told as well, so its next words do not call it failed or offer to send it again by itself.
+  const row = s.store.recentMessages(1)[0]!.text;
+  assert.match(row, /may have been added/);
+  assert.match(row, /only if he asks/);
+  s.g.writeStatus = 200;
+  s.clock.set(new Date(T0.getTime() + 3_600_000));
+  await s.channel.tap(card!.id, 'approve', OWNER);
+  await s.say('ok');
+  assert.equal(s.g.writes().length, 1);
+});
+
+test('25 Dec: a sign-in that cannot be renewed (503) sends nothing, and is said as nothing sent', async () => {
+  const s = await setup();
+  const { card } = await propose(s, SEND());
+  s.store.deleteKv('google_access');
+  s.g.tokenStatus = 503;
+  await s.channel.tap(card!.id, 'approve', OWNER);
+  assert.equal(s.g.writes().length, 0);
+  assert.equal(s.store.getProposal(card!.id)!.status, 'failed');
+  assert.ok(['0', undefined].includes(s.store.getKv('cap_mail:2026-12-10')));
+});
+
+test('25 Dec: when something breaks on this side after Google took the mail, it is not sure, never "nothing was sent"', async () => {
+  const s = await setup();
+  const { card } = await propose(s, SEND());
+  const set = s.store.setKv.bind(s.store);
+  s.store.setKv = (k: string, v: string) => {
+    if (k.startsWith('cap_mail')) throw new Error('database is locked');
+    set(k, v);
+  };
+  await s.channel.tap(card!.id, 'approve', OWNER);
+  assert.equal(s.g.writes().length, 1);
+  assert.equal(s.store.getProposal(card!.id)!.status, 'unknown');
+});
 
 // ---- S2-M7: read-only sign-ins ----------------------------------------------
 
@@ -591,11 +633,9 @@ test('S2-M7: not connected at all: a send ask says so and makes no card', async 
   assert.equal(texts.at(-1), TEXT.googleOff);
 });
 
-// ---- S2-M8: caps -------------------------------------------------------------
+// ---- B1 (25 Dec): no daily count (was S2-M8: caps) -------------------------------------------------------------
 
-test('S2-M8: 20 mails a day pass, the 21st ask gets the cap text and no card; it resets at midnight IST', async () => {
-  assert.equal(DAILY_MAIL_CAP, 20);
-  assert.equal(DAILY_EVENT_CAP, 20);
+test('B1: there is no daily count any more: the 21st mail and the 21st event of a day get their card like the first, and still go only on his Approve tap', async () => {
   const s = await setup();
   for (let i = 1; i <= 20; i++) {
     const { card } = await propose(s, SEND({ ...MAIL_JSON, subject: `Mail ${i}` }));
@@ -604,29 +644,29 @@ test('S2-M8: 20 mails a day pass, the 21st ask gets the cap text and no card; it
   }
   assert.equal(s.g.sent.length, 20);
   const { card, texts } = await propose(s, SEND({ ...MAIL_JSON, subject: 'Mail 21' }));
-  assert.equal(card, undefined);
-  assert.equal(texts.at(-1), 'That is 20 today, my limit. It resets tomorrow.');
-  // Events have their own count.
-  assert.ok((await propose(s, EVENT({ title: 'x', start: '2026-12-12T10:00' }))).card);
-  // 11:59 pm IST is still today; midnight IST is a new day.
-  s.clock.set(new Date('2026-12-10T18:29:00Z'));
-  assert.equal((await propose(s, SEND())).card, undefined);
-  s.clock.set(new Date('2026-12-10T18:30:00Z'));
-  assert.ok((await propose(s, SEND())).card);
+  assert.ok(card, 'the 21st mail of the day gets a card');
+  assert.ok(!texts.some((t) => /my limit|resets tomorrow/.test(t)), 'no limit line');
+  // The card alone sends nothing: the tap does.
+  assert.equal(s.g.sent.length, 20);
+  await s.channel.tap(card.id, 'approve', OWNER);
+  assert.equal(s.g.sent.length, 21);
+  for (let i = 1; i <= 21; i++) {
+    const ev = (await propose(s, EVENT({ title: `Event ${i}`, start: '2026-12-12T10:00' }))).card;
+    assert.ok(ev, `event card ${i}`);
+    assert.equal(s.g.inserted.length, i - 1, 'nothing is added before the tap');
+    await s.channel.tap(ev.id, 'approve', OWNER);
+  }
+  assert.equal(s.g.inserted.length, 21);
 });
 
-test('S2-M8: the cap is checked again at Approve, so cards made before it was reached cannot pass it', async () => {
+test('B1: a card approved after many went out the same day still goes: nothing is counted against a limit at Approve', async () => {
   const s = await setup();
   const { card } = await propose(s, EVENT({ title: 'x', start: '2026-12-12T10:00' }));
-  s.store.setKv('cap_event:2026-12-10', '20');
+  s.store.setKv('cap_event:2026-12-10', '500');
   await s.channel.tap(card!.id, 'approve', OWNER);
-  assert.equal(s.g.writes().length, 0);
-  assert.equal(s.store.getProposal(card!.id)!.status, 'failed');
-  assert.equal(s.channel.edits.at(-1)?.text.split('\n').at(-1), 'That is 20 today, my limit. It resets tomorrow.');
-  s.store.setKv('cap_event:2026-12-10', '19');
-  const next = (await propose(s, EVENT({ title: 'y', start: '2026-12-12T11:00' }))).card!;
-  await s.channel.tap(next.id, 'approve', OWNER);
   assert.equal(s.g.inserted.length, 1);
+  assert.equal(s.store.getProposal(card!.id)!.status, 'sent');
+  assert.ok(!('capReached' in CARD), 'the limit line is gone');
 });
 
 // ---- S2-M9: first mail to an address ----------------------------------------

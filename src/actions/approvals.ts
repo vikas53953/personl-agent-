@@ -4,7 +4,7 @@ import type { ReminderRequest } from '../reminders.js';
 import { formatTime, formatWhen } from '../time.js';
 import { errText } from '../errors.js';
 import { Executors } from './execute.js';
-import { capOf, eventCard, eventShort, firstTimeAddresses, mailCard, writeShown, type EventPayload, type MailPayload, type WriteRequest } from './google-write.js';
+import { eventCard, eventShort, firstTimeAddresses, mailCard, writeShown, type EventPayload, type MailPayload, type WriteRequest } from './google-write.js';
 import { WATCH_CARD, watchCard, watchShown, type WatchRequest } from '../watchers.js';
 import { ERRAND_CARD, errandCard, errandShown, type ErrandRequest } from '../errand/texts.js';
 import {
@@ -284,7 +284,8 @@ export class Approvals {
       res = await executor.run(p, payload, this.now());
     } catch (e) {
       this.store.audit('error', `${p.kind} ${p.id}: ${errText(e)}`);
-      res = { ok: false as const, why: 'google' as const };
+      // Something broke around the send, on this side: for a mail or an event it may already have gone.
+      res = { ok: false as const, why: p.kind === 'mail' || p.kind === 'event' ? ('unknown' as const) : ('google' as const) };
     }
     if (!res.ok && res.why === 'unknown') {
       this.store.moveProposal(p.id, 'executing', 'unknown');
@@ -292,10 +293,10 @@ export class Approvals {
     }
     if (!res.ok) {
       this.store.moveProposal(p.id, 'executing', 'failed');
-      if (p.kind === 'watch') return this.finish(p, 'failed', res.why === 'not-connected' ? WATCH_CARD.notConnected : res.why === 'cap' ? WATCH_CARD.full : WATCH_CARD.failed);
+      if (p.kind === 'watch') return this.finish(p, 'failed', res.why === 'not-connected' ? WATCH_CARD.notConnected : WATCH_CARD.failed);
       if (p.kind === 'errand') return this.finish(p, 'failed', res.why === 'cap' ? ERRAND_CARD.busy : ERRAND_CARD.failed);
       const line =
-        res.why === 'not-connected' ? CARD.notConnected : res.why === 'cap' && p.kind !== 'reminder' ? CARD.capReached(capOf(p.kind)) : CARD.failed;
+        res.why === 'not-connected' ? CARD.notConnected : CARD.failed;
       return this.finish(p, 'failed', line);
     }
     this.store.moveProposal(p.id, 'executing', 'sent');
@@ -395,7 +396,14 @@ export class Approvals {
    * S5-R1: a sent mail's line says, as his receipt does, that whether it arrived is not known.
    */
   private result(p: Proposal, result: Result): void {
-    const known = p.kind === 'mail' && result === 'sent' ? ' (Gmail took it; whether it arrived is not known)' : '';
+    const known =
+      p.kind === 'mail' && result === 'sent'
+        ? ' (Gmail took it; whether it arrived is not known)'
+        : result === 'unknown' && p.kind === 'mail'
+          ? ' (it may have been sent: he was told to check his Sent folder first; prepare it again only if he asks)'
+          : result === 'unknown' && p.kind === 'event'
+            ? ' (it may have been added: he was told to check his calendar first; prepare it again only if he asks)'
+            : '';
     this.store.addMessage(p.channel, { role: 'assistant', text: `Card result: ${result}${known}` }, this.now());
   }
 

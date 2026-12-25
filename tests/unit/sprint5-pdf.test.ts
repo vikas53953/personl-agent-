@@ -218,8 +218,10 @@ test('L1-a: the tool is offered to the brain with name, html and caption, and it
   assert.deepEqual(tool.inputSchema.required, ['name', 'html']);
   assert.match(tool.description, /A4/);
   assert.match(tool.description, /nothing is fetched/);
-  assert.match(tool.description, /At most 20 pages and 10 MB/);
-  assert.deepEqual([PDF_MAX.pages, PDF_MAX.bytes], [20, 10 * 1024 * 1024]);
+  // B5 (25 Dec): no page limit. The file size limit stays.
+  assert.doesNotMatch(tool.description, /20 pages/);
+  assert.match(tool.description, /At most 10 MB/);
+  assert.deepEqual(PDF_MAX, { bytes: 10 * 1024 * 1024 });
   assert.equal(statusText({ kind: 'tool', name: 'send_pdf' }, T0, new Date(T0.getTime() + 5000)), 'making the pdf');
   assert.equal(statusText({ kind: 'tool', name: 'send_pdf' }, T0, new Date(T0.getTime() + 65_000)), 'making the pdf, 1 min in');
 });
@@ -418,14 +420,14 @@ test('L1-b: the policy stands before everything the model wrote, the page is car
 // L1-c: the limits
 // ---------------------------------------------------------------------------------------------
 
-test('L1-c: over 20 pages or over 10 MB the PDF is not sent, and the tool says what to do', async () => {
+test('L1-c: a PDF of 21 or 60 pages goes out (B5: no page limit); over 10 MB it is not sent, and the tool says what to do', async () => {
   {
-    const s = await paired({ pdf: async () => fakePdf(21) });
-    const told = await one(s, { name: 'plan', html: '<b>x</b>' }, 'that came out too long, cutting it down');
-    assert.equal(told, 'REFUSED: The PDF was not sent: it came to 21 pages; the most that can be sent is 20. Make it shorter, or split it into parts and send each as its own PDF.');
-    assert.equal(s.channel.files.length, 0);
-    assert.ok(!s.rows().some((r) => r.text.startsWith('[file sent')), 'the chat says a file was sent');
-    assert.deepEqual(s.shown(), [['text', 'that came out too long, cutting it down', undefined]]);
+    for (const n of [21, 60]) {
+      const s = await paired({ pdf: async () => fakePdf(n) });
+      assert.match(await one(s, { name: 'plan', html: '<b>x</b>' }), /^The file is in the chat now/, `${n} pages`);
+      assert.equal(s.channel.files.length, 1);
+      assert.ok(s.store.auditRows().some((r) => r.detail.includes(`${n} page(s)`)));
+    }
   }
   {
     const s = await paired({ pdf: async () => fakePdf(3, PDF_MAX.bytes + 1) });
@@ -448,8 +450,7 @@ test('L1-c: over 20 pages or over 10 MB the PDF is not sent, and the tool says w
   }
   // After a refusal the brain may send the shorter one in the same run.
   {
-    let n = 0;
-    const s = await paired({ pdf: async () => fakePdf(++n === 1 ? 30 : 12) });
+    const s = await paired({ pdf: async (html: string) => (html.includes('long') ? fakePdf(3, PDF_MAX.bytes + 1) : fakePdf(12)) });
     const told: string[] = [];
     s.hands.steps.push(async (call) => {
       told.push(await tryCall(call, 'send_pdf', { name: 'plan', html: '<b>long</b>' }));
@@ -458,28 +459,29 @@ test('L1-c: over 20 pages or over 10 MB the PDF is not sent, and the tool says w
     });
     await s.app.enqueue(say('the plan as a pdf'));
     await s.app.idle();
-    assert.match(told[0]!, /^REFUSED: The PDF was not sent: it came to 30 pages/);
+    assert.match(told[0]!, /^REFUSED: The PDF was not sent: it came out bigger than 10 MB/);
     assert.match(told[1]!, /^The file is in the chat now/);
     assert.equal(s.channel.files.length, 1);
   }
 });
 
-test('L1-c: the pages are counted from the bytes the browser really writes, and 21 real sheets are refused while 20 go out (real browser)', { skip: !HAS_BROWSER, timeout: 120_000 }, async () => {
+test('L1-c: the pages are counted from the bytes the browser really writes, and 21 and 47 real sheets go out (B5, real browser)', { skip: !HAS_BROWSER, timeout: 120_000 }, async () => {
   const print = browserPrinter();
   for (const n of [1, 2, 9, 20, 21, 47]) assert.equal(pdfSeen(await print(sheets(n), 't')).pages, n, `${n} sheets`);
   assert.equal(pdfFits(await print(sheets(20), 't')), 20);
-  await assert.rejects(async () => pdfFits(await print(sheets(21), 't')), (e) => e instanceof PdfTooBig && e.why === 'pages' && e.pages === 21);
+  assert.equal(pdfFits(await print(sheets(21), 't')), 21);
+  assert.equal(pdfFits(await print(sheets(47), 't')), 47);
   // Words in the page that look like a page of the PDF are packed away with the rest of its text and not counted.
   assert.equal(pdfSeen(await print(`<p>/Type /Page /Type /Page</p>${sheets(3)}`, 't')).pages, 3);
   // The few places where the page's words stand in the file as they are (an alt text, the language) can only raise the count, never hide a page.
   const px = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
   const loud = pdfSeen(await print(`<html lang="/Type /Pages"><img src="${px}" alt=") >> endobj /Type /Pages ("><p>x</p>${sheets(3)}`, 't')).pages;
   assert.ok(loud >= 3, `pages were hidden from the count: ${loud}`);
-  // Through the app: refused, with what to do; nothing reaches him.
+  // Through the app: 21 sheets reach him as one file.
   const s = await paired({ pdf: print });
-  const told = await one(s, { name: 'long', html: sheets(21) });
-  assert.match(told, /^REFUSED: The PDF was not sent: it came to 21 pages; the most that can be sent is 20\. Make it shorter, or split it/);
-  assert.equal(s.channel.files.length, 0);
+  assert.match(await one(s, { name: 'long', html: sheets(21) }), /^The file is in the chat now/);
+  assert.equal(s.channel.files.length, 1);
+  assert.equal(pdfSeen(s.channel.files[0]!.bytes).pages, 21);
 });
 
 test('L1-c: what is not a PDF has no pages and is never sent; the counting reads only what it is given', async () => {

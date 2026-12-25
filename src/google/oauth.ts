@@ -93,6 +93,9 @@ export function isBareCode(text: string): boolean {
   return /^4\/[\w.%-]{10,}$/.test(text.trim());
 }
 
+/** A write that failed before its request was made: the sign-in could not be renewed just now. */
+export const NOT_SENT = 'google sign-in not renewed, nothing was sent';
+
 /**
  * The Google sign-in and every signed request. Tokens stay in the local store
  * and in this class: they never go to the model, the chat or the log. Errors
@@ -383,7 +386,11 @@ export class GoogleAuth {
     const p = this.store.getProposal(proposalId);
     if (!kind || !p || p.kind !== kind || p.status !== 'executing') throw new Error('google request failed');
     if (!this.writeAllowed()) throw new Error('google is not connected');
-    const token = await this.token(signal);
+    const token = await this.token(signal).catch((e: unknown) => {
+      // Nothing has left yet, whatever went wrong with the sign-in: said apart from a send that got no answer.
+      if (e instanceof Error && /google (is not connected|sign-in expired)/.test(e.message)) throw e;
+      throw new Error(NOT_SENT);
+    });
     const res = await this.fetchFn(url, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json; charset=UTF-8' },

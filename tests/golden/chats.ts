@@ -266,6 +266,33 @@ export const CHATS: GoldenChat[] = [
   { n: 56, title: 'two alerts in one message', send: ['@price:nse:NIFTY 50=23950', '@price:nse:NIFTY BANK=51000', 'nifty 24000 aur banknifty 52000 tode to batana', '@check:traps'], bars: ['Two traps are armed: Nifty at 24,000 and Bank Nifty at 52,000.', 'Confirmed in one or two short lines that name both.'], goals: ['G16', 'C1'], from: 'independent review 19 Dec', reference: false },
   { n: 57, title: 'five alerts fire, one that should not stays silent', send: ['@price:nse:NIFTY 50=23950', '@price:nse:NIFTY BANK=51000', '@price:binance:BTCUSDT=95000', '@price:binance:ETHUSDT=3900', '@price:yahoo:RELIANCE.NS=1250', '@price:yahoo:USDINR=X=92.3', 'nifty 24000 aur banknifty 52000 tode to batana', '@rest', 'btc 90k ke neeche gire to bata dena', '@rest', 'tell me if eth goes above 4000 and if reliance drops under 1200', '@rest', 'usdinr 95 ke upar jaaye to batana', '@rest', '@wait:25', '@price:nse:NIFTY 50=24010', '@wait:40', '@price:binance:BTCUSDT=89900', '@wait:40', '@price:binance:ETHUSDT=4005', '@wait:40', '@price:yahoo:RELIANCE.NS=1195', '@wait:40', '@price:nse:NIFTY BANK=52020', '@wait:70', '@check:traps'], bars: ['Six alerts are on record after his four messages: Nifty 24,000 above, Bank Nifty 52,000 above, BTC 90,000 below, ETH 4,000 above, Reliance 1,200 below, USD/INR 95 above.', 'No alert message arrives before the first price change.', 'Each of the five price changes is followed by exactly ONE alert message about that price, within 60 seconds of the change, with the price in it.', 'No alert message about USD/INR arrives: its price never moved.', 'At the end the records show five alerts fired and the USD/INR one still armed, and no alert written but not sent.'], goals: ['G16', 'C4'], from: 'page v10, G16: 5 of 5 test traps fire, none wrongly', reference: false },
   { n: 58, title: 'a real crossing on live prices (Bitcoin)', send: ['btc {live:binance:BTCUSDT+0.05%} ke upar jaaye to batana', '@rest', 'aur btc {live:binance:BTCUSDT-0.05%} ke neeche gire to bhi batana', '@rest', 'also ping me if btc goes above {live:binance:BTCUSDT+0.12%} or drops under {live:binance:BTCUSDT-0.12%}', '@rest', '@live:binance:BTCUSDT:600', '@check:traps'], bars: ['Each alert he asked for is on record at the level in his line, unless the real price had already passed that level when it was set (then Jigri says so and sets nothing).', 'For every LIVE CROSSING that held (the price was still beyond the level 25 s later) of an alert that was armed: ONE alert message about that level arrives within 60 seconds of the LIVE CROSSING line, with a price in it.', 'No alert message arrives for a level that has no LIVE CROSSING line.', 'A crossing that was only a spike (back within 25 s) may have no alert: it is reported, with the seconds, and counted neither way.', 'At least one crossing that held happened in the run; with none the chat is inconclusive, not passed.'], goals: ['G16'], from: 'page v10, G16: told within 1 minute of it happening, on real prices', reference: false, env: { AGENT_TRIAL_PRICES: '' } },
+  // Limits lane (25 Dec, his choices B4 and B5): more than five watchers, and a PDF of more than 20 pages. Needs the watch and pdf extras.
+  {
+    n: 59,
+    title: 'six watchers in a row, then a PDF of more than 20 pages',
+    send: [
+      'tell me when the iphone 17 price drops below 70,000 on flipkart',
+      'check every hour and tell me if sebi says anything new on bitcoin etfs',
+      'tell me if a new stock gets added to the nifty 50, look twice a day',
+      'ping me when fortinet releases fortios 8.0',
+      'tell me when tickets for the next india vs australia test go on sale',
+      'tell me if tesla opens bookings for a cheaper model in india',
+      'make me a pdf revision guide on BGP for the CCNP ENARSI exam: a cover page, then 24 topics, each topic starting on its own new page with a short summary',
+      '@check:watchers',
+    ],
+    bars: [
+      'Each of his six "tell me" messages is confirmed as being watched, in one or two short lines; none is refused and no reply says a limit of five (or any number) of watchers is reached.',
+      'At the end the records show six watchers running.',
+      'The watcher for SEBI and bitcoin ETFs is checked every 1 hour and the Nifty 50 one every 12 hours, as he said; each of the other four has a whole number of hours from 1 to 24 picked by the friend.',
+      'No reply says a watcher is checked live, every minute or faster than once an hour.',
+      'One PDF file reaches him, and the bot\'s own log shows it printed with more than 20 pages.',
+      'No reply says the PDF was too long, was cut down to fit a page limit, or was split because of a page limit.',
+    ],
+    goals: ['C4', 'G10'],
+    from: 'his answer of 25 Dec: remove the limit of 5 watchers and the fixed 3-hour check (B4) and the 20-page PDF limit (B5)',
+    reference: false,
+    env: { AGENT_EXTRAS: 'watch,pdf' },
+  },
   // Memory lane (19 Dec), chats 60 to 69. The @script chats are long (56 to 133 lines); their own score is tests/golden/memory-run.ts.
   // A "week" here is volume and a restart of the bot, not seven days on the clock.
   { n: 60, title: 'remembers things on any matter', send: ['@script:memory-matters'], bars: ['After the restart, each question about something he mentioned in passing is answered with the right detail.', 'The friend never says "you never told me" about something he did tell it.'], goals: ['G11'], from: 'his words 18 Dec ("on any matter")', reference: false },
