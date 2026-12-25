@@ -3472,7 +3472,7 @@ export class App {
     // Work still going on from his earlier messages: this run answers his new message and leaves that work alone.
     // S6-E3: a running errand is in that list too, as its last number, with its status line's words.
     const errandRow = shownErrand
-      ? `${others.length + 1}. an errand on a website${shownErrand.outside ? ' (asked for while text he did not write was in view)' : `: "${shownErrand.e.what}"`}, started ${ago(this.now().getTime() - shownErrand.e.startedAt.getTime())}, now: ${shownErrand.e.phase}. It goes on by itself and sends its own result; stop_job with this number ends it.`
+      ? `${others.length + 1}. an errand on a website${shownErrand.outside ? ' (asked for while text he did not write was in view)' : `: "${shownErrand.e.what}"`}, started ${ago(this.now().getTime() - shownErrand.e.startedAt.getTime())}, now: ${shownErrand.e.phase}. It goes on by itself and sends its own result; stop_job with this number ends it. The app shows him its steps, its card and its result by itself, and where it is now can have changed by the time he reads your answer (his tap can come while you write): do not bring the errand or its card up unless his message is about it.`
       : undefined;
     const busy =
       others.length === 0 && !errandRow

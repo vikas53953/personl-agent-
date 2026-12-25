@@ -306,6 +306,31 @@ test('E4 law 4: the runner is started with the task and the fixed prompt only: n
   }
 });
 
+test('E3 side question while the card is up: the brain is told that the app shows the errand itself and that the card can be answered meanwhile (PC, 25 Dec, run 35: "just waiting on your tap" came after the form was sent)', T, async () => {
+  const k = await kit();
+  try {
+    k.fake.script(BOOK_STEPS());
+    const since = k.channel.sent.length;
+    await k.ask('book spice garden for 2 on 20 dec 8pm, name vikas 9876543210', { task: BOOK_TASK, site: 'https://book.test/' });
+    const card = await k.waitPressCard(since);
+    assert.ok(card, 'a press card went out');
+    // His tap comes while the answer to his side question is still being written: the case of run 35.
+    k.hands.steps.push(async () => {
+      await k.tapPress(card!, 'approve');
+      return '391';
+    });
+    const out = await k.say('btw what is 17 times 23?');
+    assert.deepEqual(out.filter((t) => t === '391'), ['391']);
+    const note = k.hands.runs.at(-1)!.note!;
+    assert.match(note, /now: waiting for his tap\. /, 'where it is stays in the note, for when he asks');
+    assert.match(note, /can have changed by the time he reads your answer .*do not bring the errand or its card up unless his message is about it\./);
+    await k.app.errandIdle();
+    assert.equal(k.web.reached.filter((r) => r.method === 'POST').length, 1, 'the tap still pressed once');
+  } finally {
+    await k.done();
+  }
+});
+
 test('E5-a press_final: the runner\'s own click is refused; the card shows the screenshot, the app\'s words, what was filled and the runner\'s note marked; Approve presses once; the line of fact says what was submitted', T, async () => {
   const k = await kit();
   try {
