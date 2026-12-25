@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CHATS, chat as golden, expand, localDay, type GoldenChat } from './chats.js';
 import { SCRIPTS } from './memory-script.js';
@@ -201,7 +201,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
   let errors = '';
   const boot = (): ChildProcess => {
     const b = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', ...(process.env.GOLDEN_NODE_ARGS?.trim().split(/\s+/).filter(Boolean) ?? []), main], {
-      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: data, AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, AGENT_TRIAL_CLOCK: clockFile, ...(c.env ?? {}) },
+      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: relative(process.cwd(), data), AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, AGENT_TRIAL_CLOCK: clockFile, ...(c.env ?? {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     startedBots.push(b);
