@@ -3,7 +3,7 @@ import { Traps } from './traps.js';
 import { FileFeed, FreeFeed, shownSymbol } from './price-feed.js';
 import { TrapWatch } from './trap-watch.js';
 import { Dashboard } from './dashboard.js';
-import { allGone } from './agent/off-thread.js';
+import { allGone, leave } from './agent/off-thread.js';
 import { procNotes, spareCounts, stopWarming } from './agent/claude-proc.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -362,7 +362,7 @@ async function main(): Promise<void> {
 
   let stopping = false;
   const shutdown = () => {
-    if (stopping) process.exit(0); // a second Ctrl+C does not wait
+    if (stopping) leave(); // a second Ctrl+C does not wait
     stopping = true;
     stopWarming();
     channels.stop(); // take no new messages, on Telegram or WhatsApp
@@ -387,7 +387,7 @@ async function main(): Promise<void> {
       apps?.close();
       store.close();
       // A process whose start was still under way would be left behind: wait, briefly, until all are gone.
-      void allGone().finally(() => process.exit(0));
+      void allGone().finally(() => leave(true));
     });
   };
   process.on('SIGINT', shutdown);

@@ -54,9 +54,9 @@ test('LS-2: the log says what failed at the start and how the process stood, in 
     return e.fault;
   };
   try {
-    assert.equal(await fault(script('quits', 'exit 21')), 'ended before it answered Browser.getVersion, exit code 21');
-    assert.equal(await fault(script('silent', 'exec sleep 20'), 200), 'no answer in time to Browser.getVersion, process still running');
-    assert.match(await fault(join(dir, 'not-there')), /^ended before it answered Browser\.getVersion, never ran \(ENOENT\)$/);
+    assert.match(await fault(script('quits', 'exit 21')), /^ended before it answered Browser\.getVersion, exit code 21, system start \d+ ms, first answer none$/);
+    assert.match(await fault(script('silent', 'exec sleep 20'), 500), /^no answer in time to Browser\.getVersion, process still running, system start \d+ ms, first answer none$/);
+    assert.match(await fault(join(dir, 'not-there')), /^ended before it answered Browser\.getVersion, never ran \(ENOENT\), system start none, first answer none$/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -121,7 +121,7 @@ test('LS-3: the start check says yes from a folder set up like the live one, lea
     assert.deepEqual(readdirSync(join(live, 'data', 'errand-profile', 'errand-run')), ['page'], 'a running errand keeps its folder');
     const no = spawnSync(process.execPath, [check], { cwd: live, env: { ...env, AGENT_BROWSER: '/bin/false' }, encoding: 'utf8', timeout: 45_000 });
     assert.equal(no.status, 1);
-    assert.match(no.stdout, /^errand browser: DID NOT START after \d+ ms \(ended before it answered Browser\.getVersion, exit code 1\)/);
+    assert.match(no.stdout, /^errand browser: DID NOT START after \d+ ms \(ended before it answered Browser\.getVersion, exit code 1, /);
   } finally {
     rmSync(live, { recursive: true, force: true });
   }
@@ -190,7 +190,7 @@ test('LS-8: one limit holds for the whole start, also when the browser goes mute
     const at = Date.now();
     const e = await ErrandBrowser.start({ profileDir: join(dir, 'p'), bin: mute(dir, 1), startMs: 1000 }).then(() => undefined, (x: unknown) => x);
     assert.ok(e instanceof NoStart);
-    assert.equal(e.fault, 'no answer in time to Browser.setDownloadBehavior, process still running');
+    assert.match(e.fault, /^no answer in time to Browser\.setDownloadBehavior, process still running, system start \d+ ms, first answer \d+ ms$/);
     assert.ok(Date.now() - at < 9_000);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -240,7 +240,7 @@ test('LS-15: a browser that ends while its first page is made ready did not star
   try {
     const e = await ErrandBrowser.start({ profileDir: dir }).then(() => undefined, (x: unknown) => x);
     assert.ok(e instanceof NoStart, 'handed on as started');
-    assert.match(e.fault, /^ended before its page was ready, ended by SIGKILL$/);
+    assert.match(e.fault, /^ended before its page was ready, ended by SIGKILL, system start \d+ ms, first answer \d+ ms$/);
     assert.equal(errandOpen(), false);
   } finally {
     Driver.prototype.send = send;

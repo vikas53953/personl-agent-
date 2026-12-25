@@ -58,7 +58,7 @@ for (let n = 1; n <= times; n++) {
   }
   const wrote = existsSync(join(whole, 'Local State')) || existsSync(join(whole, 'Default'));
   await d?.close().catch(() => undefined);
-  console.log(`${label}, try ${n}: ${line}; wrote into its profile: ${wrote || existsSync(join(whole, 'Local State')) ? 'yes' : 'no'}`);
+  console.log(`${label}, try ${n}: ${line}; ${d?.timing ?? 'not started'}; wrote into its profile: ${wrote || existsSync(join(whole, 'Local State')) ? 'yes' : 'no'}`);
 }
 await Promise.all(busy.map((w) => w.terminate()));
 process.chdir(tmpdir());

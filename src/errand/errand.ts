@@ -315,10 +315,13 @@ export class Errand {
         }
         this.o.io.audit(`errand: the browser did not start, try ${attempt}, after ${Date.now() - began} ms (${startFault(e)})`);
         if (attempt === 1 && e instanceof NoStart) {
+          // The first one may still be ending, or the system still starting it: one browser at a time. A stop ends the wait.
+          await Promise.race([e.cleared, new Promise<void>((go) => (this.ctl.signal.aborted ? go() : this.ctl.signal.addEventListener('abort', () => go(), { once: true })))]);
+          if (this.why) break;
           this.status('starting the browser a second time');
           continue;
         }
-        this.why ??= e instanceof ErrandBusy ? 'the browser of the errand before was still closing; ask me again in a moment' : attempt > 1 ? 'the browser on the PC did not start, and a second try did not work either' : 'the browser did not start';
+        this.why ??= e instanceof ErrandBusy && attempt === 1 ? 'the browser of the errand before was still closing; ask me again in a moment' : attempt > 1 ? 'the browser on the PC did not start, and a second try did not work either' : 'the browser did not start';
       }
     }
     if (this.why) return this.close();

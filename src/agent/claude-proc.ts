@@ -49,6 +49,35 @@ export interface ClaudeResult {
   total_cost_usd?: number;
   usage?: { input_tokens?: number; output_tokens?: number };
   modelUsage?: Record<string, unknown>;
+  subtype?: unknown;
+  api_error_status?: unknown;
+  stop_reason?: unknown;
+  terminal_reason?: unknown;
+}
+
+const KNOWN_ENDS = new Set(['error_max_turns', 'error_during_execution', 'api_error', 'refusal', 'max_tokens', 'stop_sequence', 'end_turn', 'tool_use', 'max_turns', 'completed', 'aborted_streaming', 'aborted_tools', 'prompt_too_long', 'model_error']);
+/** What Claude Code's own error lines are about. Only the name on the left goes in the log. */
+const KINDS: [string, RegExp][] = [
+  ['plan limit', /\b(usage|session|weekly|5-hour|hourly|rate) limit|hit your limit|limit reached/i],
+  ['not signed in', /authenticat|not logged in|\/login|invalid api key|oauth/i],
+  ['usage policy', /usage policy|unable to respond to this request/i],
+  ['overloaded', /overloaded|server error|temporarily/i],
+  ['bad request', /invalid_request|tool_use|tools?\.\d|schema/i],
+  ['too long', /too long|context (window|limit)/i],
+  ['connection', /connection|network|socket|timed? ?out|fetch failed/i],
+];
+
+/**
+ * Why a run ended in an error, for the log: " [status 400, end api_error, kind bad request]". The result's text can be the
+ * model's, so none of it is passed on: only a number and names from the lists above.
+ */
+export function whyFailed(r: ClaudeResult): string {
+  const said: string[] = [];
+  if (Number.isInteger(r.api_error_status)) said.push(`status ${Number(r.api_error_status)}`);
+  const ends = [r.subtype, r.terminal_reason, r.stop_reason].filter((x) => x !== undefined && x !== null && x !== 'success').map((x) => (typeof x === 'string' && KNOWN_ENDS.has(x) ? x : 'other'));
+  for (const e of new Set(ends)) said.push(`end ${e}`);
+  said.push(`kind ${KINDS.find(([, re]) => re.test((r.result ?? '').slice(0, 400)))?.[0] ?? 'not known'}`);
+  return ` [${said.join(', ')}]`;
 }
 
 /** The one input line a process gets. Photos and files go as extra content blocks after the text (S2, section P). */
