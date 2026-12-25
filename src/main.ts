@@ -167,10 +167,13 @@ async function main(): Promise<void> {
   // 19 Dec (page v10: C4 trap and poll, G14 dashboard brief, G16 price traps; his picks of 19 Dec). AGENT_TRAPS=0 goes back to
   // how it was: follow-ups and check-ins sent on their own, the brief as a short text, no price traps.
   const trapsOn = hands !== undefined && process.env.AGENT_TRAPS?.trim() !== '0';
+  // Price alerts are an extra (src/extras.ts, "alerts"): off unless AGENT_EXTRAS names it. Off: no price source, no traps,
+  // no tool for them; the morning brief, its news and the held follow-ups work as with them.
+  const alertsOn = trapsOn && extras.alerts;
   // The shared verification script hands its trial bot a price file, so a level can break at a known second. Never on the live bot.
   const trialPrices = process.env.AGENT_TELEGRAM_API?.trim() ? process.env.AGENT_TRIAL_PRICES?.trim() : undefined;
-  const feed = !trapsOn ? undefined : trialPrices ? new FileFeed(trialPrices, clock) : new FreeFeed(fetch, clock);
-  const traps = trapsOn ? new Traps(store, feed, clock, shownSymbol) : undefined;
+  const feed = !alertsOn ? undefined : trialPrices ? new FileFeed(trialPrices, clock) : new FreeFeed(fetch, clock);
+  const traps = alertsOn ? new Traps(store, feed, clock, shownSymbol) : undefined;
   if (trapsOn) friend.checkins = false;
   // Working folders left in the temp folder by earlier starts are cleared, a little after start so it never slows the first message.
   setTimeout(() => {

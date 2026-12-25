@@ -2998,9 +2998,11 @@ export class App {
     const savedLogins = loginSites.length ? `\nSites with a saved login (errands use them by themselves; you never see a user name or password): ${loginSites.join(', ')}.` : '';
     const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts(), this.tz)}\n\n${settingsNote(shownJobs, this.tz, this.store.getKv('brief_time') ?? DEFAULT_BRIEF, briefCity(this.store))}${watching}${savedLogins}`;
     const trapLines =
-      fwd || media || !this.traps
+      fwd || media || (!this.traps && !this.poll)
         ? ''
-        : `\n\n${
+        : !this.traps
+          ? `\n\nNews he follows in his morning brief: ${newsTopics(this.store).join(', ') || 'none named yet'}.`
+          : `\n\n${
             shownTraps.length
               ? `Price traps he set (the app watches them live and texts him once when one happens; cancel_trap takes the number):\n${shownTraps.map((t, i) => `${i + 1}. ${shownSymbol(t.symbol)} ${t.side ?? 'crossing'} ${showPrice(t.level)}${t.lastPrice !== undefined ? `, last seen ${showPrice(t.lastPrice)}` : ''}`).join('\n')}`
               : 'Price traps he set: none.'

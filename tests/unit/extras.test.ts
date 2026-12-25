@@ -16,7 +16,7 @@ test('X-1: nothing is on unless named; "all" is all; a name it does not know swi
   assert.deepEqual(leftOut(extrasFrom('').on), [...EXTRAS]);
   assert.deepEqual(extrasFrom('all').on, ALL_EXTRAS);
   const some = extrasFrom(' PDF, watch ,quoting');
-  assert.deepEqual(leftOut(some.on), ['thread', 'else', 'welcome', 'nudge', 'receipts']);
+  assert.deepEqual(leftOut(some.on), ['thread', 'else', 'welcome', 'nudge', 'receipts', 'alerts']);
   assert.deepEqual(some.unknown, ['quoting']);
 });
 
@@ -37,7 +37,7 @@ test('X-2: with every extra off the prompt names no PDF, no watcher and no corre
 test('X-3: with every extra off the brain has no PDF and no watcher tool, the words of the others are as before them, and errands stay', () => {
   const all = handTools(['👍']).map((t) => t.name);
   const lean = handTools(['👍'], { without: EXTRAS });
-  assert.deepEqual(all.filter((n) => !lean.some((t) => t.name === n)), ['send_pdf', 'watch', 'stop_watch']);
+  assert.deepEqual(all.filter((n) => !lean.some((t) => t.name === n)), ['send_pdf', 'watch', 'stop_watch', 'set_trap', 'cancel_trap']);
   const ask = lean.find((t) => t.name === 'ask_choice')!;
   assert.ok(!JSON.stringify(ask).includes('Something else'));
   assert.ok(!JSON.stringify(ask).includes('likeliest'));
@@ -62,4 +62,24 @@ test('X-5: the bot itself starts with the extras off: each is switched in src/ma
   const main = readFileSync(join('src', 'main.ts'), 'utf8');
   for (const re of [/extrasFrom\(process\.env\.AGENT_EXTRAS\)/, /welcome: extras\.welcome,/, /leftOpen: extras\.nudge,/, /const watchers = extras\.watch && /, /const receipts = extras\.receipts && /, /pdf: extras\.pdf && browser \? browserPrinter\(browser\) : undefined,/, /without: leftOut\(extras\),/, /hands\.without = leftOut\(extras\);/, /reactions: extras\.nudge,/])
     assert.match(main, re);
+});
+
+test('X-6: price alerts are off unless named: no tool, the prompt says plainly it cannot set them yet, the news tool and brief line stay', () => {
+  assert.equal(extrasFrom(undefined).on.alerts, false);
+  assert.equal(extrasFrom('alerts').on.alerts, true);
+  for (const [poke, lead] of [[false, false], [true, false], [false, true], [true, true]] as const) {
+    const off = agentPrompt(poke, lead, undefined, ['alerts']);
+    assert.ok(!off.includes('set_trap'));
+    assert.match(off, /You cannot set price alerts yet: when he asks to be told the moment a price reaches a level, say so plainly in one line/);
+    assert.match(off, /News for his morning brief: set_news\./);
+    assert.match(off, /You text him first only for his reminders\. Anything else of yours waits for his morning brief\./);
+    assert.match(agentPrompt(poke, lead), /set_trap, and you text him the moment it happens/);
+  }
+  const names = handTools(['👍'], { without: ['alerts'] }).map((t) => t.name);
+  assert.ok(!names.includes('set_trap') && !names.includes('cancel_trap'));
+  assert.ok(names.includes('set_news') && names.includes('set_brief'));
+  const main = readFileSync(join('src', 'main.ts'), 'utf8');
+  assert.match(main, /const alertsOn = trapsOn && extras\.alerts;/);
+  assert.match(main, /const traps = alertsOn \? new Traps\(/);
+  assert.match(main, /const dashboard = trapsOn \? new Dashboard\(/);
 });

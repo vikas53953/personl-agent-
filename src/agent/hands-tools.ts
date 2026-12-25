@@ -240,7 +240,7 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
       inputSchema: { type: 'object', properties: { title: str('Title'), start: str('YYYY-MM-DDTHH:MM'), end: str('YYYY-MM-DDTHH:MM'), where: str('Optional place') }, required: ['title', 'start', 'end'] },
     },
   ];
-  const gone = new Set<string>([...(lead ? ['react'] : []), ...(off.has('pdf') ? ['send_pdf'] : []), ...(off.has('watch') ? ['watch', 'stop_watch'] : [])]);
+  const gone = new Set<string>([...(lead ? ['react'] : []), ...(off.has('pdf') ? ['send_pdf'] : []), ...(off.has('watch') ? ['watch', 'stop_watch'] : []), ...(off.has('alerts') ? ['set_trap', 'cancel_trap'] : [])]);
   return all
     .filter((t) => !gone.has(t.name))
     .map((t) => {

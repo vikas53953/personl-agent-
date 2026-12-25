@@ -149,6 +149,13 @@ const WITHOUT: Partial<Record<Extra, [string, string][]>> = {
     ['- When he keeps asking you for the same check, you may offer once to watch it for him. If he says no, keep that as a fact and never offer again.\n', ''],
     ['/followups, /watchers, /brief', '/followups, /brief'],
   ],
+  alerts: [
+    [
+      '- A price he wants to hear about ("Nifty 24,000 tode to batana"): set_trap, and you text him the moment it happens. News for his morning brief: set_news.',
+      '- News for his morning brief: set_news. You cannot set price alerts yet: when he asks to be told the moment a price reaches a level, say so plainly in one line, and do not offer a reminder or anything else as if it were the same.',
+    ],
+    ['- You text him first only for his traps and reminders.', '- You text him first only for his reminders.'],
+  ],
   receipts: [
     ['"Card result: ...", "Correction: ...", ', '"Card result: ...", '],
     ['ever say something is sent, added, set or done without the tool\'s answer or an app line ("Card result: ...") to show for it; a figure or fact you did not look up just now is said as not checked live, never as fresh.', 'ever say something is sent, added or set before the tool\'s answer or a "Card result" line says so.'],

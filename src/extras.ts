@@ -9,13 +9,15 @@
  *   watch     "tell me when ..." watchers and the heads-up when two events overlap (Sprint 5)
  *   receipts  a correction when a mail he approved comes back undelivered (Sprint 5)
  *   pdf       long results as a PDF, and the working note about what goes as a picture or PDF (Sprint 5)
+ *   alerts    price alerts he sets in the chat ("Nifty 24,000 tode to batana"). Off: the brain has no tool for them and says
+ *             plainly that it cannot set price alerts yet; the morning brief and its news work as before
  * With none on, the brain's prompt, its tools and what the app says are those of the build before them, plus errands.
  */
-export const EXTRAS = ['thread', 'else', 'welcome', 'nudge', 'watch', 'receipts', 'pdf'] as const;
+export const EXTRAS = ['thread', 'else', 'welcome', 'nudge', 'watch', 'receipts', 'pdf', 'alerts'] as const;
 export type Extra = (typeof EXTRAS)[number];
 export type Extras = Record<Extra, boolean>;
 
-export const ALL_EXTRAS: Extras = { thread: true, else: true, welcome: true, nudge: true, watch: true, receipts: true, pdf: true };
+export const ALL_EXTRAS: Extras = { thread: true, else: true, welcome: true, nudge: true, watch: true, receipts: true, pdf: true, alerts: true };
 
 /** Reads AGENT_EXTRAS. A name it does not know is given back in `unknown`, so the console can say so; it switches nothing on. */
 export function extrasFrom(raw: string | undefined): { on: Extras; unknown: string[] } {
