@@ -34,6 +34,8 @@ export const MEDIA_TEXT = {
   mediaOff: 'I do not change what I remember or look things up from a photo or file. If you want something kept, type it to me.',
   /** His caption asked to keep something and the reply that read his words alone could not do it. */
   captionOff: 'Not saved: I can keep what your words say, not what is inside the photo or file. Tell me in words what to keep.',
+  /** 25 Dec 2026: a Word, Excel or PowerPoint file is named plainly, so he knows what to do instead. */
+  office: "I can't read Word, Excel or PowerPoint files yet. Send it as a PDF, or paste the text.",
   apiBrain: 'I can read photos and files only when I run on Claude Code. Please type what it says.',
 } as const;
 
@@ -44,17 +46,35 @@ export class FileTooBig extends Error {
   }
 }
 
+/**
+ * 25 Dec 2026: files that are plain text underneath (a config, notes, data, a log, code) are read as text files.
+ * Same limit as any text file (LIMITS.text), and the bytes must still be clean UTF-8 text after download (isText),
+ * so a binary file with one of these endings is refused as before. What is inside is outside text, never his words.
+ */
+const TEXT_EXT = new Set(['txt', 'csv', 'tsv', 'yaml', 'yml', 'json', 'jsonl', 'md', 'log', 'conf', 'cfg', 'ini', 'toml', 'xml', 'html', 'htm', 'css', 'js', 'mjs', 'ts', 'tsx', 'jsx', 'py', 'sh', 'ps1', 'bat', 'sql', 'go', 'rs', 'java', 'kt', 'c', 'h', 'cpp', 'cs', 'rb', 'php', 'tf', 'j2']);
+const TEXT_MIME = /^(text\/[\w.+-]+|application\/(json|x-ndjson|yaml|x-yaml|xml|toml|javascript|x-javascript|typescript|x-sh|x-shellscript|x-python|sql))$/;
+const OFFICE_EXT = new Set(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp']);
+const OFFICE_MIME = /^application\/(msword|vnd\.ms-|vnd\.openxmlformats-officedocument\.|vnd\.oasis\.opendocument\.)/;
+const extOf = (name?: string): string => /\.([a-z0-9]{1,5})$/i.exec(name ?? '')?.[1]?.toLowerCase() ?? '';
+const typeOf = (mediaType?: string): string => (mediaType ?? '').toLowerCase().split(';')[0]!.trim();
+
+/** A Word, Excel or PowerPoint file (or its OpenDocument twin), by what the chat app says about it. Not read yet. */
+export function isOffice(mediaType?: string, name?: string): boolean {
+  return OFFICE_MIME.test(typeOf(mediaType)) || OFFICE_EXT.has(extOf(name));
+}
+
 /** What a chat app's file type and name say it is. The bytes are checked after download. */
 export function declaredKind(mediaType?: string, name?: string): InboundFile['kind'] {
   const mt = (mediaType ?? '').toLowerCase().split(';')[0]!.trim();
   const ext = /\.([a-z0-9]{1,5})$/i.exec(name ?? '')?.[1]?.toLowerCase() ?? '';
   if (/^image\/(jpeg|png|gif|webp)$/.test(mt)) return 'image';
   if (mt === 'application/pdf') return 'pdf';
-  if (mt === 'text/plain' || mt === 'text/csv') return 'text';
+  if (TEXT_MIME.test(mt)) return 'text';
+  // A text ending wins over a type the chat app made up for it ("application/x-yaml"), never over a picture, sound, video or office type.
+  if (TEXT_EXT.has(ext) && !/^(image|audio|video|font)\//.test(mt) && !isOffice(mediaType, name)) return 'text';
   if (mt && mt !== 'application/octet-stream') return 'other';
   if (['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext)) return 'image';
   if (ext === 'pdf') return 'pdf';
-  if (ext === 'txt' || ext === 'csv') return 'text';
   return 'other';
 }
 
@@ -170,7 +190,7 @@ export function inboundFiles(m: InboundMessage): InboundFile[] {
 export function precheck(files: InboundFile[], pdf = PDF_ENABLED): string | undefined {
   if (files.length > MAX_FILES) return MEDIA_TEXT.tooMany;
   for (const f of files) {
-    if (f.kind === 'other' || f.kind === 'voice' || f.kind === 'audio' || !f.download) return MEDIA_TEXT.wrongType;
+    if (f.kind === 'other' || f.kind === 'voice' || f.kind === 'audio' || !f.download) return f.kind === 'other' && isOffice(f.mediaType, f.name) ? MEDIA_TEXT.office : MEDIA_TEXT.wrongType;
     if (f.kind === 'pdf' && !pdf) return MEDIA_TEXT.noPdf;
   }
   for (const f of files) {

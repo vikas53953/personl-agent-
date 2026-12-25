@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { findClaude } from '../agent/find-claude.js';
 import { ClaudeProc, STREAM_ARGS, resultOf, type Spawn } from '../agent/claude-proc.js';
 import { HandsHost } from '../agent/hands-host.js';
+import { runnerEnv } from '../errand/runner.js';
 import { removeDir } from '../temp-sweep.js';
 import { DENY, GATE_SERVER, GATE_TOOL_NAME } from './gate-mcp.js';
 import { appKey, appLabel } from './policy.js';
@@ -105,6 +106,45 @@ export function appsOfInit(line: string): AppInfo[] | undefined {
  */
 export const STARTUP_WAIT_MS = 20_000;
 const STARTUP_WAIT = { MCP_CONNECTION_NONBLOCKING: '0', MCP_CONNECT_TIMEOUT_MS: String(STARTUP_WAIT_MS), CLAUDE_CODE_MCP_STARTUP_WAIT_MS: String(STARTUP_WAIT_MS) };
+
+/** What run() throws when a call into an app ran without the gate having been asked. Never tried again. */
+export const GATE_SKIPPED = 'a call ran without the gate';
+
+/**
+ * Watches one task's output for a connector call that got its result without a question to the gate. A result that only says
+ * the call never ran (no such tool, wrong input) is no such call. `asked` is told each tool the gate was asked about.
+ */
+export function gateWatch(): { asked: (tool: string) => void; line: (l: string) => boolean } {
+  const asked = new Map<string, number>();
+  const calls = new Map<string, string>();
+  return {
+    asked: (tool) => void asked.set(tool, (asked.get(tool) ?? 0) + 1),
+    line: (l) => {
+      if (!l.includes('"tool_use"') && !l.includes('"tool_result"')) return false;
+      let o: { type?: string; message?: { content?: unknown } };
+      try {
+        o = JSON.parse(l) as typeof o;
+      } catch {
+        return false;
+      }
+      if (!Array.isArray(o.message?.content)) return false;
+      let skipped = false;
+      for (const b of o.message.content as { type?: string; id?: unknown; name?: unknown; tool_use_id?: unknown; is_error?: unknown; content?: unknown }[]) {
+        if (o.type === 'assistant' && b?.type === 'tool_use' && typeof b.id === 'string' && typeof b.name === 'string') {
+          if (b.name.startsWith('mcp__') && b.name !== GATE_TOOL_NAME) calls.set(b.id, b.name);
+        } else if (o.type === 'user' && b?.type === 'tool_result' && typeof b.tool_use_id === 'string') {
+          const tool = calls.get(b.tool_use_id);
+          if (!tool) continue;
+          calls.delete(b.tool_use_id);
+          const left = asked.get(tool) ?? 0;
+          if (left > 0) asked.set(tool, left - 1);
+          else if (!(b.is_error === true && /No such tool available|InputValidationError/.test(JSON.stringify(b.content ?? '')))) skipped = true;
+        }
+      }
+      return skipped;
+    },
+  };
+}
 
 /** What run() throws when, twice in a row, a try ended without one call into the task's app. */
 export const APP_NOT_LOADED = 'the app was not loaded';
@@ -212,6 +252,8 @@ export class ClaudeAppRunner implements AppRunner {
       JSON.stringify({
         disableAllHooks: true,
         // Whatever his own settings allow ahead of time, here every tool call is asked about, so each one reaches the gate.
+        // Claude Code joins the rules of all settings and takes deny first, then ask, then allow, however specific a rule is
+        // (its documentation, "Manage permissions"), so an "always allow" of his own does not go before this. run() checks it held.
         permissions: { defaultMode: 'default', ask: ['mcp__*'] },
         ...(others.length > 0 ? { deniedMcpServers: others } : {}),
         // His own plugins, seen at the last look, are switched off for this process: a setting given at start outranks his own.
@@ -248,7 +290,8 @@ export class ClaudeAppRunner implements AppRunner {
       const made = this.args(token, only, steps);
       return { args: made.args, tag: token, ended: () => made.files.forEach((f) => rmSync(f, { force: true })) };
     };
-    const p = new ClaudeProc(this.bin, spawn, this.cwd, 'the app runner', false, 1, { MCP_TOOL_TIMEOUT: String(TOOL_WAIT_MS), ...STARTUP_WAIT });
+    // Its environment is the errand runner's short allow-list: never the chat app's token, the Google client or another key of the app's.
+    const p = new ClaudeProc(this.bin, spawn, this.cwd, 'the app runner', false, 1, { MCP_TOOL_TIMEOUT: String(TOOL_WAIT_MS), ...STARTUP_WAIT }, () => runnerEnv());
     this.procs.add(p);
     return p;
   }
@@ -270,17 +313,26 @@ export class ClaudeAppRunner implements AppRunner {
     let found: AppInfo[] | undefined;
     let servers: string[] = [];
     let plugins: string[] = [];
+    // The first line holds all that is needed: the process is ended there, not after the model's answer.
+    const enough = new AbortController();
+    const pass = (): void => enough.abort();
+    signal?.addEventListener('abort', pass, { once: true });
     try {
+      if (signal?.aborted) throw new Error('stopped');
       // No connector call is made here: the gate has no handler, and the run is one step with nothing to do.
-      await p.run('Reply with the single word OK.', signal, LIST_TIMEOUT_MS, [], (l) => {
+      await p.run('Reply with the single word OK.', enough.signal, LIST_TIMEOUT_MS, [], (l) => {
         if (found) return;
         found = appsOfInit(l);
         if (found) {
           servers = serversOfInit(l);
           plugins = pluginsOfInit(l);
+          enough.abort();
         }
       });
+    } catch (e) {
+      if (!found || signal?.aborted) throw e;
     } finally {
+      signal?.removeEventListener('abort', pass);
       p.close();
       this.procs.delete(p);
     }
@@ -327,19 +379,42 @@ export class ClaudeAppRunner implements AppRunner {
       const once = async (): Promise<string | undefined> => {
         const p = this.proc(app);
         let asks = 0;
+        // A call that ran without the gate being asked ends the task at once, and it is never tried again.
+        const seen = gateWatch();
+        let skipped = false;
+        const stop = new AbortController();
+        const pass = (): void => stop.abort();
+        opts.signal?.addEventListener('abort', pass, { once: true });
         try {
-          const out = await p.run(input, opts.signal, RUN_TIMEOUT_MS, [], opts.watch, (token) =>
-            this.host.begin((name, a) => {
-              asks++;
-              return handler(name, a);
-            }, token),
+          const out = await p.run(
+            input,
+            stop.signal,
+            RUN_TIMEOUT_MS,
+            [],
+            (l) => {
+              if (!skipped && seen.line(l)) {
+                skipped = true;
+                stop.abort();
+              }
+              opts.watch?.(l);
+            },
+            (token) =>
+              this.host.begin((name, a) => {
+                asks++;
+                if (typeof a.tool_name === 'string') seen.asked(a.tool_name);
+                return handler(name, a);
+              }, token),
           );
+          if (skipped) throw new Error(GATE_SKIPPED);
           if (asks === 0) return undefined;
           const parsed = resultOf(out);
           const text = (parsed?.result ?? '').trim();
           if (!parsed || parsed.is_error || !text) throw new Error('the app runner failed'); // never carry model text into logs
           return text;
+        } catch (e) {
+          throw skipped ? new Error(GATE_SKIPPED) : e;
         } finally {
+          opts.signal?.removeEventListener('abort', pass);
           this.host.end();
           p.close();
           this.procs.delete(p);

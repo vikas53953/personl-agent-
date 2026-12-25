@@ -42,6 +42,17 @@ export function extractReminders(reply: string, tz: string, now: Date, from: Dat
 
 /** The longest "in N minutes" taken as a count from now: a week. Anything longer is given as a clock time. */
 const MAX_IN_MIN = 7 * 24 * 60;
+/** How far a span and the clock time beside it may lie apart and still be the same ask. */
+const SPAN_SLACK_MS = 150_000;
+
+/**
+ * Two due times that are the same ask. Clock times are whole minutes and must be equal; a span counted from now is not,
+ * and the same words worked out twice, seconds apart, land seconds apart.
+ */
+export function sameDue(a: Date, b: Date): boolean {
+  const apart = Math.abs(a.getTime() - b.getTime());
+  return apart === 0 || (apart <= 90_000 && (a.getTime() % 60_000 !== 0 || b.getTime() % 60_000 !== 0));
+}
 
 function parseOne(json: string, tz: string, now: Date, from: Date): ReminderRequest | undefined {
   let raw: unknown;
@@ -59,8 +70,13 @@ function parseOne(json: string, tz: string, now: Date, from: Date): ReminderRequ
   // "in 2 minutes": counted from this second, not from the clock's whole minute, so it never comes up to a minute early.
   const within = typeof o.in_minutes === 'number' && Number.isFinite(o.in_minutes) && o.in_minutes > 0 && o.in_minutes <= MAX_IN_MIN ? o.in_minutes : undefined;
   if (within !== undefined && repeat === 'none') {
-    const at = new Date(from.getTime() + Math.round(within * 60_000));
-    return at.getTime() > now.getTime() ? { at, repeat, text, urgent: o.urgent === true } : undefined;
+    const ms = Math.round(within * 60_000);
+    const at = new Date(from.getTime() + ms);
+    const clock = local ? wallToUtc(local, tz).getTime() : undefined;
+    // The two must say the same moment. When they do not (2 written for "2 hours"), the clock time still to come wins.
+    // On a message carried on after a restart the clock time may have been worked out from now: that is the same span too.
+    const fits = clock === undefined || clock <= now.getTime() || [at.getTime(), now.getTime() + ms].some((t) => Math.abs(clock - t) <= SPAN_SLACK_MS);
+    if (fits) return at.getTime() > now.getTime() ? { at, repeat, text, urgent: o.urgent === true } : undefined;
   }
   if (!local) return undefined;
   let at = wallToUtc(local, tz);
@@ -205,11 +221,12 @@ export function dueToday(jobs: Job[], now: Date, tz: string): Job[] {
 /**
  * The morning brief. `extra` is the mail and calendar part, when there is one.
  * The whole thing stays under 120 words: if it runs long, later reminders are counted, not listed.
+ * Empty when there is nothing to tell. His word, 18 Dec 2026: no "Good morning. No reminders today.", so the caller sends nothing.
  */
 export function briefText(jobs: Job[], now: Date, tz: string, extra = ''): string {
   const due = dueToday(jobs, now, tz);
   const tail = extra ? ` ${extra}` : '';
-  if (due.length === 0) return `Good morning. No reminders today.${tail}`;
+  if (due.length === 0) return extra ? `Good morning.${tail}` : '';
   const items = due.map((j) => `${formatTime(j.dueAt, tz)} ${j.text}`);
   for (let shown = items.length; ; shown--) {
     const more = items.length - shown;

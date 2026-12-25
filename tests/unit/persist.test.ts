@@ -1319,7 +1319,8 @@ test('P-15y (D2): an approved step is named when the brain fails, and when a req
 });
 
 test('P-15z (D1): "in 40 minutes" counts from when he asked, not from the restart; a time that has passed is said and not set', async () => {
-  for (const [mins, set] of [[40, true], [10, false]] as const) {
+  // The clock time the model gives beside the span: of no use (gone by), or worked out from the restart.
+  for (const [mins, set, late] of [[40, true, false], [10, false, false], [40, true, true], [10, false, true]] as const) {
     const path = dbFile();
     const a = await boot(path);
     a.hands.steps.push(async () => NEVER);
@@ -1328,10 +1329,12 @@ test('P-15z (D1): "in 40 minutes" counts from when he asked, not from the restar
     await until(() => a.hands.runs.length === 1, 'the run');
     clock += 30 * 60_000;
     const b = await boot(path);
-    b.brain.script.push(`[[REMIND {"at":"2030-01-01T00:00","in_minutes":${mins},"repeat":"none","text":"call mom","urgent":false}]]`);
+    const ist = new Date(clock + (330 + mins) * 60_000).toISOString().slice(0, 16);
+    const at = late ? ist : '2020-01-01T00:00';
+    b.brain.script.push(`[[REMIND {"at":"${at}","in_minutes":${mins},"repeat":"none","text":"call mom","urgent":false}]]`);
     let said = '';
     b.hands.steps.push(async (call) => {
-      said = await call('set_reminder', { at: '2030-01-01T00:00', in_minutes: mins, text: 'call mom' }).catch((e: Error) => e.message);
+      said = await call('set_reminder', { at, in_minutes: mins, text: 'call mom' }).catch((e: Error) => e.message);
       return 'ok';
     });
     await b.app.idle();
