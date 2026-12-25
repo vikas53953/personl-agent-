@@ -758,10 +758,13 @@ export async function browserOnce(
   maxBytes?: number,
 ): Promise<Uint8Array | undefined> {
   const done = await drawTurn(signal);
+  /** Set when the caller goes on before the browser is gone: its place in the line is given up only then. */
+  let still: Promise<void> | undefined;
   try {
-    return await browserNow(bin, page, made, args, signal, maxBytes);
+    return await browserNow(bin, page, made, args, (gone) => (still = gone), signal, maxBytes);
   } finally {
-    done();
+    if (still) void still.then(done);
+    else done();
   }
 }
 
@@ -770,6 +773,7 @@ async function browserNow(
   page: { name: string; text: string },
   made: string,
   args: (pagePath: string, madePath: string, profileDir: string) => string[],
+  later: (gone: Promise<void>) => void,
   signal?: AbortSignal,
   maxBytes?: number,
 ): Promise<Uint8Array | undefined> {
@@ -777,6 +781,7 @@ async function browserNow(
   const dir = mkdtempSync(join(tmpdir(), 'agent-picture-'));
   /** The browser did not end by itself: it was stopped, ran out of time or never started. */
   let ended = false;
+  let still: Promise<void> | undefined;
   try {
     const pagePath = join(dir, page.name);
     const madePath = join(dir, made);
@@ -793,7 +798,10 @@ async function browserNow(
         if (ending) return;
         ending = true;
         end();
-        void child.end().then(() => fail(why));
+        void child.end().then((gone) => {
+          if (!gone) later((still = child.whenGone()));
+          fail(why);
+        });
       };
       const onAbort = () => stop(new Error('stopped'));
       const timer = setTimeout(() => stop(new BrowserSlow()), RENDER_MS);
@@ -816,7 +824,8 @@ async function browserNow(
     ended = true;
     throw e;
   } finally {
-    await removeWork(dir, ended);
+    if (still) void still.then(() => removeWork(dir, true));
+    else await removeWork(dir, ended);
   }
 }
 

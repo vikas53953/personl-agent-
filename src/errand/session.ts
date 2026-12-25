@@ -367,9 +367,7 @@ export class ErrandBrowser {
     } catch (e) {
       const fault = `${startFault(e)}, ${driver.standing}, ${driver.timing}`; // read before the close ends the process
       b.overWhy ??= 'the browser did not start'; // what the closing sets off is no news of a running errand
-      await driver.close().catch(() => undefined);
-      if (active === b) active = undefined;
-      await removeSurely(profile);
+      await b.letGo();
       throw new NoStart(fault);
     } finally {
       clearTimeout(limit);
@@ -807,13 +805,21 @@ export class ErrandBrowser {
   }
 
   private async shut(): Promise<void> {
-    try {
-      await this.driver.close();
-    } finally {
+    await this.letGo(() => (this.closedAccounts = accountEntries(this.profilePath)));
+  }
+
+  /**
+   * Closes the browser, then gives up the place for the next errand and removes the profile folder. A browser that is not
+   * gone in time (the system is still starting it, or still ending its tree) keeps both until it is, and nobody waits.
+   */
+  private async letGo(before?: () => void): Promise<void> {
+    const gone = await this.driver.close().catch(() => false);
+    before?.();
+    const release = (): Promise<boolean> => {
       if (active === this) active = undefined;
-      this.closedAccounts = accountEntries(this.profilePath);
-      if (!(await removeSurely(this.profilePath))) this.audit('errand: its browser folder is still in use; removed later');
-    }
+      return removeSurely(this.profilePath);
+    };
+    if (gone ? !(await release()) : (void this.driver.whenGone().then(release), true)) this.audit('errand: its browser or its folder is still in use; cleared later');
   }
 
   /** Closes the browser at the end of the errand. */

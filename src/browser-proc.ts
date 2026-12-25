@@ -23,6 +23,8 @@ export interface BrowserProc {
   readonly notRun: string | undefined;
   /** How long the system took to start it: the time that used to hold the bot. */
   readonly spawnMs: number | undefined;
+  /** Resolves once the system has started the program, or could not. */
+  readonly started: Promise<void>;
   /** Resolves once the process is gone or could not be started. */
   readonly exited: Promise<void>;
   /** What the browser writes on its pipe (fd 4), in order. */
@@ -30,14 +32,19 @@ export interface BrowserProc {
   /** Writes to the browser's pipe (fd 3). What is written before it has started waits for it. */
   write(text: string): void;
   /**
-   * Ends the browser and its whole process tree; resolves once it is gone, or after `capMs` at most (a browser that cannot
-   * be ended must not hold anything for ever). One whose start is still under way is ended the moment the start returns.
+   * Ends the browser and its whole process tree; resolves once it is gone (true), or after `capMs` at most (false). False
+   * means it still runs, or that the system is still starting it: it is then ended the moment that start returns, and
+   * whatever it holds (its folder, its place) is let go only after `whenGone`.
    */
-  end(capMs?: number): Promise<void>;
+  end(capMs?: number): Promise<boolean>;
+  /** Resolves once it and the tree that was ended are gone, or after a minute (one that cannot be ended must not hold anything for ever). */
+  whenGone(): Promise<void>;
 }
 
 /** How long an ended browser is waited for before its place is given up anyway. */
 const KILL_MS = 5000;
+/** The longest anything is kept back for a browser that was told to end. */
+const GONE_MS = 60_000;
 
 interface Start {
   browserProc: true;
@@ -58,10 +65,19 @@ export function startBrowser(bin: string, args: string[], o: { env?: NodeJS.Proc
   let notRun: string | undefined;
   let spawnMs: number | undefined;
   let worker: Worker | undefined;
+  let up!: () => void;
+  const started = new Promise<void>((r) => (up = r));
   let done!: () => void;
   const exited = new Promise<void>((r) => (done = r));
   let treeGone!: () => void;
   const tree = new Promise<void>((r) => (treeGone = r));
+  const both = Promise.all([exited, tree]).then(() => true);
+  const within = async (ms: number): Promise<boolean> => {
+    let cap: NodeJS.Timeout | undefined;
+    const r = await Promise.race([both, new Promise<false>((no) => (cap = setTimeout(() => no(false), ms)))]);
+    clearTimeout(cap);
+    return r;
+  };
   const post = (m: Down): void => {
     if (!gone) worker?.postMessage(m);
   };
@@ -84,16 +100,15 @@ export function startBrowser(bin: string, args: string[], o: { env?: NodeJS.Proc
     get spawnMs() {
       return spawnMs;
     },
+    started,
     exited,
     onData: undefined,
     write: (d) => post({ t: 'in', d }),
-    async end(capMs = KILL_MS) {
-      if (gone) return;
+    end(capMs = KILL_MS) {
       post({ t: 'end', capMs });
-      let cap: NodeJS.Timeout | undefined;
-      await Promise.race([Promise.all([exited, tree]), new Promise<void>((r) => (cap = setTimeout(r, capMs)))]);
-      clearTimeout(cap);
+      return within(capMs);
     },
+    whenGone: () => within(GONE_MS).then(() => undefined),
   };
   // Leaving the bot waits until this one is gone too, also when its start is still under way.
   const forget = untilGone({
@@ -105,6 +120,7 @@ export function startBrowser(bin: string, args: string[], o: { env?: NodeJS.Proc
   const finish = (): void => {
     if (gone) return;
     gone = true;
+    up();
     forget();
     done();
   };
@@ -127,6 +143,7 @@ export function startBrowser(bin: string, args: string[], o: { env?: NodeJS.Proc
     else if (m.t === 'spawned') {
       pid = m.pid;
       spawnMs = m.ms;
+      up();
     } else if (m.t === 'treeGone') treeGone();
     else if (m.t === 'error') failed(m.code);
     else if (m.t === 'exit') {

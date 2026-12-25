@@ -318,7 +318,7 @@ export class Errand {
           this.status('starting the browser a second time');
           continue;
         }
-        this.why ??= e instanceof ErrandBusy ? 'the browser of the errand before was still closing; ask me again in a moment' : attempt > 1 ? 'the browser on the PC did not start, and a second try did not work either' : 'the browser did not start';
+        this.why ??= e instanceof ErrandBusy && attempt === 1 ? 'the browser of the errand before was still closing; ask me again in a moment' : attempt > 1 ? 'the browser on the PC did not start, and a second try did not work either' : 'the browser did not start';
       }
     }
     if (this.why) return this.close();

@@ -203,6 +203,11 @@ export class Driver {
     return this.proc.pid;
   }
 
+  /** Resolves once its processes are gone, or after a minute. */
+  whenGone(): Promise<void> {
+    return this.proc.whenGone();
+  }
+
   get closed(): boolean {
     return this.gone;
   }
@@ -287,17 +292,17 @@ export class Driver {
 
   /**
    * Closes the browser: asked first (it writes its profile as it goes), for a short while, then its whole process
-   * tree is ended as pictures do it. Resolves once it is gone (about 7 s at most, also for a
-   * browser that answers nothing).
+   * tree is ended as pictures do it. Resolves with true once it is gone, or with false after about 7 s (see whenGone).
    */
-  async close(): Promise<void> {
+  async close(): Promise<boolean> {
     if (!this.gone) {
       void this.send('Browser.close', {}, undefined, CLOSE_MS).catch(() => undefined);
       let timer: NodeJS.Timeout | undefined;
       await Promise.race([this.exited, new Promise<void>((r) => (timer = setTimeout(r, CLOSE_MS)))]);
       clearTimeout(timer);
     }
-    await this.proc.end();
+    const gone = await this.proc.end();
     this.lost();
+    return gone;
   }
 }

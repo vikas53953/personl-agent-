@@ -93,11 +93,13 @@ export class WarmBrowser {
         p.fail(new Error('the browser ended'));
       }
       this.pending.clear();
-      if (this.dir) removeDirLater(this.dir);
+      const dir = this.dir;
       this.dir = undefined;
+      if (dir) void child.whenGone().then(() => removeDirLater(dir));
     };
     void child.exited.then(gone);
     child.onData = (d) => {
+      if (this.child !== child) return; // the last words of a browser that was ended
       this.buf += text.write(d);
       for (let at = this.buf.indexOf('\0'); at >= 0; at = this.buf.indexOf('\0')) {
         const raw = this.buf.slice(0, at);
@@ -106,6 +108,7 @@ export class WarmBrowser {
       }
     };
     try {
+      await child.started; // the time the system takes over it is not the browser's own
       await this.call('Browser.getVersion', {});
     } catch (e) {
       this.broken = true;
