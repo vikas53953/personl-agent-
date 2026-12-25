@@ -255,7 +255,7 @@ export function awayNote(away: Fact[]): string {
  */
 export function awayCountNote(n: number): string {
   if (n === 0) return '';
-  return `\n\nHe has had ${n === 1 ? 'one thing' : `${n} things`} put away by telling you to forget ${n === 1 ? 'it' : 'them'}. You are not shown ${n === 1 ? 'it' : 'them'} and you know nothing of ${n === 1 ? 'it' : 'them'}: when he asks about something you have nothing on, say you have nothing on it. Then stop: do not bring up forgetting or bringing back, ask no question about what it was and name no possibility (not "quitting?", not "switching?"), because any guess can land on the thing he took back. Only when he asks to have one back, or erased for good, call bring_back or erase; the app finds which one from his own words.`;
+  return `\n\nHe has had ${n === 1 ? 'one thing' : `${n} things`} put away by telling you to forget ${n === 1 ? 'it' : 'them'}. You are not shown ${n === 1 ? 'it' : 'them'} and you know nothing of ${n === 1 ? 'it' : 'them'}: when he asks about something you have nothing on, say you have nothing on it, and never that he did not tell you, because he may have. Then stop: do not bring up forgetting or bringing back, ask no question about what it was and name no possibility (not "quitting?", not "switching?"), because any guess can land on the thing he took back. Only when he asks to have one back, or erased for good, call bring_back or erase; the app finds which one from his own words.`;
 }
 
 /** How many put-away facts the model is shown, newest last. */
