@@ -68,8 +68,6 @@ export const CARD = {
   notKeptYet: '(My PC is slow to save this. If it restarts in the next few minutes, check that it is still there.)',
   notConnected: 'Google is not connected, so nothing was sent. Send /connect google.',
   changed: 'This card changed after I showed it, so nothing was sent.',
-  /** S2-M8. The cap is the same number for mails and events (open choice 6). */
-  capReached: (n: number) => `That is ${n} today, my limit. It resets tomorrow.`,
   toastDone: 'Already done.',
   toastExpired: 'This has expired.',
   typedApproval: 'Tap Approve on the card above.',

@@ -40,6 +40,11 @@ export class ToolRefused extends Error {}
 
 export const POLL_MS = 30;
 const REQ_MAX = 8_000_000;
+/**
+ * A file older than the turn by more than this is left from an earlier one. Never closer: the time on a file runs some milliseconds
+ * behind the clock, and a ready process can call within that. What is closer is told apart by its token: a process serves one turn.
+ */
+const LEFT_MS = 1000;
 const NAME = /^[a-z0-9]{8,40}\.req$/;
 
 export class HandsHost {
@@ -128,7 +133,7 @@ export class HandsHost {
 
   private async take(f: string, turn: number): Promise<void> {
     const path = join(this.dir, f);
-    if ((await stat(path)).mtimeMs < this.began) {
+    if ((await stat(path)).mtimeMs < this.began - LEFT_MS) {
       if (turn === this.turn) await rm(path, { force: true });
       return;
     }

@@ -314,7 +314,7 @@ async function main(): Promise<void> {
     without: leftOut(extras),
     // Sprint 5, milestone 1: one line the next day about a question or card he left open, and his thumbs on such lines.
     leftOpen: extras.nudge,
-    // Sprint 5, milestone 2: "tell me when ..." watchers, checked every few hours, and a heads-up when two events overlap.
+    // Sprint 5, milestone 2: "tell me when ..." watchers, each checked as often as it was set, and a heads-up when two events overlap.
     watchers,
     // Sprint 5, milestone 3: a mail that comes back undelivered gets one correction, by itself.
     receipts,

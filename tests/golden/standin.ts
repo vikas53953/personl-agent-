@@ -284,15 +284,17 @@ export class Standin {
       case 'editMessageText': {
         // What stood there before was a line that changed under his eyes: a status line.
         const old = this.sent.get(Number(b.message_id));
+        // An edit with no buttons of its own takes the old ones off, as in Telegram.
+        this.buttons = this.buttons.filter((x) => x.message !== Number(b.message_id));
+        const kept = (b.reply_markup as { inline_keyboard?: { text: string; callback_data?: string; url?: string }[][] } | undefined)?.inline_keyboard?.flat() ?? [];
+        for (const x of kept) this.buttons.push({ message: Number(b.message_id), label: x.text, data: x.callback_data, url: x.url });
+        // Only the buttons came off, the words are the same: he sees one message, not a second one (run 39, chat 62).
+        if (old && kept.length === 0 && old.event.text.replace(/\n\[buttons: .*\]$/s, '') === String(b.text ?? '')) return { message_id: Number(b.message_id) };
         if (old) {
           old.event.kind = 'status';
           old.event.removed = true;
           old.event.goneAt = this.now();
         }
-        // An edit with no buttons of its own takes the old ones off, as in Telegram.
-        this.buttons = this.buttons.filter((x) => x.message !== Number(b.message_id));
-        const kept = (b.reply_markup as { inline_keyboard?: { text: string; callback_data?: string; url?: string }[][] } | undefined)?.inline_keyboard?.flat() ?? [];
-        for (const x of kept) this.buttons.push({ message: Number(b.message_id), label: x.text, data: x.callback_data, url: x.url });
         const event: Event = { t: this.now(), who: 'agent', kind: 'text', text: `${String(b.text ?? '')}${kept.length ? `\n[buttons: ${kept.map((x) => x.text).join(' | ')}]` : ''}` };
         this.events.push(event);
         this.sent.set(Number(b.message_id), { id: Number(b.message_id), event });

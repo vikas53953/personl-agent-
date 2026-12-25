@@ -186,7 +186,10 @@ export interface TelegramOptions {
   reactions?: boolean;
   /** Where the Bot API is (see telegramApi). Left out: Telegram itself. */
   api?: string;
-  /** Where reading stood, kept across restarts (src/work.ts), so an update handed on before a stop is not handed on again after it. */
+  /**
+   * Where reading stood, kept across restarts (src/telegram-position.ts), so an update handed on before a stop is not handed on again
+   * after it. That note is also what saved() then waits for, so Telegram never forgets a message while the file is held.
+   */
   position?: { get(): number; set(next: number): void };
   /** Resolves true once all the bot has noted is on disk, false when not within `maxMs` (src/aside-db.ts). Left out: each note is written at once. */
   saved?: (maxMs?: number) => Promise<boolean>;

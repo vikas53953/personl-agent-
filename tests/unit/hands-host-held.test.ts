@@ -44,7 +44,7 @@ test('JIG-117 t: a request held until its turn is over is not done in the next o
   await sleep(100); // it is being read
   const left = join(h.dir, 'aaaaaaaa03.req');
   writeFileSync(left, req('left'));
-  utimesSync(left, new Date(Date.now() - 1000), new Date(Date.now() - 1000));
+  utimesSync(left, new Date(Date.now() - 5000), new Date(Date.now() - 5000));
   h.end();
   h.begin(async (n) => (did.push(`two ${n}`), 'ok'), 'tok'); // the same process serves both turns
   const w = await open(path, 'w');
@@ -55,5 +55,18 @@ test('JIG-117 t: a request held until its turn is over is not done in the next o
   await sleep(200);
   assert.deepEqual(did, ['two new']);
   assert.equal(existsSync(left), false);
+  h.stop();
+});
+
+test('JIG-117 u: a call written in the very moment its turn begins is carried out', async () => {
+  const h = new HandsHost();
+  for (let i = 0; i < 40; i++) {
+    const did: string[] = [];
+    h.begin(async (n) => (did.push(n), 'ok'), 'tok');
+    writeFileSync(join(h.dir, `bbbbbbbb${i}.req`), req('now'));
+    for (let w = 0; w < 100 && did.length === 0; w++) await sleep(10);
+    assert.deepEqual(did, ['now'], `call ${i}`);
+    h.end();
+  }
   h.stop();
 });

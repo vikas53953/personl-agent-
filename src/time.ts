@@ -136,6 +136,33 @@ export function namesDay(text: string): boolean {
   return OTHER_DAY.test(text);
 }
 
+const NEAR_DAY = /\b(\d{1,2})(?:st|nd|rd|th)? (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/gi;
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/**
+ * `text` without the dates that are the day of a thing and not of the reminder: a date of the last 60 days, in a line that does
+ * not say the time ("done, 7pm" / "that's the parking receipt from 22 dec"). A reminder is never set for a day gone by.
+ */
+export function withoutPastDates(text: string, at: Date, tz: string, now: Date): string {
+  const w = wall(now, tz);
+  const today = Date.UTC(w.y, w.mo - 1, w.d);
+  return text
+    .split('\n')
+    .map((l) =>
+      saysTime(l, at, tz, now)
+        ? l
+        : l.replace(NEAR_DAY, (all, d: string, mon: string) => {
+            const m = MONTHS.indexOf(mon.toLowerCase());
+            const gone = [w.y, w.y - 1].some((y) => {
+              const days = (today - Date.UTC(y, m, Number(d))) / 86_400_000;
+              return days > 0 && days <= 60;
+            });
+            return gone ? '' : all;
+          }),
+    )
+    .join('\n');
+}
+
 /** The clock times written in digits in `text`. A bare number is not a time: it needs minutes, am/pm or "baje". */
 function clockTimes(text: string): { h: number; mi: number; half: 'am' | 'pm' | undefined; zero: boolean }[] {
   const found: { h: number; mi: number; half: 'am' | 'pm' | undefined; zero: boolean }[] = [];
