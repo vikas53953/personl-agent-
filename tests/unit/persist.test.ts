@@ -14,7 +14,7 @@ import { TelegramAdapter } from '../../src/channels/telegram.js';
 import { Watchers } from '../../src/watchers.js';
 import { ERRAND_KEY, ERRAND_UNTOLD_KEY, restartLine } from '../../src/errand/errand.js';
 import { canonical, hashOf } from '../../src/actions/proposal.js';
-import { COMMAND_CUT_TEXT, CUT_CARD_NOTE, CUT_PLAIN_NOTE, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_OFF_NOTE, GAVE_UP_TEXT, RESUME_TRIES, TASKS_MAX, WorkLog, telegramPosition } from '../../src/work.js';
+import { COMMAND_CUT_TEXT, CUT_CARD_NOTE, CUT_PLAIN_NOTE, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_OFF_NOTE, GAVE_UP_TEXT, RESUME_TRIES, TASKS_MAX, WorkLog, resumeNote, telegramPosition } from '../../src/work.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
@@ -1341,6 +1341,69 @@ test('P-15z (D1): "in 40 minutes" counts from when he asked, not from the restar
     assert.deepEqual(b.store.pendingJobs().map((j) => j.dueAt.getTime()), set ? [asked + 40 * 60_000] : []);
     if (!set) assert.match(said, /passed while the app was off/);
     a.app.freeze();
+  }
+});
+
+test('P-15za (D1): a reminder the cut-off run had set is not called "not set" when its time has gone by meanwhile', async () => {
+  const path = dbFile();
+  const a = await boot(path);
+  const step = { at: '2020-01-01T00:00', in_minutes: 10, text: 'call mom' };
+  const line = `[[REMIND ${JSON.stringify({ ...step, repeat: 'none', urgent: false })}]]`;
+  a.brain.script.push(line);
+  a.hands.steps.push(async (call) => {
+    await call('set_reminder', step);
+    return NEVER;
+  });
+  void a.app.enqueue(say('remind me in 10 minutes to call mom'));
+  await until(() => a.store.pendingJobs().length === 1, 'the reminder set');
+  a.app.freeze();
+  clock += 30 * 60_000;
+  const b = await boot(path);
+  b.brain.script.push(line);
+  let said = '';
+  b.hands.steps.push(async (call) => {
+    said = await call('set_reminder', step).catch((e: Error) => `REFUSED: ${e.message}`);
+    return 'ok';
+  });
+  await b.app.idle();
+  assert.doesNotMatch(said, /passed while the app was off/);
+  assert.equal(b.hands.runs.length, 1);
+});
+
+test('P-15zb (D1): a carried-on message says when it was sent, also when it had not been started, and to the check of his own words', async () => {
+  const m = say('remind me in 40 minutes to call mom');
+  const later = new Date(m.at.getTime() + 30 * 60_000);
+  for (const rowIn of [true, false]) assert.match(resumeNote({ ...m, resumed: { rowIn } } as InboundMessage, 'x', later, TZ), /counts from when he sent the message: give in_minutes as he said it/);
+  const path = dbFile();
+  const a = await boot(path);
+  a.hands.steps.push(async () => NEVER);
+  void a.app.enqueue(say(m.text));
+  await until(() => a.hands.runs.length === 1, 'the run');
+  assert.ok(!a.brain.notes.some((n) => n?.includes('the app was off in between')), 'an ordinary message gets no such line');
+  a.app.freeze();
+  clock += 30 * 60_000;
+  const b = await boot(path);
+  b.hands.steps.push(async (call) => call('set_reminder', { at: '2020-01-01T00:00', in_minutes: 40, text: 'call mom' }));
+  await b.app.idle();
+  assert.ok(b.brain.notes.some((n) => n?.includes('He sent his last message at') && n.includes('30 min')), String(b.brain.notes.at(-1)).slice(-900));
+});
+
+test('P-15zc (D1): the text-only brain counts a span from when he asked too', async () => {
+  for (const [mins, set] of [[40, true], [10, false]] as const) {
+    const path = dbFile();
+    const plain = { hands: undefined };
+    const a = await boot(path, LIVE, plain);
+    let called = false;
+    a.brain.reply = () => ((called = true), NEVER);
+    const asked = clock;
+    void a.app.enqueue(say(`remind me in ${mins} minutes to call mom`));
+    await until(() => called, 'the model call');
+    a.app.freeze();
+    clock += 30 * 60_000;
+    const b = await boot(path, LIVE, plain);
+    b.brain.script.push(`On it. [[REMIND {"at":"2020-01-01T00:00","in_minutes":${mins},"repeat":"none","text":"call mom","urgent":false}]]`);
+    await b.app.idle();
+    assert.deepEqual(b.store.pendingJobs().map((j) => j.dueAt.getTime()), set ? [asked + mins * 60_000] : []);
   }
 });
 

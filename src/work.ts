@@ -545,6 +545,15 @@ export class WorkLog {
   }
 }
 
+/** How a carried-on message's times are read. The app adds a span to the time he asked, so the model must not take the wait off it. */
+const SPAN_NOTE =
+  'A span he gave ("in 10 minutes") counts from when he sent the message: give in_minutes as he said it, the app does the sum. For a clock time or a day he named, give only that time and no in_minutes; "today", "tonight" and "tomorrow" are the ones of when he sent it.';
+
+/** The same for a model call that is not told the rest: the check of his own words. '' for a message that was not carried on. */
+export function askedNote(m: InboundMessage, now: Date, tz: string): string {
+  return m.resumed ? `He sent his last message at ${formatWhen(m.at, tz)}, ${span(now.getTime() - m.at.getTime())} ago; the app was off in between. ${SPAN_NOTE}` : '';
+}
+
 /**
  * What a run is told about a message it is carrying on after a restart. Facts only.
  * `rowIn`: his message already stood in the chat before the restart, so what the earlier run did shows after it.
@@ -556,7 +565,7 @@ export function resumeNote(m: InboundMessage, what: string, now: Date, tz: strin
   // `what` is the request as the app shows it to other runs: his own words in quotes, or what kind of message it was.
   const asked = `The message you are answering now is ${what}. He sent it at ${formatWhen(m.at, tz)}, ${span(now.getTime() - m.at.getTime())} ago.`;
   const cut = r.cutAt ? ` The app stopped at about ${formatWhen(r.cutAt, tz)} and has just started again.` : ' The app stopped and has just started again.';
-  if (!r.rowIn) return `${asked}${cut} It had not been started when the app stopped. Answer it now. He has not written since: this is the same request, not a new one. Nothing needs saying about the restart unless the delay matters for what he asked.`;
+  if (!r.rowIn) return `${asked}${cut} It had not been started when the app stopped. Answer it now. ${SPAN_NOTE} He has not written since: this is the same request, not a new one. Nothing needs saying about the restart unless the delay matters for what he asked.`;
   // Law 4: a caption written after the run read outside text may carry that text, so it is not repeated here as the app's own words.
   const named = (x: { kind: string; label: string }): string => `a ${x.kind}${x.label && !steps.outside ? ` ("${x.label}")` : ''}`;
   const sent = (steps.sent ?? []).filter((x) => x.sent).map(named);
@@ -577,7 +586,7 @@ export function resumeNote(m: InboundMessage, what: string, now: Date, tz: strin
   ]
     .filter(Boolean)
     .join(' ');
-  return `${asked}${cut} You were working on it when the app stopped, and that run is gone. Whatever it finished is on record and he has it: a "[picture sent ...]" or "[file sent ...]" line after his message in the chat, a reminder in his list, a fact in what you know, a "Card shown" line. ${record ? `${record} ` : ''}Do none of that a second time. Do only what his message asks for that is not on record yet, and then answer him. A span he gave ("in 10 minutes") counts from when he sent the message: give it as he said it, the app does the sum. He has not written since: this is the same request, not a new one. Nothing needs saying about the restart unless the delay matters for what he asked.`;
+  return `${asked}${cut} You were working on it when the app stopped, and that run is gone. Whatever it finished is on record and he has it: a "[picture sent ...]" or "[file sent ...]" line after his message in the chat, a reminder in his list, a fact in what you know, a "Card shown" line. ${record ? `${record} ` : ''}Do none of that a second time. Do only what his message asks for that is not on record yet, and then answer him. ${SPAN_NOTE} He has not written since: this is the same request, not a new one. Nothing needs saying about the restart unless the delay matters for what he asked.`;
 }
 
 const tidy = (text: unknown, max: number): string => (typeof text === 'string' ? text.replace(/\s+/g, ' ').trim().slice(0, max) : '');

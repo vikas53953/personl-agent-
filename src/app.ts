@@ -80,7 +80,7 @@ import {
   type VoiceOut,
 } from './voice/voice.js';
 
-import { ALIVE_EVERY_MS, COMMAND_CUT_TEXT, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_CARD_NOTE, CUT_OFF_NOTE, CUT_PLAIN_NOTE, GAVE_UP_TEXT, WorkLog, appUnsureText, approvedSteps, resumeNote, takeTaskNote, tasksNote } from './work.js';
+import { ALIVE_EVERY_MS, COMMAND_CUT_TEXT, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_CARD_NOTE, CUT_OFF_NOTE, CUT_PLAIN_NOTE, GAVE_UP_TEXT, WorkLog, appUnsureText, approvedSteps, askedNote, resumeNote, takeTaskNote, tasksNote } from './work.js';
 
 const HISTORY_TURNS = 20;
 /** How many recent chat lines the reaction picker sees. */
@@ -513,6 +513,9 @@ const TRAP_CHECK =
 /** The same for the news he follows (law 4): the list is written from his own lines and the list he has now, never from what a run passed in. */
 const NEWS_CHECK = (now: string[]): string =>
   `This is a check by the app, not a chat turn. Your earlier answers are hidden in this view; only the owner's own lines are shown. Write no directive line. The news topics he follows in his morning brief now: ${now.length ? now.join(', ') : '(none)'}. If his LAST message asks to follow, add, drop or replace news topics, answer with exactly one line and nothing else: NEWS followed by the whole list as it should be now as a JSON array of short topics in plain words, for example NEWS ["bitcoin","Nifty"] (NEWS [] for no news). When his last message asks for no such change, answer with the one word NO.`;
+
+/** When he asked, for a message carried on after a restart: a span he gave counts from then. */
+const askedAt = (m: InboundMessage): Date | undefined => (m.resumed ? m.at : undefined);
 
 const HIDDEN_NOTE =
   'Some of your earlier answers are hidden in this view. If the owner\'s last message needs one of them (a date, a name or a number from it), write no REMIND, REMEMBER or FORGET line and say in a few words what you need. Otherwise answer as usual.';
@@ -1544,7 +1547,7 @@ export class App {
       : m.resumed?.rowIn && this.work.steps(m).own
         ? // Carried on after a restart: the reply that was cut off had already set and kept what his words ask for. Its lines are only taken out here.
           { text: clean(extractMemory(extractReminders(reply.text, this.tz, this.now()).text, this.store.facts()).text), lines: [], set: [], ids: [] }
-        : this.applyOwnDirectives(reply.text, m.forwarded === true, m.text, m.viaTap !== true && !m.text.startsWith(VOICE_PREFIX));
+        : this.applyOwnDirectives(reply.text, m.forwarded === true, m.text, m.viaTap !== true && !m.text.startsWith(VOICE_PREFIX), false, undefined, askedAt(m));
     if (!tainted && (own.set.length > 0 || own.lines.length > 0)) this.work.ownDone(m);
     const setByOwn = own.set;
     if (!query && !asked) {
@@ -1694,7 +1697,7 @@ export class App {
     // He is told "not saved" in the caption's words only when the caption asked to keep something.
     const notKept = asked ? MEDIA_TEXT.captionOff : MEDIA_TEXT.mediaOff;
     if (typed && OWN_LINES.test(wants)) {
-      const clean = await this.ask(m, epoch, CAPTION_NOTE, true, undefined, this.hisLinesOnly());
+      const clean = await this.ask(m, epoch, [CAPTION_NOTE, askedNote(m, this.now(), this.tz)].filter(Boolean).join('\n\n'), true, undefined, this.hisLinesOnly());
       if (epoch !== this.epoch) return;
       // A second call that failed changes nothing: he gets the answer about his photo, as before this path existed.
       if (clean) {
@@ -1705,7 +1708,7 @@ export class App {
         const lines = findDirectives(second, ['REMIND', 'REMEMBER', 'FORGET']).map((d) => second.slice(d.start, d.end)).join('\n');
         if (lines) {
           this.store.audit('approval', 'photo or file turn: asked again without it, his own typed request is carried out directly');
-          const own = this.applyOwnDirectives(lines, false, m.text, true);
+          const own = this.applyOwnDirectives(lines, false, m.text, true, false, undefined, askedAt(m));
           // The first reply asked for a memory change and the second made none: he is told, as on the old path.
           const unkept = TAINT_DROPPED.test(wants) && !/\[\[(REMEMBER|FORGET)\b/.test(lines) ? [notKept] : [];
           const told = [...own.lines, ...unkept];
@@ -1747,7 +1750,7 @@ export class App {
     // Law 4: a reply written from outside text never picks what is spoken; the shown answer is.
     const speech = this.of(m).speech;
     if (speech) speech.say = undefined;
-    const found = extractReminders(replyText, this.tz, this.now());
+    const found = extractReminders(replyText, this.tz, this.now(), askedAt(m));
     const same = (a: ReminderRequest, b: ReminderRequest) =>
       sameDue(a.at, b.at) && a.repeat === b.repeat && (sameTime || (a.text === b.text && a.urgent === b.urgent));
     const cards = found.requests.filter((r) => !setByOwn.some((o) => same(o, r)));
@@ -2376,7 +2379,7 @@ export class App {
       for (const k of before.appsRead ?? []) appsRead.add(k);
     }
     /** "In 10 minutes" counts from when he asked, not from when the app was back. */
-    const askedAt = m.resumed ? m.at : undefined;
+    const sentAt = askedAt(m);
     // A card he cancelled or let run out before the restart is not put in front of him a second time for the same message.
     const no = before.apps?.find((x) => x.state === 'cancelled' || x.state === 'expired')?.state;
     if (no === 'cancelled' || no === 'expired') appDeclined = no;
@@ -2445,11 +2448,12 @@ export class App {
         // The facts as the check is shown them now (ask() reads the same list in this same step).
         checkFacts = this.store.facts();
         // With other runs beside this one, his earlier lines can stand there with no answer yet: they are those runs' to carry out.
+        const since = m.resumed ? `\n\n${askedNote(m, this.now(), this.tz)}` : '';
         const apart = job.peers.size > 0 ? `\n\n${APART_NOTE}` : '';
         // Skills: what he taught earlier is his own words too, so a short ask for one ("ping mom") asks for its steps.
         const taught = this.skillsOn ? readSkills(this.store) : [];
         const skillsOwn = taught.length > 0 ? `\n\nHe taught you these himself earlier, in his own words. A line of his that asks for one of them by its name asks for exactly its steps, as if he had typed them now:\n${taught.map((k) => `- ${k.name}: ${k.steps}`).join('\n')}` : '';
-        const clean = await this.ask(m, epoch, `${media ? CAPTION_NOTE : HIDDEN_NOTE}${apart}${skillsOwn}`, true, undefined, hisLines, true, job.check.signal);
+        const clean = await this.ask(m, epoch, `${media ? CAPTION_NOTE : HIDDEN_NOTE}${since}${apart}${skillsOwn}`, true, undefined, hisLines, true, job.check.signal);
         // A call that came back is in the log, used or not: it was made on his plan.
         if (clean && epoch === this.epoch) this.store.audit('model', `${clean.model} in=${clean.inputTokens} out=${clean.outputTokens}`);
         return clean;
@@ -2471,7 +2475,7 @@ export class App {
         // What this run already did from his words before the outside text came into view is not done a second time.
         const have = new Set(this.store.facts().map((f) => f.fact));
         const again = (l: string): boolean => {
-          const r = extractReminders(l, this.tz, this.now(), askedAt).requests[0];
+          const r = extractReminders(l, this.tz, this.now(), sentAt).requests[0];
           // Also not what a run beside this one has set from the same words of his.
           if (r) return [own.set, ...[...job.peers].map((j) => j.set)].some((set) => set.some((o) => sameDue(o.at, r.at) && o.text === r.text));
           return extractMemory(l, this.store.facts()).remember.some((f) => have.has(f));
@@ -2483,7 +2487,7 @@ export class App {
           .map((x) => sameFact(x.d, x.raw))
           .join('\n');
         if (!lines) return [];
-        const r = this.applyOwnDirectives(lines, false, ownerText, typed, true, history, askedAt);
+        const r = this.applyOwnDirectives(lines, false, ownerText, typed, true, history, sentAt);
         this.work.ownDone(m);
         own.lines.push(...r.lines);
         own.set.push(...r.set);
@@ -2519,7 +2523,7 @@ export class App {
         return `Text he did not write is in view, so the app went by his own words alone and did this: ${done.join(' | ') || 'what he asked, already done or kept quietly'}. Nothing else was changed. The app shows him those lines; do not repeat them.`;
       }
       if (kind === 'REMIND') {
-        const found = extractReminders(line, this.tz, this.now(), askedAt);
+        const found = extractReminders(line, this.tz, this.now(), sentAt);
         if (found.requests.length === 0) throw new ToolRefused(TEXT.reminderRejected);
         cards.push(...found.requests.filter((r) => !cards.some((c) => sameDue(c.at, r.at) && c.text === r.text)));
         return outside
@@ -3221,8 +3225,8 @@ export class App {
         case 'set_reminder': {
           const ask = { at: a.at, ...(typeof a.in_minutes === 'number' ? { in_minutes: a.in_minutes } : {}), repeat: typeof a.repeat === 'string' ? a.repeat : 'none', text: a.text, urgent: a.urgent === true };
           // Carried on after a restart: a span that has run out meanwhile is said, not set.
-          if (askedAt && ask.in_minutes && ask.in_minutes > 0 && askedAt.getTime() + ask.in_minutes * 60_000 <= this.now().getTime() && extractReminders(`[[REMIND ${JSON.stringify(ask)}]]`, this.tz, this.now(), askedAt).requests.length === 0) {
-            throw new ToolRefused(`Not set: counted from when he asked, that was ${formatWhen(new Date(askedAt.getTime() + ask.in_minutes * 60_000), this.tz)}, and it passed while the app was off. Tell him so now, with what he wanted to be reminded of.`);
+          if (sentAt && !before.own && ask.in_minutes && ask.in_minutes > 0 && sentAt.getTime() + ask.in_minutes * 60_000 <= this.now().getTime() && extractReminders(`[[REMIND ${JSON.stringify(ask)}]]`, this.tz, this.now(), sentAt).requests.length === 0) {
+            throw new ToolRefused(`Not set: counted from when he asked, that was ${formatWhen(new Date(sentAt.getTime() + ask.in_minutes * 60_000), this.tz)}, and it passed while the app was off. Tell him so now, with what he wanted to be reminded of.`);
           }
           return act('REMIND', ask);
         }
