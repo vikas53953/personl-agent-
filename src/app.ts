@@ -2649,7 +2649,7 @@ export class App {
           return `Stopped. The app shows him this under your reply, so do not repeat it: ${told.join(' | ')}. What that work had already sent stays in the chat. If he wants something else instead, do it now.`;
         }
         case 'set_reminder':
-          return act('REMIND', { at: a.at, repeat: typeof a.repeat === 'string' ? a.repeat : 'none', text: a.text, urgent: a.urgent === true });
+          return act('REMIND', { at: a.at, ...(typeof a.in_minutes === 'number' ? { in_minutes: a.in_minutes } : {}), repeat: typeof a.repeat === 'string' ? a.repeat : 'none', text: a.text, urgent: a.urgent === true });
         case 'remember':
           return act('REMEMBER', a.quiet === true ? { fact: a.fact, quiet: true } : { fact: a.fact });
         case 'forget': {

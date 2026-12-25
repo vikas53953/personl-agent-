@@ -121,6 +121,7 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
         type: 'object',
         properties: {
           at: str('Local time, YYYY-MM-DDTHH:MM'),
+          in_minutes: { type: 'number', description: 'Only when he gave a span from now ("in 2 minutes", "in an hour", "aadhe ghante mein"): that span in minutes. The app counts it from this second. Still give at as your best clock time.' },
           text: str('What to remind him of, in his words.'),
           repeat: { type: 'string', enum: ['none', 'daily', 'weekdays', 'weekly'], description: 'Default none.' },
           urgent: { type: 'boolean', description: 'True only when he said it must not be missed.' },
