@@ -140,6 +140,10 @@ export interface Steps {
   outside?: boolean;
   /** How many reminders the run cancelled on his ask. */
   cancelled?: number;
+  /** How many alert watchers the run started on his ask. */
+  watched?: number;
+  /** The run started an errand on his ask. */
+  errand?: boolean;
 }
 
 /** An answer going out: its parts in order, and how many of them the chat app has confirmed. */
@@ -286,6 +290,16 @@ export class WorkLog {
   /** The run cancelled one reminder on his ask. */
   cancelled(m: InboundMessage): void {
     this.setSteps(m, (s) => (s.cancelled = (s.cancelled ?? 0) + 1));
+  }
+
+  /** The run started one alert watcher on his ask. */
+  watched(m: InboundMessage): void {
+    this.setSteps(m, (s) => (s.watched = (s.watched ?? 0) + 1));
+  }
+
+  /** The run started an errand on his ask. */
+  errandBegun(m: InboundMessage): void {
+    this.setSteps(m, (s) => (s.errand = true));
   }
 
   /** A picture or file is about to go out. Returns its place in the record, for delivered(). */
@@ -509,6 +523,8 @@ export function resumeNote(m: InboundMessage, what: string, now: Date, tz: strin
     sent.length > 0 ? `That run sent him: ${sent.join(', ')}.` : '',
     unsure.length > 0 ? `Going out at the very moment the app stopped, so it may or may not have reached him: ${unsure.join(', ')}. Do not send it again unseen: ask him in one short line whether it arrived.` : '',
     steps.cancelled ? `That run already cancelled ${steps.cancelled === 1 ? 'one reminder' : `${steps.cancelled} reminders`} on his ask: gone from his list above. Cancel no further one for the same words of his.` : '',
+    steps.watched ? `That run already started ${steps.watched === 1 ? 'one alert watcher' : `${steps.watched} alert watchers`} on his ask: in the list above. Start none again for the same words of his.` : '',
+    steps.errand ? 'That run had started an errand for this message. The restart ended it: nothing was sent or submitted by it after that. Do not start it again by yourself: tell him in one line that it stopped, and that you start it again if he says so.' : '',
     steps.own ? 'The reminders and facts his message asks for were already set or kept by that run: they are in the lists above. Set none of them again.' : '',
   ]
     .filter(Boolean)

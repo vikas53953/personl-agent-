@@ -787,6 +787,50 @@ test('P-4h (D3): an errand card that was stored but never reached the chat can n
   assert.equal(b.all().filter((t) => t === ERRAND_CARD_CUT_TEXT).length, 1);
 });
 
+test('P-15h (D2): an alert watcher started before the kill: the carried-on run does not start a second one in other words', async () => {
+  const path = dbFile();
+  const yes = (store: Store): object => ({ ...withAlerts(store) });
+  const a = await boot(path, LIVE, yes);
+  a.brain.script.push('YES');
+  a.hands.steps.push(async (call) => (await call('watch', PHONE), NEVER));
+  void a.app.enqueue(say('tell me if phone x drops below 50k'));
+  await until(() => a.store.watchers().length === 1, 'the watcher started');
+  const b = await boot(path, LIVE, yes);
+  b.brain.script.push('YES');
+  let again = '';
+  b.hands.steps.push(async (call) => {
+    again = await call('watch', { ...PHONE, tell_if: 'Phone X costs less than 50,000 rupees' }).catch((e: Error) => `REFUSED: ${e.message}`);
+    return 'watching it';
+  });
+  await b.app.idle();
+  assert.match(again, /^REFUSED: Nothing new is watched/);
+  assert.match(b.hands.runs[0]!.note, /already started one alert watcher/);
+  assert.equal(b.store.watchers().length, 1);
+});
+
+test('P-15i: /stop while the rest of an answer is being sent after a restart: nothing more of it goes out', async () => {
+  const path = dbFile();
+  const a = await boot(path, { ...LIVE, bubbleMs: 1 });
+  a.hands.steps.push(async () => 'l1\nl2\nl3\nl4');
+  a.channel.hangAfter = 1;
+  void a.app.enqueue(say('four lines'));
+  await until(() => a.texts().length === 1, 'the first line out');
+  await tick();
+  const store = new Store(path);
+  const slow = new Chat();
+  const sendNow = slow.send.bind(slow);
+  slow.send = async (m) => (await tick(30), sendNow(m));
+  const app = new App(store, new FakeBrain(), slow, now, { timeZone: TZ, feel: LIVE, hands: new FakeHands() });
+  const started = app.start();
+  await tick(15);
+  await app.enqueue(say('/stop'));
+  await started;
+  await tick(120);
+  const sent = slow.sent.map((x) => x.text);
+  assert.ok(!sent.includes('l3') && !sent.includes('l4'), `went out after the stop: ${JSON.stringify(sent)}`);
+  assert.equal(store.openWorkRows().length, 0);
+});
+
 test('P-16: the work_note tool is offered to the brain', () => {
   assert.ok(handTools(['👍']).some((t) => t.name === 'work_note'));
 });

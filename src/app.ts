@@ -827,7 +827,10 @@ export class App {
       void this.resume(m);
     }
     // An answer that was going out: the parts that had not gone are sent now, and the cards that were to follow it are shown.
+    const epoch = this.epoch;
     for (const c of left.cutAnswers) {
+      // /stop came meanwhile: nothing more of what was left goes out.
+      if (epoch !== this.epoch) return;
       try {
         const to = c.m && this.gate.isPaired(c.channel) && this.gate.isOwner(c.channel, c.m.senderId) ? c.m.senderId : undefined;
         // Counted before anything leaves: a start that dies or fails here still counts, so it is tried at no more than RESUME_TRIES starts.
@@ -835,6 +838,7 @@ export class App {
         if (c.rest.length > 0 && to && !c.spent) {
           // Each part is counted as it is confirmed, so a start that dies in the middle sends none of them twice.
           for (const part of c.rest) {
+            if (epoch !== this.epoch) return;
             await this.channel.send({ channel: c.channel, to, text: part });
             this.work.sentOut(c.id);
           }
@@ -859,7 +863,14 @@ export class App {
           // Always as from outside text: a card made after a restart is never treated as more trusted than the first one was.
           // An alert (watcher) card is shown again like a reminder card: it waits for his tap, and nothing is watched before it.
           const watches = (Array.isArray(kept.watches) ? kept.watches : []).filter((w) => !this.approvals.settled('watch', w, c.since));
-          if (requests.length > 0 || write || watches.length > 0) await this.propose(c.m, requests, write, true, undefined, watches);
+          if (requests.length > 0 || write || watches.length > 0) await this.propose(c.m, requests, write, true, () => epoch === this.epoch, watches);
+          // A card the chat app did not take is not given up on in silence: the row stays for the next start (RESUME_TRIES in all).
+          const missing =
+            epoch === this.epoch &&
+            (requests.some((r) => !this.approvals.shown('reminder', { at: r.at.toISOString(), repeat: r.repeat, text: r.text, urgent: r.urgent }, c.since)) ||
+              (write !== undefined && !this.approvals.shown(write.kind, write.payload, c.since)) ||
+              watches.some((w) => !this.approvals.shown('watch', w, c.since)));
+          if (missing) throw new Error('a card could not be shown');
           this.store.audit('job', 'restart: the card(s) that were to follow an answer are shown now');
         } else if (c.cards && !errandCut) this.store.addMessage(c.channel, { role: 'assistant', text: CUT_CARD_NOTE }, this.now());
         if (errandCut) {
@@ -971,7 +982,9 @@ export class App {
       return this.approvals.tap(m, owner).catch((e) => this.store.audit('error', `tap: ${errText(e)}`));
     }
     // Persistence: his message is on record from here until its turn is over. One the chat app delivers a second time is not taken again.
-    if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId) && !this.work.arrive(m)) {
+    // A plain line of his while an errand waits for a code may be that code: it is typed into the page and kept nowhere, so it gets no row.
+    const maybeCode = this.errand?.e.wantsCode === true && !m.text.trim().startsWith('/') && !m.forwarded && !m.files?.length;
+    if (!maybeCode && this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId) && !this.work.arrive(m)) {
       this.store.audit('drop', `${m.channel} message delivered a second time: not taken again`);
       return Promise.resolve();
     }
@@ -2248,6 +2261,7 @@ export class App {
       fromUntrusted = true;
     }
     let warnedCancel = false;
+    let warnedWatch = false;
     /** A picture or file asked for again on a carried-on message is held back once: the run is told what he already has. */
     let warned = false;
     const heldBack = (kind: 'picture' | 'file'): void => {
@@ -2610,6 +2624,7 @@ export class App {
           const stem = s(a.name, 80).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').replace(/\.pdf$/i, '').slice(0, 76).replace(/[. ]+$/, '');
           // A name with no letter or digit in it (dots, dashes, what the cleaning left) names nothing.
           if (!html.trim() || !/[\p{L}\p{N}]/u.test(stem)) throw new ToolRefused('A PDF needs a name and its page.');
+          heldBack('file');
           if (!this.channel.sendFile || m.channel !== 'telegram') throw new ToolRefused('This chat app cannot take a file from here. Tell him so once.');
           if (!this.pdf) throw new ToolRefused('No browser was found on the PC to make a PDF with. Tell him: Edge or Chrome is needed, or AGENT_BROWSER in .env must point to one.');
           const fileName = `${stem}.pdf`;
@@ -2662,7 +2677,15 @@ export class App {
           sending = true;
           // S4-T1: as the first thing this run sends, it quotes his message when something stands between the two.
           this.between(m);
-          await this.channel.sendFile(m.senderId, fileName, pdf, caption || undefined, m.channel, this.quoteThing(m));
+          // On record before it leaves, as for any file: a restart in the middle of the upload knows one was on its way.
+          const mark = this.work.sending(m, 'file', fileName.replace(/[^\w.\- ]/g, '_'));
+          try {
+            await this.channel.sendFile(m.senderId, fileName, pdf, caption || undefined, m.channel, this.quoteThing(m));
+          } catch (e) {
+            this.work.delivered(m, mark, false);
+            throw e;
+          }
+          this.work.delivered(m, mark, true);
           delivered++;
           t.answered = true;
           this.store.audit('send', `${m.channel} pdf ${pdf.length} bytes`);
@@ -2741,6 +2764,7 @@ export class App {
             } finally {
               this.landed(ctl);
             }
+            this.work.sawOutside(m);
             outside = true;
             fromUntrusted = true;
             // B8: in way (a) the address is his own Gmail with "+jigri", and its mail lands in his own inbox: said as it is.
@@ -3020,6 +3044,11 @@ export class App {
           const cannot = watchers.whyNot(req);
           if (cannot) throw new ToolRefused(cannot.say);
           if (watchCards.length > 0) throw new ToolRefused('One watcher card at a time. Nothing more was prepared.');
+          // Carried on after a restart: the run that was cut off had already started a watcher for these same words of his. Held back once.
+          if (before.watched && !warnedWatch) {
+            warnedWatch = true;
+            throw new ToolRefused(`Nothing new is watched. Before the restart this same message of his already had ${before.watched === 1 ? 'one alert watcher' : `${before.watched} alert watchers`} started: in the list you were shown. Only if his message asks for a further, different one call the tool once more.`);
+          }
           // S5-W3 (law 4): never started as this run asked for it. The text-only brain is shown his own typed lines alone and
           // asked whether they ask for this watcher, search words included. The quoted words are this run's, so they are marked as such.
           const yes =
@@ -3037,6 +3066,7 @@ export class App {
             // the watcher is kept as not in his own words, exactly as one made from a card is.
             const born = outside || history.some((h) => h.tainted);
             const w = watchers.add(req, born);
+            this.work.watched(m);
             acted = true;
             // S5-W2: the app's own line under the reply, and so in the chat the model reads, once.
             const line = watchers.confirmation(w);
@@ -3044,6 +3074,7 @@ export class App {
             this.store.audit('job', 'hands: a watcher started on his ask');
             if (born) {
               // The line carries those words: the reply that holds it is kept marked, like any answer written from outside text.
+              this.work.sawOutside(m);
               outside = true;
               fromUntrusted = true;
             }
@@ -3087,6 +3118,7 @@ export class App {
           this.store.audit('job', 'hands: a watcher stopped on his ask');
           if (w.outside) {
             // Its words came from text he did not write: the reply that carries them is kept marked, and they are not handed to this run.
+            this.work.sawOutside(m);
             outside = true;
             fromUntrusted = true;
             return 'Stopped. The app shows him its own "Stopped watching" line under your reply, so do not repeat it.';
@@ -3138,6 +3170,8 @@ export class App {
           const busy = busyNow();
           if (busy) throw new ToolRefused(busy);
           if (errandCards.length > 0) throw new ToolRefused('One errand card at a time. Nothing more was prepared.');
+          // Carried on after a restart: the errand this message started was ended by it. It is never started again without a new word of his.
+          if (before.errand) throw new ToolRefused('Nothing was started: the errand this same message of his started was ended by the restart, and nothing was sent after that. Tell him in one line that it stopped and that you start it again if he says so.');
           // S6-E2 (changed after the real-AI run of 16 Dec): with text he did not write in view (read in this run, or still
           // in the chat this run was given), code decides and no model: always the start card with the whole task and the
           // start address, and nothing is opened until he taps. The own-words check is asked only when nothing outside is in view.
@@ -3161,6 +3195,7 @@ export class App {
             }
             const line = this.beginErrand(req, m.channel, m.senderId, false);
             if (!line) throw new ToolRefused('Nothing was started: an errand is already running. He can end it with /stop.');
+            this.work.errandBegun(m);
             acted = true;
             own.lines.push(line);
             // The facts as they stand at this moment (25 Dec: "I've filled in the fake pizza order" was said 17 s before the

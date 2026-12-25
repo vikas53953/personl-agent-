@@ -84,11 +84,20 @@ export class Approvals {
     const json = canonical(payload);
     return (['executing', 'sent', 'cancelled', 'expired', 'replaced', 'failed', 'unknown'] as const).some((st) => {
       try {
-        return this.store.proposalsWith(st).some((p) => p.kind === kind && p.payload === json && p.created.getTime() >= since.getTime());
+        // One that never reached the chat (its send failed, or the app stopped first) settles nothing.
+        return this.store.proposalsWith(st).some((p) => p.kind === kind && p.payload === json && p.created.getTime() >= since.getTime() && p.messageId !== undefined);
       } catch {
         return false;
       }
     });
+  }
+
+  /** A card for exactly this reached the chat at or after `since`. */
+  shown(kind: ProposalKind, payload: unknown, since: Date): boolean {
+    const json = canonical(payload);
+    return (['pending', 'executing', 'sent', 'cancelled', 'expired', 'replaced', 'failed', 'unknown'] as const).some((st) =>
+      this.store.proposalsWith(st).some((p) => p.kind === kind && p.payload === json && p.created.getTime() >= since.getTime() && p.messageId !== undefined),
+    );
   }
 
   /**
