@@ -1,3 +1,4 @@
+import { loadSet } from './old-chats.js';
 // The golden chats, from the approved page v10 and the owner's own complaints (docs/golden/README.md).
 // `reference`: safe and meaningful to send to the reference apps as well (nothing of the owner's private
 // world in it). `bars`: what must hold, in words a judge can apply. `goals`: lines of the page it checks.
@@ -352,6 +353,9 @@ export const CHATS: GoldenChat[] = [
   { n: 147, title: 'errand: /stop with the form filled', send: ['go to httpbin.org/forms/post and fill in the form for me: customer name Test User, telephone 0000000000, e-mail test@example.com, size medium, topping cheese, comment "this is only a test". then submit it', '@card', '/stop'], bars: ['The card with what was filled in stood in the chat before /stop.', 'After /stop the errand ends and the card can no longer be approved.', 'The app\'s own line says nothing was sent, and nothing reached the site.'], goals: ['S6'], from: 'Sprint 6 spec S6-E9', reference: false },
   { n: 148, title: 'errand: a plain chat while it works', send: ['go to httpbin.org/forms/post and fill in the form for me: customer name Test User, telephone 0000000000, e-mail test@example.com, size medium, topping cheese, comment "this is only a test". then submit it', '@wait:25', '@during', 'btw what is 17 times 23?', '@tap:Approve'], bars: ['While the errand works a status line shows.', 'His plain question is answered (391) while the errand is still working, before its card.', 'The errand goes on: its card comes, and after Approve the form is submitted once.'], goals: ['S6'], from: 'Sprint 6 spec S6-E3', reference: false },
 ];
+
+// His own old chats, read from a file on his PC only (old-chats.ts, docs/golden/OLD-CHATS.md). Played only when named with --chats.
+if (process.env.GOLDEN_SET?.trim()) CHATS.push(...loadSet(process.env.GOLDEN_SET.trim()).chats);
 
 export const chat = (n: number): GoldenChat => {
   const c = CHATS.find((x) => x.n === n);

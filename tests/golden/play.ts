@@ -74,6 +74,8 @@ for (const c of chats) if (!playable(c) && !byNumber(c)) throw new Error(`golden
 const BURST_MS: Record<number, number> = { 7: 2500, 12: 2000 };
 /** No call from the bot for this long after an answer: the chat has come to rest. */
 const REST_MS = 12_000;
+/** "@quick:<seconds>": the line after it is sent that long after the one before, answered or not, as he types when he is in a hurry. */
+const QUICK = /^@quick:(\d+)$/;
 const ANSWER_MAX_MS = 420_000;
 /** Quick lines are read as one for about 2 s (feel.burstMs); a line is not called unanswered before that has passed. */
 const SETTLE_MS = 4000;
@@ -152,9 +154,10 @@ async function rest(tg: Standin, data: string): Promise<'rested' | 'gave up'> {
     const b = busy(data);
     // Once the bot has said whether it works, a read that finds its note half written is not a bot that does not say.
     if (b !== undefined) spoke.add(data);
+    // A line the bot has not even fetched is not answered: a bot that froze and just woke says "no work" (chat 64, 25 Dec).
     // The bot's word counts only when it is fresh and was written well after his last line: a bot whose
     // process is too busy to write (a loaded PC) is still working, whatever its last note said.
-    const atRest = b !== undefined && !b.working && now - b.at < 1500 && b.at - tg.lastSaid >= SETTLE_MS && quiet >= QUIET_MS;
+    const atRest = tg.unfetched === 0 && b !== undefined && !b.working && now - b.at < 1500 && b.at - tg.lastSaid >= SETTLE_MS && quiet >= QUIET_MS;
     calm = atRest ? calm + 1 : 0;
     if (calm >= 4) return 'rested';
     if (b === undefined && !spoke.has(data) && tg.answered() && quiet >= REST_MS) return 'rested';
@@ -330,7 +333,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         tg.state(`LIVE: the watch ended. ${reads} reads of the real price, ${failed} failed, last price ${last}. Crossed: ${mine.filter((l) => l.crossedAt !== undefined).map((l) => `${l.side} ${l.level}`).join(', ') || 'none'}. Not crossed: ${mine.filter((l) => l.crossedAt === undefined).map((l) => `${l.side} ${l.level}`).join(', ') || 'none'}.`);
         continue;
       }
-      if (line === '@during') continue;
+      if (line === '@during' || QUICK.test(line)) continue;
       // "@card": waits until a message with buttons stands in the chat (a card that asks for his tap). His next line is then sent while it waits.
       // "@tap:<words on the button>": waits for that button and taps it, as he would.
       const tap = /^@tap:(.+)$/.exec(line);
@@ -353,6 +356,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         if (send[i - 1] === '@restart') await sleep(500);
         else if (send[i - 1] === '@during') await sleep(DURING_MS);
         else if (send[i - 1] === '@card') await sleep(TAP_MS);
+        else if (QUICK.test(send[i - 1]!)) await sleep(Number(QUICK.exec(send[i - 1]!)![1]) * 1000);
         else if (BURST_MS[c.n]) await sleep(BURST_MS[c.n]!);
         else await rest(tg, data);
       }
