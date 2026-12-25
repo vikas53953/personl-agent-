@@ -340,6 +340,7 @@ export class ErrandBrowser {
     // The sweep reads the names now and goes on beside the start: he never waits for it, and the new folder is not in it.
     void sweepFolders(under, PROFILE_PREFIX);
     const profile = mkdtempSync(join(under, PROFILE_PREFIX));
+    const asked = Date.now();
     let driver: Driver;
     try {
       driver = Driver.start(bin, errandArgs(profile), errandEnv(profile));
@@ -364,7 +365,7 @@ export class ErrandBrowser {
       ]);
       if (b.overWhy) throw new NoStart('ended before its page was ready');
     } catch (e) {
-      const fault = `${startFault(e)}, ${driver.standing}`; // read before the close ends the process
+      const fault = `${startFault(e)}, ${driver.standing}, ${driver.timing}`; // read before the close ends the process
       b.overWhy ??= 'the browser did not start'; // what the closing sets off is no news of a running errand
       await driver.close().catch(() => undefined);
       if (active === b) active = undefined;
@@ -375,6 +376,7 @@ export class ErrandBrowser {
       if (onStop) opts.signal?.removeEventListener('abort', onStop);
     }
     b.up = true;
+    b.audit(`errand: the browser is ready after ${Date.now() - asked} ms (${driver.timing})`);
     return b;
   }
 

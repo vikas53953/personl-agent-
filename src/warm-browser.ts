@@ -1,8 +1,8 @@
-import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Readable, Writable } from 'node:stream';
+import { startBrowser, type BrowserProc } from './browser-proc.js';
 import { removeDirLater } from './temp-sweep.js';
 
 /**
@@ -55,7 +55,7 @@ export function warmArgs(profileDir: string): string[] {
 }
 
 export class WarmBrowser {
-  private child: ChildProcess | undefined;
+  private child: BrowserProc | undefined;
   private dir: string | undefined;
   private starting: Promise<void> | undefined;
   private seq = 0;
@@ -75,13 +75,15 @@ export class WarmBrowser {
 
   private ready(): Promise<void> {
     if (this.broken) return Promise.reject(new Error('the kept browser does not work here'));
-    if (this.child && this.child.exitCode === null && !this.starting) return Promise.resolve();
+    if (this.child && !this.child.gone && !this.starting) return Promise.resolve();
     return (this.starting ??= this.start().finally(() => (this.starting = undefined)));
   }
 
   private async start(): Promise<void> {
     this.dir = mkdtempSync(join(tmpdir(), 'agent-picture-'));
-    const child = spawn(this.bin, warmArgs(join(this.dir, 'profile')), { shell: false, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+    const child = startBrowser(this.bin, warmArgs(join(this.dir, 'profile')), { pipes: true });
+    const text = new StringDecoder('utf8');
+    this.buf = '';
     this.child = child;
     const gone = (): void => {
       if (this.child !== child) return;
@@ -94,20 +96,15 @@ export class WarmBrowser {
       if (this.dir) removeDirLater(this.dir);
       this.dir = undefined;
     };
-    child.on('error', gone);
-    child.on('exit', gone);
-    const out = child.stdio[4] as Readable;
-    (child.stdio[3] as Writable).on('error', () => undefined);
-    out.on('error', () => undefined);
-    out.setEncoding('utf8');
-    out.on('data', (d: string) => {
-      this.buf += d;
+    void child.exited.then(gone);
+    child.onData = (d) => {
+      this.buf += text.write(d);
       for (let at = this.buf.indexOf('\0'); at >= 0; at = this.buf.indexOf('\0')) {
         const raw = this.buf.slice(0, at);
         this.buf = this.buf.slice(at + 1);
         this.got(raw);
       }
-    });
+    };
     try {
       await this.call('Browser.getVersion', {});
     } catch (e) {
@@ -145,7 +142,7 @@ export class WarmBrowser {
 
   private call(method: string, params: Record<string, unknown>, sessionId?: string): Promise<Record<string, unknown>> {
     const child = this.child;
-    if (!child || child.exitCode !== null) return Promise.reject(new Error('the browser is not running'));
+    if (!child || child.gone) return Promise.reject(new Error('the browser is not running'));
     const id = ++this.seq;
     return new Promise((done, fail) => {
       const timer = setTimeout(() => {
@@ -156,7 +153,7 @@ export class WarmBrowser {
       }, CALL_MS);
       timer.unref();
       this.pending.set(id, { done, fail, timer });
-      (child.stdio[3] as Writable).write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
+      child.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
     });
   }
 
@@ -212,7 +209,6 @@ export class WarmBrowser {
     clearTimeout(this.idle);
     const child = this.child;
     if (!child) return;
-    if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' }).on('error', () => undefined);
-    else child.kill();
+    void child.end();
   }
 }

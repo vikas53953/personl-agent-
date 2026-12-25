@@ -55,7 +55,31 @@ function treeKill(pid: number): void {
   spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => undefined);
 }
 
-const alive = new Set<OffChild>();
+const alive = new Set<Pick<OffChild, 'pid' | 'kill' | 'killNow'>>();
+
+/** Counts a process started on another thread of its own (browser-proc.ts) among those waited for when leaving. Returns the way to take it off. */
+export function untilGone(c: Pick<OffChild, 'pid' | 'kill'>): () => void {
+  const held = {
+    get pid() {
+      return c.pid;
+    },
+    kill: () => c.kill(),
+    killNow: () => endNow(c.pid),
+  };
+  alive.add(held);
+  return () => void alive.delete(held);
+}
+
+/** Last resort: ends a process from the caller's own thread. */
+function endNow(pid: number | undefined): void {
+  if (pid === undefined) return;
+  try {
+    if (process.platform === 'win32') treeKill(pid);
+    else process.kill(pid, 'SIGKILL');
+  } catch {
+    // already gone
+  }
+}
 
 /**
  * For leaving: asks every process still alive to end and waits until all are gone, at most `capMs`. A process whose
@@ -99,13 +123,7 @@ export function spawnOff(bin: string, argv: string[], opts: { cwd: string; env: 
       if (!gone) worker?.postMessage({ t: 'kill' } satisfies Down);
     },
     killNow() {
-      if (gone || pid === undefined) return;
-      try {
-        if (process.platform === 'win32') treeKill(pid);
-        else process.kill(pid, 'SIGKILL');
-      } catch {
-        // already gone
-      }
+      if (!gone) endNow(pid);
     },
   };
   alive.add(child);

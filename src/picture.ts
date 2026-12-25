@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { startBrowser } from './browser-proc.js';
 import { WarmBrowser } from './warm-browser.js';
 import { spawnOff } from './agent/off-thread.js';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -782,8 +782,7 @@ async function browserNow(
     const madePath = join(dir, made);
     writeFileSync(pagePath, page.text);
     await new Promise<void>((done, fail) => {
-      const child = spawn(bin, args(pagePath, madePath, join(dir, 'profile')), { shell: false, windowsHide: true, stdio: 'ignore' });
-      const exited = new Promise<void>((gone) => (child.once('exit', () => gone()), child.once('error', () => gone())));
+      const child = startBrowser(bin, args(pagePath, madePath, join(dir, 'profile')), { pipes: false });
       let ending = false;
       /**
        * Ends the browser and fails with `why` only once it is gone (LA2). A browser that is still alive holds its
@@ -794,14 +793,18 @@ async function browserNow(
         if (ending) return;
         ending = true;
         end();
-        void endTree(child, exited).then(() => fail(why));
+        void child.end().then(() => fail(why));
       };
       const onAbort = () => stop(new Error('stopped'));
       const timer = setTimeout(() => stop(new BrowserSlow()), RENDER_MS);
       signal?.addEventListener('abort', onAbort, { once: true });
       const end = () => (clearTimeout(timer), signal?.removeEventListener('abort', onAbort));
-      child.on('error', () => (end(), ending || fail(new Error('the browser did not start'))));
-      child.on('exit', () => (end(), ending || done()));
+      void child.exited.then(() => {
+        end();
+        if (ending) return;
+        if (child.pid === undefined) fail(new Error('the browser did not start'));
+        else done();
+      });
     });
     if (!existsSync(madePath)) return undefined;
     if (maxBytes !== undefined) {
@@ -815,30 +818,6 @@ async function browserNow(
   } finally {
     await removeWork(dir, ended);
   }
-}
-
-/** How long an ended browser is waited for before its place is given up anyway. */
-const KILL_MS = 5000;
-
-/**
- * Ends a browser and its whole process tree, and resolves once it is gone, or after `capMs` at most
- * (a browser that cannot be ended must not hold anything for ever). `exited` resolves when the child exits.
- */
-export function endTree(child: ChildProcess, exited: Promise<void>, capMs = KILL_MS): Promise<void> {
-  const waits: Promise<void>[] = [exited];
-  if (process.platform === 'win32' && child.pid) {
-    // On Windows the launcher's children hold the profile folder; the whole tree is ended, and that is waited for too.
-    const kill = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
-    waits.push(new Promise<void>((gone) => (kill.once('error', () => gone()), kill.once('exit', () => gone()))));
-  } else {
-    child.kill();
-    // A browser that does not end when asked is ended without asking.
-    const hard = setTimeout(() => child.kill('SIGKILL'), capMs / 2);
-    void exited.then(() => clearTimeout(hard));
-  }
-  let cap: NodeJS.Timeout | undefined;
-  const capped = new Promise<void>((gone) => (cap = setTimeout(gone, capMs)));
-  return Promise.race([Promise.all(waits).then(() => undefined), capped]).then(() => clearTimeout(cap));
 }
 
 /**
