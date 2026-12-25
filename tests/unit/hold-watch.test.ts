@@ -30,8 +30,9 @@ test('HW-1: a wait, own work and a slow database step are told apart, and files 
     assert.match(waits[4]!, /^start of a program at hold-watch\.test\.js:\d+ \d+ ms$/, 'the step and its place, and nothing of the command');
 
     const works = await held(() => {
-      const end = Date.now() + 2000;
-      while (Date.now() < end);
+      // Until it has really worked that long: with other tests on the same processors, 2 s by the clock can be 1 s of work.
+      const from = process.cpuUsage();
+      while (process.cpuUsage(from).user < 1_500_000);
     });
     assert.ok(Number(works[2]) > 1000, works[0]);
 
