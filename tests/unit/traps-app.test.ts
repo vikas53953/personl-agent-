@@ -349,7 +349,7 @@ test('A9 a brief time change is confirmed once: the app line is left out when th
   assert.equal(saysBriefTime('', 'Morning brief: 07:20.'), false);
   assert.equal(saysBriefTime('done, no more 7:30 wake-up calls from me', 'Morning brief: off.'), true);
   assert.equal(saysBriefTime('band kar diya', 'Morning brief: off.'), true);
-  for (const no of ['done', '']) assert.equal(saysBriefTime(no, 'Morning brief: off.'), false);
+  for (const no of ['done', '', 'done, enjoy your day off', 'done, take some time off']) assert.equal(saysBriefTime(no, 'Morning brief: off.'), false);
 
   const s = await setup('2026-12-18T01:31:00Z', { ...LIVE, poke: true }); // 7:01 am IST
   s.brain.trap = 'YES';
@@ -470,5 +470,26 @@ test('A14 a question due while the PC was off all night still reaches his brief;
     const out: string[] = [];
     await friend.tick(s.now(), async (text) => void out.push(text));
     assert.deepEqual(out, waits ? ['CIO presentation kaisi rahi?'] : []);
+  }
+});
+
+test('A15 a brief picture that fails is drawn once more; when both fail he gets the words, and the log says why and after how long', async () => {
+  for (const fails of [1, 2]) {
+    const s = await setup();
+    s.store.addMessage('telegram', { role: 'user', text: 'finish the F5 change plan' }, s.now());
+    const writer = new FakeBrain();
+    writer.script.push('<caption>a</caption><text>F5 change plan is pending</text><page><body>x</body></page>');
+    let tries = 0;
+    const board = new Dashboard(s.store, writer, TZ, s.now, {
+      picture: async () => {
+        if (++tries <= fails) throw new Error('drawing the picture took too long');
+        return new Uint8Array([9]);
+      },
+    });
+    const dash = await board.compose();
+    assert.equal(tries, 2);
+    assert.equal(dash?.how, fails === 1 ? 'picture' : 'text');
+    const log = s.store.auditRows().map((a) => a.detail).join('\n');
+    assert.match(log, /picture not drawn \(drawing the picture took too long after \d+ ms\), tried once more/);
   }
 });

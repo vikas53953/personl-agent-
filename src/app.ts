@@ -4829,7 +4829,7 @@ export function readTraps(text: string): AskedTrap[] {
  * "7.20", and for a full hour "8am", "8 baje", "8 बजे"), or is "Morning brief: off." and the reply says so ("done, no more 7:30 calls").
  */
 export function saysBriefTime(reply: string, line: string): boolean {
-  if (line === 'Morning brief: off.') return /\b(?:off|no more|no brief|stopped|won'?t|band|nahi|nahin)\b|बंद|नहीं/i.test(reply);
+  if (line === 'Morning brief: off.') return /\b(?:(?<!(?:day|days|time|week|night) )off(?! (?:day|work))|no more|no brief|stopped|won'?t|band|nahi|nahin)\b|बंद|नहीं/i.test(reply);
   const m = /^Morning brief: (\d{2}):(\d{2})\.$/.exec(line);
   if (!m || reply.trim() === '') return false;
   const h = String(Number(m[1]));

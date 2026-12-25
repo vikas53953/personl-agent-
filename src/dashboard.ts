@@ -264,11 +264,20 @@ export class Dashboard {
     }
     const began = Date.now();
     try {
-      const png = await within(DRAW_MS, signal, (s) => draw(html, DASH_SIZE.width, DASH_SIZE.height, s));
+      const png = await within(DRAW_MS, signal, async (s) => {
+        try {
+          return await draw(html, DASH_SIZE.width, DASH_SIZE.height, s);
+        } catch (e) {
+          // 25 Dec (real run, chat 133): on a busy PC one start of the browser can fail. A second one often does not, and he waits for a picture.
+          if (s.aborted) throw e;
+          this.store.audit('job', `brief: picture not drawn (${drawError(e)} after ${Date.now() - began} ms), tried once more`);
+          return await draw(html, DASH_SIZE.width, DASH_SIZE.height, s);
+        }
+      });
       this.store.audit('job', `brief: picture drawn in ${Date.now() - began} ms from a page of ${html.length} chars`);
       return { caption, text, png, how: 'picture' };
     } catch (e) {
-      this.store.audit('error', `brief: picture not drawn (${e instanceof Error ? e.name : 'error'} after ${Date.now() - began} ms), sent as text`);
+      this.store.audit('error', `brief: picture not drawn (${drawError(e)} after ${Date.now() - began} ms), sent as text`);
       return { caption, text, how: 'text' };
     }
   }
@@ -334,6 +343,12 @@ function onlyChat(p: Parts): boolean {
 }
 
 /** Runs fn with a signal that aborts after ms, or when `outer` does, and gives up at that time even if fn ignores the signal. */
+/** Why a drawing failed: the app's own words only. Anything else is named by its kind, as it could hold a path or a piece of the page. */
+function drawError(e: unknown): string {
+  const own = e instanceof Error ? /^(?:timed out|stopped|drawing the picture took too long|the browser (?:did not start|made (?:no|an empty) picture))$/.exec(e.message)?.[0] : undefined;
+  return own ?? (e instanceof Error ? e.name : 'error');
+}
+
 async function within<T>(ms: number, outer: AbortSignal, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const ctl = new AbortController();
   let timer: NodeJS.Timeout | undefined;
