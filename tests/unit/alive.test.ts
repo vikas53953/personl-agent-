@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { App } from '../../src/app.js';
 import { Store } from '../../src/store.js';
-import { ALIVE_ON, POKE_ON, leadReaction, leadSettled, strayLead, type Feel } from '../../src/feel.js';
+import { ALIVE_ON, POKE_ON, askAgain, leadReaction, leadSettled, strayLead, tuckEmoji, type Feel } from '../../src/feel.js';
 import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../src/types.js';
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
@@ -211,4 +211,29 @@ test('AL-S5: a run that did something is never started again for its reaction li
   assert.ok(!texts().includes('👍'));
   assert.match(texts().join('|'), /done, 8pm/);
   assert.ok(store.pendingJobs().length <= 1);
+});
+
+test('AL-S6: an emoji Telegram does not take as a reaction is never a bubble of its own', async () => {
+  assert.equal(askAgain('🤞'), true);
+  assert.equal(askAgain('.\n🤞'), true);
+  assert.equal(askAgain('all the best\n🤞'), true);
+  for (const t of ['👍', '.', '🤞\nall the best', 'all the best 🤞', 'done, 7pm', '1\n2', '👍\nok', '']) assert.equal(askAgain(t), false, t);
+  assert.equal(tuckEmoji('all the best\n🤞'), 'all the best 🤞');
+  assert.equal(tuckEmoji('🤞\nall the best'), '🤞 all the best');
+  assert.equal(tuckEmoji('🍕\n🍔\n🍟'), '🍕 🍔 🍟');
+  assert.equal(tuckEmoji('```\n🍕\n```'), '```\n🍕\n```');
+  assert.equal(tuckEmoji('one\n\n2\n#'), 'one\n\n2\n#');
+
+  const a = await paired();
+  let n = 0;
+  a.hands.next = async () => (++n === 1 ? '🤞' : '👍');
+  await a.app.enqueue(say('interview tomorrow'));
+  assert.equal(n, 2);
+  assert.deepEqual(a.texts(), []);
+  assert.equal(a.channel.log.filter((l) => l.endsWith('👍')).length, 1);
+
+  const b = await paired();
+  b.hands.next = async () => 'all the best\n🤞';
+  await b.app.enqueue(say('interview tomorrow'));
+  assert.deepEqual(b.texts(), ['all the best 🤞']);
 });
