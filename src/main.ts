@@ -150,7 +150,8 @@ async function main(): Promise<void> {
   if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
   procNotes.note = (line) => store.audit('job', `process: ${line}`);
   // A bot that cannot move (its own work, or the PC holding it) shows him nothing and reads no answer. Said in the log, numbers only.
-  watchHolds((line) => store.audit('job', line));
+  let working = (): number => 0;
+  watchHolds((line) => store.audit('job', line), undefined, () => working());
   if (hands) await hands.start();
   // M9 (his choice, 15 Dec): what Jigri writes on its own (the check-in, the morning brief) comes from the same brain, with its tools off.
   const writer = hands ?? brain;
@@ -276,6 +277,7 @@ async function main(): Promise<void> {
     // Sprint 6, milestone 4: its own mail address (/errandmail, /connect errands, read_my_mail in an errand).
     errandMail,
   });
+  working = () => app.workingOn;
   watch = new HostWatch(store, telegram, {
     timeZone: config.timeZone,
     authStatus: config.brain === 'plan' ? () => runAuthStatus(findClaude()) : undefined,
