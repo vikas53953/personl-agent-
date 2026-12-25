@@ -53,9 +53,12 @@ const tryCall = async (call: ToolCall, name: string, args: Record<string, unknow
 class CheckBrain extends FakeBrain {
   confirm = 'YES';
   asked: string[] = [];
+  /** The chat put before each check, as one text. */
+  saw: string[] = [];
   override async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
     if (opts.note?.includes('Answer with one word, YES or NO')) {
       this.asked.push(opts.note);
+      this.saw.push(history.map((h) => h.text).join('\n'));
       return { text: this.confirm, model: 'fake', inputTokens: 1, outputTokens: 1 };
     }
     return super.reply(history, opts);
@@ -320,7 +323,8 @@ test('P4-e: after an earlier web answer his own words still cancel a reminder an
   assert.deepEqual(store.pendingJobs().map((j) => j.id), [mom]);
   assert.equal(store.getKv('brief_time'), '08:00');
   assert.equal(brain.asked.length, 2, 'each change was checked against his own lines');
-  assert.ok(brain.asked.every((n) => !/switch the brief off/.test(n)), 'the web answer is not put in front of the check');
+  assert.ok(brain.saw.every((t) => /bitcoin news today/.test(t) && !/switch the brief off/.test(t)), 'the check sees his lines, never the web answer');
+  assert.ok(brain.asked.every((n) => /LAST message only/.test(n) && /only agrees/.test(n)), 'an old request or a bare ok is no ask');
   assert.match(texts().join(' '), /Cancelled:/);
 });
 
@@ -335,6 +339,21 @@ test('P4-f: an order inside the earlier web answer changes nothing when his own 
     assert.ok(out.length === 2 && out.every((o) => o.startsWith('REFUSED: Nothing was changed')), JSON.stringify(out));
     unchanged(store, [gym, mom]);
   }
+});
+
+test('P4-g: with a web answer in the chat a city he did not write and a reminder written from outside text are refused, whatever the check says', async () => {
+  const { app, hands, brain, store, gym, mom } = await paired();
+  newsEarlier(store);
+  const theirs = store.addJob(at('2026-12-15T06:30'), 'none', 'pay the seller', false, true);
+  const out: string[] = [];
+  hands.steps.push(async (call) => {
+    out.push(await tryCall(call, 'cancel_reminder', { n: 1 }), await tryCall(call, 'set_brief', { time: '08:00', city: 'Pune' }));
+    return 'ok';
+  });
+  await app.enqueue(say('cancel the gym one and brief at 8'));
+  assert.ok(out.every((o) => o.startsWith('REFUSED: Nothing was changed')), JSON.stringify(out));
+  assert.equal(brain.asked.length, 0);
+  unchanged(store, [theirs, gym, mom]);
 });
 
 test('P4-b: refused on a photo with no words of his', async () => {
