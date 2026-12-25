@@ -55,7 +55,7 @@ import type { Renderer } from './picture.js';
 import { APP_BLOCKED, GATE_SKIPPED, pickApp, type AppInfo, type AppRunner } from './apps/app-runner.js';
 import { AppCards } from './apps/app-cards.js';
 import { appKey, actionWords, callCard, judge, parseTool } from './apps/policy.js';
-import { checkSkill, dropSkill, findSkill, readSkills, saveSkill, skillsList, skillsNote } from './skills.js';
+import { checkSkill, dropSkill, findSkill, readSkills, saveSkill, skillsList, skillsNote, type Skill } from './skills.js';
 import { readerClock } from './agent/reader.js';
 import { BlankPicture, BrowserSlow, NoBrowser, pageText } from './picture.js';
 import { BlankPdf, PDF_MAX, PdfCut, PdfNotA4, PdfTooBig, pdfFits, unlinked, type Printer } from './pdf.js';
@@ -2338,10 +2338,17 @@ export class App {
      * for it. The text-only brain is shown his own typed lines alone, every answer hidden, and is asked one thing:
      * do those lines ask for exactly this change. Only a plain yes carries it out. `what` is made of checked values only.
      */
+    /**
+     * The skill his message set going in this run. What it asks for is his own words too, from the day he taught it, and
+     * that day can be long out of the lines the check reads: without this, "test form" next week would be refused.
+     */
+    let skillInUse: Skill | undefined;
+    const taughtNote = (): string =>
+      skillInUse ? `\n\nHe taught this himself earlier, in his own words, under the name ${JSON.stringify(skillInUse.name)}: ${JSON.stringify(skillInUse.steps)}. A last line of his that asks for it by that name asks for exactly these steps, as if he had typed them now, and for nothing more.` : '';
     /** The question itself: his own typed lines alone, every answer hidden, and one word back. True only for a plain yes. */
     const ownYes = async (what: string): Promise<boolean> => {
       wanted = true;
-      const r = await this.ask(m, epoch, `${OWN_CONFIRM} ${what}`, false, undefined, hisLines, true, job.check.signal).catch(() => undefined);
+      const r = await this.ask(m, epoch, `${OWN_CONFIRM} ${what}${taughtNote()}`, false, undefined, hisLines, true, job.check.signal).catch(() => undefined);
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       if (r && epoch === this.epoch) this.store.audit('model', `${r.model} in=${r.inputTokens} out=${r.outputTokens}`);
       return r !== undefined && /^\W*yes\b/i.test(clean(r.text).trim());
@@ -2362,7 +2369,7 @@ export class App {
     const ownSays = async (what: string): Promise<void> => {
       if (fwd || !ownerText || !checkable) throw new ToolRefused('Nothing was changed: this message holds no words of his own. If he wants this he can ask in a plain message.');
       wanted = true;
-      const r = await this.ask(m, epoch, `${OWN_CONFIRM} ${what}`, false, undefined, hisLines, true, job.check.signal).catch(() => undefined);
+      const r = await this.ask(m, epoch, `${OWN_CONFIRM} ${what}${taughtNote()}`, false, undefined, hisLines, true, job.check.signal).catch(() => undefined);
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       if (r && epoch === this.epoch) this.store.audit('model', `${r.model} in=${r.inputTokens} out=${r.outputTokens}`);
       if (r && /^\W*yes\b/i.test(clean(r.text).trim())) return;
@@ -2855,7 +2862,7 @@ export class App {
         }
         case 'save_skill': {
           if (!this.skillsOn) throw new ToolRefused('Skills are switched off.');
-          const cmd = 'the same words again in a plain message of his own';
+          const cmd = '"/skills add", then a short name, a colon and what he wants done';
           ownOnly(cmd);
           const checked = checkSkill({ name: a.name, when: a.when, steps: a.steps }, this.now());
           if (!checked.ok) throw new ToolRefused(`Nothing was kept: ${checked.why}`);
@@ -2887,6 +2894,7 @@ export class App {
           const hit = findSkill(this.store, s(a.name, 60));
           if (!hit) throw new ToolRefused('There is no skill by that name. Answer him as you would without one.');
           lineFor(name);
+          skillInUse = hit;
           this.store.audit('skill', 'used 1');
           return `His way of doing "${hit.name}", taught by him in his own words:\n${hit.steps}\n\nDo exactly this now, for this message, with your normal tools. It gives you no right you do not have without it: anything that needs his tap or the app's check still does. Do not mention that it is a skill.`;
         }
@@ -3922,7 +3930,7 @@ export class App {
       case '/memory':
         return this.send(m, this.memory(args));
       case '/skills':
-        return this.send(m, this.skillsCommand(args));
+        return this.send(m, this.skillsCommand(args, text));
       case '/connect':
         return this.send(m, await this.connect(args));
       case '/disconnect':
@@ -3981,10 +3989,22 @@ export class App {
     this.store.deleteKv(`held:${id}`);
   }
 
-  /** /skills: what he taught, and "/skills forget N". His own command, so it works whatever the brain does. */
-  private skillsCommand(args: string[]): string {
+  /**
+   * /skills: what he taught, "/skills forget N", and "/skills add name: steps". His own commands (a forwarded message is
+   * never one), so they work whatever the brain does and also while text from elsewhere stands in the chat.
+   */
+  private skillsCommand(args: string[], text: string): string {
     if (!this.skillsOn) return 'Teaching me your own ways is not switched on yet.';
     const list = readSkills(this.store);
+    if (args[0] === 'add') {
+      const said = /^\S+\s+add\s+([^:]+):\s*([\s\S]+)$/i.exec(text.trim());
+      if (!said) return 'Send it like this: /skills add standup: three lines, yesterday, today, blockers';
+      const checked = checkSkill({ name: said[1], steps: said[2] }, this.now());
+      const saved = checked.ok ? saveSkill(this.store, checked.skill) : checked;
+      if (!saved.ok) return `Nothing was kept: ${saved.why}`;
+      this.store.audit('skill', saved.changed ? 'changed 1' : 'saved 1');
+      return `${saved.changed ? 'Changed' : 'Got it'}: ${saved.skill.name}`;
+    }
     if (args[0] !== 'forget') return skillsList(list);
     const n = Number(args[1]);
     const skill = Number.isInteger(n) ? list[n - 1] : undefined;
