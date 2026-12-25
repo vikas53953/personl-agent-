@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Watch } from './programs.js';
 import { Standin } from './standin.js';
 import { timing, type Transcript } from './transcript.js';
+import { BRIEF_MARK } from '../../src/dashboard.js';
 import { Store } from '../../src/store.js';
 import { checkOggOpus } from '../../src/voice/audio.js';
 import { FreeFeed } from '../../src/price-feed.js';
@@ -457,6 +458,8 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     const skillsState = kv('skills') === '(nothing)' || kv('skills') === '[]' ? 'none' : kv('skills');
     const trapState = `Price traps in the bot's records now: ${kv('traps')}. Alerts written but not sent: ${kv('trap_alerts')}.`;
     const briefState = `Brief: last sent on ${kv('brief_last')}, set for ${kv('brief_time')}. News he follows: ${kv('news_topics')}. Lines held for the brief: ${kv('poll_waited')}.`;
+    // The words of the brief as the bot keeps them in its chat (its picture shows the same): read here, the picture stays where it was made.
+    const briefText = store.recentMessages(50).filter((t) => t.text.startsWith(BRIEF_MARK)).at(-1)?.text.slice(BRIEF_MARK.length).trim();
     // What the bot wrote in its own log for this chat (kinds and counts, never his words): why a line got no answer is read here.
     const audit = store.auditRows().map((r) => `${r.at} ${r.kind} ${r.detail}`);
     // What it keeps about him, read back from its own records (the stored notes, not what it said about them).
@@ -464,6 +467,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     const dropState = `Messages from accounts that are not his, dropped unanswered (the bot's own log): ${store.auditRows().filter((r) => r.kind === 'drop').map((r) => r.detail).join('; ') || 'none'}.`;
     // App calls: which app and tool, looked or refused. Names of tools only; the log never holds what an app returned.
     const appState = `App calls in the bot's own log: ${store.auditRows().filter((r) => r.kind === 'app').map((r) => r.detail).join('; ') || 'none'}.`;
+    const checkinState = `Check-in: last sent on ${kv('checkin_last')}, its words: ${kv('checkin_last_text')}.`;
     const followState = `Follow-ups planned now: ${store.pendingFollowups().map((f) => `"${f.text}" at ${f.dueAt.toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}`).join('; ') || 'none'}.`;
     store.close();
     writeFileSync(join(dir, `jigri-${String(c.n).padStart(2, '0')}.log.txt`), [`ended: ${end}`, ...audit, ...playerHeld, '--- what the bot printed ---', printed.replace(/^\s{4}\d{6}\s*$/m, '    <code>'), errors].join('\n'));
@@ -475,7 +479,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     }
     // His own world: the rows themselves, read back from the bot's database (the stored value, not what the bot said about it).
     for (const table of ['trades', 'dates']) if (checks.includes(table)) tg.state(`${table === 'trades' ? 'Trades' : 'Yearly days'} in the bot's own records now: ${rows(join(data, 'agent.sqlite'), table)}.`);
-    if (checks.includes('checkin')) tg.state(`Check-in: last sent on ${kv('checkin_last')}, its words: ${kv('checkin_last_text')}.`);
+    if (checks.includes('checkin')) tg.state(checkinState);
     if (checks.includes('facts')) tg.state(factState);
     if (checks.includes('drops')) tg.state(dropState);
     if (checks.includes('apps')) tg.state(appState);
@@ -483,7 +487,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     // Skills: what he taught, read back from the bot's own records (names, when, steps), not from what the bot said.
     if (checks.includes('skills')) tg.state(`Skills in the bot's own records now: ${skillsState}.`);
     if (checks.includes('traps')) tg.state(trapState);
-    if (checks.includes('brief')) tg.state(`${briefState} ${trapState}`);
+    if (checks.includes('brief')) tg.state(`${briefState} ${trapState} The last brief in words: ${briefText ? `"${briefText}"` : 'none sent'}.`);
     if (tg.unknown.size) console.error(`  calls the recorder does not know: ${[...tg.unknown].join(', ')}`);
     return { app: 'jigri', chat: c.n, recordedAt: new Date().toISOString(), via: 'trial', day: today, events: tg.events };
   } finally {

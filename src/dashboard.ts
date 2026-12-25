@@ -144,7 +144,9 @@ export class Dashboard {
         return undefined;
       }
       try {
-        return await this.write(now, parts, ctl.signal);
+        const made = await this.write(now, parts, ctl.signal);
+        if (!made) this.store.audit('job', 'brief: only small talk since the last one, none sent');
+        return made;
       } catch (e) {
         this.store.audit('error', `brief: model not used (${e instanceof Error ? e.name : 'error'}), plain one sent`);
         const text = this.plain(parts);
@@ -239,10 +241,13 @@ export class Dashboard {
     return lines.join('\n').slice(0, TEXT_MAX);
   }
 
-  private async write(now: Date, p: Parts, signal: AbortSignal): Promise<Dash> {
+  private async write(now: Date, p: Parts, signal: AbortSignal): Promise<Dash | undefined> {
     const reply = await within(this.opts.modelMs ?? MODEL_MS, signal, (s) => this.brain.reply(this.store.recentMessages(HISTORY_TURNS), { note: this.note(now, p), signal: s, timeoutMs: this.opts.modelMs ?? MODEL_MS }));
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
     this.store.audit('mail', 'brief written from chat, web, mail and calendar text: reminders, memory, search and mail off for this turn');
+    // 25 Dec (real run, chat 127): the chat alone can be small talk, or only his ask to change the brief. Then the model says so
+    // and nothing is sent. Only the chat leaves that open: with any other part there is something to tell, whatever the model says.
+    if (/^\W*NOTHING\W*$/.test(clean(reply.text).trim()) && onlyChat(p)) return undefined;
     // The page is taken out first: a drawing inside it may have <text> elements of its own.
     const pageAt = /<page>([\s\S]*)<\/page>/i.exec(reply.text);
     const rest = pageAt ? reply.text.slice(0, pageAt.index) + reply.text.slice(pageAt.index + pageAt[0].length) : reply.text;
@@ -308,7 +313,9 @@ Build the brief from these parts, in this order, and LEAVE OUT every part that h
 6. News he follows: per topic the one or two things that matter today, with numbers where the results give them.
 7. Weather in one clause (only when it was read).
 
-Answer in exactly this shape and nothing outside it:
+${onlyChat(p) ? `The chat is all there is for this brief. When it holds nothing he would want brought back to him this morning (a hello, small talk, or him setting or changing this brief), there is no brief today: answer with the one word NOTHING. Never make a brief that says his day is empty.
+
+Otherwise answer` : 'Answer'} in exactly this shape and nothing outside it:
 <caption>Two short lines in your own voice, as you text him: the one or two things that matter most this morning. No "good morning" filler. Under 200 characters.</caption>
 <text>The whole brief as plain chat text, under 170 words: short labelled lines, no markdown, no links.</text>
 <page>One self-contained HTML page with inline CSS that shows the same brief as a dashboard picture, ${DASH_SIZE.width} x ${DASH_SIZE.height} px, drawn as one still frame and read on a phone without zooming: the day and date on top, one card per part that has content, big readable type (body text 30px or larger), a dark background, clear contrast, nothing cut off at the bottom. No scripts, no web fonts, no images or links from outside: nothing is fetched. Use only what is given above; invent nothing.</page>
@@ -318,7 +325,12 @@ Write in the language and script he uses in the chat (English if unsure), in you
 }
 
 function isEmpty(p: Parts): boolean {
-  return p.chat.length === 0 && p.reminders.length === 0 && p.waited.length === 0 && p.days.length === 0 && p.armed.length === 0 && p.fired.length === 0 && p.news.length === 0 && !p.events?.length && !p.mails?.length && !p.weather;
+  return p.chat.length === 0 && onlyChat(p);
+}
+
+/** Nothing for the brief but, at most, what was said in the chat. */
+function onlyChat(p: Parts): boolean {
+  return p.reminders.length === 0 && p.waited.length === 0 && p.days.length === 0 && p.armed.length === 0 && p.fired.length === 0 && p.news.length === 0 && !p.events?.length && !p.mails?.length && !p.weather;
 }
 
 /** Runs fn with a signal that aborts after ms, or when `outer` does, and gives up at that time even if fn ignores the signal. */

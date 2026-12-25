@@ -37,6 +37,12 @@ export function clearWaited(store: Store, upTo: Date): void {
   store.setKv(KEY, JSON.stringify(left));
 }
 
+/** One line that was asked in the chat instead, because his brief is off. */
+export function dropWaited(store: Store, one: Waited, now: Date): void {
+  store.setKv(KEY, JSON.stringify(readWaited(store, now).filter((w) => w.text !== one.text || w.at !== one.at)));
+  store.audit('job', 'poll: a held line was asked in the chat, his brief is off');
+}
+
 const NEWS = 'news_topics';
 export const NEWS_MAX = 6;
 

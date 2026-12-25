@@ -255,7 +255,7 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     },
     {
       name: 'follow_up',
-      description: 'Plan one message you will send him first, later, about something real he left open. Or cancel a planned one by its number.',
+      description: 'Keep one question to ask him afterwards, about something that matters to him with an outcome still to come, or something real he left open. The app asks it for you once that time has passed (in his next morning brief when that is how your own lines reach him). Or cancel a kept one by its number.',
       inputSchema: { type: 'object', properties: { at: str('Local time, YYYY-MM-DDTHH:MM'), text: str('The line you will send.'), cancel: { type: 'number', description: 'Number of a planned follow-up to cancel.' } } },
     },
     o.jigri
