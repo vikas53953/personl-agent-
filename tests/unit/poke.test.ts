@@ -10,7 +10,7 @@ import type { ToolCall } from '../../src/agent/hands-host.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { MAX_BUBBLES_POKE, bubbles, plain } from '../../src/bubbles.js';
 import { textOf } from '../../src/agent/steps.js';
-import { namesDay, saysTime, shortWhen } from '../../src/time.js';
+import { namesDay, saysTime, shortWhen, withoutPastDates } from '../../src/time.js';
 import { Friend } from '../../src/followups.js';
 import { TelegramAdapter } from '../../src/channels/telegram.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
@@ -772,4 +772,12 @@ test('P-42: "forget that" about a line that was never noted takes that line out 
   k.hands.steps.push(async (call) => ((result = await call('recall', { queries: ['quitting startup pune job plan'] })), 'no idea'));
   await k.app.enqueue(say('what was i planning about my job?'));
   assert.match(result, /Nothing he wrote matches/);
+});
+
+test('P-8c: the date on a receipt is not the day of the reminder; a day beside the time, tomorrow or a date to come still is', () => {
+  const now = new Date('2026-12-25T06:00:00Z');
+  const at = new Date('2026-12-25T13:30:00Z'); // 7 pm IST
+  const names = (t: string): boolean => namesDay(withoutPastDates(t, at, 'Asia/Kolkata', now));
+  assert.equal(names("done, 7pm\nthat's the parking receipt, ₹340 from 22 dec. keep the photo handy"), false);
+  for (const yes of ['done, 7pm on 22 dec', "done, 7pm\nthat's for tomorrow", 'done, 7pm\nfor 28 dec', 'done, 7pm\nfor 14 march']) assert.equal(names(yes), true, yes);
 });

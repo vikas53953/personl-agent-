@@ -1,9 +1,8 @@
 import type { Proposal, ProposalKind, Store } from '../store.js';
 import { APPROVAL_TTL_MS, type ReminderPayload } from './proposal.js';
-import { EVENT_INSERT_URL, MAIL_SEND_URL, type GoogleAuth } from '../google/oauth.js';
+import { EVENT_INSERT_URL, MAIL_SEND_URL, NOT_SENT, type GoogleAuth } from '../google/oauth.js';
 import { errText } from '../errors.js';
 import {
-  capReached,
   checkEvent,
   checkMail,
   countSend,
@@ -56,7 +55,7 @@ export class ReminderExecutor implements Executor {
 
 /**
  * Sends one mail or adds one event from the stored payload, once. The payload is checked
- * again, the daily cap is checked again, and nothing is retried: a refusal or a timeout
+ * again, and nothing is retried: a refusal or a timeout
  * leaves the proposal `failed` and the owner decides whether to ask again (S2-M6).
  */
 abstract class GoogleWrite implements Executor {
@@ -78,7 +77,6 @@ abstract class GoogleWrite implements Executor {
     if (!this.google.writeAllowed()) return { ok: false, why: 'not-connected' };
     const req = payload && typeof payload === 'object' ? this.request(payload as Record<string, unknown>, now, p) : undefined;
     if (!req) return { ok: false, why: 'google' };
-    if (capReached(this.store, this.kind, now, this.tz)) return { ok: false, why: 'cap' };
     let res: { ok: boolean; status: number; reply?: unknown };
     try {
       res = await this.google.write(req.url, req.body, p.id);
@@ -87,12 +85,19 @@ abstract class GoogleWrite implements Executor {
       this.store.audit('error', `${this.kind} ${p.id}: ${why}`);
       // The sign-in was refused before the request left: nothing went out and nothing is counted.
       if (/google (is not connected|sign-in expired)/.test(why)) return { ok: false, why: 'not-connected' };
+      if (why.includes(NOT_SENT)) return { ok: false, why: 'google' };
       // No answer: it may have gone. It is counted, and he is told to check before asking again,
       // so a second card cannot quietly send the same mail twice.
       countSend(this.store, this.kind, now, this.tz, 1);
       return { ok: false, why: 'unknown' };
     }
     countSend(this.store, this.kind, now, this.tz, 1);
+    // 25 Dec 2026: a fault on Google's side (5xx, or 408) comes after the request was handed over, so it may have gone out all
+    // the same. Only a plain refusal (the other 4xx) is known to have sent nothing. Unsure is said as unsure, as with no answer.
+    if (!res.ok && (res.status === 408 || res.status < 400 || res.status >= 500)) {
+      this.store.audit('error', `${this.kind} ${p.id}: google said ${res.status}, it may have gone out`);
+      return { ok: false, why: 'unknown' };
+    }
     if (!res.ok) {
       countSend(this.store, this.kind, now, this.tz, -1);
       this.store.audit('error', `${this.kind} ${p.id}: google said ${res.status}`);

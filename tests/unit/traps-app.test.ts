@@ -9,7 +9,7 @@ import { FEEL_ON, type Feel } from '../../src/feel.js';
 import { Traps, type PriceFeed, type Quote } from '../../src/traps.js';
 import { TrapWatch } from '../../src/trap-watch.js';
 import { shownSymbol } from '../../src/price-feed.js';
-import { newsTopics, readWaited } from '../../src/poll.js';
+import { addWaited, newsTopics, readWaited } from '../../src/poll.js';
 import type { BrainOptions, BrainReply, ChatTurn } from '../../src/types.js';
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
@@ -69,7 +69,7 @@ class OneFeed implements PriceFeed {
   }
 }
 
-async function setup(start = '2026-12-18T05:00:00Z', feel: Feel = LIVE) {
+async function setup(start = '2026-12-18T05:00:00Z', feel: Feel = LIVE, withFriend = false) {
   let t = new Date(start).getTime();
   const now = () => new Date(t);
   const store = new Store(':memory:');
@@ -79,7 +79,7 @@ async function setup(start = '2026-12-18T05:00:00Z', feel: Feel = LIVE) {
   const channel = new PhotoChannel();
   const feed = new OneFeed(now);
   const traps = new Traps(store, feed, now, shownSymbol);
-  const app = new App(store, brain, channel, now, { timeZone: TZ, feel, hands, traps, feed, poll: true });
+  const app = new App(store, brain, channel, now, { timeZone: TZ, feel, hands, traps, feed, poll: true, ...(withFriend ? { friend: new Friend(store, TZ, now) } : {}) });
   await app.start();
   const code = app.gate.newPairingCode();
   await app.enqueue(msg(OWNER, '/start'));
@@ -285,7 +285,7 @@ test('A7 after a brief time change the tool answer states when today\'s brief co
   });
   await s.app.enqueue(msg(OWNER, 'send my morning brief at 7:20 from now on'));
   await s.app.idle();
-  assert.match(answer, /comes at 07:20 today/);
+  assert.match(answer, /comes at 07:20 today only if there is something to tell him by then. You cannot know that now/);
 });
 
 test('A7b a morning with nothing to tell sent no brief, and the tool answer says so: he is never told it already went out', async () => {
@@ -347,6 +347,9 @@ test('A9 a brief time change is confirmed once: the app line is left out when th
   assert.equal(saysBriefTime('done, 18am', 'Morning brief: 08:00.'), false);
   assert.equal(saysBriefTime('7:20 it is', 'Morning brief: 07:20, weather for Delhi.'), false);
   assert.equal(saysBriefTime('', 'Morning brief: 07:20.'), false);
+  assert.equal(saysBriefTime('done, no more 7:30 wake-up calls from me', 'Morning brief: off.'), true);
+  assert.equal(saysBriefTime('band kar diya', 'Morning brief: off.'), true);
+  for (const no of ['done', '', 'done, enjoy your day off', 'done, take some time off']) assert.equal(saysBriefTime(no, 'Morning brief: off.'), false);
 
   const s = await setup('2026-12-18T01:31:00Z', { ...LIVE, poke: true }); // 7:01 am IST
   s.brain.trap = 'YES';
@@ -407,4 +410,86 @@ test('A11 the picture brief with no model never says "No meetings today." or a m
   const board = new Dashboard(s.store, down, TZ, s.now, { google: new GoogleAuth(s.store, 'test-client-id', 'test-client-secret', g.fetch, s.now) });
   assert.equal(await board.compose(), undefined);
   assert.equal(down.calls.length, 1);
+});
+
+test('A12 only small talk since the last brief: the model says NOTHING and none is sent; with anything else to tell, NOTHING never silences it', async () => {
+  for (const reminder of [false, true]) {
+    const s = await setup('2026-12-18T01:55:00Z'); // 7:25 am IST
+    s.store.addMessage('telegram', { role: 'user', text: 'send my morning brief at 7:30 from now on' }, new Date(s.now().getTime() - 60_000));
+    if (reminder) s.store.addJob(new Date('2026-12-18T12:30:00Z'), 'none', 'call mom', false);
+    const writer = new FakeBrain();
+    writer.script.push('NOTHING');
+    const sched = new Scheduler(s.store, s.channel, TZ, s.now, undefined, undefined, { dashboard: new Dashboard(s.store, writer, TZ, s.now, { picture: async () => new Uint8Array([9]) }) });
+    await sched.tick();
+    await sched.briefDone();
+    s.pass(5 * 60_000 + 30_000); // 7:30
+    await sched.tick();
+    assert.equal(s.channel.photos.length, 0);
+    assert.equal(s.channel.sent.length, reminder ? 1 : 0);
+    if (reminder) assert.match(s.channel.sent[0]!.text, /call mom/);
+    assert.equal(/one word NOTHING/.test(writer.notes[0] ?? ''), !reminder, 'only a brief with the chat alone may be left out');
+    assert.equal(s.store.getKv('brief_last'), '2026-12-18');
+  }
+});
+
+test('A13 a question held for the brief is not lost when his brief is off: it is asked once when he next writes', async () => {
+  const s = await setup(undefined, LIVE, true);
+  addWaited(s.store, 'CIO presentation kaisi rahi?', s.now());
+  const turn = async (he: string, reply: string) => {
+    s.hands.steps.push(async () => reply);
+    await s.app.enqueue(msg(OWNER, he));
+    await s.app.idle();
+    return s.hands.notes.at(-1)!;
+  };
+  assert.doesNotMatch(await turn('hey', 'hey, kya scene?'), /CIO presentation/, 'the brief is on and will carry it');
+  assert.equal(readWaited(s.store, s.now()).length, 1);
+  s.store.setKv('brief_time', 'off');
+  assert.match(await turn('18% of 2400?', '432'), /You kept this to ask him: "CIO presentation kaisi rahi\?"/);
+  assert.equal(readWaited(s.store, s.now()).length, 1, 'not asked yet, so it stays');
+  await turn('remind me to pay rent', 'which date?');
+  assert.equal(readWaited(s.store, s.now()).length, 1, 'another question is not this one');
+  assert.match(await turn('thanks', 'btw CIO wali kaisi rahi?'), /CIO presentation/);
+  assert.equal(readWaited(s.store, s.now()).length, 0);
+  assert.doesNotMatch(await turn('mast', 'badhiya'), /CIO presentation/, 'asked once');
+  addWaited(s.store, 'CIO presentation kaisi rahi?', s.now());
+  await turn('ok', "so how'd the CIO thing go");
+  assert.equal(readWaited(s.store, s.now()).length, 0, 'asked without a question mark');
+  addWaited(s.store, 'CIO presentation kaisi rahi?', s.now());
+  for (const left of [1, 1, 0]) {
+    await turn('hmm', 'aur kuch?');
+    assert.equal(readWaited(s.store, s.now()).length, left, 'offered three times at most');
+  }
+});
+
+test('A14 a question due while the PC was off all night still reaches his brief; sent on its own it would be dropped as too late', async () => {
+  for (const waits of [true, false]) {
+    const s = await setup('2026-12-18T03:00:00Z'); // 8:30 am IST
+    const friend = new Friend(s.store, TZ, s.now);
+    friend.checkins = !waits;
+    s.store.addFollowup(new Date(s.now().getTime() - 15 * 3_600_000), 'CIO presentation kaisi rahi?', new Date(s.now().getTime() - 20 * 3_600_000));
+    const out: string[] = [];
+    await friend.tick(s.now(), async (text) => void out.push(text));
+    assert.deepEqual(out, waits ? ['CIO presentation kaisi rahi?'] : []);
+  }
+});
+
+test('A15 a brief picture that fails is drawn once more; when both fail he gets the words, and the log says why and after how long', async () => {
+  for (const fails of [1, 2]) {
+    const s = await setup();
+    s.store.addMessage('telegram', { role: 'user', text: 'finish the F5 change plan' }, s.now());
+    const writer = new FakeBrain();
+    writer.script.push('<caption>a</caption><text>F5 change plan is pending</text><page><body>x</body></page>');
+    let tries = 0;
+    const board = new Dashboard(s.store, writer, TZ, s.now, {
+      picture: async () => {
+        if (++tries <= fails) throw new Error('drawing the picture took too long');
+        return new Uint8Array([9]);
+      },
+    });
+    const dash = await board.compose();
+    assert.equal(tries, 2);
+    assert.equal(dash?.how, fails === 1 ? 'picture' : 'text');
+    const log = s.store.auditRows().map((a) => a.detail).join('\n');
+    assert.match(log, /picture not drawn \(drawing the picture took too long after \d+ ms\), tried once more/);
+  }
 });

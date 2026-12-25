@@ -1,7 +1,7 @@
 /** The reason claude-proc.ts whyFailed adds: a number and names from its own lists. */
 const WHY = String.raw`( \[(status \d{3}, )?(end [a-z_]+, )*kind [a-z ]{1,20}\])?`;
 const SAFE_ERRORS = new RegExp(
-  String.raw`^(could not start (Claude Code|the web reader)|(Claude Code|the web reader) timed out|claude -p (failed: empty reply|failed: nothing but a note|failed${WHY}|returned something that is not JSON)|web reader (timed out|failed${WHY}|returned something that is not JSON)|google (request failed|sign-in expired|is not connected)|the errand runner failed${WHY}|stopped|model unreachable|card too long)`,
+  String.raw`^(could not start (Claude Code|the web reader)|(Claude Code|the web reader) timed out|claude -p (failed: empty reply|failed: nothing but a note|failed${WHY}|returned something that is not JSON)|web reader (timed out|failed${WHY}|returned something that is not JSON)|google (request failed|sign-in expired|sign-in not renewed, nothing was sent|is not connected)|the errand runner failed${WHY}|stopped|model unreachable|card too long)`,
 );
 
 /** What may go in the log about an error. Only known fixed phrases: an error message can carry chat or model text. */
