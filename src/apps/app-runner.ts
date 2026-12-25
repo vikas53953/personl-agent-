@@ -280,6 +280,8 @@ export class ClaudeAppRunner implements AppRunner {
   private line: Promise<unknown> = Promise.resolve();
   private n = 0;
   private closed = false;
+  /** Told, once per process, where its time before the first word went. Two lines for one task: the first try did not reach the app. Numbers only. */
+  timing?: (line: string) => void;
 
   constructor(
     private model: string | undefined,
@@ -355,6 +357,7 @@ export class ClaudeAppRunner implements AppRunner {
     };
     // Its environment is the errand runner's short allow-list: never the chat app's token, the Google client or another key of the app's.
     const p = new ClaudeProc(this.bin, spawn, this.cwd, 'the app runner', false, 1, { MCP_TOOL_TIMEOUT: String(TOOL_WAIT_MS), ...STARTUP_WAIT }, () => runnerEnv());
+    if (this.timing) p.timing = (line) => this.timing?.(only ? line : `a look at the list: ${line}`);
     this.procs.add(p);
     return p;
   }

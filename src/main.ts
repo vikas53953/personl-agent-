@@ -164,6 +164,7 @@ async function main(): Promise<void> {
   // With the old Google link not made, mail and calendar go through his apps alone.
   if (hands && apps) hands.appsNow = () => (google?.connected() ? true : 'only');
   // The first look at his apps takes 11 to 19 s on his PC: made once here, so his first ask does not wait for it and the brain knows their names.
+  if (apps) apps.timing = (line) => store.audit('job', `app process: ${line}`);
   void apps?.apps().catch(() => undefined);
   if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
   procNotes.note = (line) => store.audit('job', `process: ${line}`);
