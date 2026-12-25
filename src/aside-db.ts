@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
@@ -274,6 +275,38 @@ export class AsideDb {
     clearInterval(this.watch);
     this.mem.close();
     this.worker.postMessage({ t: 'close' } satisfies Down);
+  }
+}
+
+/** Two stops this close together are a loop: the keep-running check starts the bot again every five minutes. */
+const LOOP_MS = 15 * 60_000;
+
+/** The times the bot stopped itself because the file and the copy differed. In a small file of its own: the database is what cannot be written then. */
+export class ApartStops {
+  constructor(
+    private path: string,
+    private now: () => number = Date.now,
+  ) {}
+
+  private recent(): number[] {
+    try {
+      const v: unknown = JSON.parse(readFileSync(this.path, 'utf8'));
+      return (Array.isArray(v) ? v : []).filter((t): t is number => typeof t === 'number' && t <= this.now() && this.now() - t < LOOP_MS);
+    } catch {
+      return [];
+    }
+  }
+
+  note(): void {
+    try {
+      writeFileSync(this.path, JSON.stringify([...this.recent(), this.now()].slice(-5)));
+    } catch {
+      // it stops all the same
+    }
+  }
+
+  tooOften(): boolean {
+    return this.recent().length >= 2;
   }
 }
 

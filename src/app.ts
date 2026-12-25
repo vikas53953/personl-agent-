@@ -101,6 +101,7 @@ export const TEXT = {
   /** The PC does not let the bot save (src/aside-db.ts). */
   notSaved: 'My PC is slow to save this. I have it, but if the PC or I restart in the next few minutes, check that it is still there.',
   diskStuck: (since: string) => `Heads up: my PC has not let me save anything since ${since}. I'm still working, but if it restarts before this clears, I could forget what is new since then.`,
+  diskPlain: 'I had trouble keeping my records, so until my next restart I save the slower, older way. Nothing for you to do.',
   diskBack: 'My PC is saving again. Nothing was lost.',
   askCode: 'Enter the 6-digit code shown on the computer where I run.',
   paired: 'Paired. Only you can talk to me now.',
@@ -3290,6 +3291,7 @@ export class App {
                   else {
                     // On record before it is let through, or not let through: a restart must never do it twice unseen.
                     if (!this.work.appStep(m, step, 'approved') || !(await this.store.saved(30_000))) return { allow: false, message: 'The app could not note his tap, so it was not done. Stop and say that he can ask again.' };
+                    if (!live()) return { allow: false, message: 'He stopped this. Do nothing more.' }; // during that wait
                     appsApproved.push(step);
                   }
                   approved.push(step);

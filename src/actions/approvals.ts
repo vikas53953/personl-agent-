@@ -310,9 +310,15 @@ export class Approvals {
       return this.finish(p, 'cancelled', CARD.cancelled);
     }
     if (!this.store.moveProposal(p.id, 'pending', 'executing')) return ack(CARD.toastDone);
-    this.store.audit('approval', `approved ${p.kind} ${p.id}`);
-    await ack();
-    return this.execute(p);
+    // From this very moment /stop still reaches it: also while Telegram answers the tap, and when both came in one go after a restart.
+    this.noting.add(p.id);
+    try {
+      this.store.audit('approval', `approved ${p.kind} ${p.id}`);
+      await ack();
+      return await this.execute(p);
+    } finally {
+      this.noting.delete(p.id);
+    }
   }
 
   /** Runs the stored payload once. The model is not asked anything from here to the end. */
@@ -335,16 +341,12 @@ export class Approvals {
     }
     // His tap is on disk before anything is done with it, so a stop in between can never have the card ask, and act, a second time.
     const tapped = Date.now();
-    this.noting.add(p.id);
-    try {
-      if (!(await this.store.saved(this.waits.noted))) {
-        // Never "not sent" here: that would be in memory only too, and after a restart the tap comes again and is acted on.
-        this.store.audit('error', `${p.kind} ${p.id}: his tap is not on disk yet, so it waits`);
-        await this.editCard(p, CARD.notSavedYet);
-        await this.store.saved();
-      }
-    } finally {
-      this.noting.delete(p.id);
+    if (this.store.getProposal(p.id)?.status !== 'executing') return; // his /stop came while the tap was answered
+    if (!(await this.store.saved(this.waits.noted))) {
+      // Never "not sent" here: that would be in memory only too, and after a restart the tap comes again and is acted on.
+      this.store.audit('error', `${p.kind} ${p.id}: his tap is not on disk yet, so it waits`);
+      await this.editCard(p, CARD.notSavedYet);
+      await this.store.saved();
     }
     if (this.store.getProposal(p.id)?.status !== 'executing') return; // his /stop came meanwhile, and the card says so
     if (Date.now() - tapped > this.waits.tooLate) {
@@ -352,6 +354,7 @@ export class Approvals {
       await this.store.saved(); // the disk is back
       return this.finish(p, 'failed', CARD.savedTooLate);
     }
+    this.noting.delete(p.id); // from here on it is being done
     let res;
     try {
       res = await executor.run(p, payload, this.now());
