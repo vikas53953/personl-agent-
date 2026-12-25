@@ -41,6 +41,17 @@ export function extractReminders(reply: string, tz: string, now: Date): Extracte
 
 /** The longest "in N minutes" taken as a count from now: a week. Anything longer is given as a clock time. */
 const MAX_IN_MIN = 7 * 24 * 60;
+/** How far a span and the clock time beside it may lie apart and still be the same ask. */
+const SPAN_SLACK_MS = 150_000;
+
+/**
+ * Two due times that are the same ask. Clock times are whole minutes and must be equal; a span counted from now is not,
+ * and the same words worked out twice, seconds apart, land seconds apart.
+ */
+export function sameDue(a: Date, b: Date): boolean {
+  const apart = Math.abs(a.getTime() - b.getTime());
+  return apart === 0 || (apart <= 90_000 && (a.getTime() % 60_000 !== 0 || b.getTime() % 60_000 !== 0));
+}
 
 function parseOne(json: string, tz: string, now: Date): ReminderRequest | undefined {
   let raw: unknown;
@@ -57,7 +68,12 @@ function parseOne(json: string, tz: string, now: Date): ReminderRequest | undefi
   if (!REPEATS.includes(repeat) || !text || text.length > MAX_TEXT) return undefined;
   // "in 2 minutes": counted from this second, not from the clock's whole minute, so it never comes up to a minute early.
   const within = typeof o.in_minutes === 'number' && Number.isFinite(o.in_minutes) && o.in_minutes > 0 && o.in_minutes <= MAX_IN_MIN ? o.in_minutes : undefined;
-  if (within !== undefined && repeat === 'none') return { at: new Date(now.getTime() + Math.round(within * 60_000)), repeat, text, urgent: o.urgent === true };
+  if (within !== undefined && repeat === 'none') {
+    const spanAt = new Date(now.getTime() + Math.round(within * 60_000));
+    const clock = local ? wallToUtc(local, tz).getTime() : undefined;
+    // The two must say the same moment. When they do not (2 written for "2 hours"), the clock time still to come wins.
+    if (clock === undefined || clock <= now.getTime() || Math.abs(clock - spanAt.getTime()) <= SPAN_SLACK_MS) return { at: spanAt, repeat, text, urgent: o.urgent === true };
+  }
   if (!local) return undefined;
   let at = wallToUtc(local, tz);
   if (at.getTime() <= now.getTime()) {
