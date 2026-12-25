@@ -151,6 +151,18 @@ function busy(data: string): { working: boolean; at: number } | undefined {
 /** The data folders of trial bots that have written their trial-busy note at least once. */
 const spoke = new Set<string>();
 
+/**
+ * When this player itself stood still for over a second, written into every chat's log. It is another program on the same PC: a
+ * stop of the bot ("held:" in its log) with one of these beside it was the PC's doing, one without was the bot's own.
+ */
+let playerHeld: string[] = [];
+let playerBeat = Date.now();
+setInterval(() => {
+  const late = Date.now() - playerBeat - 250;
+  playerBeat = Date.now();
+  if (late > 1000) playerHeld.push(`${new Date().toISOString()} player held: ${late} ms`);
+}, 250).unref();
+
 async function rest(tg: Standin, data: string): Promise<'rested' | 'gave up'> {
   const start = Date.now();
   let calm = 0;
@@ -174,6 +186,7 @@ async function rest(tg: Standin, data: string): Promise<'rested' | 'gave up'> {
 }
 
 async function play(c: GoldenChat, dir: string): Promise<Transcript> {
+  playerHeld = [];
   const data = mkdtempSync(join(tmpdir(), 'golden-data-'));
   // What the trial bot's price source says, set by "@price:" lines (traps lane).
   const pricesFile = join(data, 'trial-prices.json');
@@ -434,7 +447,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     const appState = `App calls in the bot's own log: ${store.auditRows().filter((r) => r.kind === 'app').map((r) => r.detail).join('; ') || 'none'}.`;
     const followState = `Follow-ups planned now: ${store.pendingFollowups().map((f) => `"${f.text}" at ${f.dueAt.toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}`).join('; ') || 'none'}.`;
     store.close();
-    writeFileSync(join(dir, `jigri-${String(c.n).padStart(2, '0')}.log.txt`), [`ended: ${end}`, ...audit, '--- what the bot printed ---', printed.replace(/^\s{4}\d{6}\s*$/m, '    <code>'), errors].join('\n'));
+    writeFileSync(join(dir, `jigri-${String(c.n).padStart(2, '0')}.log.txt`), [`ended: ${end}`, ...audit, ...playerHeld, '--- what the bot printed ---', printed.replace(/^\s{4}\d{6}\s*$/m, '    <code>'), errors].join('\n'));
     if (checks.includes('reminders')) {
       const tz = process.env.AGENT_TZ?.trim() || undefined;
       // The trial bot's day starts at 10:00 (AGENT_TRIAL_HOUR), so the times read against that clock, not the real one.
