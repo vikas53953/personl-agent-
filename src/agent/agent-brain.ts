@@ -134,8 +134,8 @@ export class AgentBrain implements HandsRunner, Brain {
   lead = false;
   /** 24 Dec 2026: the chat style he picked (AGENT_STYLE=d). None: the prompt as the live bot had it that day. */
   style: string | undefined = chatStyle();
-  /** 25 Dec 2026: every reply opens with the reaction line, an emoji or a dot (AGENT_LEAD_DOT=1). Off: the prompt as the live bot had it. */
-  leadDot = process.env.AGENT_LEAD_DOT?.trim() === '1';
+  /** 25 Dec 2026: every reply opens with the reaction line, an emoji or a dot (run 33). AGENT_LEAD_DOT=0: the prompt as the live bot had it before. */
+  leadDot = process.env.AGENT_LEAD_DOT?.trim() !== '0';
   /** The answer is taken at the end of the model's last message, not at Claude Code's closing line a few seconds later. */
   earlyEnd = false;
   /** The extras of Sprints 4 and 5 that are switched off (src/extras.ts): left out of the prompt and the tools. Set before the first process starts. */
