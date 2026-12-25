@@ -2711,7 +2711,8 @@ export class App {
             const gone = this.store.getKv('brief_last') === dayKey(this.now(), this.tz);
             today = gone ? ' Fact: today\'s brief has already gone out, so the new time starts tomorrow.' : w.h * 60 + w.mi < bh * 60 + bm ? ` Fact: today's brief has not gone out yet and comes at ${at} today.` : w.h < 12 ? ' Fact: today\'s brief has not gone out yet and that time has passed, so it comes in the next few minutes.' : ' Fact: it is past noon, so the next brief is tomorrow at the new time.';
           }
-          return `Changed. The app shows him this line under your reply, so do not repeat it: ${line}${today}`;
+          const once = this.feel.poke && at && at !== 'off' && !place;
+          return `${once ? `Changed: his morning brief now comes at ${at}. Tell him in a few words of your own, with the time in them; the app adds nothing under your reply then.` : `Changed. The app shows him this line under your reply, so do not repeat it: ${line}`}${today}`;
         }
         case 'set_trap': {
           const traps = this.traps;
@@ -3272,6 +3273,9 @@ export class App {
         // 18 Dec (page v10, C1 and G8): a reminder cancelled on his ask is told in the reply's own few words, not by a form line under it.
         // The chat the model reads keeps the line. With no words in the reply the line is shown, so a cancel is never silent.
         if (line.startsWith('Cancelled: ') && text.trim() !== '') continue;
+        // 25 Dec (real run, C1): a brief time he asked for is confirmed once. When the reply's own words carry the new time,
+        // the app's "Morning brief: 07:20." under it is a second confirm and is left out. A reply without the time keeps it.
+        if (saysBriefTime(text, line)) continue;
         out.push(line);
         continue;
       }
@@ -4332,6 +4336,19 @@ export function readTraps(text: string): AskedTrap[] {
     if (t && !out.some((o) => o.what.toLowerCase() === t.what.toLowerCase() && o.level === t.level)) out.push(t);
   }
   return out.slice(0, 5);
+}
+
+/**
+ * True when `line` is the app's own "Morning brief: HH:MM." and the reply already says that time ("7:20", "07:20",
+ * "7.20", and for a full hour "8am", "8 baje", "8 बजे").
+ */
+export function saysBriefTime(reply: string, line: string): boolean {
+  const m = /^Morning brief: (\d{2}):(\d{2})\.$/.exec(line);
+  if (!m || reply.trim() === '') return false;
+  const h = String(Number(m[1]));
+  const clock = new RegExp(`(?<![\\d:.])0?${h}[:.]${m[2]}(?![\\d])`);
+  const round = new RegExp(`(?<![\\d:.])0?${h}\\s*(?:am|a\\.m\\.|baje|बजे|o'clock)`, 'i');
+  return clock.test(reply) || (m[2] === '00' && round.test(reply));
 }
 
 /** The first of them, for a caller that wants one. */
