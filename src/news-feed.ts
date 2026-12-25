@@ -28,17 +28,28 @@ const MAX_ITEM_CHARS = 20_000;
 const MAX_SCANNED = 120;
 
 /** Words that make a lookup a news lookup. */
-const NEWS = /(?<![\p{L}\p{N}])(?:news|headlines?|khabar)(?![\p{L}\p{N}])/iu;
+const NEWS = /(?<![\p{L}\p{N}])(?:news|headlines?|khabar|samachar)(?![\p{L}\p{N}])/iu;
 /** A lookup that needs more than headlines, or asks for a figure, goes the usual way. */
 const MORE = /\b(?:compare|comparison|versus|vs|why|how|explain|analysis|history|price|prices|rate|rates|score|scores|result|results|version|error|weather|forecast)\b/i;
-/** Another time than now: today's headlines would be the wrong answer. */
-const OTHER_TIME = /\b(?:yesterday|tomorrow|last|previous|ago|past|since|this\s+(?:week|month|year)|kal|parso|pichhle)\b/i;
-/** Taken out of the words sent to the feed: they say "news" and "now", not the subject. */
-const FILLER = /(?<![\p{L}\p{N}])(?:news|headlines?|khabar|latest|today|todays|today's|now|current|recent|breaking|about|aaj|ki|ka|ke)(?![\p{L}\p{N}])/giu;
+const word = (list: string, flags = 'iu'): RegExp => new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])(?:${list})(?![\p{L}\p{M}\p{N}])`, flags);
+/** Another time than now, in English, Hinglish or Hindi: today's headlines would be the wrong answer. */
+const OTHER_TIME = word(
+  String.raw`yesterday|tomorrow|last|previous|next|ago|past|since|before|earlier|week(?:s|ly|end|ends)?|month(?:s|ly)?|year(?:s|ly)?|quarter|q[1-4]|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?s?|kal|pars(?:o|on)|pehle|pahle|pich+h?l[aei]|haft[aeo]|mahin[aeo]|saal|som(?:va+r|wa+r)|mangal(?:va+r|wa+r)|budh(?:va+r|wa+r)|guru?(?:va+r|wa+r)|shukra?(?:va+r|wa+r)|shani(?:va+r|wa+r)|ravi(?:va+r|wa+r)|itwa+r|कल|परसों|पहले|पिछल[ाेी]|अगल[ाेी]|हफ़?्त[ाेे]|महीन[ाे]|साल|सोमवार|मंगलवार|बुधवार|गुरुवार|शुक्रवार|शनिवार|रविवार`,
+);
+/** Words that say "news", "now" or "tell me", never the subject. */
+const FILLER = word(String.raw`news|headlines?|khabar|samachar|latest|today['’]?s|today|now|current|currently|recent|breaking|about|aaj|ki|ka|ke`, 'giu');
+/** The asking at the front of a lookup. */
+const ASKING = /^(?:(?:show|give|tell|get|find|me|us|what(?:['’]?s| is| are)?|is there|any|some|please|kya|on|in|of|for|the)\s+)+(?=\S)/iu;
+/** With nothing but these left there is no subject: the feed would be searched for "what's the". */
+const NO_SUBJECT = word(String.raw`show|give|tell|get|find|me|us|my|what|whats|what['’]s|is|are|there|any|some|please|the|a|an|top|main|big|biggest|all|on|in|of|for|from|and|to|happening|going|world|general|kya|hai|hain|ho|raha|rahi|taa?za|mujhe|batao|dikhao|sunao|do|english|hindi|punjabi|s`, 'giu');
 const MONTH_NAMES = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const MONTH = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`;
-/** A date in words: "25 December 2026", "Dec 25th", "5 March". A bare number stays: it may be the subject ("Nifty 50"). */
-const DATE = new RegExp(String.raw`\b(\d{1,2})(?:st|nd|rd|th)?\s+(${MONTH})\b(?:,?\s+(20\d\d))?|\b(${MONTH})\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(20\d\d))?`, 'gi');
+/** A date in words: "25 December 2026", "25th of Dec", "Dec 25, 2026", "25-Dec-2026", "5Mar". */
+const DATE = new RegExp(String.raw`\b(\d{1,2})(?:st|nd|rd|th)?[\s-]*(?:of\s+)?(${MONTH})\b(?:[\s,-]+(20\d\d)\b)?|\b(${MONTH})[\s-]*(\d{1,2})(?:st|nd|rd|th)?\b(?:[\s,-]+(20\d\d)\b)?`, 'gi');
+/** A date in figures: "2026-12-25", "25/12/2026", "20.12.26", "20/12". A plain "5.5" is no date. */
+const FIGURES = /\b(\d{1,4})([-/.])(\d{1,2})(?:\2(\d{1,4}))?\b/g;
+/** A month left on its own; "may", "mar" and "march" are words and names too, so those only beside "in", "of" or a year. */
+const LONE_MONTH = new RegExp(String.raw`\b(?!(?:may|mar|march)\b)${MONTH}\b|\b(?:in|of|since)\s+${MONTH}\b|\b${MONTH}\s+20\d\d\b`, 'i');
 const YEAR = /\b(?:19|20)\d\d\b/g;
 
 function today(now: Date, tz: string): { d: number; m: number; y: number } {
@@ -49,25 +60,38 @@ function today(now: Date, tz: string): { d: number; m: number; y: number } {
 
 /**
  * The subject of a news lookup, as sent to the feed. Undefined: not a plain news lookup about now, or one with no
- * subject; the usual search answers it. A date in the lookup must be today's.
+ * subject; the usual search answers it, slower but right. A date in the lookup must be today's own.
  */
 export function feedQuery(lookup: string, now: Date, tz: string): string | undefined {
   if (lookup.length > 400 || !NEWS.test(lookup) || MORE.test(lookup) || OTHER_TIME.test(lookup)) return undefined;
   const t = today(now, tz);
   let rest = lookup;
-  for (const m of lookup.matchAll(DATE)) {
+  for (const m of lookup.matchAll(FIGURES)) {
+    if (m[4] === undefined) {
+      if (m[2] === '.') continue;
+      return undefined;
+    }
+    const [a, b, c] = [Number(m[1]), Number(m[3]), Number(m[4])];
+    const year = (n: number) => n === t.y || n === t.y % 100;
+    if (!(b === t.m && ((a === t.y && c === t.d) || (a === t.d && year(c))))) return undefined;
+    rest = rest.replace(m[0], ' ');
+  }
+  for (const m of rest.matchAll(DATE)) {
     const day = Number(m[1] ?? m[5]);
     const month = MONTH_NAMES.indexOf((m[2] ?? m[4])!.slice(0, 3).toLowerCase()) + 1;
     const year = m[3] ?? m[6];
     if (day !== t.d || month !== t.m || (year !== undefined && Number(year) !== t.y)) return undefined;
     rest = rest.replace(m[0], ' ');
   }
+  if (LONE_MONTH.test(rest)) return undefined;
   for (const y of rest.match(YEAR) ?? []) {
     if (Number(y) !== t.y) return undefined;
     rest = rest.replace(y, ' ');
   }
-  const subject = rest.replace(FILLER, ' ').replace(/[^\p{L}\p{M}\p{N}&.$%+' -]/gu, ' ').replace(/\s+/g, ' ').trim();
-  if (subject.length < 2) return undefined;
+  const tidy = (x: string) => x.replace(/\s+/g, ' ').trim();
+  const words = tidy(rest.replace(FILLER, ' ').replace(/’/g, "'").replace(/[^\p{L}\p{M}\p{N}&.$%+' -]/gu, ' '));
+  const subject = tidy(words.replace(ASKING, '').replace(/\s(?:on|in|of|for|the)$/i, '').replace(/^[-+.' ]+/, ''));
+  if (tidy(subject.replace(NO_SUBJECT, ' ').replace(/[^\p{L}\p{N}]/gu, ' ')).length < 2) return undefined;
   return subject.slice(0, MAX_QUERY).trim();
 }
 
@@ -124,10 +148,13 @@ function plainWords(s: string, max: number): string {
     .trim();
 }
 
+/** Lower case for A to Z only, so every position stays that of the original ("İ" would grow by one). */
+const lowerAscii = (s: string): string => s.replace(/[A-Z]+/g, (x) => x.toLowerCase());
+
 /** What stands between <name ...> and </name> in one item, found by position. */
 function tag(item: string, tagName: string): string | undefined {
   const name = tagName.toLowerCase();
-  const lower = item.toLowerCase();
+  const lower = lowerAscii(item);
   let open = lower.indexOf(`<${name}`);
   while (open >= 0 && !/[\s>]/.test(lower[open + name.length + 1] ?? '')) open = lower.indexOf(`<${name}`, open + 1);
   if (open < 0) return undefined;
@@ -155,7 +182,7 @@ const ZONED = /(?:\b(?:GMT|UTC?|Z)|[+-]\d{2}:?\d{2})\s*$/i;
 /** The feed's items: fresh ones with a date of their own and a link of the feed's own site, in the feed's order. */
 export function parseFeed(xml: string, now: Date, max = MAX_ITEMS): FeedItem[] {
   const body = xml.slice(0, MAX_BYTES);
-  const lower = body.toLowerCase();
+  const lower = lowerAscii(body);
   const out: FeedItem[] = [];
   const seen = new Set<string>();
   let at = 0;
@@ -177,7 +204,8 @@ export function parseFeed(xml: string, now: Date, max = MAX_ITEMS): FeedItem[] {
     let title = plainWords(tag(one, 'title') ?? '', 220);
     if (named && title.toLowerCase().endsWith(` - ${named.toLowerCase()}`)) title = title.slice(0, -(named.length + 3)).trim();
     title = title.slice(0, 160).trim();
-    const source = shortName(named);
+    // "Barron’s", "Yahoo! Finance", "Reuters (India)": the marks go, the name stays.
+    const source = shortName(named.replace(/’/g, "'").replace(/[!,()/]/g, ' ').replace(/\s+/g, ' ').trim());
     if (!SOURCE_NAME.test(source) || ADDRESS_LIKE.test(named)) continue;
     if (title.length < 8 || ADDRESS_LIKE.test(title) || SOURCES_LABEL.test(title) || /\bas of\b/i.test(title)) continue;
     if (seen.has(title.toLowerCase())) continue;

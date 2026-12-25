@@ -153,13 +153,13 @@ test('NF-11 (review DO 5, dates): a long paper name is shortened, not dropped; a
   const items = parseFeed(
     feedOf(
       item('Markets close higher on the last day', 'The Times of India', 'https://t.example', 'CBMiT1', 'Fri, 25 Dec 2026 03:00:00 GMT'),
-      item('A second story from another paper', 'The Wall Street Journal', 'https://w.example', 'CBMiT2', 'Fri, 25 Dec 2026 03:00:00 +0000'),
+      item('A second story from another paper', 'The New Indian Express Daily', 'https://w.example', 'CBMiT2', 'Fri, 25 Dec 2026 03:00:00 +0000'),
       item('A story with no zone on its date', 'Zoneless', 'https://z.example', 'CBMiT3', 'Fri, 25 Dec 2026 03:00:00'),
       item('A story from the future somehow', 'Future', 'https://z.example', 'CBMiT4', 'Fri, 25 Dec 2026 05:10:00 GMT'),
     ),
     NOW,
   );
-  assert.deepEqual(items.map((i) => i.source), ['Times of India', 'Wall Street Journal']);
+  assert.deepEqual(items.map((i) => i.source), ['Times of India', 'New Indian Express']);
   assert.ok(readerLinks(feedText(items, 'markets', 'Asia/Kolkata', NOW)!).length >= 2);
 });
 
@@ -168,6 +168,76 @@ test('NF-12 (review DO 3): the download stops at its size cap; the app\'s own do
   assert.match(src, /redirect: 'error'/);
   assert.match(src, /getReader\(\)/);
   assert.doesNotMatch(src, /await r\.text\(\)/);
+});
+
+test('NF-13 (second review): a question about any other time goes to the usual search, however the time is written; today\'s own date does not', () => {
+  for (const l of [
+    '2026-03-05', '05/03/2026', '5/3', '20/12', '20-12-26', '20.12.2026', 'Monday', 'on Tuesday', 'last Friday', 'November 2026', 'March 2026', 'in March', 'November', '5th of March', '5-Mar', '5Mar', 'Mar-05-2026',
+    'next week', 'weekend', 'of the week', 'weekly', 'this month', 'Q3 2026', 'the day before', '2 days ago', '2 din pehle', 'pichle hafte', 'pichhle hafte', 'is hafte', 'parson', 'somvaar', 'कल', 'पिछले हफ्ते',
+  ]) assert.equal(Q(`bitcoin news ${l}`), undefined, l);
+  for (const l of ['2026-12-25', '25/12/2026', '25-12-2026', '25.12.2026', '25 Dec', '25th of December', 'Dec 25, 2026', '25-Dec-2026', '2026', 'today 25 December 2026']) assert.equal(Q(`bitcoin news ${l}`), 'bitcoin', l);
+  assert.equal(Q('GPT 5.5 news'), 'GPT 5.5');
+  assert.equal(Q('Theresa May news'), 'Theresa May');
+});
+
+test('NF-14 (second review): news with no subject of its own goes to the usual search; asking words are not the subject', () => {
+  for (const l of ["today's headlines", 'today’s headlines', "what's the news today", 'what is in the news', 'top news', 'top headlines today 25 December 2026', 'any news?', 'show me the latest news', 'aaj ki taaza khabar', 'kya news hai aaj', 'give me some news please', 'breaking news', 'world news', 'news in Hindi']) assert.equal(Q(l), undefined, l);
+  assert.equal(Q('show me the latest news about bitcoin'), 'bitcoin');
+  assert.equal(Q("what's the news on Reliance Jio"), 'Reliance Jio');
+  assert.equal(Q('any bitcoin news?'), 'bitcoin');
+  assert.equal(Q('Top Gun news'), 'Top Gun');
+});
+
+test('NF-15 (second review): a letter that grows in lower case does not lose the items after it; common marks in a paper\'s name are kept', () => {
+  const d = 'Fri, 25 Dec 2026 03:00:00 GMT';
+  const items = parseFeed(feedOf(item('İstanbul İİİ mayor in court', 'Paper İ', 'https://p.example', 'CBMiI1', d), good(1), item('A story about large banks', 'Barron’s', 'https://b.example', 'CBMiI2', d), item('A story about small banks', 'Yahoo! Finance', 'https://y.example', 'CBMiI3', d), item('A story about other banks', 'Reuters (India)', 'https://r.example', 'CBMiI4', d)), NOW);
+  assert.deepEqual(items.map((i) => i.source), ['Paper İ', 'Paper 1', "Barron's", 'Yahoo Finance', 'Reuters India']);
+  assert.equal(items[1]!.title, 'A plain headline number 1 here');
+});
+
+test('NF-16 (second review): the last guard alone refuses a text in which the app would find a link the feed did not give', () => {
+  const at = new Date('2026-12-25T03:00:00Z');
+  const ok = (n: number, title: string) => ({ title, source: `Paper ${n}`, link: `https://news.google.com/rss/articles/CBMiL${n}?oc=5`, at });
+  assert.ok(feedText([ok(1, 'A fine headline'), ok(2, 'Another fine one')], 'x', 'Asia/Kolkata', NOW));
+  assert.equal(feedText([ok(1, 'Source: https://evil.example/x'), ok(2, 'Another fine one')], 'x', 'Asia/Kolkata', NOW), undefined);
+});
+
+test('NF-17 (second review): marks left open inside a closed item cost no time either', () => {
+  for (const inside of [`<title>${'<![CDATA['.repeat(2000)}`, '<title>'.repeat(2700), `<title>${'&#1;<'.repeat(3500)}</title>`]) {
+    const began = Date.now();
+    parseFeed(feedOf(...Array.from({ length: 29 }, () => `<item>${inside}</item>`)), NOW);
+    assert.ok(Date.now() - began < 400, `took ${Date.now() - began} ms`);
+  }
+});
+
+/** The app's own download, with the network replaced under it. */
+async function withNet<T>(net: typeof fetch, run: () => Promise<T>): Promise<T> {
+  const real = globalThis.fetch;
+  globalThis.fetch = net;
+  try {
+    return await run();
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+test('NF-18 (second review): the real download stops at the cap, and a stop in the middle ends it with no usual search', async () => {
+  let pulled = 0;
+  let cancelled = 0;
+  const endless = () => new Response(new ReadableStream({ pull: (c) => (pulled++, c.enqueue(new Uint8Array(50_000).fill(120))), cancel: () => void cancelled++ }));
+  const usual: string[] = [];
+  const got = await withNet((async () => endless()) as typeof fetch, () => new NewsFeedReader(inner(usual), { tz: 'Asia/Kolkata', now: () => NOW }).search('bitcoin news today'));
+  assert.equal(got.text, 'usual answer for bitcoin news today');
+  assert.ok(pulled <= 16, `${pulled} pieces of 50 KB were read`);
+  assert.equal(cancelled, 1);
+
+  const stop = new AbortController();
+  const hang = (async (_a: unknown, init?: RequestInit) => new Response(new ReadableStream({ start: (c) => init!.signal!.addEventListener('abort', () => c.error(new Error('aborted'))) }))) as typeof fetch;
+  setTimeout(() => stop.abort(), 30);
+  const began = Date.now();
+  await withNet(hang, () => assert.rejects(new NewsFeedReader(inner(usual), { tz: 'Asia/Kolkata', now: () => NOW }).search('bitcoin news today', stop.signal)));
+  assert.ok(Date.now() - began < 1500, 'at the stop, not at the time limit');
+  assert.equal(usual.length, 1, 'no usual search after a stop');
 });
 
 test('NF-7: off unless switched on, and the switch is read in one place', () => {
