@@ -332,7 +332,7 @@ test('P-14b: a corrected fact is one change: the reply tells it, with no app lin
 });
 
 test('P-14d: a secret is never kept unseen, also when he only mentions it, and a door code or one in Hindi letters he asked to keep', async () => {
-  for (const [said, fact] of [['ugh my pin is 4471 and the atm ate my card', 'ATM PIN is 4471.'], ['remember the gate code is 9034', 'Gate code is 9034.'], ['याद रखना लॉकर का पिन 4471 है', 'लॉकर का पिन 4471 है।']] as const) {
+  for (const [said, fact] of [['ugh my pin is 4471 and the atm ate my card', 'ATM PIN is 4471.'], ['the gate code is 9034 btw', 'Gate code is 9034.'], ['remember the gate code is 9034', 'Gate code is 9034.'], ['याद रखना लॉकर का पिन 4471 है', 'लॉकर का पिन 4471 है।']] as const) {
     const k = await paired();
     k.brain.script.push(`[[REMEMBER {"fact":"${fact}"}]]`);
     let told = '';

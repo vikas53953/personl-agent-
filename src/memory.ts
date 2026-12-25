@@ -147,7 +147,7 @@ export function quietSaves(mem: MemoryChanges, stored: Fact[], on: boolean, aske
   const unasked = !asked;
   return {
     remember,
-    hidden: mem.forget.length > 0 ? [] : remember.filter((f) => quiet.has(f) || (unasked && !SECRET.test(f))),
+    hidden: mem.forget.length > 0 ? [] : remember.filter((f) => (quiet.has(f) || unasked) && !holdsSecret(f)),
     silent: quietLine,
     rejected: mem.rejected - mem.rejectedQuiet,
   };
