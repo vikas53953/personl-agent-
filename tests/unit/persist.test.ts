@@ -11,7 +11,8 @@ import type { BrainOptions, BrainReply, ChatTurn, InboundMessage, OutboundMessag
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import { TelegramAdapter } from '../../src/channels/telegram.js';
-import { COMMAND_CUT_TEXT, CUT_ANSWER_NOTE, CUT_OFF_NOTE, GAVE_UP_TEXT, RESUME_TRIES, TASKS_MAX, WorkLog, telegramPosition } from '../../src/work.js';
+import { Watchers } from '../../src/watchers.js';
+import { COMMAND_CUT_TEXT, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_OFF_NOTE, GAVE_UP_TEXT, RESUME_TRIES, TASKS_MAX, WorkLog, telegramPosition } from '../../src/work.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
@@ -79,13 +80,13 @@ const now = (): Date => new Date(clock);
 const dbFile = (): string => join(mkdtempSync(join(tmpdir(), 'persist-')), 'agent.db');
 
 /** One run of the bot on the database at `path`. The first one pairs the owner. */
-async function boot(path: string, feel: Feel = LIVE, more: object = {}): Promise<Bot> {
+async function boot(path: string, feel: Feel = LIVE, more: object | ((store: Store) => object) = {}): Promise<Bot> {
   const store = new Store(path);
   const hands = new FakeHands();
   const channel = new Chat();
   const brain = new FakeBrain();
   brain.delayMs = 1;
-  const app = new App(store, brain, channel, now, { timeZone: TZ, feel, hands, picture: async () => PNG, earlyCheck: false, ...more });
+  const app = new App(store, brain, channel, now, { timeZone: TZ, feel, hands, picture: async () => PNG, earlyCheck: false, ...(typeof more === 'function' ? more(store) : more) });
   await app.start();
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();
@@ -692,6 +693,98 @@ test('P-4e (D3): two cards were to follow; the first was shown and approved befo
   const c = await boot(path);
   await tick();
   assert.equal(c.store.proposalsWith('pending').length, 0, 'nothing is shown again at the next start');
+});
+
+/** A setup with alert watchers and errands, as the merged build has them. Nothing here opens a page or runs a check. */
+const withAlerts = (store: Store): object => ({
+  reader: { search: async () => ({ text: 'Phone X is 61,000 today.' }) },
+  watchers: new Watchers(store, TZ, now, { ask: async () => ({ text: 'NO', model: 'fake', inputTokens: 0, outputTokens: 0 }) } as never, { reader: { search: async () => ({ text: 'Phone X is 61,000 today.' }) }, readerMs: 2000, modelMs: 2000 }),
+  errands: {
+    browser: async () => {
+      throw new Error('no browser is ever opened in this test');
+    },
+    runner: {} as never,
+  },
+});
+const PHONE = { kind: 'web', look: ['phone x price india'], tell_if: 'the price of Phone X drops below 50,000' };
+
+test('P-4f (D3): an alert card that was to follow the answer is shown after the restart, waits for his tap, and starts one watcher only when he taps', async () => {
+  const path = dbFile();
+  const a = await boot(path, LIVE, withAlerts);
+  let said = '';
+  a.hands.steps.push(async (call) => {
+    await call('web_search', { q: 'phone x price' });
+    said = await call('watch', PHONE).catch((e: Error) => `REFUSED: ${e.message}`);
+    return 'the card waits for your tap';
+  });
+  a.channel.hang = true;
+  void a.app.enqueue(say('what does phone x cost? tell me if it drops'));
+  await tick(120);
+  assert.match(said, /waits for his tap/);
+  assert.equal(a.store.proposalsWith('pending').length, 0, 'killed before the card was shown');
+  const b = await boot(path, LIVE, withAlerts);
+  await b.app.idle();
+  await tick();
+  assert.equal(b.hands.runs.length, 0);
+  const waiting = b.store.proposalsWith('pending');
+  assert.deepEqual(waiting.map((p) => p.kind), ['watch']);
+  assert.equal(waiting[0]!.tainted, true, 'never more trusted than the first one was');
+  assert.equal(b.store.watchers().length, 0, 'nothing is watched before his tap');
+  const card = b.channel.lastCard();
+  assert.ok(card);
+  await b.channel.tap(card.id, 'approve', OWNER);
+  await b.channel.tap(card.id, 'approve', OWNER);
+  assert.equal(b.store.watchers().length, 1);
+  const c = await boot(path, LIVE, withAlerts);
+  await tick();
+  assert.equal(c.store.proposalsWith('pending').length, 0, 'not shown again at the next start');
+  assert.equal(c.store.watchers().length, 1);
+});
+
+test('P-4g (D3): an errand card cut off by a restart is NOT shown again: one plain line says it stopped and nothing was sent; nothing counts as approved', async () => {
+  const path = dbFile();
+  const a = await boot(path, LIVE, withAlerts);
+  let said = '';
+  a.hands.steps.push(async (call) => {
+    await call('web_search', { q: 'gas booking site' });
+    said = await call('run_errand', { task: 'book a gas cylinder refill', site: 'https://example.com/gas' }).catch((e: Error) => `REFUSED: ${e.message}`);
+    return 'the card waits for your tap';
+  });
+  a.channel.hang = true;
+  void a.app.enqueue(say('find the gas site and book my refill'));
+  await tick(120);
+  assert.match(said, /waits for his tap/);
+  const b = await boot(path, LIVE, withAlerts);
+  await b.app.idle();
+  await tick();
+  assert.equal(b.hands.runs.length, 0);
+  assert.equal(b.store.proposalsWith('pending').length, 0, 'no errand card waits');
+  assert.equal(b.store.proposalsWith('executing').length + b.store.proposalsWith('sent').length, 0, 'nothing counts as approved');
+  assert.deepEqual(b.all().slice(-1), [ERRAND_CARD_CUT_TEXT]);
+  assert.equal(b.all().filter((t) => t === ERRAND_CARD_CUT_TEXT).length, 1);
+  assert.ok(b.store.recentMessages(5).some((t) => t.text === ERRAND_CARD_CUT_TEXT), 'the chat the model reads says so too');
+  const c = await boot(path, LIVE, withAlerts);
+  await tick();
+  assert.deepEqual(c.all(), [], 'said once, not at every start');
+});
+
+test('P-4h (D3): an errand card that was stored but never reached the chat can never be approved after the restart', async () => {
+  const path = dbFile();
+  const a = await boot(path, LIVE, withAlerts);
+  a.hands.steps.push(async (call) => {
+    await call('web_search', { q: 'gas booking site' });
+    await call('run_errand', { task: 'book a gas cylinder refill', site: 'https://example.com/gas' });
+    return 'the card waits for your tap';
+  });
+  // The answer goes out, the card is stored and hangs on its way to the chat.
+  a.channel.hangAfter = 1;
+  void a.app.enqueue(say('find the gas site and book my refill'));
+  await until(() => a.store.proposalsWith('pending').length === 1, 'the card stored');
+  const b = await boot(path, LIVE, withAlerts);
+  await b.app.idle();
+  await tick();
+  assert.equal(b.store.proposalsWith('pending').length, 0, 'the card nobody saw is withdrawn');
+  assert.equal(b.all().filter((t) => t === ERRAND_CARD_CUT_TEXT).length, 1);
 });
 
 test('P-16: the work_note tool is offered to the brain', () => {

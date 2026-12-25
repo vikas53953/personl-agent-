@@ -75,7 +75,7 @@ import {
   type VoiceOut,
 } from './voice/voice.js';
 
-import { ALIVE_EVERY_MS, COMMAND_CUT_TEXT, CUT_ANSWER_NOTE, CUT_CARD_NOTE, CUT_OFF_NOTE, CUT_PLAIN_NOTE, GAVE_UP_TEXT, WorkLog, resumeNote, takeTaskNote, tasksNote } from './work.js';
+import { ALIVE_EVERY_MS, COMMAND_CUT_TEXT, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_CARD_NOTE, CUT_OFF_NOTE, CUT_PLAIN_NOTE, GAVE_UP_TEXT, WorkLog, resumeNote, takeTaskNote, tasksNote } from './work.js';
 
 const HISTORY_TURNS = 20;
 /** How many recent chat lines the reaction picker sees. */
@@ -843,17 +843,31 @@ export class App {
           this.store.addMessage(c.channel, { role: 'assistant', text: c.known ? CUT_ANSWER_NOTE : CUT_PLAIN_NOTE }, this.now());
           this.store.audit('job', 'restart: something was cut off that is not taken up again; the chat says so');
         }
+        // An errand card is never shown late (his choice of 25 Dec): one that had not reached him is withdrawn, and he gets one plain line.
+        let errandCut = false;
+        if (c.cards) {
+          const had = (JSON.parse(c.cards) as { errands?: number }).errands ?? 0;
+          errandCut = had > 0 && !this.approvals.withdrawUnseen('errand', c.since);
+        }
         if (c.cards && c.m && to && !c.spent) {
-          const kept = JSON.parse(c.cards) as { requests?: { at: string; repeat: ReminderRequest['repeat']; text: string; urgent: boolean }[]; write?: WriteRequest; tainted?: boolean };
+          const kept = JSON.parse(c.cards) as { requests?: { at: string; repeat: ReminderRequest['repeat']; text: string; urgent: boolean }[]; write?: WriteRequest; watches?: WatchRequest[]; tainted?: boolean };
           // A card he already tapped before the app stopped is not made again. One that still waits is shown afresh in place of the old one.
           const requests = (kept.requests ?? [])
             .map((r) => ({ ...r, at: new Date(r.at) }))
             .filter((r) => !Number.isNaN(r.at.getTime()) && !this.approvals.settled('reminder', { at: r.at.toISOString(), repeat: r.repeat, text: r.text, urgent: r.urgent }, c.since));
           const write = kept.write && !this.approvals.settled(kept.write.kind, kept.write.payload, c.since) ? kept.write : undefined;
           // Always as from outside text: a card made after a restart is never treated as more trusted than the first one was.
-          if (requests.length > 0 || write) await this.propose(c.m, requests, write, true);
+          // An alert (watcher) card is shown again like a reminder card: it waits for his tap, and nothing is watched before it.
+          const watches = (Array.isArray(kept.watches) ? kept.watches : []).filter((w) => !this.approvals.settled('watch', w, c.since));
+          if (requests.length > 0 || write || watches.length > 0) await this.propose(c.m, requests, write, true, undefined, watches);
           this.store.audit('job', 'restart: the card(s) that were to follow an answer are shown now');
-        } else if (c.cards) this.store.addMessage(c.channel, { role: 'assistant', text: CUT_CARD_NOTE }, this.now());
+        } else if (c.cards && !errandCut) this.store.addMessage(c.channel, { role: 'assistant', text: CUT_CARD_NOTE }, this.now());
+        if (errandCut) {
+          // Tried at as many starts as the rest of an answer is, then only the chat says so.
+          if (to && !c.spent) await this.channel.send({ channel: c.channel, to, text: ERRAND_CARD_CUT_TEXT });
+          this.store.addMessage(c.channel, { role: 'assistant', text: ERRAND_CARD_CUT_TEXT }, this.now());
+          this.store.audit('errand', 'restart: an errand card was cut off; not shown again, he was told');
+        }
         this.work.settle(c.id, 'done');
       } catch (e) {
         // It could not be sent now either: the row stays open, and the next start tries the rest once more (RESUME_TRIES in all).
@@ -3375,7 +3389,7 @@ export class App {
     }
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
     // Cards that follow the answer are on record before it goes out, so a restart in between still shows them.
-    if (cards.length > 0 || write) this.work.cards(m, JSON.stringify({ requests: cards, ...(write ? { write } : {}) }));
+    if (cards.length > 0 || write || watchCards.length > 0 || errandCards.length > 0) this.work.cards(m, JSON.stringify({ requests: cards, ...(write ? { write } : {}), ...(watchCards.length > 0 ? { watches: watchCards } : {}), ...(errandCards.length > 0 ? { errands: errandCards.length } : {}) }));
     this.store.audit('job', `hands timing: waited ${runAt - started} ms for its turn and earlier tries, first step after ${firstAt ? firstAt - runAt : -1} ms, done after ${Date.now() - runAt} ms, ${tries} start(s)${deep ? (hard ? ', thinking hardest' : ', thinking harder') : ''}`);
     // Its own spoken words (his choice, 15 Dec), never from an answer written out of other people's text.
     if (t.speech) t.speech.say = fromUntrusted ? undefined : spoken;

@@ -91,6 +91,22 @@ export class Approvals {
     });
   }
 
+  /**
+   * After a restart, for a kind of card that is never shown late (an errand): one stored at or after `since` that never
+   * reached the chat is withdrawn, so it can never be approved. True when one of that kind did reach him since then.
+   */
+  withdrawUnseen(kind: ProposalKind, since: Date): boolean {
+    let shown = false;
+    for (const st of ['pending', 'executing', 'sent', 'cancelled', 'expired', 'replaced', 'failed', 'unknown'] as const) {
+      for (const p of this.store.proposalsWith(st)) {
+        if (p.kind !== kind || p.created.getTime() < since.getTime()) continue;
+        if (p.messageId) shown = true;
+        else if (st === 'pending' && this.store.moveProposal(p.id, 'pending', 'expired')) this.store.audit('approval', `expired ${p.kind} ${p.id} at restart: it never reached the chat`);
+      }
+    }
+    return shown;
+  }
+
   /** Cards waiting for a tap whose time has not run out. */
   open(): Proposal[] {
     const t = this.now().getTime();

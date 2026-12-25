@@ -48,6 +48,8 @@ export const CUT_PLAIN_NOTE = '(The app was restarted while his message above wa
 export const GAVE_UP_TEXT = 'I restarted in the middle of that and could not finish it. Say continue and I will pick it up.';
 /** The one line he gets when a command that changes something was cut off: it is not run a second time by itself, and it may already have run. */
 export const COMMAND_CUT_TEXT = 'I restarted just as that command came in. It may or may not have gone through: check first, and send it again only if it did not.';
+/** The one line he gets when the card for an errand was cut off by a restart: that card is never shown late. */
+export const ERRAND_CARD_CUT_TEXT = 'The errand stopped when I restarted, before you could approve it. Nothing was opened or sent. Say so and I will start it again.';
 /** What the chat the model reads says about cards that could not be shown after a restart. */
 export const CUT_CARD_NOTE = '(A card for his tap was to follow the answer above, but the app was restarted before it was shown. Nothing was set, sent or added.)';
 
