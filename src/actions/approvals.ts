@@ -76,20 +76,17 @@ export class Approvals {
   ) {}
 
   /**
-   * A card for exactly this was made at or after `since` and is no longer waiting: he tapped it, it ran out, or a newer
-   * card took its place. One that still waits (shown, or stored when the app stopped) is not counted: a fresh card
-   * for it takes the old one's place, as for any newer turn, so there is never a second one he can tap.
+   * After a restart: a card for exactly this reached the chat at or after `since`, so it is not made again. A copy that was
+   * stored but never reached the chat is withdrawn first: only cards he can see wait.
    */
-  settled(kind: ProposalKind, payload: unknown, since: Date): boolean {
+  seen(kind: ProposalKind, payload: unknown, since: Date): boolean {
     const json = canonical(payload);
-    return (['executing', 'sent', 'cancelled', 'expired', 'replaced', 'failed', 'unknown'] as const).some((st) => {
-      try {
-        // One that never reached the chat (its send failed, or the app stopped first) settles nothing.
-        return this.store.proposalsWith(st).some((p) => p.kind === kind && p.payload === json && p.created.getTime() >= since.getTime() && p.messageId !== undefined);
-      } catch {
-        return false;
+    for (const p of this.store.proposalsWith('pending')) {
+      if (p.kind === kind && p.payload === json && p.created.getTime() >= since.getTime() && !p.messageId && this.store.moveProposal(p.id, 'pending', 'expired')) {
+        this.store.audit('approval', `expired ${p.kind} ${p.id} at restart: it never reached the chat`);
       }
-    });
+    }
+    return this.shown(kind, payload, since);
   }
 
   /** A card for exactly this reached the chat at or after `since`. */
@@ -156,10 +153,12 @@ export class Approvals {
     watches: WatchRequest[] = [],
     /** Sprint 6 (S6-E2): an errand asked for while text he did not write was in view, with no clear yes from his own words. */
     errands: ErrandRequest[] = [],
+    /** After a restart: these cards are shown beside whatever waits. The order of his messages is not known any more, so nothing he can see is replaced. */
+    beside = false,
   ): Promise<void> {
     if (requests.length === 0 && !write && watches.length === 0 && errands.length === 0) return;
     const turn = newProposalId();
-    const replaced = this.replaceOlder(turn, place);
+    const replaced = beside ? [] : this.replaceOlder(turn, place);
     if (write?.kind === 'mail') {
       const first = firstTimeAddresses(this.store, write.payload.to);
       await this.propose(channel, to, 'mail', write.payload, turn, tainted, (expires) => mailCard(write.payload, expires, this.tz, tainted, first), writeShown(write));

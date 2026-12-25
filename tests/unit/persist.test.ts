@@ -12,6 +12,8 @@ import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import { TelegramAdapter } from '../../src/channels/telegram.js';
 import { Watchers } from '../../src/watchers.js';
+import { ERRAND_KEY, restartLine } from '../../src/errand/errand.js';
+import { canonical, hashOf } from '../../src/actions/proposal.js';
 import { COMMAND_CUT_TEXT, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_OFF_NOTE, GAVE_UP_TEXT, RESUME_TRIES, TASKS_MAX, WorkLog, telegramPosition } from '../../src/work.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
@@ -829,6 +831,72 @@ test('P-15i: /stop while the rest of an answer is being sent after a restart: no
   const sent = slow.sent.map((x) => x.text);
   assert.ok(!sent.includes('l3') && !sent.includes('l4'), `went out after the stop: ${JSON.stringify(sent)}`);
   assert.equal(store.openWorkRows().length, 0);
+});
+
+test('P-15j (secret): a one-time code typed for a waiting errand is never written to the work record and never replayed after a restart', async () => {
+  const path = dbFile();
+  const a = await boot(path);
+  const CODE = '482913';
+  let given = '';
+  // An errand that waits for a code: the app hands his next plain line to it and to nothing else.
+  (a.app as unknown as { errand: unknown }).errand = { e: { wantsCode: true, over: false, take: (t: string) => ((given = t), true) }, channel: 'telegram', to: OWNER, outside: false, done: Promise.resolve(), status: undefined };
+  const seenInRecord: string[] = [];
+  const peek = setInterval(() => seenInRecord.push(...a.store.openWorkRows().map((r) => r.message + (r.raw ?? ''))), 1);
+  await a.app.enqueue(say(CODE, { chatId: OWNER }));
+  await tick();
+  clearInterval(peek);
+  assert.equal(given, CODE, 'the errand got the code');
+  assert.equal(a.hands.runs.length, 0, 'no brain saw it');
+  assert.ok(!seenInRecord.some((x) => x.includes(CODE)), 'it never stood in the work record');
+  assert.equal(a.store.openWorkRows().length, 0);
+  for (let i = 1; i < 40; i++) assert.ok(!(a.store.getWork(i)?.message ?? '').includes(CODE));
+  // Killed right here: the next start has nothing to carry on and the code reaches no chat and no brain.
+  const b = await boot(path);
+  await b.app.idle();
+  assert.equal(b.hands.runs.length, 0);
+  assert.deepEqual(b.all(), []);
+  assert.ok(!b.store.recentMessages(20).some((t) => t.text.includes(CODE)));
+});
+
+test('P-4i (D3): a card shown again after a restart stands beside a card he already sees: neither replaces the other', async () => {
+  clock = new Date('2026-12-14T18:30:00Z').getTime();
+  const path = dbFile();
+  const a = await boot(path);
+  a.hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T09:00', text: 'call mom' }), 'it waits for your tap'));
+  a.channel.hang = true;
+  void a.app.enqueue(say('nine tomorrow, mom'));
+  await tick(80);
+  // A card from a later message of his that reached the chat before the app stopped.
+  const payload = canonical({ at: '2026-12-15T04:30:00.000Z', repeat: 'none', text: 'call dad', urgent: false });
+  a.store.addProposal({ id: 'newer001', kind: 'reminder', payload, hash: hashOf(payload), tainted: true, created: now(), expires: new Date(now().getTime() + 3_600_000), status: 'pending', channel: 'telegram', chat: OWNER, turn: 'laterturn', card: 'Reminder: call dad', messageId: '777' });
+  const b = await boot(path);
+  await b.app.idle();
+  await tick();
+  const waiting = b.store.proposalsWith('pending').map((p) => p.payload);
+  assert.equal(waiting.length, 2, JSON.stringify(waiting));
+  assert.ok(waiting.some((w) => w.includes('call dad')), 'the card he already saw still waits');
+  assert.ok(waiting.some((w) => w.includes('call mom')), 'the cut-off card is shown');
+  assert.equal(b.store.proposalsWith('replaced').length, 0);
+});
+
+test('P-4j: the line about an errand a restart cut off is tried again at the next start when sending fails, and is said once', async () => {
+  const path = dbFile();
+  const a = await boot(path);
+  const record = JSON.stringify({ what: 'book a table', presses: [] });
+  const line = restartLine(record, TZ, now());
+  assert.ok(line);
+  a.store.setKv(ERRAND_KEY, record);
+  const store = new Store(path);
+  const down = new Chat();
+  down.send = async () => {
+    throw new Error('telegram sendMessage failed');
+  };
+  await new App(store, new FakeBrain(), down, now, { timeZone: TZ, feel: LIVE, hands: new FakeHands() }).start();
+  assert.ok(store.getKv(ERRAND_KEY), 'still on record: he has not been told');
+  const b = await boot(path);
+  assert.equal(b.all().filter((t) => t === restartLine(record, TZ, now())).length, 1);
+  const c = await boot(path);
+  assert.deepEqual(c.all(), []);
 });
 
 test('P-16: the work_note tool is offered to the brain', () => {

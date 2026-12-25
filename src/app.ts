@@ -855,15 +855,15 @@ export class App {
         }
         if (c.cards && c.m && to && !c.spent) {
           const kept = JSON.parse(c.cards) as { requests?: { at: string; repeat: ReminderRequest['repeat']; text: string; urgent: boolean }[]; write?: WriteRequest; watches?: WatchRequest[]; tainted?: boolean };
-          // A card he already tapped before the app stopped is not made again. One that still waits is shown afresh in place of the old one.
+          // A card that reached him before the app stopped (tapped or still waiting) is not made again. The others are shown beside whatever waits.
           const requests = (kept.requests ?? [])
             .map((r) => ({ ...r, at: new Date(r.at) }))
-            .filter((r) => !Number.isNaN(r.at.getTime()) && !this.approvals.settled('reminder', { at: r.at.toISOString(), repeat: r.repeat, text: r.text, urgent: r.urgent }, c.since));
-          const write = kept.write && !this.approvals.settled(kept.write.kind, kept.write.payload, c.since) ? kept.write : undefined;
+            .filter((r) => !Number.isNaN(r.at.getTime()) && !this.approvals.seen('reminder', { at: r.at.toISOString(), repeat: r.repeat, text: r.text, urgent: r.urgent }, c.since));
+          const write = kept.write && !this.approvals.seen(kept.write.kind, kept.write.payload, c.since) ? kept.write : undefined;
           // Always as from outside text: a card made after a restart is never treated as more trusted than the first one was.
           // An alert (watcher) card is shown again like a reminder card: it waits for his tap, and nothing is watched before it.
-          const watches = (Array.isArray(kept.watches) ? kept.watches : []).filter((w) => !this.approvals.settled('watch', w, c.since));
-          if (requests.length > 0 || write || watches.length > 0) await this.propose(c.m, requests, write, true, () => epoch === this.epoch, watches);
+          const watches = (Array.isArray(kept.watches) ? kept.watches : []).filter((w) => !this.approvals.seen('watch', w, c.since));
+          if (requests.length > 0 || write || watches.length > 0) await this.propose(c.m, requests, write, true, () => epoch === this.epoch, watches, [], true);
           // A card the chat app did not take is not given up on in silence: the row stays for the next start (RESUME_TRIES in all).
           const missing =
             epoch === this.epoch &&
@@ -1267,11 +1267,11 @@ export class App {
    * older go by the order he sent the messages, not by which run ended last: a long job that ends after
    * the line he sent while it ran leaves that line's card as it is. None after /stop.
    */
-  private propose(m: InboundMessage, requests: ReminderRequest[], write: WriteRequest | undefined, tainted: boolean, live?: () => boolean, watches: WatchRequest[] = [], errands: ErrandRequest[] = []): Promise<void> {
+  private propose(m: InboundMessage, requests: ReminderRequest[], write: WriteRequest | undefined, tainted: boolean, live?: () => boolean, watches: WatchRequest[] = [], errands: ErrandRequest[] = [], beside = false): Promise<void> {
     const epoch = this.epoch;
     const place = this.of(m).seq;
     // S4-T1: a card is something sent to him, so it stands between his other open messages and their answers.
-    const next = this.cardLine.then(() => (epoch === this.epoch ? (this.between(m), this.approvals.proposeTurn(m.channel, m.senderId, requests, write, tainted, live, place, watches, errands)) : undefined));
+    const next = this.cardLine.then(() => (epoch === this.epoch ? (this.between(m), this.approvals.proposeTurn(m.channel, m.senderId, requests, write, tainted, live, place, watches, errands, beside)) : undefined));
     this.cardLine = next.catch(() => undefined);
     return next;
   }
@@ -3722,12 +3722,13 @@ export class App {
   private async errandCutOff(): Promise<void> {
     const line = restartLine(this.store.getKv(ERRAND_KEY), this.tz, this.now());
     if (!line) return;
-    this.store.deleteKv(ERRAND_KEY);
     const main = this.channel.channel;
     const to = this.store.getOwner(main);
-    if (!to) return;
+    if (!to) return void this.store.deleteKv(ERRAND_KEY);
     try {
       await this.channel.send({ channel: main, to, text: line });
+      // Taken off the record only once he has the line: a send that fails is tried again at the next start.
+      this.store.deleteKv(ERRAND_KEY);
       this.store.addMessage(main, { role: 'assistant', text: line, tainted: true }, this.now());
       this.store.audit('errand', 'told him an errand was cut off by a restart');
     } catch (e) {
