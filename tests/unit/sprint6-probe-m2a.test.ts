@@ -420,7 +420,7 @@ test('A5: Jigri\'s line (written from the runner\'s report, outside text) may st
     'No code came within 5 minutes, so the errand goes on without it.',
     'One errand at a time: "pay the bill" is still running.',
     'Another errand is still running, so this one was not started.',
-    'This errand came out of a web page, mail, photo or file I just read, not only from your words.',
+    'A web page, mail, photo or file I read is still part of this chat, so I ask before starting an errand.',
     'Type the letters you see, or "skip".',
   ]) {
     if (jigriLine(line) !== undefined) passed.push(line);

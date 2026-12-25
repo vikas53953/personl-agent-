@@ -8,7 +8,7 @@ import { escapeTags } from '../agent/claude-code-brain.js';
 import { withLastLine } from '../actions/proposal.js';
 import { formatTime } from '../time.js';
 import { plain } from '../followups.js';
-import { ErrandBrowser, ErrandBusy, LIMITS, outsideText, type ActResult, type Limits, type PressResult, type TestPages } from './session.js';
+import { ErrandBrowser, ErrandBusy, LIMITS, NoStart, startFault, outsideText, type ActResult, type Limits, type PressResult, type TestPages } from './session.js';
 import { baseSite, siteName } from './site.js';
 import type { RunnerLike } from './runner.js';
 import { ERRAND_MAIL_LIMITS, NoErrandAddress, type ErrandLetter, type ErrandMailAccess } from '../errand-mail.js';
@@ -155,6 +155,7 @@ const TRIES = 3;
 /** What the brain is shown of a running errand (S6-A7): fixed words only, never a host or page words. */
 const PHASE: Record<string, string> = {
   'starting the browser': 'starting',
+  'starting the browser a second time': 'starting',
   'opening a page': 'reading a page',
   'reading the page': 'reading a page',
   'clicking through': 'reading a page',
@@ -304,11 +305,19 @@ export class Errand {
   private async main(): Promise<void> {
     this.o.io.save(this.record());
     this.status('starting the browser');
-    try {
-      this.session = await this.o.browser((l) => this.o.io.audit(l));
-    } catch (e) {
-      this.why ??= e instanceof ErrandBusy ? 'the browser of the errand before was still closing; ask me again in a moment' : 'the browser did not start';
-      return this.close();
+    // Two tries at most, each with a new profile: on a busy PC the first can take too long, and nothing was opened yet.
+    for (let attempt = 1; !this.session && !this.why; attempt++) {
+      const began = Date.now();
+      try {
+        this.session = await this.o.browser((l) => this.o.io.audit(l));
+      } catch (e) {
+        this.o.io.audit(`errand: the browser did not start, try ${attempt}, after ${Date.now() - began} ms (${startFault(e)})`);
+        if (attempt === 1 && e instanceof NoStart && !this.why) {
+          this.status('starting the browser a second time');
+          continue;
+        }
+        this.why ??= e instanceof ErrandBusy ? 'the browser of the errand before was still closing; ask me again in a moment' : attempt > 1 ? 'the browser on the PC did not start, and a second try did not work either' : 'the browser did not start';
+      }
     }
     if (this.why) return this.close();
     const watch = setInterval(() => this.watch(), 2000);

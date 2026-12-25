@@ -91,6 +91,9 @@ export function errandArgs(profileDir: string): string[] {
  */
 export function errandEnv(profileDir: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const tmp = join(profileDir, 'tmp');
+  // Off Windows the browser puts a socket in its temp folder ("/org.chromium.Chromium.XXXXXX/SingletonSocket"), whose whole
+  // path may be 107 characters: with a longer folder it ends at once. Then the system's own temp folder is used.
+  if (process.platform !== 'win32' && tmp.length > 60) return { ...base };
   mkdirSync(tmp, { recursive: true });
   return { ...base, TMP: tmp, TEMP: tmp, TMPDIR: tmp };
 }
@@ -151,6 +154,8 @@ export class BrowserGone extends Error {
   constructor() {
     super('the browser is closed');
   }
+  /** The first command it was asked and did not answer. */
+  command?: string;
 }
 
 export class CdpError extends Error {
@@ -211,6 +216,14 @@ export class Driver {
     return this.gone;
   }
 
+  /** How the process stands, for the log: its exit code, the signal that ended it, or that it still runs. */
+  get standing(): string {
+    if (this.child.pid === undefined) return 'never ran';
+    if (this.child.exitCode !== null) return `exit code ${this.child.exitCode}`;
+    if (this.child.signalCode !== null) return `ended by ${this.child.signalCode}`;
+    return 'process still running';
+  }
+
   /** Every event the browser sends. Returns the way to stop listening. */
   on(fn: (e: CdpEvent) => void): () => void {
     this.listeners.add(fn);
@@ -264,7 +277,7 @@ export class Driver {
     this.gone = true;
     for (const [, w] of this.waiting) {
       clearTimeout(w.timer);
-      w.fail(new BrowserGone());
+      w.fail(Object.assign(new BrowserGone(), { command: w.method }));
     }
     this.waiting.clear();
   }

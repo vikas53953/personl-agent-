@@ -138,7 +138,8 @@ export const CARD_LINES = {
 
 /** The start card (S6-E2, kind "errand"). */
 export const ERRAND_CARD = {
-  warning: 'This errand came out of a web page, mail, photo or file I just read, not only from your words. Check it before you approve.',
+  // True both when the task came from such text and when he typed every word himself while it was still in view (25 Dec).
+  warning: 'A web page, mail, photo or file I read is still part of this chat, so I ask before starting an errand. Check the task before you approve.',
   done: 'Started.',
   busy: 'Another errand is still running, so this one was not started. Send /stop to end it first.',
   failed: 'I could not start this errand, so nothing was opened. Ask me again.',

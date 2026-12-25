@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { clean } from '../agent/directives.js';
 import { escapeTags } from '../agent/claude-code-brain.js';
 import { NoBrowser, findBrowser } from '../picture.js';
 import { removeDir } from '../temp-sweep.js';
-import { BrowserGone, CdpTimeout, Driver, VIEW, accountEntries, errandArgs, errandEnv, type CdpEvent } from './driver.js';
+import { BrowserGone, CdpError, CdpTimeout, Driver, VIEW, accountEntries, errandArgs, errandEnv, type CdpEvent } from './driver.js';
 import { Guard, REFUSED, onSite, parseAddress, plainHost, type Refusal, type Resolver } from './guard.js';
 import { baseSite, loginSiteOf, siteName } from './site.js';
 import { INVISIBLE, fieldKind, finalPress, shownValue, signInPress, userStepPress, type ControlDesc, type FieldKind, type FinalReason } from './press.js';
@@ -78,6 +78,21 @@ export interface ErrandOptions {
   now?: () => number;
   /** See TestPages. */
   testPages?: TestPages;
+  /** How long the browser's first answer is waited for (START_MS). */
+  startMs?: number;
+}
+
+/**
+ * How long the browser's first answer is waited for. It has to load itself and make a new profile first: 3 to 5 s on his
+ * PC when quiet, up to 26 s when busy (measured 18 Dec), so the 20 s of an ordinary command is too short.
+ */
+export const START_MS = 40_000;
+
+/** The browser did not start. `fault`: what failed and how its process stood, in fixed words, for the log. */
+export class NoStart extends Error {
+  constructor(readonly fault: string) {
+    super('the browser did not start');
+  }
 }
 
 /** What every action answers. */
@@ -220,6 +235,19 @@ export function errandOpen(): boolean {
 
 type InPageError = { error: string; by?: string };
 
+/** What failed at the start: the command and a kind of fault, or a system error code. Never a path or the browser's own words. */
+export function startFault(e: unknown): string {
+  if (e instanceof NoStart) return e.fault;
+  if (e instanceof BrowserGone) return `ended before it answered ${e.command ?? 'anything'}`;
+  if (e instanceof CdpTimeout) return `no answer in time to ${/^[A-Za-z.]{3,60}/.exec(e.message)?.[0] ?? 'a command'}`;
+  if (e instanceof CdpError) return `refused ${/^[A-Za-z.]{3,60}/.exec(e.message)?.[0] ?? 'a command'}`;
+  if (!(e instanceof Error)) return 'unknown';
+  const code = (e as NodeJS.ErrnoException).code;
+  if (typeof code === 'string' && /^[A-Z_]{2,30}$/.test(code)) return code;
+  if (e.message === 'the browser opened no page') return e.message;
+  return /^[A-Za-z]{3,30}$/.test(e.name) ? e.name : 'Error';
+}
+
 export class ErrandBrowser {
   private readonly guard: Guard;
   private readonly limits: Limits;
@@ -290,24 +318,28 @@ export class ErrandBrowser {
     if (active) throw new ErrandBusy();
     const bin = opts.bin ?? findBrowser();
     if (!bin) throw new NoBrowser();
-    mkdirSync(opts.profileDir, { recursive: true });
-    const profile = mkdtempSync(join(opts.profileDir, 'errand-'));
+    // A whole path, always: the browser is another program and does not work from the bot's folder (Edge on Windows moves to
+    // its own at the start). The live bot's data folder is "./data", so a path as given would point somewhere else (25 Dec).
+    const under = resolve(opts.profileDir);
+    mkdirSync(under, { recursive: true });
+    const profile = mkdtempSync(join(under, 'errand-'));
     let driver: Driver;
     try {
       driver = Driver.start(bin, errandArgs(profile), errandEnv(profile));
     } catch (e) {
       removeDir(profile);
-      throw e;
+      throw new NoStart(startFault(e));
     }
     const b = new ErrandBrowser(driver, opts, profile);
     active = b;
     try {
       await b.setUp();
     } catch (e) {
+      const fault = `${startFault(e)}, ${driver.standing}`; // read before the close ends the process
       active = undefined;
       await driver.close().catch(() => undefined);
       removeDir(profile);
-      throw e instanceof BrowserGone ? new Error('the browser did not start') : e;
+      throw new NoStart(fault);
     }
     return b;
   }
@@ -319,7 +351,7 @@ export class ErrandBrowser {
       if (!this.overWhy) this.finish('the browser closed');
       if (active === this) active = undefined;
     });
-    const version = await d.send<{ userAgent: string }>('Browser.getVersion');
+    const version = await d.send<{ userAgent: string }>('Browser.getVersion', {}, undefined, this.opts.startMs ?? START_MS);
     // Choice 22: the browser says what it is, except for the word "Headless".
     this.ua = version.userAgent.replace(/HeadlessChrome/g, 'Chrome');
     await d.send('Browser.setDownloadBehavior', { behavior: 'deny' }).catch(() => undefined);
