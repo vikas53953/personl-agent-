@@ -61,9 +61,9 @@ export function searchTerms(queries: readonly string[]): string[] {
   return out.slice(0, 8);
 }
 
-const wordsOf = (text: string): string[] => text.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(stem);
+export const wordsOf = (text: string): string[] => text.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(stem);
 /** A word of his line meets a search word: the same stem, or one begins with the other when both are 3 letters or more. */
-const meets = (w: string, t: string): boolean => w === t || (w.length >= 3 && t.length >= 3 && !/^\d/.test(t) && (w.startsWith(t) || t.startsWith(w)));
+export const meets = (w: string, t: string): boolean => w === t || (w.length >= 3 && t.length >= 3 && !/^\d/.test(t) && (w.startsWith(t) || t.startsWith(w)));
 
 export const MAX_HITS = 10;
 const PER_QUERY = 5;
@@ -158,7 +158,7 @@ export function linesToForget(store: Store, words: string, before?: number, need
 }
 
 /** Every word of a sentence that says something: three letters or more, no filler word, as its stem, each once. No cap, unlike a search. */
-const matterWords = (text: string): string[] => [...new Set(text.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !STOP.has(w.toLowerCase())).map(stem))];
+export const matterWords = (text: string): string[] => [...new Set(text.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !STOP.has(w.toLowerCase())).map(stem))];
 
 /** His line holds the matter of these words: at least two of them, or the only one. */
 export function carries(line: string | undefined, words: string): boolean {

@@ -279,6 +279,40 @@ export function asksToForget(ownerText: string | undefined): boolean {
   return ASKS_TO_FORGET.test((ownerText ?? '').replace(NOT_AN_ASK, ' '));
 }
 
+/** His own words ask for it to be gone for good, not only put away. */
+const FOR_GOOD = /\b(for\s+good|for\s*ever|permanent(?:ly)?|completely|hamesha\s+ke?\s+li?ye)\b|\u0939\u092e\u0947\u0936\u093e/i;
+const ERASES = /\b(erase|delete|remove|wipe|hata\w*|mita\w*)\b|\u092e\u093f\u091f\u093e|\u0939\u091f\u093e/i;
+const FORGETS = /\b(forget|bhool\w*|bhul\w*)\b|\u092d\u0942\u0932/i;
+/**
+ * How much of a forget step he asked to have gone for good. 'all': his words only speak of erasing ("erase it for good",
+ * "forget it for good"). 'some': of forgetting and of erasing ("forget the offsite, and erase the job thing for good"):
+ * then only what the reply names as erased, and its copies.
+ */
+export function erasesFor(ownerText: string | undefined): 'all' | 'some' | 'none' {
+  const t = (ownerText ?? '').replace(NOT_AN_ASK, ' ');
+  if (FORGETS.test(t) && ERASES.test(t)) return 'some';
+  return ERASES.test(t) || (FORGETS.test(t) && FOR_GOOD.test(t)) ? 'all' : 'none';
+}
+
+/** "erase it for good": a bare ask that means something said before. Not "how do i delete a branch for good". */
+export function asksToEraseIt(ownerText: string | undefined): boolean {
+  const t = ownerText ?? '';
+  return erasesFor(t) === 'all' && FOR_GOOD.test(t) && /\b(it|that|this|them|isko|usko|ise|use|woh|yeh)\b/i.test(t) && !/\b(how|kaise)\b/i.test(t);
+}
+/** A reply that tells him something is now erased. "already gone" and "nothing to erase" are not that. */
+export function saysErased(reply: string): boolean {
+  return /\b(erased|wiped|deleted|gone)\b/i.test(reply) && !/\b(already|nothing|not|never|can'?t|couldn'?t)\b[^.\n]*\b(erased?|wiped?|deleted?|gone)\b|\balready\b/i.test(reply);
+}
+
+/** Words that ask for something back, and the ways of only asking about it. */
+const BACK = /\b(bring|get|give|put|take|have|want|need|restore|undo|recover|un-?forget)\b[^.?!\n]*\b(back|again)\b|\b(restore|recover|un-?forget)\b|\bundo\b[^.?!\n]*\b(forget|that|it)\b|\bremember\b[^.?!\n]*\bagain\b|\b(wapas|vapas|wapis|vapis)\b|\bphir\s*se\s+yaad\b|\u0935\u093e\u092a\u0938/i;
+const NOT_BACK = /\b(don'?t|do\s+not|never|won'?t|mat|nahi+n?|no\s+need)\b/i;
+const ASKS_ABOUT_BACK = /^\s*(so\s+|ok\s+|and\s+|but\s+|wait\s+)*(did|do|does|have|has|had|is|are|was|were|what|which|when|where|who|why|how|if|kya|kab|kaise|kyun)\b|\b(can|could|will|would)\s+(it|that|this|they|i)\b/i;
+/** In this very message he asks to have something back. A question about it, or about copies of it, is not that. "can you bring it back?" is. */
+export function asksToBringBack(ownerText: string | undefined): boolean {
+  return (ownerText ?? '').split(/[\n.!;]+|(?<=\?)/).some((part) => BACK.test(part) && !NOT_BACK.test(part) && !ASKS_ABOUT_BACK.test(part));
+}
+
 function activeNote(facts: Fact[], tz?: string): string {
   if (facts.length === 0) return 'What you remember about the owner: nothing yet.';
   const line = (f: Fact, i: number) => {

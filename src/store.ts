@@ -517,6 +517,90 @@ export class Store {
     return rows.map((r) => ({ id: Number(r.id), text: r.text, at: new Date(r.at) }));
   }
 
+  /** All or nothing: what `work` writes is on disk when this returns, or none of it is and the error is passed on. */
+  atOnce<T>(work: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const r = work();
+      this.db.exec('COMMIT');
+      return r;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  /** Chat rows of both sides that hold one of these pieces of text, put away or not (src/erase.ts). No pieces: every row. */
+  rowsWith(pieces: readonly string[]): { id: number; role: string; text: string }[] {
+    const like = pieces.length > 0 ? ` WHERE ${pieces.map(() => 'text LIKE ?').join(' OR ')}` : '';
+    const rows = this.db.prepare(`SELECT id, role, text FROM messages${like}`).all(...pieces.map((x) => `%${x}%`)) as unknown as { id: number; role: string; text: string }[];
+    return rows.map((r) => ({ id: Number(r.id), role: r.role, text: r.text }));
+  }
+
+  /** One chat row, deleted. */
+  deleteRow(id: number): void {
+    this.db.prepare('DELETE FROM messages WHERE id = ?').run(id);
+  }
+
+  /** One chat row with other words in place of its own. */
+  rewriteRow(id: number, text: string): void {
+    this.db.prepare('UPDATE messages SET text = ? WHERE id = ?').run(text, id);
+  }
+
+  /** The note stays, his message beside it does not. */
+  clearSaid(id: number): void {
+    this.db.prepare('UPDATE memory SET said = NULL WHERE id = ?').run(id);
+  }
+
+  /** Follow-ups (planned, sent or dropped) and log lines about something he had erased are deleted. */
+  eraseSideTexts(about: (text: string) => boolean, pieces: readonly string[]): void {
+    for (const [table, column] of [['followups', 'text'], ['audit', 'detail']] as const)
+      for (const r of this.textsOf(table, column, pieces)) if (about(r.text)) this.db.prepare(`DELETE FROM ${table} WHERE rowid = ?`).run(r.rowid);
+    // The tables of the restart work (src/work.ts), where this build has them: open-work notes, and the messages in hand.
+    const has = (t: string): boolean => this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t) !== undefined;
+    if (has('tasks')) for (const column of ['title', 'done', 'next']) for (const r of this.textsOf('tasks', column, pieces)) if (about(r.text)) this.db.prepare('DELETE FROM tasks WHERE rowid = ?').run(r.rowid);
+    if (has('work'))
+      for (const column of ['message', 'raw', 'steps', 'out'])
+        for (const r of this.textsOf('work', column, pieces)) {
+          if (!about(r.text)) continue;
+          // An answered message keeps its row (it is how the same message is known when it comes twice), without words. One still being answered keeps the message itself.
+          this.db.prepare("UPDATE work SET message = '{}', raw = NULL, steps = NULL, out = NULL WHERE rowid = ? AND status <> 'open'").run(r.rowid);
+          this.db.prepare("UPDATE work SET steps = NULL, out = NULL WHERE rowid = ? AND status = 'open'").run(r.rowid);
+        }
+  }
+
+  /** True once every change made so far is on disk, false when it is not in time. This store writes each change at once. */
+  saved(_maxMs?: number): Promise<boolean> {
+    return Promise.resolve(true);
+  }
+
+  /**
+   * Every text in every table that holds one of these pieces, whatever tables there are: how an erase is checked.
+   * Sign-ins are not read: they hold no words of the chat.
+   */
+  everyText(pieces: readonly string[]): { table: string; column: string; rowid: number; text: string; key?: string; away?: boolean }[] {
+    const out: { table: string; column: string; rowid: number; text: string; key?: string; away?: boolean }[] = [];
+    const tables = this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'logins'").all() as unknown as { name: string }[];
+    const awayIds = new Set(this.awayFacts().map((f) => f.id));
+    for (const { name } of tables) {
+      const columns = this.db.prepare(`PRAGMA table_info("${name}")`).all() as unknown as { name: string; type: string }[];
+      for (const c of columns) {
+        if (!/TEXT|^$/i.test(c.type)) continue;
+        for (const r of this.textsOf(name, c.name, pieces)) {
+          const key = name === 'kv' ? (this.db.prepare('SELECT key FROM kv WHERE rowid = ?').get(r.rowid) as { key: string }).key : undefined;
+          out.push({ table: name, column: c.name, rowid: r.rowid, text: r.text, ...(key !== undefined ? { key } : {}), ...(name === 'memory' && awayIds.has(r.rowid) ? { away: true } : {}) });
+        }
+      }
+    }
+    return out;
+  }
+
+  private textsOf(table: string, column: string, pieces: readonly string[]): { rowid: number; text: string }[] {
+    const like = pieces.length > 0 ? ` AND (${pieces.map(() => `"${column}" LIKE ?`).join(' OR ')})` : '';
+    const rows = this.db.prepare(`SELECT rowid AS rowid_, "${column}" AS text FROM "${table}" WHERE typeof("${column}") = 'text'${like}`).all(...pieces.map((x) => `%${x}%`)) as unknown as { rowid_: number; text: string }[];
+    return rows.map((r) => ({ rowid: Number(r.rowid_), text: r.text }));
+  }
+
   /** "Erase it for good": its lines are deleted. */
   eraseLinesOf(factId: number): number {
     return Number(this.db.prepare('DELETE FROM messages WHERE away_fact = ?').run(factId).changes);
