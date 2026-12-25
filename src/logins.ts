@@ -62,6 +62,8 @@ const OPEN_MAX = 3;
 
 export interface DeskOptions {
   vault: Vault;
+  /** Resolves true once what was saved is on disk, false when not within 20 s. Left out: it always is. */
+  kept?: () => Promise<boolean>;
   /** AGENT_VAULT_PAGE: the https address of docs/vault/index.html as published. Undefined: the page way is off. */
   page?: string;
   /** Sends one message (to his private chat). */
@@ -237,7 +239,9 @@ export class LoginDesk {
       return answer(LOGIN_TEXT.noVault(e instanceof VaultError ? e.message : 'the PC could not keep it'));
     }
     this.o.audit(`login saved for ${x.req.site} (secure page)`);
-    return answer(LOGIN_TEXT.saved(x.req.site), true);
+    // The page's key works once: after a restart he could not send it again. So "saved" is said once it is on disk.
+    const kept = (await this.o.kept?.()) ?? true;
+    return answer(`${LOGIN_TEXT.saved(x.req.site)}${kept ? '' : ' My PC is slow to write it down, so check /logins if it restarts in the next few minutes.'}`, true);
   }
 
   /**

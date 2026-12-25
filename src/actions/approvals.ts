@@ -58,7 +58,18 @@ function unknownLine(kind: ProposalKind): string {
  * proposal, renders the card itself, and runs the stored payload only on a tap on Approve,
  * once, within the card's life, and only while its hash still matches.
  */
+/** How long a card waits with its "set" for the disk. */
+const KEPT_MS = 20_000;
+/** How long an approved action waits for its tap to be on disk. */
+const NOTED_MS = 60_000;
+/** An approved action that waited longer than this for the disk is not done any more: he may have done it himself by now. */
+const TOO_LATE_MS = 10 * 60_000;
+
 export class Approvals {
+  /** Approved, but his tap is not on disk yet: nothing has been done, so /stop still stops it. */
+  private noting = new Set<string>();
+  /** The waits for the disk; shorter only in tests. */
+  waits = { noted: NOTED_MS, kept: KEPT_MS, tooLate: TOO_LATE_MS };
   /**
    * For each turn with a card still waiting: the place of the owner's message it answers, in the order
    * he sent them. In memory only. A card from before a restart has no place and counts as older than any.
@@ -256,9 +267,15 @@ export class Approvals {
       return this.finish(p, 'cancelled', CARD.cancelled);
     }
     if (!this.store.moveProposal(p.id, 'pending', 'executing')) return ack(CARD.toastDone);
-    this.store.audit('approval', `approved ${p.kind} ${p.id}`);
-    await ack();
-    return this.execute(p);
+    // From this very moment /stop still reaches it: also while Telegram answers the tap, and when both came in one go after a restart.
+    this.noting.add(p.id);
+    try {
+      this.store.audit('approval', `approved ${p.kind} ${p.id}`);
+      await ack();
+      return await this.execute(p);
+    } finally {
+      this.noting.delete(p.id);
+    }
   }
 
   /** Runs the stored payload once. The model is not asked anything from here to the end. */
@@ -279,6 +296,22 @@ export class Approvals {
       this.store.moveProposal(p.id, 'executing', 'failed');
       return this.finish(p, 'failed', CARD.failed);
     }
+    // His tap is on disk before anything is done with it, so a stop in between can never have the card ask, and act, a second time.
+    const tapped = Date.now();
+    if (this.store.getProposal(p.id)?.status !== 'executing') return; // his /stop came while the tap was answered
+    if (!(await this.store.saved(this.waits.noted))) {
+      // Never "not sent" here: that would be in memory only too, and after a restart the tap comes again and is acted on.
+      this.store.audit('error', `${p.kind} ${p.id}: his tap is not on disk yet, so it waits`);
+      await this.editCard(p, CARD.notSavedYet);
+      await this.store.saved();
+    }
+    if (this.store.getProposal(p.id)?.status !== 'executing') return; // his /stop came meanwhile, and the card says so
+    if (Date.now() - tapped > this.waits.tooLate) {
+      this.store.moveProposal(p.id, 'executing', 'failed');
+      await this.store.saved(); // the disk is back
+      return this.finish(p, 'failed', CARD.savedTooLate);
+    }
+    this.noting.delete(p.id); // from here on it is being done
     let res;
     try {
       res = await executor.run(p, payload, this.now());
@@ -300,14 +333,16 @@ export class Approvals {
       return this.finish(p, 'failed', line);
     }
     this.store.moveProposal(p.id, 'executing', 'sent');
+    // "Set" is said once it is on disk.
+    const kept = (p.kind !== 'reminder' && p.kind !== 'watch') || (await this.store.savedSoon(this.waits.kept)) ? '' : ` ${CARD.notKeptYet}`;
     this.store.audit('send', `${p.kind} ${p.id} done`);
     const time = formatTime(res.at, this.tz);
     if (p.kind === 'reminder') {
       // The question and the warning go: an approved reminder card reads as one plain line.
-      return this.finish(p, 'set', CARD.reminderDone, reminderSetLine(payload as ReminderPayload, this.tz));
+      return this.finish(p, 'set', CARD.reminderDone, reminderSetLine(payload as ReminderPayload, this.tz) + kept);
     }
     // A watcher's card becomes the app's own "Watching: ..." line (S5-W2), as an approved reminder card becomes "Reminder set: ...".
-    if (p.kind === 'watch') return this.finish(p, 'set', WATCH_CARD.done, res.line);
+    if (p.kind === 'watch') return this.finish(p, 'set', WATCH_CARD.done + kept, res.line === undefined ? undefined : res.line + kept);
     // S6-E3: an errand's card becomes the app's own "On it: ..." line.
     if (p.kind === 'errand') return this.finish(p, 'started', ERRAND_CARD.done, res.line);
     // S5-R1: the receipt says what is known and no more: a mail names its addresses and that its arrival is not known.
@@ -325,6 +360,9 @@ export class Approvals {
     const stopped: Proposal[] = [];
     for (const p of this.store.proposalsWith('pending')) {
       if (this.store.moveProposal(p.id, 'pending', 'cancelled')) stopped.push(p);
+    }
+    for (const p of this.store.proposalsWith('executing')) {
+      if (this.noting.has(p.id) && this.store.moveProposal(p.id, 'executing', 'cancelled')) stopped.push(p);
     }
     for (const p of stopped) await this.finish(p, 'stopped', CARD.stopped);
     return stopped.length;

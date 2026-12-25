@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { AsideDb, type AsideOptions } from './aside-db.js';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { AuditKind, Channel, ChatTurn } from './types.js';
@@ -309,8 +310,10 @@ export interface WatcherChange {
 
 export class Store {
   private db: DatabaseSync;
+  private aside: AsideDb | undefined;
 
-  constructor(path: string) {
+  /** With `aside`, the bot works on a copy in memory and a thread of its own keeps the file (src/aside-db.ts). */
+  constructor(path: string, aside?: AsideOptions) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     // Wait for another writer instead of failing at once with "database is locked".
@@ -319,6 +322,26 @@ export class Store {
     this.db.exec('PRAGMA secure_delete = ON');
     this.db.exec(SCHEMA);
     this.migrate();
+    if (aside && path !== ':memory:') {
+      this.db.close();
+      this.aside = new AsideDb(path, aside);
+      this.db = this.aside as unknown as DatabaseSync; // the part of it used here
+    }
+  }
+
+  /** Something noted is not on disk yet. */
+  get unsaved(): boolean {
+    return (this.aside?.unsaved ?? 0) > 0;
+  }
+
+  /** The same for a step that must not wait long: `maxMs` counts from when the file began to be held (src/aside-db.ts). */
+  savedSoon(maxMs: number): Promise<boolean> {
+    return this.aside ? this.aside.savedSoon(maxMs) : Promise.resolve(true);
+  }
+
+  /** Resolves true once all that was noted up to now is on disk; false when it is not within `maxMs`. Always true where each note is written at once. */
+  saved(maxMs?: number): Promise<boolean> {
+    return this.aside ? this.aside.saved(maxMs) : Promise.resolve(true);
   }
 
   /** A database file from Sprint 1 gets the new columns. Safe to run on every start. */
@@ -372,6 +395,18 @@ export class Store {
     this.db
       .prepare('INSERT INTO owner (channel, sender_id, paired_at) VALUES (?, ?, ?)')
       .run(channel, senderId, at.toISOString());
+  }
+
+  /** Changes that belong together: all of them are kept, or none. */
+  together(change: () => void): void {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      change();
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
   }
 
   /** Unpairs a channel (/disconnect whatsapp). */

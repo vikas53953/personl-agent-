@@ -91,7 +91,18 @@ const CHECK_LATE_MS = 12_000;
 /** How long the welcome may take to write before the fixed one goes. */
 const WELCOME_MS = 60_000;
 
+/** The tools whose "done" is about something kept: a reminder, a note, an alert, the brief, a skill. */
+const KEEPS = /^(set_|cancel_|save_|stop_watch$|watch$|remember$|forget|bring_back$|erase$|follow_up$|work_note$)/;
+/** How long such an answer waits for the disk, counted from when the file began to be held. */
+const KEPT_MS = 20_000;
+const NOT_SAVED_NOTE = "(His PC is slow to save this: it is done, but not on disk yet. Tell him in a few words that it is noted, and to check it if the PC restarts in the next few minutes.)";
+
 export const TEXT = {
+  /** The PC does not let the bot save (src/aside-db.ts). */
+  notSaved: 'My PC is slow to save this. I have it, but if the PC or I restart in the next few minutes, check that it is still there.',
+  diskStuck: (since: string) => `Heads up: my PC has not let me save anything since ${since}. I'm still working, but if it restarts before this clears, I could forget what is new since then.`,
+  diskPlain: 'I had trouble keeping my records, so until my next restart I save the slower, older way. Nothing for you to do.',
+  diskBack: 'My PC is saving again. Nothing was lost.',
   askCode: 'Enter the 6-digit code shown on the computer where I run.',
   paired: 'Paired. Only you can talk to me now.',
   /** S4-W1: after the line above, when the brain cannot write its own welcome. */
@@ -320,6 +331,8 @@ interface Speech {
  */
 interface Turn {
   m: InboundMessage;
+  /** The next line of this turn says something was kept, so it waits for the disk (onceKept). */
+  keeps?: boolean;
   /** Its place among his messages, in the order the line took them. Cards go by it: an older request never replaces a newer one's card. */
   seq: number;
   epoch: number;
@@ -873,6 +886,7 @@ export class App {
     }
     if (opts.logins) {
       this.logins = new LoginDesk({
+      kept: () => this.store.savedSoon(KEPT_MS),
         vault: opts.logins.vault,
         ...(opts.logins.page ? { page: opts.logins.page } : {}),
         send: (out) => this.channel.send(out),
@@ -1407,6 +1421,7 @@ export class App {
     const own = tainted
       ? { text: '', lines: /\[\[(REMIND|REMEMBER|FORGET)\b/.test(this.loud(reply.text)) ? [TEXT.taintedOff] : [], set: [], ids: [] }
       : this.applyOwnDirectives(reply.text, m.forwarded === true, m.text, m.viaTap !== true && !m.text.startsWith(VOICE_PREFIX));
+    if (own.lines.length > 0 || own.set.length > 0) this.of(m).keeps = true;
     const setByOwn = own.set;
     if (!query && !asked) {
       // M3: this reply saw his own words only, so a question in it may carry its answers as buttons (src/choices.ts).
@@ -1567,6 +1582,7 @@ export class App {
         if (lines) {
           this.store.audit('approval', 'photo or file turn: asked again without it, his own typed request is carried out directly');
           const own = this.applyOwnDirectives(lines, false, m.text, true);
+          this.of(m).keeps = true;
           // The first reply asked for a memory change and the second made none: he is told, as on the old path.
           const unkept = TAINT_DROPPED.test(wants) && !/\[\[(REMEMBER|FORGET)\b/.test(lines) ? [notKept] : [];
           const told = [...own.lines, ...unkept];
@@ -1708,6 +1724,10 @@ export class App {
     /** M11: what the chat the model reads keeps for this reply, when it is more than what is sent (the app's full "Reminder set: ..." lines). */
     stored?: string,
   ): Promise<void> {
+    if (this.of(m).keeps) {
+      this.of(m).keeps = false;
+      if (this.store.unsaved) text = await this.onceKept(text);
+    }
     const t = this.of(m);
     const web = this.feel.bubbles === true && this.feel.webBubbles === true && webBlock !== undefined;
     // Bubbles: a chat reply written from his own words goes out line by line; the history keeps it as one reply.
@@ -1969,6 +1989,7 @@ export class App {
 
   /** The owner pasted the address from the Google sign-in. Only the outcome is logged. */
   private async finishSignIn(m: InboundMessage, pasted: string, epoch: number): Promise<void> {
+    this.of(m).keeps = true;
     // S6-A1: two sign-ins can wait at once. The pasted address goes to the one whose state value it carries, never by order.
     const box = this.errandMail?.box;
     if (box?.pending()) {
@@ -2012,6 +2033,7 @@ export class App {
    * yet: then kept, unchecked, and not used until it is). Only the outcome is logged.
    */
   private async finishBoxSignIn(m: InboundMessage, pasted: string, epoch: number): Promise<void> {
+    this.of(m).keeps = true;
     const mail = this.errandMail!;
     const box = mail.box!;
     const before = mail.boxAddress();
@@ -2531,7 +2553,9 @@ export class App {
       const at = Date.now();
       const safe = /^[a-z_]{1,40}$/.test(name) ? name : 'unknown';
       try {
-        return await call(name, a);
+        const said = await call(name, a);
+        // "Done" is answered once it is on disk (src/aside-db.ts). Only this step waits.
+        return !KEEPS.test(name) || (await this.store.savedSoon(KEPT_MS)) ? said : `${said} ${NOT_SAVED_NOTE}`;
       } finally {
         this.store.audit('job', `hands tool ${safe}: asked ${runAt ? at - runAt : -1} ms into the run, answered after ${Date.now() - at} ms`);
       }
@@ -2951,6 +2975,8 @@ export class App {
                 stillTyping();
                 if (said === 'approved' && live()) {
                   if (v.kind === 'look') read = true;
+                  else if (!(await this.store.saved(30_000))) return { allow: false, message: 'The app could not note his tap, so it was not done. Stop and say that he can ask again.' };
+                  if (!live()) return { allow: false, message: 'He stopped this. Do nothing more.' }; // during that wait
                   approved.push(actionWords(tool, picked.name));
                   this.store.audit('app', `${picked.label} ${tool}: approved by his tap`);
                   return { allow: true };
@@ -3913,6 +3939,7 @@ export class App {
         if (!record && this.store.getKv(ERRAND_KEY) === kept) this.store.deleteKv(ERRAND_KEY);
         if (record) this.store.setKv(ERRAND_KEY, (kept = JSON.stringify(record)));
       },
+      saved: () => this.store.saved(60_000),
     };
     // An errand asked for while the one before still closes waits for its close (its browser is one at a time).
     const before = this.errandClosing;
@@ -4140,7 +4167,13 @@ export class App {
     });
   }
 
+  /** A line that says something was set, kept or forgotten goes out once that is on disk, or says that it is not yet. Only this turn waits. */
+  private async onceKept(text: string): Promise<string> {
+    return (await this.store.savedSoon(KEPT_MS)) ? text : `${text}\n${TEXT.notSaved}`;
+  }
+
   private async command(m: InboundMessage, text: string, epoch: number): Promise<void> {
+    this.of(m).keeps = true;
     const [first = '', ...args] = text.toLowerCase().split(/\s+/);
     const name = first.replace(/@\w+$/, ''); // Telegram adds the bot's name to a tapped command
     const known = ['/help', '/start', '/reminders', '/brief', '/budget', '/log', '/memory', '/connect', '/disconnect', '/pending', '/status', '/link', '/pair', '/here', '/voice', '/followups', '/watchers', '/logins', '/errandmail', ...(this.skillsOn ? ['/skills'] : [])];
@@ -4372,6 +4405,7 @@ export class App {
       // He is the owner from this moment: what he sends while the line below is on its way must count as "he wrote".
       const at = { epoch: this.epoch, seq: this.ownerSeq };
       if (this.welcomeOn) this.armWelcome();
+      this.of(m).keeps = true;
       await this.send(m, TEXT.paired);
       if (this.welcomeOn) this.welcome(m, at);
       return;
@@ -4865,6 +4899,10 @@ export class App {
   }
 
   private async send(m: InboundMessage, text: string): Promise<void> {
+    if (this.of(m).keeps) {
+      this.of(m).keeps = false;
+      if (this.store.unsaved) text = await this.onceKept(text);
+    }
     // M2-9: the answer to a line that had to wait quotes that line.
     const t = this.of(m);
     const quote = t.quoting ? { replyTo: t.quoting } : {};
