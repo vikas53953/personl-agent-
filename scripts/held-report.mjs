@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 const AROUND_MS = 100_000;
 /** Lines that say what the bot was doing with the PC. Numbers and fixed words only. */
-const OURS = /^(temp: |picture: |process: |hands process: |app process: |restart: )/;
+const OURS = /^(player held: |temp: |picture: |process: |hands process: |app process: |restart: )/;
 const [first, ...rest] = process.argv.slice(2);
 
 if (first === '--live') {
@@ -25,14 +25,14 @@ if (first === '--live') {
         .split('\n')
         .map((l) => /^(\d{4}-\d\d-\d\dT\S+) (\w+) (.*)$/.exec(l))
         .filter(Boolean)
-        .map((m) => ({ at: Date.parse(m[1]), kind: m[2], detail: m[3] }));
+        .map((m) => (m[2] === 'player' ? { at: Date.parse(m[1]), kind: 'job', detail: `player ${m[3]}` } : { at: Date.parse(m[1]), kind: m[2], detail: m[3] }));
       const holds = rows.filter((r) => r.kind === 'job' && r.detail.startsWith('held: '));
       if (holds.length === 0) continue;
       console.log(`\n${f} (log begins ${new Date(rows[0].at).toISOString()})`);
       for (const h of holds) {
         held++;
         const ms = Number(/for (\d+) ms/.exec(h.detail)?.[1] ?? 0);
-        console.log(`  HELD ${ms} ms, from ${((h.at - ms - rows[0].at) / 1000).toFixed(1)} s to ${((h.at - rows[0].at) / 1000).toFixed(1)} s after the log begins`);
+        console.log(`  ${h.detail}\n  HELD ${ms} ms, from ${((h.at - ms - rows[0].at) / 1000).toFixed(1)} s to ${((h.at - rows[0].at) / 1000).toFixed(1)} s after the log begins`);
         for (const r of rows) {
           if (r.kind !== 'job' || !OURS.test(r.detail) || Math.abs(r.at - h.at) > Math.max(AROUND_MS, ms + 10_000)) continue;
           console.log(`    ${((r.at - h.at) / 1000).toFixed(1)} s  ${r.detail}`);
