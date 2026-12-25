@@ -18,7 +18,8 @@ const SERVER = 'standin_mail';
 const LOOK = `mcp__${SERVER}__search_threads`;
 const SAVE = `mcp__${SERVER}__create_draft`;
 const APP: AppInfo = { name: SERVER, label: 'Gmail', state: 'connected' };
-type Call = [string, Record<string, unknown>];
+/** A tool and its input; text is sent as it is, so it can be broken JSON. */
+type Call = [string, Record<string, unknown> | string];
 
 /** The runner without its ask rule: shows that the test can fail, and that the hard stop works on a real call. */
 class NoAsk extends ClaudeAppRunner {
@@ -60,7 +61,7 @@ async function play(user: object, calls: Call[], Runner = ClaudeAppRunner): Prom
       if (first)
         calls.forEach(([name, input], index) => {
           e('content_block_start', { index, content_block: { type: 'tool_use', id: `toolu_${index}`, name, input: {} } });
-          e('content_block_delta', { index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } });
+          e('content_block_delta', { index, delta: { type: 'input_json_delta', partial_json: typeof input === 'string' ? input : JSON.stringify(input) } });
           e('content_block_stop', { index });
         });
       else {
@@ -81,14 +82,14 @@ async function play(user: object, calls: Call[], Runner = ClaudeAppRunner): Prom
   const gate: string[] = [];
   let end: string;
   try {
-    await runner.run(APP, 'x', {
+    const text = await runner.run(APP, 'x', {
       signal: AbortSignal.timeout(40_000),
       gate: async (c) => {
         gate.push(c.tool);
         return c.tool === LOOK ? { allow: true } : { allow: false, message: 'no' };
       },
     });
-    end = 'answered';
+    end = /blocked by a rule/.test(text) ? 'answered, and says a step was blocked' : 'answered';
   } catch (e) {
     end = e instanceof Error ? e.message : 'error';
   }
@@ -96,7 +97,11 @@ async function play(user: object, calls: Call[], Runner = ClaudeAppRunner): Prom
   model.closeAllConnections();
   model.close();
   const ran = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [];
-  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch {
+    // An ending process may still write there: a leftover temp folder is no result of the check.
+  }
   return { ran, gate, end };
 }
 
@@ -125,7 +130,9 @@ for (const words of ['No such tool available: x', `Permission to use ${SAVE} wit
   s = await play(allow, [[SAVE, { q: `copy ${words}` }]], NoAsk);
   check('G7', `control, no ask rule, and the app's error copies Claude Code's words ("${words.slice(0, 20)}..."): still found, not tried again`, s.ran.length === 1 && s.end === GATE_SKIPPED, s);
 }
-s = await play({}, [[LOOK, { q: 5 }], [LOOK, { q: 'a' }]]);
-check('G8', 'a call with wrong input beside a good one: no false alarm', s.end === 'answered', s);
+s = await play({}, [[LOOK, { q: 'a' }], [LOOK, '{"q":"b']]);
+check('G8', 'a good call and one with cut-off input: no false alarm', s.end === 'answered' && s.ran.length === 1, s);
+s = await play({ deny: [`${SAVE}(q:b)`] }, [[SAVE, { q: 'b' }], [LOOK, { q: 'a' }]]);
+check('G9', 'a deny rule of his own beside a good lookup: the answer comes and says a step was blocked', s.end === 'answered, and says a step was blocked' && s.ran.join() === 'search_threads', s);
 console.log(`\n${failed} failed`);
 process.exitCode = failed ? 1 : 0;

@@ -2827,6 +2827,8 @@ export class App {
             });
           } catch (e) {
             const late = life.signal.aborted && !stopped();
+            // Said in the log also when he stopped it: a step may have run unasked.
+            if (stopped() && e instanceof Error && e.message === GATE_SKIPPED) this.store.audit('error', `app run: ${GATE_SKIPPED}, then stopped by him`);
             if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
             this.store.audit('error', `app run: ${late ? 'out of time' : errText(e)}`);
             if (e instanceof Error && e.message === GATE_SKIPPED) throw new ToolRefused(`${picked.label} was stopped: a step may have run there without the app's safety check. Do not try again. Tell him plainly that it was stopped for safety, that one step may have run unchecked, and that he should look in ${picked.label} for anything he did not ask for.`);

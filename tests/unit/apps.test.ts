@@ -667,6 +667,11 @@ test('AP-31: a call his own settings deny is reported as blocked, not as run unc
   const marked = (meta: object, content: string) => { const [a, b] = lines(true, content); return last([a!, JSON.stringify({ ...(JSON.parse(b!) as object), tool_result_meta: [{ id: '1', ...meta }] })]); };
   assert.equal(marked({ non_execution_kind: 'permission-rule', refused_by: 'rule' }, 'other words'), 'blocked');
   assert.equal(marked({ call_ended: 'target_unavailable' }, 'other words'), undefined);
+  assert.equal(marked({ non_execution_kind: 'permission-rule' }, 'other words'), undefined, 'a refusal that is no rule of his is not called one');
+  // "interrupted": nobody knows whether it ran, so it counts as run, unless the mark says it had not started. Broken input never runs.
+  assert.equal(marked({ non_execution_kind: 'interrupted' }, 'other words'), 'skipped');
+  assert.equal(marked({ non_execution_kind: 'interrupted', call_ended: 'not_started' }, 'other words'), undefined);
+  assert.equal(marked({ input_invalid: true, remedy: {} }, 'other words'), undefined);
   // The call ran and the app's own error copies Claude Code's words: the mark decides, so it is still found.
   const ran = { mcp_error_source: 'downstream_error', permission_decision: { decision: 'accept' } };
   for (const t of [words, 'No such tool available: x', 'InputValidationError: x']) assert.equal(marked(ran, t), 'skipped', t);
@@ -703,4 +708,14 @@ test('AP-32: a blocked call does not hide another that ran unasked, and an unask
   assert.equal(await play([use('1'), use('2'), no], 100), APP_BLOCKED);
   assert.equal(await play([use('1'), use('2'), no, got('2', 'saved', false)], 100), GATE_SKIPPED);
   assert.equal(await play([use('1')], 60_000, AbortSignal.timeout(4_000)), GATE_SKIPPED);
+  // A card waits for his tap (asked, no result yet) and another call stands behind it in line: no alarm, however long it waits.
+  const w = gateWatch(30);
+  w.line(use('1'));
+  w.line(use('2'));
+  assert.equal(await w.asked(T, '1'), true);
+  await new Promise((r) => setTimeout(r, 2_100));
+  assert.equal(w.open(), false);
+  w.line(got('1', 'saved', false));
+  await new Promise((r) => setTimeout(r, 2_100));
+  assert.equal(w.open(), true, 'now nothing stands before the second one');
 });

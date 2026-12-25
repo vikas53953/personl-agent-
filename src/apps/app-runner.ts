@@ -170,7 +170,7 @@ export function gateWatch(waitMs = CALL_SEEN_MS): GateWatch {
       }
       if (!Array.isArray(o.message?.content)) return undefined;
       lastAt = Date.now();
-      const metas = (Array.isArray(o.tool_result_meta) ? o.tool_result_meta : []) as { id?: unknown; non_execution_kind?: unknown; refused_by?: unknown; call_ended?: unknown }[];
+      const metas = (Array.isArray(o.tool_result_meta) ? o.tool_result_meta : []) as { id?: unknown; non_execution_kind?: unknown; refused_by?: unknown; call_ended?: unknown; input_invalid?: unknown }[];
       let said: 'skipped' | 'blocked' | undefined;
       for (const b of o.message.content as { type?: string; id?: unknown; name?: unknown; tool_use_id?: unknown; is_error?: unknown; content?: unknown }[]) {
         if (o.type === 'assistant' && b?.type === 'tool_use' && typeof b.id === 'string' && typeof b.name === 'string') {
@@ -185,7 +185,13 @@ export function gateWatch(waitMs = CALL_SEEN_MS): GateWatch {
           const meta = metas.find((x) => x?.id === b.tool_use_id);
           if (meta) {
             if (meta.non_execution_kind === 'permission-rule' && meta.refused_by === 'rule') said ??= 'blocked';
-            else if (meta.non_execution_kind === undefined && meta.call_ended !== 'target_unavailable') said = 'skipped';
+            // "interrupted" says only that nobody knows whether it ran, unless the mark also says it had not started.
+            else if (
+              meta.input_invalid !== true &&
+              !['target_unavailable', 'not_started', 'stopped_before_run'].includes(String(meta.call_ended)) &&
+              (meta.non_execution_kind === undefined || meta.non_execution_kind === 'interrupted')
+            )
+              said = 'skipped';
             continue;
           }
           const text = b.is_error === true && typeof b.content === 'string' ? b.content.replace(/^<tool_use_error>(Error: )?/, '') : '';
@@ -472,7 +478,7 @@ export class ClaudeAppRunner implements AppRunner {
           const parsed = resultOf(out);
           const text = (parsed?.result ?? '').trim();
           if (!parsed || parsed.is_error || !text) throw new Error('the app runner failed'); // never carry model text into logs
-          return text;
+          return blocked ? `${text}\n(One step of this was blocked by a rule in his own Claude Code settings and did not run.)` : text;
         } catch (e) {
           throw bad || seen.open() ? new Error(GATE_SKIPPED) : e;
         } finally {
