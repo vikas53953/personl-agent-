@@ -1,0 +1,94 @@
+# Lint and security scan for every push, on every branch (the lanes work on pushed branches, not on pull requests).
+#
+# REPORT ONLY: no finding fails a job. Each job writes what it found to the run's summary page. A job goes red only
+# when the scanner itself could not run, so that "not run" is never read as "nothing found".
+# This repository is public, and so are these logs: the secret scan hides the text of anything it finds.
+# Free tools, no account and no key: ESLint, gitleaks, npm audit, CodeQL. No AI runs here.
+name: Lint and security scan
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            tools/lint/package-lock.json
+      - run: npm ci
+      - run: npm run lint:install
+      # ESLint ends with 0 for warnings, and every rule is a warning. 2 means it could not run: that fails the job.
+      - name: Lint src and tests
+        run: npm run lint -- --format json --output-file "$RUNNER_TEMP/lint.json"
+      - name: Summary
+        if: always()
+        run: node tools/report.mjs lint "$RUNNER_TEMP/lint.json"
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the whole history of every branch, not only the newest commit
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      # Built from source at a fixed version; Go checks the download against its public checksum record.
+      - name: Install gitleaks
+        run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
+      - name: Scan the history
+        run: |
+          "$(go env GOPATH)/bin/gitleaks" git --redact=100 --no-banner --exit-code 0 \
+            --log-opts="--all" --report-format json --report-path "$RUNNER_TEMP/secrets.json" .
+      - name: Summary
+        if: always()
+        run: node tools/report.mjs secrets "$RUNNER_TEMP/secrets.json"
+
+  packages:
+    name: Package scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Reads package-lock.json only: nothing is installed. npm audit ends with 1 when it finds something; the
+      # summary step decides what to show, and "|| true" keeps a finding from failing the job.
+      - name: Check packages against known weaknesses
+        run: npm audit --package-lock-only --json > "$RUNNER_TEMP/audit.json" || true
+      - name: Summary
+        if: always()
+        run: node tools/report.mjs deps "$RUNNER_TEMP/audit.json"
+
+  code:
+    name: Code scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # results go to the repository's Security tab, not into the public log
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+          queries: security-extended
+          config: |
+            paths:
+              - src
+              - scripts
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: jigri

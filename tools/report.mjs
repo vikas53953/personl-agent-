@@ -1,0 +1,86 @@
+// Turns a scanner's JSON result into a short summary: printed, and added to the run's summary page on GitHub.
+// Usage: node tools/report.mjs <lint|deps|secrets> <result.json>
+// Report only: a finding never changes the exit code. The one failure is a result that is missing or unreadable,
+// because that means the scan did not run. It never prints the text of a secret.
+import fs from 'node:fs';
+import path from 'node:path';
+
+const [kind, file] = process.argv.slice(2);
+const lines = [];
+const say = (s = '') => lines.push(s);
+
+function read() {
+  try {
+    const text = fs.readFileSync(file, 'utf8').trim();
+    return text ? JSON.parse(text) : null;
+  } catch {
+    return null;
+  }
+}
+
+function table(head, rows) {
+  say(`| ${head.join(' | ')} |`);
+  say(`| ${head.map(() => '---').join(' | ')} |`);
+  for (const r of rows) say(`| ${r.join(' | ')} |`);
+  say();
+}
+
+const top = (counts, n = 15) => Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, n);
+const rel = (p) => path.relative(process.cwd(), p).split(path.sep).join('/');
+const data = read();
+
+if (data === null) {
+  say(`## ${kind}: NOT RUN`);
+  say(`No readable result at \`${file}\`. Read this as "not run", never as "nothing found".`);
+} else if (kind === 'lint') {
+  const byRule = {};
+  const byFile = {};
+  let total = 0;
+  let broken = 0;
+  for (const f of data) {
+    for (const m of f.messages) {
+      total++;
+      if (m.fatal) broken++;
+      const rule = m.ruleId ?? 'file could not be read';
+      byRule[rule] = (byRule[rule] ?? 0) + 1;
+      byFile[rel(f.filePath)] = (byFile[rel(f.filePath)] ?? 0) + 1;
+    }
+  }
+  say(`## Lint: ${total} finding${total === 1 ? '' : 's'} in ${data.length} files`);
+  if (broken) say(`${broken} of them are files the linter could not read at all.`);
+  if (total) {
+    table(['Rule', 'Count'], top(byRule, 30));
+    table(['File', 'Count'], top(byFile));
+  }
+} else if (kind === 'deps') {
+  const v = data.metadata?.vulnerabilities ?? {};
+  const total = v.total ?? 0;
+  say(`## Packages: ${total} with a known weakness`);
+  say(`Critical ${v.critical ?? 0}, high ${v.high ?? 0}, moderate ${v.moderate ?? 0}, low ${v.low ?? 0}. ` +
+    `Checked ${data.metadata?.dependencies?.total ?? '?'} packages from package-lock.json.`);
+  say();
+  const rows = Object.values(data.vulnerabilities ?? {}).map((x) => [
+    x.name, x.severity, x.isDirect ? 'ours' : 'pulled in by another package', x.fixAvailable ? 'yes' : 'no',
+  ]);
+  if (rows.length) table(['Package', 'Severity', 'Whose', 'Fix available'], rows);
+  if (data.error) say(`The check itself reported a problem: ${data.error.summary ?? data.error.code ?? 'unknown'}. Read this as "not run".`);
+} else if (kind === 'secrets') {
+  say(`## Secrets: ${data.length} possible key${data.length === 1 ? '' : 's'} in the history`);
+  if (data.length) {
+    say('The text of each one is hidden on purpose. This repository is public: treat a real one as leaked and change it.');
+    say();
+    const seen = {};
+    for (const x of data) {
+      const k = `${x.RuleID} | ${x.File} | ${String(x.Commit ?? '').slice(0, 7)}`;
+      seen[k] = (seen[k] ?? 0) + 1;
+    }
+    table(['Kind', 'File', 'Commit', 'Count'], top(seen, 50).map(([k, n]) => [...k.split(' | '), n]));
+  }
+} else {
+  say(`Unknown report kind: ${kind}`);
+}
+
+const out = lines.join('\n') + '\n';
+process.stdout.write(out);
+if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out);
+if (data === null || (kind === 'deps' && data.error) || !['lint', 'deps', 'secrets'].includes(kind)) process.exitCode = 1;
