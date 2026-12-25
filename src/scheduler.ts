@@ -6,7 +6,7 @@ import type { GoogleAuth } from './google/oauth.js';
 import { googleBrief, type GoogleBrief } from './google/brief.js';
 import type { Brief, BriefWriter } from './brief.js';
 import { deliveryChannel } from './channels/whatsapp/service.js';
-import { ONE_MESSAGE, dropFired, expireFired, expireUndo, firedButtons, newToken, noteFired, noteFiredMessage } from './reminder-taps.js';
+import { ONE_MESSAGE, aboutKey, dropFired, expireFired, expireUndo, firedButtons, newToken, noteFired, noteFiredMessage } from './reminder-taps.js';
 import type { Friend } from './followups.js';
 import type { Watchers } from './watchers.js';
 import type { Receipts } from './receipts.js';
@@ -231,8 +231,10 @@ export class Scheduler {
       this.store.deleteKv(`held:${job.id}`);
       this.store.deleteKv(going);
       this.going.delete(sentKey);
-      if (job.repeat === 'none') this.store.deleteJob(job.id);
-      else this.store.setJobDue(job.id, nextDue(job.dueAt, job.repeat, this.tz, now));
+      if (job.repeat === 'none') {
+        this.store.deleteJob(job.id);
+        this.store.deleteKv(aboutKey(job.id));
+      } else this.store.setJobDue(job.id, nextDue(job.dueAt, job.repeat, this.tz, now));
       this.sent.delete(sentKey);
       this.tried.delete(sentKey);
     }
@@ -244,17 +246,18 @@ export class Scheduler {
    * this, and a repeating one fires many times, so each firing gets its own name.
    */
   private async remind(owner: string, text: string, job: Job, now: Date): Promise<void> {
+    const about = this.store.getKv(aboutKey(job.id));
     // A text too long for one message goes out as before: buttons can only sit under one message.
     if (!this.opts.buttons || text.length > ONE_MESSAGE) {
-      await this.send(owner, text);
+      await this.send(owner, text, text, undefined, { about });
       return;
     }
     const token = newToken();
     // Written before it goes out, so a tap can never arrive ahead of its record.
-    noteFired(this.store, token, { text: job.text, shown: text, at: now.getTime(), urgent: job.urgent, ...(job.outside ? { outside: true } : {}), state: 'open' });
+    noteFired(this.store, token, { text: job.text, shown: text, at: now.getTime(), urgent: job.urgent, ...(job.outside ? { outside: true } : {}), ...(about ? { about } : {}), state: 'open' });
     let went: { channel: Channel; id: string | undefined; buttons: boolean };
     try {
-      went = await this.send(owner, text, text, firedButtons(token));
+      went = await this.send(owner, text, text, firedButtons(token), { about });
     } catch (e) {
       dropFired(this.store, token);
       throw e;
@@ -439,7 +442,7 @@ export class Scheduler {
    * `rows` are buttons for Telegram only: on any other channel the message goes out without them.
    * Returns where it went, the id of the message there, and whether it carried the buttons.
    * `how` (Sprint 5, a watcher's lines): `outside` keeps it in the chat marked as written from text he did not
-   * write (law 4), `sources` says the text is the app's own Sources block, `unkept` leaves it out of the chat.
+   * write (law 4), `sources` says the text is the app's own Sources block, `unkept` leaves it out of the chat, `about` is his Telegram message it answers.
    */
   private async send(
     owner: string,
@@ -447,7 +450,7 @@ export class Scheduler {
     kept = text,
     rows?: Button[][],
     /** How it is kept; `true` alone means written from outside text. */
-    mark: { outside?: boolean; sources?: boolean; unkept?: boolean } | boolean = {},
+    mark: { outside?: boolean; sources?: boolean; unkept?: boolean; about?: string } | boolean = {},
   ): Promise<{ channel: Channel; id: string | undefined; buttons: boolean }> {
     const how = typeof mark === 'boolean' ? { outside: mark } : mark;
     let channel = this.channel.channel;
@@ -467,7 +470,7 @@ export class Scheduler {
       }
     }
     const buttons = !sent && channel === 'telegram' && rows !== undefined;
-    if (!sent) id = await this.channel.send({ channel, to, text, ...(buttons ? { buttonRows: rows } : {}), ...(how.sources ? { sources: true } : {}) });
+    if (!sent) id = await this.channel.send({ channel, to, text, ...(buttons ? { buttonRows: rows } : {}), ...(how.about && channel === 'telegram' ? { replyTo: how.about } : {}), ...(how.sources ? { sources: true } : {}) });
     try {
       if (!how.unkept) this.store.addMessage(channel, { role: 'assistant', text: kept, ...(how.outside ? { tainted: true } : {}) }, this.now());
     } catch {
