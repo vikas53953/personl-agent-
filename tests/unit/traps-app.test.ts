@@ -285,7 +285,7 @@ test('A7 after a brief time change the tool answer states when today\'s brief co
   });
   await s.app.enqueue(msg(OWNER, 'send my morning brief at 7:20 from now on'));
   await s.app.idle();
-  assert.match(answer, /comes at 07:20 today if there is anything to tell him/);
+  assert.match(answer, /comes at 07:20 today only if there is something to tell him by then. You cannot know that now/);
 });
 
 test('A7b a morning with nothing to tell sent no brief, and the tool answer says so: he is never told it already went out', async () => {
@@ -347,6 +347,9 @@ test('A9 a brief time change is confirmed once: the app line is left out when th
   assert.equal(saysBriefTime('done, 18am', 'Morning brief: 08:00.'), false);
   assert.equal(saysBriefTime('7:20 it is', 'Morning brief: 07:20, weather for Delhi.'), false);
   assert.equal(saysBriefTime('', 'Morning brief: 07:20.'), false);
+  assert.equal(saysBriefTime('done, no more 7:30 wake-up calls from me', 'Morning brief: off.'), true);
+  assert.equal(saysBriefTime('band kar diya', 'Morning brief: off.'), true);
+  for (const no of ['done', '']) assert.equal(saysBriefTime(no, 'Morning brief: off.'), false);
 
   const s = await setup('2026-12-18T01:31:00Z', { ...LIVE, poke: true }); // 7:01 am IST
   s.brain.trap = 'YES';

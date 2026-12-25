@@ -17,7 +17,7 @@ import { asksToKeep, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS 
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { BRIEF_EMPTY, DEFAULT_BRIEF } from './scheduler.js';
-import { dayKey, formatWhen, localIso, namesDay, saysTime, shortWhen, wall } from './time.js';
+import { dayKey, formatWhen, localIso, namesDay, saysTime, shortWhen, wall, withoutPastDates } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type HeldSignIn, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
 import { daysIn, eventsText, listEvents, parseDay, MAX_RANGE_DAYS, type Day } from './google/calendar.js';
@@ -3136,10 +3136,10 @@ export class App {
             const [bh = 0, bm = 0] = at.split(':').map(Number);
             const gone = this.store.getKv('brief_last') === dayKey(this.now(), this.tz);
             const empty = gone && this.store.getKv(BRIEF_EMPTY) === this.store.getKv('brief_last');
-            today = empty ? ' Fact: there was nothing to put in today\'s brief, so none was sent; the new time starts tomorrow.' : gone ? ' Fact: today\'s brief has already gone out, so the new time starts tomorrow.' : w.h * 60 + w.mi < bh * 60 + bm ? ` Fact: today's brief has not gone out yet and comes at ${at} today if there is anything to tell him; on a morning with nothing to tell, none is sent.` : w.h < 12 ? ' Fact: today\'s brief has not gone out yet and that time has passed, so it comes in the next few minutes if there is anything to tell him.' : ' Fact: it is past noon, so the next brief is tomorrow at the new time.';
+            today = empty ? ' Fact: there was nothing to put in today\'s brief, so none was sent; the new time starts tomorrow.' : gone ? ' Fact: today\'s brief has already gone out, so the new time starts tomorrow.' : w.h * 60 + w.mi < bh * 60 + bm ? ` Fact: today's brief has not gone out yet and comes at ${at} today only if there is something to tell him by then. You cannot know that now, so do not tell him today's is coming.` : w.h < 12 ? ' Fact: today\'s brief has not gone out yet and that time has passed, so it comes in the next few minutes only if there is something to tell him. You cannot know that now, so do not tell him today\'s is coming.' : ' Fact: it is past noon, so the next brief is tomorrow at the new time.';
           }
-          const once = this.feel.poke && at && at !== 'off' && !place;
-          return `${once ? `Changed: his morning brief now comes at ${at}. Tell him in a few words of your own, with the time in them; the app adds nothing under your reply then.` : `Changed. The app shows him this line under your reply, so do not repeat it: ${line}`}${today}`;
+          const once = this.feel.poke && at && !place;
+          return `${once ? `Changed: his morning brief ${at === 'off' ? 'is off now' : `now comes at ${at}`}. Tell him in a few words of your own, ${at === 'off' ? 'that say it is off' : 'with the time in them'}; the app adds nothing under your reply then.` : `Changed. The app shows him this line under your reply, so do not repeat it: ${line}`}${today}`;
         }
         case 'set_trap': {
           const traps = this.traps;
@@ -3724,7 +3724,7 @@ export class App {
         continue;
       }
       const plain = alone && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(now, this.tz);
-      if (plain && saysTime(text, r.at, this.tz, now) && !namesDay(text)) continue;
+      if (plain && saysTime(text, r.at, this.tz, now) && !namesDay(withoutPastDates(text, r.at, this.tz, now))) continue;
       const rest = line.slice(line.indexOf(formatWhen(r.at, this.tz)) + formatWhen(r.at, this.tz).length);
       // The reply named a day beside the right time ("9am this morning, thursday"): the app's line says the day too, so it reads as an answer and not a stray time.
       const when = plain && saysTime(text, r.at, this.tz, now) ? `today, ${shortWhen(r.at, now, this.tz)}` : shortWhen(r.at, now, this.tz);
@@ -4808,9 +4808,10 @@ export function readTraps(text: string): AskedTrap[] {
 
 /**
  * True when `line` is the app's own "Morning brief: HH:MM." and the reply already says that time ("7:20", "07:20",
- * "7.20", and for a full hour "8am", "8 baje", "8 बजे").
+ * "7.20", and for a full hour "8am", "8 baje", "8 बजे"), or is "Morning brief: off." and the reply says so ("done, no more 7:30 calls").
  */
 export function saysBriefTime(reply: string, line: string): boolean {
+  if (line === 'Morning brief: off.') return /\b(?:off|no more|no brief|stopped|won'?t|band|nahi|nahin)\b|बंद|नहीं/i.test(reply);
   const m = /^Morning brief: (\d{2}):(\d{2})\.$/.exec(line);
   if (!m || reply.trim() === '') return false;
   const h = String(Number(m[1]));

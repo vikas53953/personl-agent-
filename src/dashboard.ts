@@ -262,13 +262,13 @@ export class Dashboard {
       this.store.audit('job', `brief: written by the model as text (${!draw ? 'no browser to draw with' : !html ? 'no page given' : 'page too long'})`);
       return { caption, text, how: 'text' };
     }
+    const began = Date.now();
     try {
-      const began = Date.now();
       const png = await within(DRAW_MS, signal, (s) => draw(html, DASH_SIZE.width, DASH_SIZE.height, s));
       this.store.audit('job', `brief: picture drawn in ${Date.now() - began} ms from a page of ${html.length} chars`);
       return { caption, text, png, how: 'picture' };
     } catch (e) {
-      this.store.audit('error', `brief: picture not drawn (${e instanceof Error ? e.name : 'error'}), sent as text`);
+      this.store.audit('error', `brief: picture not drawn (${e instanceof Error ? e.name : 'error'} after ${Date.now() - began} ms), sent as text`);
       return { caption, text, how: 'text' };
     }
   }
