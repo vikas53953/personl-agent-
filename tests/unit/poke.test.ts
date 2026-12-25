@@ -252,6 +252,10 @@ test('P-8c: with the time it is now, a bare 12 hour time counts when it is the n
   assert.equal(saysTime('done, 5:00 in the morning', at('2026-12-25T17:00'), TZ, at('2026-12-25T13:00')), false);
   assert.equal(saysTime('raat ko 2 baje', at('2026-12-25T14:00'), TZ, at('2026-12-25T11:00')), false);
   assert.equal(saysTime('done, 11:50 tonight, early', at('2026-12-25T23:50'), TZ, at('2026-12-25T10:00')), false);
+  // Chat 126, 25 Dec: "no." for number is not a "no".
+  const seven = at('2026-12-25T19:00');
+  for (const ok of ['done, 7pm\nit\'s the Rs 340 parking receipt from city centre, no. 88213, so keep the photo handy', 'done, 7pm\nreceipt no. 12 is in the photo']) assert.equal(saysTime(ok, seven, TZ, at('2026-12-25T13:00')), true, ok);
+  for (const no of ['done, 7pm\nno. 6 is better', 'done, 7pm\nwait no, 830 it is', 'done, 7pm\nwait no 830 it is', 'done, 7pm\nno 730pm']) assert.equal(saysTime(no, seven, TZ, at('2026-12-25T13:00')), false, no);
   // The word must stand at the time: elsewhere it says nothing about which 9:00 is meant.
   for (const no of ['done, 9:00. sleep well tonight', '9:00 pe yaad dila dunga, raat ko achhe se so jao', 'set for 9:00. good night', 'set for 9:00, so you have it before the evening party']) {
     assert.equal(saysTime(no, at('2026-12-25T21:00'), TZ, at('2026-12-25T01:30')), false, no);
