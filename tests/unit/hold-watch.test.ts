@@ -9,7 +9,7 @@ import { Worker } from 'node:worker_threads';
 import { watchHolds } from '../../src/hold-watch.js';
 
 const rest = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const nums = (line: string) => /for (\d+) ms \(own work (\d+) ms, another thread stood still (\d+) ms, slowest steps: (.+); the PC was \d+ % busy, \d+ MB of memory free; requests being worked on: 3\)$/.exec(line)!;
+const nums = (line: string) => /for (\d+) ms \(own work (\d+) ms, another thread stood still (\d+) ms, slowest steps: (.+); the PC was \d+ % busy, \d+ MB of memory free, \d+ ms clearing up memory, \d+ pieces of memory fetched; requests being worked on: 3\)$/.exec(line)!;
 
 test('HW-1: a wait, own work and a slow database step are told apart, and files and database still work', async () => {
   const lines: string[] = [];

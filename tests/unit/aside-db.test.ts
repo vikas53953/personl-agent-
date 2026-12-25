@@ -150,7 +150,7 @@ test('JIG-117 c: killed while the file is held, the bot finds the state of the m
     `import { Store } from ${JSON.stringify(new URL('../../src/store.js', import.meta.url).href)};
 const s = new Store(process.argv[2], {});
 let i = 0;
-setInterval(() => { i++; s.together(() => { s.setKv('one', String(i)); s.setKv('two', String(i)); }); if (i === 20) process.stdout.write('ready'); }, 5);`,
+setInterval(() => { i++; s.together(() => { s.setKv('one', String(i)); s.setKv('two', String(i)); }); if (i === 20) void s.saved().then(() => process.stdout.write('ready')); }, 5);`,
   );
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', pathToFileURL(script).pathname.replace(/^\/(\w:)/, '$1'), path]);
   await new Promise((r, no) => (child.stdout.once('data', r), child.once('exit', () => no(new Error('the bot of this test did not start')))));

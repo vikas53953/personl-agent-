@@ -102,15 +102,16 @@ test('JIG-117 h: with its file held for 8 s the whole bot answers, reminds on ti
 
   // A reminder due 6 s from the start of the hold, set while the bot is not running.
   bot = start();
-  await reply(/remind/i, write('/reminders'), 20_000);
+  // How long a start takes here: on a full PC it was 19 s, and the times below must leave room for that.
+  const boot = await reply(/remind/i, write('/reminders'), 60_000);
   bot.kill('SIGKILL');
   await sleep(300);
   const set = new Store(path);
-  const due = Date.now() + 9000;
+  const due = Date.now() + 9000 + 2 * boot;
   set.addJob(new Date(due), 'none', 'drink water', false);
   set.close();
   bot = start();
-  await reply(/drink water/, write('/reminders'), 8000);
+  await reply(/drink water/, write('/reminders'), 60_000);
   await sleep(Math.max(0, due - 3000 - Date.now()));
 
   let release = hold();
@@ -134,7 +135,7 @@ test('JIG-117 h: with its file held for 8 s the whole bot answers, reminds on ti
   release();
   const again = now();
   bot = start();
-  await reply(/reminder/i, again, 15_000);
+  await reply(/reminder/i, again, 60_000);
   assert.equal(sent.filter((s) => /^Reminder/.test(s.text)).length, 1, 'the reminder is not sent twice');
 
   // A plain stop while the file is held (review 3): what he sent last is done once, not again after the start.
@@ -144,7 +145,7 @@ test('JIG-117 h: with its file held for 8 s the whole bot answers, reminds on ti
   for (const x of ['A', 'B', 'C']) three.addJob(new Date(Date.now() + 3_600_000), 'none', `thing ${x}`, false);
   three.close();
   bot = start();
-  await reply(/thing C/, write('/reminders'), 15_000);
+  await reply(/thing C/, write('/reminders'), 60_000);
   await sleep(300);
   release = hold();
   await reply(/thing A/i, write('/reminders cancel 1'), 25_000).catch(() => undefined);
@@ -155,7 +156,7 @@ test('JIG-117 h: with its file held for 8 s the whole bot answers, reminds on ti
   await ended;
   bot = start();
   const list = write('/reminders');
-  await reply(/thing C/, list, 15_000);
+  await reply(/thing C/, list, 60_000);
   await sleep(500);
   const after = new Store(path);
   assert.deepEqual(after.pendingJobs().map((j) => j.text).sort(), ['thing B', 'thing C']);
@@ -170,7 +171,7 @@ test('JIG-117 h: with its file held for 8 s the whole bot answers, reminds on ti
   const from = now();
   onReminder = () => (release = hold());
   bot = start();
-  await reply(/^Reminder: call the bank/, from, 12_000);
+  await reply(/^Reminder: call the bank/, from, 60_000);
   onReminder = undefined;
   await sleep(300);
   bot.kill('SIGKILL');
@@ -178,7 +179,7 @@ test('JIG-117 h: with its file held for 8 s the whole bot answers, reminds on ti
   release();
   const last = now();
   bot = start();
-  await reply(/^Reminder \(.*you may have it already.*\): call the bank/, last, 15_000);
+  await reply(/^Reminder \(.*you may have it already.*\): call the bank/, last, 60_000);
   await sleep(1500);
   assert.equal(sent.filter((s) => s.at >= last && /call the bank/.test(s.text)).length, 1);
 });

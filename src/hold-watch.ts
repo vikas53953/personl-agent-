@@ -1,8 +1,10 @@
+import { createHook, executionAsyncResource } from 'node:async_hooks';
 import child from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { DatabaseSync, StatementSync } from 'node:sqlite';
 import { freemem } from 'node:os';
+import { PerformanceObserver } from 'node:perf_hooks';
 import threads, { Worker } from 'node:worker_threads';
 
 /**
@@ -16,6 +18,8 @@ import threads, { Worker } from 'node:worker_threads';
  *   other hold the bot as long as one big one. Long = a file was held (a scanner, a slow disk).
  * - how busy the PC's processors were in that time, and how much memory was free at its end.
  * - steps too short to be named, added up, when they come to something.
+ * - clearing up its own memory, and how often a piece of memory had to be fetched: on 26 Dec it stood still for 28 s while drawing a
+ *   picture with 0.4 GB free, hardly working and with no slow step. Many thousands = its memory had been put on the disk.
  * And how many requests of his were being worked on. Never a path, a command, an SQL text or anything of the chat.
  */
 type Step = (...a: unknown[]) => unknown;
@@ -98,6 +102,30 @@ function timeSteps(): void {
   }
 }
 
+/**
+ * Only for a trial (AGENT_HOLD_DEEP=1; it slows everything a little): the kind of call-back that took long, such as "Timeout" or
+ * "MessagePort", also when no step in it can be named. A hold with none at all was outside our code: in Node itself.
+ */
+function timeCallbacks(): void {
+  let began = 0;
+  let kind = '';
+  createHook({
+    before() {
+      began = performance.now();
+      kind = (executionAsyncResource() as object | undefined)?.constructor?.name ?? 'unknown';
+    },
+    after() {
+      const ms = performance.now() - began;
+      if (began > 0 && ms >= CALLBACK_MS) slow.set(`a ${kind} call-back`, { ms: ms + (slow.get(`a ${kind} call-back`)?.ms ?? 0), times: 1 + (slow.get(`a ${kind} call-back`)?.times ?? 0) });
+      began = 0;
+    },
+  }).enable();
+}
+const CALLBACK_MS = 300;
+
+/** How often the program touched memory that was not at hand (Windows counts them all here). */
+const faultsNow = (): number => process.resourceUsage().majorPageFault;
+
 /** Time this thread was busy, in ms; the whole program's where this Node cannot tell them apart. */
 function busyMs(): number {
   const p = process as unknown as { threadCpuUsage?: () => { user: number; system: number } };
@@ -115,6 +143,10 @@ export interface Hold {
   /** How busy the PC was, in percent. */
   pc: number | undefined;
   freeMb: number;
+  /** Clearing up its own memory in that time, in ms. */
+  gc?: number;
+  /** Pieces of memory fetched in that time. */
+  faults?: number;
 }
 
 export function holdLine(h: Hold): string {
@@ -124,7 +156,7 @@ export function holdLine(h: Hold): string {
     .slice(0, 3)
     .map(([name, t]) => `${name} ${r(t.ms)} ms${t.times > 1 ? ` (${t.times} times)` : ''}`);
   if (h.short.ms >= SHORT_SAID_MS) steps.push(`${h.short.times} short steps together ${r(h.short.ms)} ms`);
-  return `held: the bot itself could not move for ${r(h.ms)} ms (own work ${r(h.busy)} ms, another thread stood still ${h.other === undefined ? 'not known' : `${r(h.other)} ms`}, slowest steps: ${steps.join(', ') || 'none'}; the PC was ${h.pc === undefined ? 'not known to be' : `${r(h.pc)} %`} busy, ${r(h.freeMb)} MB of memory free; requests being worked on: ${h.working})`;
+  return `held: the bot itself could not move for ${r(h.ms)} ms (own work ${r(h.busy)} ms, another thread stood still ${h.other === undefined ? 'not known' : `${r(h.other)} ms`}, slowest steps: ${steps.join(', ') || 'none'}; the PC was ${h.pc === undefined ? 'not known to be' : `${r(h.pc)} %`} busy, ${r(h.freeMb)} MB of memory free${h.gc === undefined ? '' : `, ${r(h.gc)} ms clearing up memory`}${h.faults === undefined ? '' : `, ${h.faults} pieces of memory fetched`}; requests being worked on: ${h.working})`;
 }
 
 const SHORT_SAID_MS = 200;
@@ -155,6 +187,13 @@ setInterval(() => {
 /** Starts the watch. `note` gets one line per hold longer than `overMs`; `working` is asked when it is over. Returns a stop. */
 export function watchHolds(note: (line: string) => void, overMs = 2000, working: () => number = () => 0): () => void {
   timeSteps();
+  if (process.env.AGENT_HOLD_DEEP?.trim() === '1') timeCallbacks();
+  const cleared: { at: number; ms: number }[] = [];
+  const gc = new PerformanceObserver((l) => {
+    for (const e of l.getEntries()) if (e.duration >= 20) cleared.push({ at: e.startTime, ms: e.duration });
+    cleared.splice(0, Math.max(0, cleared.length - 200));
+  });
+  gc.observe({ entryTypes: ['gc'] });
   const shared = new SharedArrayBuffer(12);
   const gap = new Int32Array(shared);
   Atomics.store(gap, 2, -1);
@@ -169,6 +208,7 @@ export function watchHolds(note: (line: string) => void, overMs = 2000, working:
   }
   let beatAt = Date.now();
   let busyAt = busyMs();
+  let faultsAt = faultsNow();
   let beats = 0;
   /** Lines still waiting for the other thread's number. */
   let asked = 0;
@@ -181,8 +221,12 @@ export function watchHolds(note: (line: string) => void, overMs = 2000, working:
     if (over) Atomics.store(gap, 1, 2);
     else if (++beats % 10 === 0) Atomics.compareExchange(gap, 1, 0, 1);
     const h = { freeMb: over ? freemem() / 1_048_576 : 0, ms: late, busy: busy - busyAt, steps: slow, short, working: over ? working() : 0 };
+    const from = performance.now() - (now - beatAt);
+    const faults = faultsNow();
+    const fetched = faults - faultsAt;
     beatAt = now;
     busyAt = busy;
+    faultsAt = faults;
     slow = new Map();
     short = { ms: 0, times: 0 };
     // The other thread writes its own gap at its next tick, so it is read a moment later. The beats until then leave it alone.
@@ -191,13 +235,14 @@ export function watchHolds(note: (line: string) => void, overMs = 2000, working:
       setTimeout(() => {
         asked--;
         const pc = other ? Atomics.exchange(gap, 2, -1) : -1;
-        note(holdLine({ ...h, pc: pc < 0 ? undefined : pc, other: other ? Atomics.exchange(gap, 0, 0) : undefined }));
+        note(holdLine({ ...h, faults: fetched, gc: cleared.filter((c) => c.at >= from && c.at <= from + h.ms + BEAT_MS).reduce((n, c) => n + c.ms, 0), pc: pc < 0 ? undefined : pc, other: other ? Atomics.exchange(gap, 0, 0) : undefined }));
       }, 2 * BEAT_MS).unref();
     } else if (asked === 0 && late < BEAT_MS) Atomics.store(gap, 0, 0);
   }, BEAT_MS);
   beat.unref();
   return () => {
     clearInterval(beat);
+    gc.disconnect();
     void ticker?.terminate();
   };
 }
