@@ -39,8 +39,9 @@ export function sweepTemp(dir: string = tmpdir(), now: number = Date.now()): num
 }
 
 /**
- * sweepTemp() on a thread of its own, for the running bot. One folder of a browser holds thousands of files, and on his PC
- * removing one takes up to 53 s: done on the bot's own thread, the whole bot stands still for that long. Never throws.
+ * sweepTemp() on a thread of its own, for the running bot. A browser's folder holds thousands of files, and removing one on
+ * the bot's own thread held the whole bot for up to 53 s on his PC (run 21, 21 Dec). A precaution: the freezes of 25 Dec
+ * were not this. The one after a restart began about 4 s after the start, and this runs at 30 s. Never throws.
  */
 export function sweepTempOff(dir: string = tmpdir()): Promise<number> {
   return new Promise((done) => {
