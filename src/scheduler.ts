@@ -117,7 +117,7 @@ export class Scheduler {
       const now = this.now();
       const quiet = inQuietHours(now, this.tz);
 
-      await this.remindDue(owner);
+      await this.remindDue(owner, true);
 
       if (this.opts.buttons) await this.expireButtons(owner, now);
       // A trap he set goes out the moment it fires. Not waited for: a slow price page must not hold a reminder.
@@ -169,21 +169,25 @@ export class Scheduler {
       const now = this.now();
       if (!this.store.dueJobs(now).some((j) => now.getTime() - j.dueAt.getTime() < ON_TIME_MS && !this.tried.has(jobKey(j)))) return;
       const owner = this.store.getOwner(this.channel.channel);
-      if (owner) await this.remindDue(owner);
+      if (owner) await this.remindDue(owner, false);
     } catch (e) {
       this.noteFailure(e);
     }
   }
 
   /** The reminders that are due go out. One pass at a time: a second caller waits for the one under way, so none goes out twice. */
-  private remindDue(owner: string): Promise<void> {
-    this.reminding ??= this.sendReminders(owner).finally(() => (this.reminding = undefined));
+  private remindDue(owner: string, retry: boolean): Promise<void> {
+    this.reminding ??= this.sendReminders(owner, retry).finally(() => (this.reminding = undefined));
     return this.reminding;
   }
 
-  private async sendReminders(owner: string): Promise<void> {
+  private async sendReminders(owner: string, retry: boolean): Promise<void> {
     const now = this.now();
     for (const job of this.store.dueJobs(now)) {
+      // One that could not be sent waits for the tick, also when a new one comes due in between.
+      if (!retry && this.tried.has(jobKey(job))) continue;
+      // He may have cancelled or moved it while the one before it was being sent.
+      if (!this.store.dueJobs(now).some((j) => jobKey(j) === jobKey(job))) continue;
       // Every reminder is at a time the owner chose himself, one-off or repeating, so it goes out
       // on time, even at night. Nothing is held for quiet hours any more.
       const lateBy = now.getTime() - job.dueAt.getTime();

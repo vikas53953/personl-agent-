@@ -107,3 +107,24 @@ test('RIM-11: a send that failed is tried again by the 20 s tick, not every seco
   await s.scheduler.onTheDot();
   assert.equal(s.count(), 1);
 });
+
+test('RIM-12: one he cancels while another is being sent does not go out', async () => {
+  const s = await clockwork();
+  s.store.addJob(NOW, 'none', 'first', false);
+  s.store.addJob(NOW, 'none', 'second', false);
+  const pass = s.scheduler.onTheDot();
+  s.store.deleteJob(s.store.pendingJobs().find((j) => j.text === 'second')!.id);
+  await pass;
+  assert.equal(s.count(), 1);
+});
+
+test('RIM-13: a new one coming due does not send the failed one again before the tick', async () => {
+  const s = await clockwork(1);
+  s.store.addJob(NOW, 'none', 'failed', false);
+  await s.scheduler.onTheDot();
+  s.plus(1_000);
+  s.store.addJob(new Date(NOW.getTime() + 1_000), 'none', 'new', false);
+  await s.scheduler.onTheDot();
+  assert.equal(s.calls(), 2);
+  assert.deepEqual(s.store.pendingJobs().map((j) => j.text), ['failed']);
+});
