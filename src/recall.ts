@@ -179,8 +179,8 @@ export function echoes(text: string, fact: string): boolean {
 
 /** Lines of Jigri's own reply that name any word of a matter he has just erased, other than words of his asking line. */
 export function withoutMatter(reply: string, facts: string[], ask: string): string {
-  const said = wordsOf(ask);
-  const terms = facts.flatMap(matterWords).filter((t) => !said.some((w) => meets(w, t)));
-  if (terms.length === 0) return reply;
-  return reply.split('\n').filter((line) => !wordsOf(line).some((w) => terms.some((t) => meets(w, t)))).join('\n');
+  const said = new Set(wordsOf(ask));
+  const terms = new Set(facts.flatMap(matterWords).filter((t) => !said.has(t)));
+  if (terms.size === 0) return reply;
+  return reply.split('\n').filter((line) => !wordsOf(line).some((w) => terms.has(w))).join('\n');
 }
