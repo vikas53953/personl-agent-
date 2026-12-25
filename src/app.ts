@@ -3284,7 +3284,7 @@ export class App {
               outside = true;
               fromUntrusted = true;
             }
-            return `Watching. The app shows him this line under your reply, so do not repeat it. It is looked at every ${w.everyHours === 1 ? 'hour' : `${w.everyHours} hours`}, not live: he hears within that time, not the moment it happens, so promise no more than that: ${line}`;
+            return `Watching. It is looked at every ${w.everyHours === 1 ? 'hour' : `${w.everyHours} hours`}, not live, so promise nothing faster. The app shows him the line below under your reply, with what, how often and until when. So a word or two from you is enough ("on it"): one line, no remark about it, no question and nothing after it. ${line}`;
           }
           watchStarted.splice(watchStarted.indexOf(req.tellIf), 1);
           if (outside || history.some((h) => h.tainted)) {
@@ -3643,6 +3643,8 @@ export class App {
       text = out;
       if (out) await this.say(m, out, true, undefined, block);
     }
+    // 25 Dec (real run): a watcher was confirmed in three messages: "done", a remark, the app's line. His own few words go as one.
+    if (own.lines.length > 0 && own.lines.every((l) => l.startsWith('Watching: '))) text = oneLine(text);
     if (webText !== undefined && text) {
       // said above
     } else if (!text && tail.length === 0) {
@@ -4818,6 +4820,13 @@ export function saysBriefTime(reply: string, line: string): boolean {
   const clock = new RegExp(`(?<![\\d:.])0?${h}[:.]${m[2]}(?![\\d])`);
   const round = new RegExp(`(?<![\\d:.])0?${h}\\s*(?:am|a\\.m\\.|baje|बजे|o'clock)`, 'i');
   return clock.test(reply) || (m[2] === '00' && round.test(reply));
+}
+
+/** Two or three short chat lines as one ("done." + "slow one, that" is one message). Longer text, a block, a list or a link stays as it is. */
+export function oneLine(reply: string): string {
+  const rows = reply.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (rows.length < 2 || rows.length > 3 || reply.length > 200 || /<\/?block>|https?:\/\//i.test(reply) || rows.some((l) => /^([-*•]|\d{1,2}[.)])\s/.test(l))) return reply;
+  return rows.map((l, i) => (i < rows.length - 1 && /[\p{L}\p{N})]$/u.test(l) ? `${l}.` : l)).join(' ');
 }
 
 /** The first of them, for a caller that wants one. */

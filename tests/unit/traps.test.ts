@@ -197,3 +197,26 @@ test('T-spike 2 (review): nothing from before he asked fires, whatever the clock
   assert.deepEqual(await traps.tick(), []);
   assert.equal(asked.at(-1), undefined);
 });
+
+test('T-spike 3 (second review): the seconds unreadable for long while the plain price works: no old news, and an alert set meanwhile hears nothing from before it', async () => {
+  const { feed, traps, pass } = setup();
+  const coin = { symbol: 'binance:BTCUSDT', level: 100, side: 'above' as const, said: 'x', line: 'l' };
+  const at = new Date(0);
+  const asked: (number | undefined)[] = [];
+  let answer: Quote = { price: 90, at };
+  feed.quote = async (_s: string, _g?: AbortSignal, since?: number) => (asked.push(since), answer);
+  traps.add({ ...coin, seen: 1000 });
+  for (let i = 0; i < 40; i++) {
+    pass(30_000);
+    assert.deepEqual(await traps.tick(), []);
+  }
+  assert.equal(asked[0], 1000);
+  assert.equal(asked.at(-1), undefined, 'after 15 minutes the old place is given up');
+  traps.add({ ...coin, level: 101 });
+  answer = { price: 90, at, recent: [{ at: 1_100_000, high: 500, low: 90 }, { at: 1_230_000, high: 91, low: 90 }] };
+  assert.deepEqual(await traps.tick(), []);
+  answer = { price: 90, at, recent: [{ at: 1_230_000, high: 91, low: 90 }, { at: 1_240_000, high: 105, low: 90 }] };
+  pass(20_000);
+  assert.equal((await traps.tick()).length, 2);
+  assert.equal(asked.at(-1), 1_230_000);
+});

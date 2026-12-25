@@ -25,7 +25,10 @@ export const TRAP_LIMITS = {
   freshMs: 3 * 60_000,
   /** Reads failing for this long while armed and its market open: the trap is blind. */
   blindMs: 5 * 60_000,
-  /** With no read for longer than this (the PC slept), what was traded meanwhile is not looked up: it would be old news. */
+  /**
+   * With no look at the seconds for longer than this (the PC slept, or only the plain price came through), what was traded
+   * meanwhile is not looked up: it would be old news. Under the 1,000 seconds one read of the feed can hold.
+   */
   lookBackMs: 15 * 60_000,
   /** Spent traps are kept this long, for the daily summary. */
   keepMs: 7 * 86_400_000,
@@ -51,6 +54,8 @@ export interface Trap {
   lastAt?: number;
   /** Up to which second the trades between two reads have been looked at, by the EXCHANGE's clock. Only for feeds that give them. */
   seen?: number;
+  /** When `seen` was last moved, by the app's clock. */
+  seenAt?: number;
   /** When checking last worked, by the app's clock. */
   lastOkAt?: number;
   /** Since when every read has failed, by the app's clock. Unset while reads work. */
@@ -147,7 +152,7 @@ export class Traps {
     this.store.setKv(SEQ, String(id));
     const trap: Trap = { id, symbol, level: input.level, said, line, created: this.now().getTime(), state: 'armed' };
     if (input.side) trap.side = input.side;
-    if (input.seen !== undefined) trap.seen = input.seen;
+    if (input.seen !== undefined) Object.assign(trap, { seen: input.seen, seenAt: trap.created });
     all.push(trap);
     this.write(all);
     this.store.audit('job', `trap ${id} armed`);
@@ -188,10 +193,11 @@ export class Traps {
     const symbols = [...new Set(before.map((t) => t.symbol))].filter((s) => feed.open?.(s, at) !== false);
     const quotes = new Map<string, Quote | undefined>();
     const asked = new Set(before.map((t) => t.id));
+    const mark = (t: Trap): number | undefined => (t.seen !== undefined && now - (t.seenAt ?? t.created) <= TRAP_LIMITS.lookBackMs ? t.seen : undefined);
     await Promise.all(
       symbols.map(async (symbol) => {
         try {
-          const marks = before.filter((t) => t.symbol === symbol && t.seen !== undefined && now - (t.lastOkAt ?? t.created) <= TRAP_LIMITS.lookBackMs).map((t) => t.seen!);
+          const marks = before.filter((t) => t.symbol === symbol).flatMap((t) => mark(t) ?? []);
           const q = await feed.quote(symbol, signal, marks.length ? Math.min(...marks) : undefined);
           quotes.set(symbol, Number.isFinite(q.price) && q.price > 0 ? q : undefined);
         } catch {
@@ -217,10 +223,12 @@ export class Traps {
       }
       delete t.failSince;
       // The mark only moves on what was really looked at: after a read without the seconds, the next one goes back to it.
-      const from = now - (t.lastOkAt ?? t.created) <= TRAP_LIMITS.lookBackMs ? t.seen : undefined;
+      const from = mark(t);
       const newest = q.recent?.at(-1)?.at;
-      if (newest !== undefined) t.seen = from === undefined ? newest : Math.max(from, newest);
-      else if (from === undefined) delete t.seen;
+      if (newest !== undefined) {
+        t.seen = from === undefined ? newest : Math.max(from, newest);
+        t.seenAt = now;
+      }
       t.lastOkAt = now;
       if (!t.side) {
         // "Breaks 24,000": the way is the one the price has to travel from where it stands now.

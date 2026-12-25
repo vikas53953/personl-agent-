@@ -89,9 +89,9 @@ const lastCheckMade = (w: Pick<Watcher, 'lastTried' | 'until'>) => w.lastTried !
 
 /** The app's own lines about watchers. Fixed words around the one sentence he asked about. */
 export const WATCH_TEXT = {
-  /** S5-W2, under the reply and in the chat the brain reads. */
+  /** S5-W2, under the reply and in the chat the brain reads. Short, and no command to type (page v10, C1). */
   watching: (w: Pick<Watcher, 'kind' | 'tellIf' | 'everyHours' | 'until'>, tz: string) =>
-    `Watching: ${w.tellIf}. I check ${where(w.kind)} ${everyWords(w.everyHours)} until ${dayOf(w.until, tz)} and text you only if it happens. /watchers to see or stop.`,
+    `Watching: ${w.tellIf}. I check ${where(w.kind)} ${everyWords(w.everyHours)} until ${dayOf(w.until, tz)}.`,
   stopped: (tellIf: string) => `Stopped watching: ${tellIf}.`,
   /** S5-W6: its days ran out with nothing seen. */
   over: (w: Pick<Watcher, 'tellIf' | 'created' | 'until'>) => `Stopped watching: ${w.tellIf}. Nothing in ${daysOf(w)} ${daysOf(w) === 1 ? 'day' : 'days'}.`,
@@ -102,7 +102,7 @@ export const WATCH_TEXT = {
     const named = tellIfs.slice(0, 3).map((t) => `"${t}"`);
     const rest = tellIfs.length - named.length;
     const list = rest > 0 ? `${named.join(', ')} and ${rest} more` : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`;
-    return `I could not check ${tellIfs.length} of your watchers for a while: ${list}. Still trying. /watchers shows them.`;
+    return `I could not check ${tellIfs.length} of your watchers for a while: ${list}. Still trying.`;
   },
   /** S5-W5: what goes out when the judge's own line may not. */
   happened: (tellIf: string) => `It happened: ${tellIf}.`,

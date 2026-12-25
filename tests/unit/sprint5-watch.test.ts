@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { App, TEXT } from '../../src/app.js';
+import { App, TEXT, oneLine } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { Scheduler } from '../../src/scheduler.js';
 import { FEEL_ON, type Feel } from '../../src/feel.js';
@@ -35,7 +35,7 @@ const LIVE: Feel = { ...FEEL_ON, burstMs: 0, bubbleMs: 0 };
 
 const PHONE = { kind: 'web', look: ['phone x price india'], tell_if: 'the price of Phone X drops below 50,000' };
 const SHARMA = { kind: 'mail', look: ['from:sharma invoice'], tell_if: 'Sharma ji replies about the invoice' };
-const PHONE_LINE = 'Watching: the price of Phone X drops below 50,000. I check the web every 3 hours until Wed 30 Dec and text you only if it happens. /watchers to see or stop.';
+const PHONE_LINE = 'Watching: the price of Phone X drops below 50,000. I check the web every 3 hours until Wed 30 Dec.';
 
 /** What the web reader gives back, in the reader's own shape. The links on its Sources line are the only ones that may be shown. */
 const page = (price: string, more = '') =>
@@ -339,7 +339,17 @@ test('W2: the app confirms with its own line, once, under the reply and in the c
   assert.equal(kept.length, 1, 'once in the chat the brain reads');
   assert.ok(!kept[0]!.tainted);
   const m = await s.toolRun('tell me when sharma ji replies', 'watch', { ...SHARMA, every_hours: 1, days: 2 });
-  assert.equal(m.texts.at(-1), 'Watching: Sharma ji replies about the invoice. I check your mail every hour until Fri 18 Dec and text you only if it happens. /watchers to see or stop.');
+  assert.equal(m.texts.at(-1), 'Watching: Sharma ji replies about the invoice. I check your mail every hour until Fri 18 Dec.');
+});
+
+test('W2 (25 Dec run): "done", a remark and the app line are two messages, not three, and none names a slash command', async () => {
+  const s = await setup();
+  const r = await s.toolRun('tell me if the phone drops below 50k', 'watch', PHONE, {}, 'done\nprices like that take a while');
+  assert.deepEqual(r.texts, ['done. prices like that take a while', PHONE_LINE]);
+  assert.ok(!r.texts.join(' ').includes('/'));
+  assert.equal(oneLine('a <block>x</block>\nb'), 'a <block>x</block>\nb');
+  assert.equal(oneLine('1. one\n2. two'), '1. one\n2. two');
+  assert.equal(oneLine('on it 👀'), 'on it 👀');
 });
 
 // ---------- S5-W3 ----------
@@ -877,7 +887,7 @@ test('W6-c (B4 review): thirty watchers whose checks all fail give one line, not
   s.reader.fail = true;
   for (let i = 1; i <= 30; i++) await s.watch({ ...PHONE, tell_if: `thing ${i} happens` }, `watch thing ${i}`);
   await s.tickAt(ist(16, '17:00'));
-  assert.deepEqual(await s.tickAt(ist(16, '20:00')), ['I could not check 30 of your watchers for a while: "thing 1 happens", "thing 2 happens", "thing 3 happens" and 27 more. Still trying. /watchers shows them.']);
+  assert.deepEqual(await s.tickAt(ist(16, '20:00')), ['I could not check 30 of your watchers for a while: "thing 1 happens", "thing 2 happens", "thing 3 happens" and 27 more. Still trying.']);
   assert.deepEqual(await s.tickAt(ist(16, '20:10')), [], 'said once');
   assert.ok(s.store.watchers('active').every((w) => w.failTold));
 });
