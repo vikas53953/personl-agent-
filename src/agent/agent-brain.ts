@@ -22,7 +22,13 @@ const DEEP_TIMEOUT_MS = 420_000;
 /** Read when a brain is made, not when this file loads: the settings file is read after the imports. */
 const hardEffort = (): string => process.env.AGENT_EFFORT_HARD?.trim() || 'high';
 /** A model that has not started by then is asked afresh, once: "15% of 800" waited 170.8 s for its start (chat 154, 25 Dec). Usual on his PC: 1 to 5 s after the first line. */
-const STALL: Stall = { lineMs: 45_000, modelMs: 25_000 };
+const STALL: Stall = { lineMs: 25_000, modelMs: 25_000 };
+/**
+ * A process that says nothing at all (run 40, "good night": 45 s of silence, 73.3 s in all) is given up sooner when another lane has one
+ * past its slow start: that one takes the message over in a second or two. Without one the next is started cold, so it is waited for longer.
+ */
+const STALL_OTHER_READY: Stall = { ...STALL, lineMs: 12_000 };
+const READY_AGE_MS = 10_000;
 const TEXT_TIMEOUT_MS = 90_000;
 /** How many steps (a tool call and its result is one) the brain may take for one message. */
 export const MAX_STEPS = 14;
@@ -348,7 +354,8 @@ export class AgentBrain implements HandsRunner, Brain {
           : undefined;
       // From the moment the process is taken to end(), its tool calls, and no other process's, reach this run's `call`.
       const bind = (token: string | undefined) => lane.host.begin(opts.call, token);
-      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, watch ? (line) => watch.see(line) : undefined, opts.stall ? STALL : undefined);
+      const otherReady = !opts.deep && this.lanes.some((l) => l !== lane && !l.busy && (l.proc.spareAge() ?? 0) >= READY_AGE_MS);
+      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, watch ? (line) => watch.see(line) : undefined, opts.stall ? (otherReady ? STALL_OTHER_READY : STALL) : undefined);
       const parsed = resultOf(out);
       if (!parsed) throw new Error('claude -p returned something that is not JSON');
       // A run that used its tools and wrote no closing words is a complete answer (a picture, a reaction).

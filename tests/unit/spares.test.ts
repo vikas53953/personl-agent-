@@ -48,11 +48,11 @@ test('SP-2 (review, 20 Dec): a spare that waited too long is passed over for the
 
 test('SP-3 (21 Dec): how many processes wait ready: fewer on Windows by default, and AGENT_SPARES sets it', async () => {
   const { spareCounts } = await import('../../src/agent/claude-proc.js');
-  assert.deepEqual(spareCounts(undefined, 'win32'), { lanes: 2, deep: 0, text: 1, reader: 1 });
+  assert.deepEqual(spareCounts(undefined, 'win32'), { lanes: 2, deep: 0, text: 2, reader: 1 });
   assert.deepEqual(spareCounts(undefined, 'linux'), { lanes: 2, deep: 2, text: 2, reader: 2 });
   assert.deepEqual(spareCounts('2,2,2,2', 'win32'), { lanes: 2, deep: 2, text: 2, reader: 2 });
   assert.deepEqual(spareCounts('1, 0, 1, 0', 'linux'), { lanes: 1, deep: 0, text: 1, reader: 0 });
-  assert.deepEqual(spareCounts('9,9', 'win32'), { lanes: 2, deep: 0, text: 1, reader: 1 }, 'not understood: the default');
+  assert.deepEqual(spareCounts('9,9', 'win32'), { lanes: 2, deep: 0, text: 2, reader: 1 }, 'not understood: the default');
   assert.deepEqual(spareCounts(',,,', 'linux'), { lanes: 2, deep: 2, text: 2, reader: 2 }, 'empty fields are not zeros');
 });
 
@@ -96,5 +96,27 @@ test('SP-5 (26 Dec): a request whose model does not start in time ends early; on
     assert.match(await run('T0-900'), /answer/, 'no limit when none is given');
   } finally {
     proc.close();
+  }
+});
+
+test('SP-6 (26 Dec): a process that never speaks is given up after 12 s when another lane has a ready one, after 25 s when none has', async () => {
+  const { AgentBrain } = await import('../../src/agent/agent-brain.js');
+  const brain = new AgentBrain(undefined, 'low', process.execPath, false, script);
+  type P = { run: (...a: unknown[]) => Promise<string>; spareAge: () => number | undefined };
+  const lanes = (brain as unknown as { lanes: { proc: P }[] }).lanes;
+  const seen: unknown[] = [];
+  for (const l of lanes) l.proc.run = async (...a) => (seen.push(a[7]), JSON.stringify({ type: 'result', is_error: false, result: 'ok', usage: {} }));
+  const ask = (stall: boolean) => brain.run([{ role: 'user', text: 'good night' }], { call: async () => '', stall });
+  try {
+    await ask(true);
+    lanes[0]!.proc.spareAge = () => 30_000;
+    lanes[1]!.proc.spareAge = () => 4_000;
+    await ask(true);
+    lanes[1]!.proc.spareAge = () => 15_000;
+    await ask(true);
+    await ask(false);
+    assert.deepEqual(seen, [{ lineMs: 25_000, modelMs: 25_000 }, { lineMs: 25_000, modelMs: 25_000 }, { lineMs: 12_000, modelMs: 25_000 }, undefined]);
+  } finally {
+    brain.close();
   }
 });

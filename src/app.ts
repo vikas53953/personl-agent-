@@ -86,8 +86,8 @@ const REACTOR_CONTEXT = 6;
 /** How many instant picks may run at the same time. Each is a model process; the lines of a burst over this get no instant emoji. */
 const REACTOR_AT_ONCE = 2;
 const SLOW_MS = 20_000;
-/** Well over what such a check takes on his PC, start of its process included (about 5 to 15 s). */
-const CHECK_LATE_MS = 20_000;
+/** Run 40 (26 Dec): with 20 s here, the second one answered 6 to 8 s after it was asked, each time. A check with a ready process takes about 5 to 9 s. */
+const CHECK_LATE_MS = 12_000;
 /** How long the welcome may take to write before the fixed one goes. */
 const WELCOME_MS = 60_000;
 
