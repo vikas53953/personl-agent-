@@ -12,7 +12,7 @@ import { guardLinks, guardRawReply, pickSources, readerLinks, sourcesBlock } fro
 import { sentRow, sentSays, waitNote } from './job-notes.js';
 import { ReminderTaps } from './reminder-taps.js';
 import { Choices, SOMETHING_ELSE } from './choices.js';
-import { addAll, asksForReminderList, confirmation, extractReminders, listText, settingsNote, briefText, NOTE_MAX, type ReminderRequest } from './reminders.js';
+import { addAll, asksForReminderList, confirmation, extractReminders, listText, settingsNote, briefText, NOTE_MAX, sameDue, type ReminderRequest } from './reminders.js';
 import { asksToKeep, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS } from './memory.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
@@ -1539,7 +1539,7 @@ export class App {
     if (speech) speech.say = undefined;
     const found = extractReminders(replyText, this.tz, this.now());
     const same = (a: ReminderRequest, b: ReminderRequest) =>
-      a.at.getTime() === b.at.getTime() && a.repeat === b.repeat && (sameTime || (a.text === b.text && a.urgent === b.urgent));
+      sameDue(a.at, b.at) && a.repeat === b.repeat && (sameTime || (a.text === b.text && a.urgent === b.urgent));
     const cards = found.requests.filter((r) => !setByOwn.some((o) => same(o, r)));
     const w = this.prepareWrite(replyText);
     const g = guard ? guardLinks(clean(found.text), allowed) : { text: clean(found.text), cited: [] };
@@ -2222,7 +2222,7 @@ export class App {
         const again = (l: string): boolean => {
           const r = extractReminders(l, this.tz, this.now()).requests[0];
           // Also not what a run beside this one has set from the same words of his.
-          if (r) return [own.set, ...[...job.peers].map((j) => j.set)].some((set) => set.some((o) => o.at.getTime() === r.at.getTime() && o.text === r.text));
+          if (r) return [own.set, ...[...job.peers].map((j) => j.set)].some((set) => set.some((o) => sameDue(o.at, r.at) && o.text === r.text));
           return extractMemory(l, this.store.facts()).remember.some((f) => have.has(f));
         };
         // Only the REMIND, REMEMBER and FORGET lines themselves count, each cut out of that reply.
@@ -2269,7 +2269,7 @@ export class App {
       if (kind === 'REMIND') {
         const found = extractReminders(line, this.tz, this.now());
         if (found.requests.length === 0) throw new ToolRefused(TEXT.reminderRejected);
-        cards.push(...found.requests.filter((r) => !cards.some((c) => c.at.getTime() === r.at.getTime() && c.text === r.text)));
+        cards.push(...found.requests.filter((r) => !cards.some((c) => sameDue(c.at, r.at) && c.text === r.text)));
         return outside
           ? 'Text he did not write is in view, so this reminder is not set yet: the app shows him a card and it waits for his tap. Say that it waits for his tap.'
           : 'The app could not match this reminder to his own words, so it is not set yet: the app shows him a card and it waits for his tap. Say that it waits for his tap.';
