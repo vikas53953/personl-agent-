@@ -11,8 +11,8 @@ export interface Skill {
   at: string;
 }
 
-export const SKILLS_MAX = 30;
-export const SKILL_STEPS_MAX = 1200;
+/** Longer than any message he can type in Telegram (4,096), so it never stops him: it only stops runaway text of the model. */
+export const SKILL_STEPS_MAX = 5000;
 const NAME_MAX = 40;
 const WHEN_MAX = 200;
 const KEY = 'skills';
@@ -36,8 +36,7 @@ export function readSkills(store: Store): Skill[] {
     return raw
       .filter((s): s is Skill => !!s && typeof s === 'object' && typeof (s as Skill).name === 'string' && typeof (s as Skill).steps === 'string')
       .map((s) => ({ name: plain(s.name, NAME_MAX), when: plain(s.when, WHEN_MAX), steps: plain(s.steps, SKILL_STEPS_MAX), at: typeof s.at === 'string' ? s.at : '' }))
-      .filter((s) => skillKey(s.name) && s.steps)
-      .slice(0, SKILLS_MAX);
+      .filter((s) => skillKey(s.name) && s.steps);
   } catch {
     return [];
   }
@@ -58,11 +57,22 @@ export function checkSkill(raw: { name?: unknown; when?: unknown; steps?: unknow
   return { ok: true, changed: false, skill: { name, when, steps, at: now.toISOString() } };
 }
 
+/** The skill the own-words check wrote as one line of JSON. Undefined for NO and for anything it cannot be read from. */
+export function skillSaid(text: string): { name?: unknown; when?: unknown; steps?: unknown } | undefined {
+  const json = /\{[\s\S]*\}/.exec(text)?.[0];
+  if (!json || /^\W*no\b/i.test(text)) return undefined;
+  try {
+    const o = JSON.parse(json) as { name?: unknown; when?: unknown; steps?: unknown };
+    return typeof o.name === 'string' && typeof o.steps === 'string' ? o : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Stores a checked skill. One with the same name is replaced, so teaching it again changes it. */
 export function saveSkill(store: Store, skill: Skill): Saved {
   const list = readSkills(store);
   const at = list.findIndex((s) => skillKey(s.name) === skillKey(skill.name));
-  if (at < 0 && list.length >= SKILLS_MAX) return { ok: false, why: `He has ${SKILLS_MAX} skills already, the most that are kept. One has to go first.` };
   if (at >= 0) list[at] = skill;
   else list.push(skill);
   write(store, list);

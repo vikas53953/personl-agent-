@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { WarmBrowser } from './warm-browser.js';
 import { spawnOff } from './agent/off-thread.js';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -851,7 +851,8 @@ async function removeWork(dir: string, ended: boolean): Promise<void> {
   for (let i = 0; i <= 8; i++) {
     if (i > 0) await new Promise((r) => setTimeout(r, 150 * i));
     try {
-      if (i === 0) rmSync(dir, { recursive: true, force: true });
+      // Never in one go on the bot's own thread: the browser's profile in it holds hundreds of files.
+      if (i === 0) await rm(dir, { recursive: true, force: true });
       else await rm(dir, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
     } catch {
       continue; // once more

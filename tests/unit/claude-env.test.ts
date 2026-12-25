@@ -26,6 +26,15 @@ test('CE-2: a process started by ClaudeProc really has it', async () => {
     assert.match(out, /"result":"1"/);
   } finally {
     proc.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    // On Windows the folder can go only once the ended process has let go of it.
+    for (let i = 0; ; i++) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+        break;
+      } catch (e) {
+        if (i >= 100) throw e;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    }
   }
 });

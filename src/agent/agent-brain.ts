@@ -1,4 +1,5 @@
 import type { Extra } from '../extras.js';
+import { withoutNotes } from '../feel.js';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { removeDir } from '../temp-sweep.js';
@@ -250,10 +251,15 @@ export class AgentBrain implements HandsRunner, Brain {
     if (!parsed) throw new Error('claude -p returned something that is not JSON');
     const text = (parsed.result ?? '').trim();
     if (parsed.is_error || !text) throw new Error(text ? 'claude -p failed' : 'claude -p failed: empty reply'); // never carry model text into logs
-    return this.asReply(parsed, text);
+    const r = this.asReply(parsed, text);
+    if (!r.text) throw new Error('claude -p failed: nothing but a note');
+    return r;
   }
 
-  private asReply(parsed: NonNullable<ReturnType<typeof resultOf>>, text: string): BrainReply {
+  private asReply(parsed: NonNullable<ReturnType<typeof resultOf>>, written: string): BrainReply {
+    // Its own workings, wherever they stand, are no part of the reply (feel.ts).
+    const text = withoutNotes(written, true).trim();
+    if (text.length < written.length) this.timing?.(`${written.length - text.length} chars of its own notes were not sent`);
     return {
       text,
       model: Object.keys(parsed.modelUsage ?? {})[0] ?? this.model ?? 'claude-code-default',
@@ -325,7 +331,12 @@ export class AgentBrain implements HandsRunner, Brain {
                 if (t && 'start' in t) {
                   soFar = '';
                   onText!(''); // a new block: what was written before it is not the answer's end
-                } else if (t && soFar.length < 8192) onText!((soFar += t.add));
+                } else if (t && soFar.length < 8192) {
+                  soFar += t.add;
+                  const seen = withoutNotes(soFar, false);
+                  // Nothing but a note so far: nothing to show yet ('' would say that a new block starts).
+                  if (seen.trim() !== '') onText!(seen);
+                }
               } catch {
                 // nothing
               }
@@ -338,7 +349,10 @@ export class AgentBrain implements HandsRunner, Brain {
       if (!parsed) throw new Error('claude -p returned something that is not JSON');
       // A run that used its tools and wrote no closing words is a complete answer (a picture, a reaction).
       if (parsed.is_error) throw new Error('claude -p failed'); // never carry model text into logs
-      return this.asReply(parsed, (parsed.result ?? '').trim());
+      const reply = this.asReply(parsed, (parsed.result ?? '').trim());
+      // Words were written and all of them were a note: a failed try, so he gets a second one and not an empty answer.
+      if (!reply.text && (parsed.result ?? '').trim()) throw new Error('claude -p failed: nothing but a note');
+      return reply;
     } finally {
       // The channel of this run's process is closed here: anything it still sends is dropped, so the lane is free at once.
       lane.host.end();

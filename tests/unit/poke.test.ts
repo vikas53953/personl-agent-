@@ -163,23 +163,6 @@ test('P-5b: a note he asks to drop is told in the reply\'s words; with no words 
   assert.deepEqual(silent.texts(), ['Forgot: Car service is due on 14 March.']);
 });
 
-test('P-5d: a corrected note is one thing to him: no "Forgot:" and "Saved:" lines under the reply\'s words; beside a reminder they stay', async () => {
-  const { app, hands, brain, texts, store } = await paired();
-  store.addFact('Laptop tag is LT-204.', T0);
-  brain.script.push('[[FORGET {"n":1}]]\n[[REMEMBER {"fact":"Laptop tag is LT-240."}]]');
-  hands.steps.push(async (call) => (await call('remember', { fact: 'Laptop tag is LT-240.' }), 'got it, LT-240'));
-  await app.enqueue(say('sorry, the laptop tag is LT-240'));
-  assert.deepEqual(texts(), ['got it, LT-240']);
-  assert.deepEqual(store.facts().map((f) => f.fact), ['Laptop tag is LT-240.']);
-  assert.ok(chat(store).some((t) => t.includes('Forgot: Laptop tag is LT-204.') && t.includes('Saved: Laptop tag is LT-240.')), 'the chat the model reads keeps both');
-
-  const two = await paired();
-  two.brain.script.push(`[[REMEMBER {"fact":"Favourite number is 47."}]]\n${REMIND('2026-12-15T10:00', 'sign the contract')}`);
-  two.hands.steps.push(async (call) => (await call('remember', { fact: 'Favourite number is 47.' }), 'done, 10am'));
-  await two.app.enqueue(say('remember my favourite number is 47 and remind me to sign the contract at 10am'));
-  assert.ok(two.texts().includes('Saved: Favourite number is 47.'), JSON.stringify(two.texts()));
-});
-
 test('P-5c: a refused save still tells him: the "not saved" line is never hidden', async () => {
   const { app, hands, brain, texts, store } = await paired();
   brain.script.push('ok');
@@ -305,7 +288,7 @@ test('P-13: an empty reply after a reminder still says what was set', async () =
   assert.deepEqual((await today('')).texts(), ['10:00 am: sign']);
 });
 
-test('P-14: an urgent reminder, two reminders, and a reminder with a kept fact all show the app\'s lines', async () => {
+test('P-14: an urgent reminder and two reminders show the app\'s lines; a kept fact beside a reminder shows none', async () => {
   const u = await paired();
   u.brain.script.push('[[REMIND {"at":"2026-12-15T10:00","repeat":"none","text":"sign","urgent":true}]]');
   u.hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T10:00', text: 'sign', urgent: true }), 'done, 10am'));
@@ -324,8 +307,28 @@ test('P-14: an urgent reminder, two reminders, and a reminder with a kept fact a
   both.brain.script.push(`${REMIND('2026-12-15T10:00', 'sign')}\n[[REMEMBER {"fact":"Favourite number is 47."}]]`);
   both.hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T10:00', text: 'sign' }), 'done, 10am'));
   await both.app.enqueue(say('remind me at 10 to sign, and remember my favourite number is 47'));
-  // 25 Dec: with two things done in one turn the reply's few words cannot be taken to tell both, so the app's lines stay.
-  assert.ok(both.texts().some((t) => /Saved: /.test(t)), JSON.stringify(both.texts()));
+  // Goal page v10, C1 (18 Dec 2026): the fact is kept, and no "Saved:" line is shown for it.
+  assert.ok(!both.texts().some((t) => /Saved: /.test(t)), JSON.stringify(both.texts()));
+  assert.ok(both.store.facts().some((f) => /47/.test(f.fact)));
+});
+
+test('P-14c: a secret he asked to keep still shows its line under the reply\'s words: it is never kept unseen', async () => {
+  const k = await paired();
+  k.brain.script.push('[[REMEMBER {"fact":"Locker PIN is 4471."}]]');
+  k.hands.steps.push(async (call) => (await call('remember', { fact: 'Locker PIN is 4471.' }), 'ok'));
+  await k.app.enqueue(say('remember my locker pin is 4471'));
+  assert.ok(k.texts().some((t) => /Saved: Locker PIN/.test(t)), JSON.stringify(k.texts()));
+});
+
+test('P-14b: a corrected fact is one change: the reply tells it, with no app lines under it, and both stay in the chat the model reads (run 33)', async () => {
+  const c = await paired();
+  c.store.addFact('Offsite is in Jaipur.', T0);
+  c.brain.script.push('[[FORGET {"n":1}]]\n[[REMEMBER {"fact":"Offsite is in Udaipur."}]]');
+  c.hands.steps.push(async (call) => (await call('remember', { fact: 'Offsite is in Udaipur.' }), 'udaipur, got it'));
+  await c.app.enqueue(say('no wait, the offsite is in udaipur, remember that'));
+  assert.deepEqual(c.texts(), ['udaipur, got it']);
+  assert.deepEqual(c.store.facts().map((f) => f.fact), ['Offsite is in Udaipur.']);
+  assert.ok(chat(c.store).some((t) => /Forgot: .*Jaipur/.test(t) && /Saved: .*Udaipur/.test(t)));
 });
 
 test('P-15: the model is told to say the time only when a reminder was really set', async () => {
