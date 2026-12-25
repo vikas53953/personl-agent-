@@ -407,8 +407,10 @@ export class ClaudeAppRunner implements AppRunner {
       const made = this.args(token, only, steps);
       return { args: made.args, tag: token, ended: () => made.files.forEach((f) => rmSync(f, { force: true })) };
     };
+    // TELEGRAM_STATE_DIR: his Claude Code Telegram plugin ends its older copy at start, by a number kept in that folder. It is switched
+    // off here; should it start all the same, it finds an empty folder: no key and no copy of his to end (25 Dec: his went away in a run).
     // Its environment is the errand runner's short allow-list: never the chat app's token, the Google client or another key of the app's.
-    const p = new ClaudeProc(this.bin, spawn, this.cwd, 'the app runner', false, 1, { MCP_TOOL_TIMEOUT: String(TOOL_WAIT_MS), ...STARTUP_WAIT }, () => runnerEnv());
+    const p = new ClaudeProc(this.bin, spawn, this.cwd, 'the app runner', false, 1, { MCP_TOOL_TIMEOUT: String(TOOL_WAIT_MS), ...STARTUP_WAIT, TELEGRAM_STATE_DIR: join(this.cwd, 'no-telegram') }, () => runnerEnv());
     if (this.timing) p.timing = (line) => this.timing?.(only ? line : `a look at the list: ${line}`);
     this.procs.add(p);
     return p;
