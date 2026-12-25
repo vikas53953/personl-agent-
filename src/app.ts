@@ -3727,9 +3727,10 @@ export class App {
     };
     // An errand asked for while the one before still closes waits for its close (its browser is one at a time).
     const before = this.errandClosing;
-    const browser = async (audit: (line: string) => void) => {
-      await Promise.race([before, new Promise<void>((go) => setTimeout(go, ERRAND_STOP_MS).unref())]);
-      return setup.browser(audit);
+    const browser = async (audit: (line: string) => void, signal?: AbortSignal) => {
+      // A stop ends this wait and the start itself: the signal goes on to the browser.
+      await Promise.race([before, new Promise<void>((go) => (setTimeout(go, ERRAND_STOP_MS).unref(), signal?.aborted ? go() : signal?.addEventListener('abort', () => go(), { once: true })))]);
+      return setup.browser(audit, signal);
     };
     const logins = this.loginAccess(channel, to);
     // S6-A2, A3: its own mail address and the read tied to it.

@@ -139,7 +139,7 @@ export const CARD_LINES = {
 /** The start card (S6-E2, kind "errand"). */
 export const ERRAND_CARD = {
   // True whenever the card carries it: the task may be his own words with such text still in view, and an errand's own lines count too.
-  warning: 'This chat still holds text from outside (such as a page, a mail or a forwarded message) or from an earlier errand, so I ask before I start this one. Check the task before you approve.',
+  warning: 'This chat still holds something from outside (such as a page, a mail, a photo or a forwarded message) or from an earlier errand, so I ask before I start this one. Check the task before you approve.',
   done: 'Started.',
   busy: 'Another errand is still running, so this one was not started. Send /stop to end it first.',
   failed: 'I could not start this errand, so nothing was opened. Ask me again.',

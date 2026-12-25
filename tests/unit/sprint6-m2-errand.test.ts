@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { App } from '../../src/app.js';
@@ -96,7 +96,7 @@ const BOOK_STEPS = (press: FakeStep[] = [{ tool: 'press_final', args: { n: { lab
   { tool: 'finish', args: { done: true, report: `Booked a table for 2 on 20 Dec at 20:00. The page says: Booking confirmed, confirmation number ${BOOKING_NUMBER}.` } },
 ];
 
-async function kit(o: { limits?: Parameters<typeof errandApp>[0]['limits']; browserLimits?: Parameters<typeof errandApp>[0]['browserLimits']; photos?: boolean } = {}) {
+async function kit(o: { limits?: Parameters<typeof errandApp>[0]['limits']; browserLimits?: Parameters<typeof errandApp>[0]['browserLimits']; photos?: boolean; bin?: string; profileDir?: string } = {}) {
   const hands = new FakeHands();
   const brain = new CheckBrain();
   brain.delayMs = 1;
@@ -205,7 +205,7 @@ test('E2-c outside text in view: always a card of kind "errand" with the whole t
     assert.equal(p.length, 1);
     assert.equal(p[0]!.kind, 'errand');
     assert.ok(p[0]!.tainted);
-    assert.match(card!.text, /^This chat still holds text from outside \(such as a page, a mail or a forwarded message\) or from an earlier errand, so I ask before I start this one\. Check the task/);
+    assert.match(card!.text, /^This chat still holds something from outside \(such as a page, a mail, a photo or a forwarded message\) or from an earlier errand, so I ask before I start this one\. Check the task/);
     assert.ok(card!.text.includes(`Task: ${long}`), 'the whole task, word for word');
     assert.match(card!.text, /Nothing is opened until you tap Approve\. This expires at /);
     assert.equal(k.web.reached.length, 0, 'nothing opened before his tap');
@@ -613,6 +613,36 @@ test('E8-a stop_job with the errand\'s number ends it; E8-b /stop ends the runne
     await k.done();
   }
 });
+
+for (const how of ['/stop', 'shutdown'] as const) {
+  test(`LS-13: ${how} through the whole app reaches a browser that hangs while it starts: over in seconds, its process and folder gone`, { skip: process.platform === 'win32' ? 'the stand-in browser is a script' : false, timeout: 60_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ls-'));
+    const bin = join(dir, 'hangs');
+    writeFileSync(bin, `#!/bin/sh\necho $$ > ${join(dir, 'pid')}\nexec sleep 50\n`);
+    chmodSync(bin, 0o755);
+    const k = await kit({ bin, profileDir: join(dir, 'p') });
+    try {
+      await k.ask('book it', { task: BOOK_TASK });
+      assert.ok(await until(() => existsSync(join(dir, 'pid')) && readFileSync(join(dir, 'pid'), 'utf8').trim() !== '', 10_000), 'the browser was started');
+      const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'));
+      const since = k.channel.sent.length;
+      const at = Date.now();
+      if (how === '/stop') await k.say('/stop');
+      else await k.app.stopErrand();
+      await k.app.errandIdle();
+      assert.ok(Date.now() - at < 8_000, `took ${Date.now() - at} ms`);
+      assert.throws(() => process.kill(pid, 0), 'the browser still runs');
+      assert.deepEqual(readdirSync(join(dir, 'p')), []);
+      assert.equal(errandOpen(), false);
+      const said = k.texts(since).join('\n');
+      if (how === '/stop') assert.match(said, /The errand stopped: you sent \/stop/);
+      else assert.equal(said, '');
+    } finally {
+      await k.done();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
 
 test('E8-c shutdown sends nothing and keeps the record; after a restart one line says the errand was cut off and what had been submitted', T, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'errand-restart-'));

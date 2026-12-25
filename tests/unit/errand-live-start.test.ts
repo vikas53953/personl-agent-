@@ -111,11 +111,14 @@ test('LS-3: the start check says yes from a folder set up like the live one, lea
   const check = join(process.cwd(), 'dist', 'src', 'errand', 'start-check.js');
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.AGENT_DATA_DIR;
+  mkdirSync(join(live, 'data', 'errand-profile', 'errand-run'), { recursive: true });
+  writeFileSync(join(live, 'data', 'errand-profile', 'errand-run', 'page'), 'x');
   try {
     const ok = spawnSync(process.execPath, [check], { cwd: live, env, encoding: 'utf8', timeout: 45_000 });
     assert.equal(ok.status, 0, ok.stdout + ok.stderr);
     assert.match(ok.stdout, /^errand browser: started and answered in \d+ ms/);
-    assert.ok(!existsSync(join(live, 'data', 'errand-check')) && !existsSync(join(live, 'data', 'errand-profile')));
+    assert.deepEqual(readdirSync(join(live, 'data')), ['errand-profile']);
+    assert.deepEqual(readdirSync(join(live, 'data', 'errand-profile', 'errand-run')), ['page'], 'a running errand keeps its folder');
     const no = spawnSync(process.execPath, [check], { cwd: live, env: { ...env, AGENT_BROWSER: '/bin/false' }, encoding: 'utf8', timeout: 45_000 });
     assert.equal(no.status, 1);
     assert.match(no.stdout, /^errand browser: DID NOT START after \d+ ms \(ended before it answered Browser\.getVersion, exit code 1\)/);
@@ -204,12 +207,23 @@ test('LS-9: a browser folder still held after the browser has ended is tried aga
   assert.equal(tries, 3);
 });
 
+test('LS-11: a folder whose removal hangs holds nobody up for more than about a second', async () => {
+  const at = Date.now();
+  assert.equal(await removeSurely('/nowhere', [], () => new Promise<boolean>(() => undefined)), false);
+  assert.ok(Date.now() - at < 2_000, `${Date.now() - at} ms`);
+});
+
+test('LS-12: the bot clears browser folders left by an errand before when it starts', () => {
+  assert.match(readFileSync(join(process.cwd(), 'src', 'main.ts'), 'utf8'), /void sweepFolders\(join\(config\.dataDir, 'errand-profile'\), PROFILE_PREFIX\)/);
+});
+
 test('LS-10: the next errand removes a browser folder left by an errand before', { skip: UNIX }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ls-'));
   mkdirSync(join(dir, 'errand-old'));
   writeFileSync(join(dir, 'errand-old', 'page'), 'x');
   try {
     await ErrandBrowser.start({ profileDir: dir, bin: '/bin/false' }).catch(() => undefined);
+    for (let i = 0; i < 40 && readdirSync(dir).length; i++) await new Promise((r) => setTimeout(r, 50));
     assert.deepEqual(readdirSync(dir), []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
