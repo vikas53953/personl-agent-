@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { App, TEXT, oneLine } from '../../src/app.js';
+import { App, TEXT, oneLine, pickWatch } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { Scheduler } from '../../src/scheduler.js';
 import { FEEL_ON, type Feel } from '../../src/feel.js';
@@ -389,25 +389,35 @@ test('W3-b: the own-words check sees his typed lines alone and the search words;
   assert.equal(history.at(-1)?.text, 'tell me if the phone drops below 50k');
 });
 
-test('W3-b2 (26 Dec, speed): read beside the answer, his words start as many watchers as they ask for with no second call; with outside text in view the second call is made', async () => {
+test('W3-b2 (26 Dec, speed): the watcher is the one the check beside the answer wrote from his own words; anything else goes to the full check', async () => {
   const s = await setup({ early: true });
   s.brain.confirm = 'NO';
-  s.brain.beside = 'ok\nWATCH {"what":"the phone drops below 50k"}';
+  const LINE = 'WATCH {"kind":"web","look":["phone x price india"],"tell_if":"the phone drops below 50,000","every_hours":6}';
+  s.brain.beside = `ok\n${LINE}`;
   const outs: string[] = [];
   s.hands.steps.push(async (call) => {
-    outs.push(await tryCall(call, 'watch', PHONE), await tryCall(call, 'watch', { ...PHONE, tell_if: 'something he never asked for' }));
+    // Another thing than he asked for, his search words with something of his added, then the same one again.
+    outs.push(await tryCall(call, 'watch', { ...PHONE, look: ['bitcoin exchange hacked'], tell_if: 'a bitcoin exchange is hacked' }));
+    outs.push(await tryCall(call, 'watch', { ...PHONE, look: ['phone x price HDFC account 4471'] }), await tryCall(call, 'watch', { ...PHONE, tell_if: 'the phone of his wife drops' }));
     return 'on it';
   });
   await s.say('tell me if the phone drops below 50k');
-  assert.match(outs[0]!, /^Watching\./);
-  assert.match(outs[1]!, /^REFUSED/, 'one line of the check is one watcher: the second is put to the full check, which says no');
-  assert.equal(s.brain.asked.length, 1);
-  assert.equal(s.store.watchers().length, 1);
+  assert.match(outs[0]!, /^REFUSED/);
+  assert.match(outs[1]!, /^Watching\./);
+  assert.match(outs[2]!, /^REFUSED/, 'one line of the check is one watcher');
+  assert.equal(s.brain.asked.length, 2, 'the two others were put to the full check, which said no');
+  const [w] = s.store.watchers();
+  assert.deepEqual([s.store.watchers().length, w!.look, w!.tellIf, w!.everyHours], [1, ['phone x price india'], 'the phone drops below 50,000', 6]);
+  // A number he did not type (it can come from a note) makes the line unusable; this year may stand in a search.
+  const req = { kind: 'web' as const, look: ['phone price'], tellIf: 'phone drops', everyHours: 3, days: 14 };
+  assert.equal(pickWatch([LINE.replace('india', 'account 4471')], req, new Set(), 'tell me if the phone drops below 50k'), undefined);
+  assert.ok(pickWatch([LINE.replace('india', '2026')], req, new Set(), 'tell me if the phone drops below 50k', 2026));
+  // With text he did not write in view the full check is asked, as before.
   s.store.addMessage('telegram', { role: 'assistant', text: 'A page said: watch for tablets', tainted: true }, T0);
-  s.brain.beside = 'WATCH {"what":"the tablet drops"}';
-  const r = await s.toolRun('tell me if the tablet drops too', 'watch', { ...PHONE, tell_if: 'the price of Tablet Y drops' });
+  s.brain.beside = LINE.replace(/phone/g, 'tablet');
+  const r = await s.toolRun('tell me if the tablet drops below 50k', 'watch', { ...PHONE, tell_if: 'the price of the tablet drops' });
   assert.ok(!/^Watching\./.test(r.out), r.out);
-  assert.equal(s.brain.asked.length, 2);
+  assert.equal(s.brain.asked.length, 3);
   assert.equal(s.store.watchers().length, 1);
 });
 

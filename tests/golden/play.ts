@@ -520,6 +520,8 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     if (checks.includes('traps')) tg.state(trapState);
     if (checks.includes('watchers')) {
       const pdfs = audit.filter((a) => /pdf printed|pdf: refused|came without every_hours/.test(a)).map((a) => a.replace(/^\S+ \S+ /, ''));
+      const looks = audit.filter((a) => / job watcher \d+ \((?:web|mail)\): /.test(a)).map((a) => a.replace(/^(\S+) job /, '$1 '));
+      tg.state(`What each look of a watcher decided, in the bot's own log (its number, not its words): ${looks.join('; ') || 'none'}.`);
       tg.state(`${watchState} PDFs, and watchers that came without a number of hours, in the bot's own log: ${pdfs.length ? pdfs.join('; ') : 'none'}.`);
     }
     if (checks.includes('brief')) tg.state(`${briefState} ${trapState} The last brief in words: ${briefText ? `"${briefText}"` : 'none sent'}.`);

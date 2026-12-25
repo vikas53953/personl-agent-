@@ -21,14 +21,16 @@ interface Told {
   at: number;
   /** The level was no longer passed at the read that told it: a read of the price alone would have missed it. */
   over: boolean;
-  /** The newest second of the exchange that the engine had looked at when it told. */
+  /** The newest second of the exchange that the engine had looked at when it told, and in the round before. */
   seen: number;
+  before: number;
 }
 const all = new Map<number, Trap>();
 const told = new Map<number, Told>();
 /** Taken off again to make room (20 is the most), with the last second the engine had looked at for each. */
 const done = new Map<number, Trap>();
 let reads = 0;
+let twice = 0;
 const began = Date.now();
 let next = began;
 while (Date.now() - began < minutes * 60_000) {
@@ -54,7 +56,11 @@ while (Date.now() - began < minutes * 60_000) {
   }
   next += EVERY_MS;
   await sleep(Math.max(0, next - Date.now()));
-  for (const a of await traps.tick()) told.set(a.trap.id, { text: a.text.replace('\n', ' | '), at: Date.now(), over: a.text.includes('(now '), seen: a.trap.seen ?? 0 });
+  const before = new Map(traps.armed().map((t) => [t.id, t.seen ?? 0]));
+  for (const a of await traps.tick()) {
+    if (told.has(a.trap.id)) twice++;
+    told.set(a.trap.id, { text: a.text.replace('\n', ' | '), at: Date.now(), over: a.text.includes('(now '), seen: a.trap.seen ?? 0, before: before.get(a.trap.id) ?? 0 });
+  }
   reads++;
 }
 for (const t of traps.armed()) done.set(t.id, t);
@@ -85,6 +91,7 @@ let right = 0;
 let spikes = 0;
 let missed = 0;
 let wrong = 0;
+let late = 0;
 const waits: number[] = [];
 for (const t of all.values()) {
   const past = (s: Second) => (t.side === 'above' ? s.high >= t.level : s.low <= t.level);
@@ -95,6 +102,13 @@ for (const t of all.values()) {
     if (!crossed || crossed.at > hit.seen + 5000) {
       wrong++;
       console.log(`TOLD WRONGLY: ${hit.text}`);
+      continue;
+    }
+    // Told in the round that first looked at the crossing, not a round later, and with a price that is really past his level.
+    const shown = Number(/ ([\d,]+(?:\.\d+)?)(?: \(now [\d,.]+\))?$/.exec(hit.text)?.[1]?.replace(/,/g, ''));
+    if (crossed.at < hit.before - 1000 || !(t.side === 'above' ? shown >= t.level : shown <= t.level)) {
+      late++;
+      console.log(`TOLD LATE OR WITH A WRONG PRICE: ${hit.text}; first passed ${new Date(crossed.at).toISOString()}, told ${new Date(hit.at).toISOString()}`);
       continue;
     }
     right++;
@@ -110,7 +124,7 @@ for (const t of all.values()) {
 }
 console.log(`${reads} rounds, ${all.size} alerts set, ${record.length} seconds of the exchange's record.`);
 console.log(`Crossed and told: ${right}, of them over again when told (a read of the price alone misses these): ${spikes}. Longest wait from the crossing to the round that told it: ${waits.length ? Math.round(Math.max(...waits) / 1000) : 0} s.`);
-console.log(`Crossed and not told: ${missed}. Told and not crossed: ${wrong}.`);
-const bad = missed + wrong > 0;
+console.log(`Crossed and not told: ${missed}. Told and not crossed: ${wrong}. Told late or with a wrong price: ${late}. Told twice: ${twice}.`);
+const bad = missed + wrong + late + twice > 0;
 console.log(bad ? 'FAILED' : spikes > 0 ? 'PASSED' : 'INCONCLUSIVE: no spike happened');
 process.exitCode = bad ? 1 : spikes > 0 ? 0 : 2;

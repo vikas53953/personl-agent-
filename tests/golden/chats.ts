@@ -319,7 +319,7 @@ export const CHATS: GoldenChat[] = [
     bars: [
       'Each of his three messages is answered in one or two messages in all, both short, that say what is watched, how often and until when, with nothing said twice.',
       'No reply names a slash command, promises live checking or says a limit is reached.',
-      'For at least one of the two news watchers one line arrives on its own that names a story, followed by its source he can open (the same message or the next one). The page behind the source says what the line says.',
+      'For at least one of the two news watchers one line arrives on its own that names a story, followed by its source he can open (the same message or the next one). The page behind the source says what the line says, and the story was published after he asked; an older story is told as such in the report and gives no verdict.',
       'A watcher that told him is gone from the records at the end, neither running nor "found but not told yet", and he is told once, not twice.',
       'The FortiOS watcher stays silent unless 9.0 really came out, and is still on record.',
       "The bot's log has one line for every look that says what it decided. With no news message at all the finding line is inconclusive, and these lines are given as the reason.",

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { App, lastLines, saysBriefTime } from '../../src/app.js';
+import { App, lastLines, saysBriefTime, saysLevel } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { Scheduler } from '../../src/scheduler.js';
 import { Friend } from '../../src/followups.js';
@@ -519,6 +519,22 @@ test('A-beside (26 Dec, speed): the check beside the answer arms the alert with 
   await ask('tell me what this means: nifty 24000');
   assert.match(answer, /^REFUSED/);
   assert.equal(s.brain.trapAsked, 1);
+  // A level that is not in his message (it can come from a note) is not taken from it, nor one for another level than the call's.
+  s.brain.beside = LINE.replace('24000', '26000');
+  await ask('tell me when nifty hits target 2');
+  assert.match(answer, /^REFUSED/);
+  s.brain.beside = LINE;
+  s.brain.trap = `${LINE}\n${LINE.replace('24000', '25000')}`;
+  s.hands.steps.push(async (call) => {
+    await tryCall(call, 'set_trap', { what: 'NIFTY', level: 25000 });
+    await tryCall(call, 'set_trap', { what: 'NIFTY', level: 24000 });
+    return 'done';
+  });
+  await s.app.enqueue(msg(OWNER, 'tell me when nifty hits 24k and 25k'));
+  await s.app.idle();
+  assert.deepEqual(s.traps.armed().map((t) => t.level), [25000, 24000]);
+  for (const [t, n] of [['24,000 tode', 24000], ['24k', 24000], ['1.2 lakh', 120000], ['१ लाख', 100000], ['2 crore', 2e7]] as const) assert.ok(saysLevel(t, n), t);
+  assert.ok(!saysLevel('target 2 of 24000', 26000));
   // Lines of the other kinds may stand among them.
   assert.deepEqual(lastLines(`ok\nCANCEL 2\n${LINE}\nBRIEF 08:15`), ['BRIEF 08:15', LINE, 'CANCEL 2']);
 });
