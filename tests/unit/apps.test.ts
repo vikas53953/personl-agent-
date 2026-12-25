@@ -12,7 +12,7 @@ import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../s
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import { handTools } from '../../src/agent/hands-tools.js';
-import { ClaudeAppRunner, appsOfInit, pickApp, pluginsOfInit, type AppCall, type AppInfo, type AppRunOptions, type AppRunner, type GateAnswer } from '../../src/apps/app-runner.js';
+import { APP_NOT_LOADED, ClaudeAppRunner, appsOfInit, pickApp, pluginsOfInit, type AppCall, type AppInfo, type AppRunOptions, type AppRunner, type GateAnswer } from '../../src/apps/app-runner.js';
 import { DENY, answerGate } from '../../src/apps/gate-mcp.js';
 import { actionWords, appKey, callCard, judge, looksOnly } from '../../src/apps/policy.js';
 import { APP_CARD } from '../../src/apps/app-cards.js';
@@ -514,4 +514,27 @@ test('AP-25: lookups-only slice: a lookup runs, a saving call is refused with no
   assert.deepEqual(runner.said.map((s) => s.allow), [true, false]);
   assert.match((runner.said[1] as { message: string }).message, /not switched on yet/);
   assert.equal(channel.lastCard(), undefined, 'no card is ever shown');
+});
+
+test('AP-26: a look that comes back without any connector is taken again, and never wipes the list seen before (seen on his PC: "nothing is connected")', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ap26-'));
+  const script = join(dir, 'fake.mjs');
+  const plan = join(dir, 'plan.json');
+  // A stand-in for Claude Code: each start takes the next entry of the plan ("full" or "empty") as its first line.
+  writeFileSync(script, `import { readFileSync, writeFileSync } from 'node:fs'; process.stdin.once('data', () => { const plan = JSON.parse(readFileSync(${JSON.stringify(plan)}, 'utf8')); const now = plan.shift() ?? 'empty'; writeFileSync(${JSON.stringify(plan)}, JSON.stringify(plan)); console.log(JSON.stringify({ type: 'system', subtype: 'init', mcp_servers: now === 'full' ? [{ name: 'claude.ai Gmail', status: 'connected' }, { name: 'gate', status: 'connected' }] : [{ name: 'gate', status: 'connected' }], plugins: [] })); console.log(JSON.stringify({ type: 'result', is_error: false, result: 'made up words' })); process.exit(0); });`);
+  const runner = new ClaudeAppRunner(undefined, process.execPath, script, [script]);
+  try {
+    writeFileSync(plan, JSON.stringify(['empty', 'full']));
+    assert.equal((await runner.apps(true)).length, 1, 'the empty first look is taken once more');
+    writeFileSync(plan, JSON.stringify(['empty', 'empty']));
+    assert.equal((await runner.apps(true)).length, 1, 'two empty looks leave the list seen before');
+    const gmail = (await runner.apps())[0]!;
+    const gate = async () => ({ allow: true as const });
+    writeFileSync(plan, JSON.stringify(['empty', 'full']));
+    assert.equal(await runner.run(gmail, 'newest mail', { gate }), 'made up words', 'a start without the app is tried again');
+    writeFileSync(plan, JSON.stringify(['empty', 'empty']));
+    await assert.rejects(runner.run(gmail, 'newest mail', { gate }), new RegExp(APP_NOT_LOADED), 'without the app there is no answer at all, never words from a process that had no tool');
+  } finally {
+    runner.close();
+  }
 });

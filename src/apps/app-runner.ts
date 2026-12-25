@@ -97,6 +97,22 @@ export function appsOfInit(line: string): AppInfo[] | undefined {
   return out;
 }
 
+/** What run() throws when, twice in a row, the process started without the task's app. */
+export const APP_NOT_LOADED = 'the app was not loaded';
+
+/** Every tool server in that first line with its status word, lower case. Undefined when the line is not that first line. */
+export function statesOfInit(line: string): Map<string, string> | undefined {
+  try {
+    const o = JSON.parse(line) as { type?: string; subtype?: string; mcp_servers?: unknown };
+    if (o.type !== 'system' || o.subtype !== 'init' || !Array.isArray(o.mcp_servers)) return undefined;
+    const out = new Map<string, string>();
+    for (const s of o.mcp_servers as { name?: unknown; status?: unknown }[]) if (typeof s?.name === 'string') out.set(s.name, String(s.status ?? '').toLowerCase());
+    return out;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Every tool server in that first line, by name: his connectors, and whatever else his own setup started. */
 export function serversOfInit(line: string): string[] {
   try {
@@ -252,38 +268,48 @@ export class ClaudeAppRunner implements AppRunner {
     return this.known_?.apps;
   }
 
+  /** One look at the list: one short process, no connector call. */
+  private async look(signal?: AbortSignal): Promise<{ apps: AppInfo[]; servers: string[]; plugins: string[] }> {
+    const p = this.proc(undefined, 1);
+    let found: AppInfo[] | undefined;
+    let servers: string[] = [];
+    let plugins: string[] = [];
+    try {
+      // No connector call is made here: the gate has no handler, and the run is one step with nothing to do.
+      await p.run('Reply with the single word OK.', signal, LIST_TIMEOUT_MS, [], (l) => {
+        if (found) return;
+        found = appsOfInit(l);
+        if (found) {
+          servers = serversOfInit(l);
+          plugins = pluginsOfInit(l);
+        }
+      });
+    } finally {
+      p.close();
+      this.procs.delete(p);
+    }
+    if (!found) throw new Error('the app runner did not list the apps');
+    return { apps: found, servers, plugins };
+  }
+
   async apps(fresh = false, signal?: AbortSignal): Promise<AppInfo[]> {
     if (!fresh && this.known_ && this.now() - this.known_.at < APPS_FRESH_MS) return this.known_.apps;
     return this.inTurn(async () => {
       if (this.closed) throw new Error('stopped');
-      const p = this.proc(undefined, 1);
-      let found: AppInfo[] | undefined;
-      let servers: string[] = [];
-      let plugins: string[] = [];
-      try {
-        // No connector call is made here: the gate has no handler, and the run is one step with nothing to do.
-        await p.run('Reply with the single word OK.', signal, LIST_TIMEOUT_MS, [], (l) => {
-          if (found) return;
-          found = appsOfInit(l);
-          if (found) {
-            servers = serversOfInit(l);
-            plugins = pluginsOfInit(l);
-          }
-        });
-      } finally {
-        p.close();
-        this.procs.delete(p);
-      }
-      if (!found) throw new Error('the app runner did not list the apps');
-      this.known_ = { at: this.now(), apps: found, servers, plugins };
-      return found;
+      // Seen on his PC (25 Dec): now and then a process starts without any connector of his account in its first line,
+      // minutes after another one had them all. An empty look is taken once more, and it never wipes a list seen before.
+      let seen = await this.look(signal);
+      if (seen.apps.length === 0 && !signal?.aborted) seen = await this.look(signal);
+      const before = this.known_;
+      if (seen.apps.length === 0 && before && before.apps.length > 0 && this.now() - before.at < APPS_FRESH_MS) return before.apps;
+      this.known_ = { at: this.now(), ...seen };
+      return seen.apps;
     });
   }
 
   async run(app: AppInfo, task: string, opts: AppRunOptions): Promise<string> {
     return this.inTurn(async () => {
       if (this.closed || opts.signal?.aborted) throw new Error('stopped');
-      const p = this.proc(app);
       const handler = async (name: string, a: Record<string, unknown>): Promise<string> => {
         const tool = typeof a.tool_name === 'string' ? a.tool_name : '';
         const input = a.input && typeof a.input === 'object' && !Array.isArray(a.input) ? (a.input as Record<string, unknown>) : {};
@@ -297,18 +323,54 @@ export class ClaudeAppRunner implements AppRunner {
         // The input goes back exactly as it came: what he saw on a card is what runs.
         return said.allow ? JSON.stringify({ behavior: 'allow', updatedInput: input }) : DENY(said.message);
       };
-      try {
-        const input = `${opts.clock ? `Now: ${opts.clock}\n` : ''}App: ${app.label}\nTask: ${task}`;
-        const out = await p.run(input, opts.signal, RUN_TIMEOUT_MS, [], opts.watch, (token) => this.host.begin(handler, token));
-        const parsed = resultOf(out);
-        const text = (parsed?.result ?? '').trim();
-        if (!parsed || parsed.is_error || !text) throw new Error('the app runner failed'); // never carry model text into logs
-        return text;
-      } finally {
-        this.host.end();
-        p.close();
-        this.procs.delete(p);
-      }
+      const input = `${opts.clock ? `Now: ${opts.clock}\n` : ''}App: ${app.label}\nTask: ${task}`;
+      // One try: a process, and whether its first line shows this task's app connected. Without the app the process is stopped
+      // at once: it has no tool for the task, and whatever it would say is not from the app (seen on his PC, 25 Dec).
+      const once = async (): Promise<string | undefined> => {
+        const p = this.proc(app);
+        const stop = new AbortController();
+        const pass = (): void => stop.abort();
+        opts.signal?.addEventListener('abort', pass, { once: true });
+        let loaded: boolean | undefined;
+        try {
+          const out = await p.run(
+            input,
+            stop.signal,
+            RUN_TIMEOUT_MS,
+            [],
+            (l) => {
+              if (loaded === undefined) {
+                const servers = statesOfInit(l);
+                if (servers) {
+                  loaded = servers.get(app.name) === 'connected';
+                  if (!loaded) stop.abort();
+                }
+              }
+              opts.watch?.(l);
+            },
+            (token) => this.host.begin(handler, token),
+          );
+          if (loaded === false) return undefined;
+          const parsed = resultOf(out);
+          const text = (parsed?.result ?? '').trim();
+          if (!parsed || parsed.is_error || !text) throw new Error('the app runner failed'); // never carry model text into logs
+          return text;
+        } catch (e) {
+          if (loaded === false && !opts.signal?.aborted) return undefined;
+          throw e;
+        } finally {
+          opts.signal?.removeEventListener('abort', pass);
+          this.host.end();
+          p.close();
+          this.procs.delete(p);
+        }
+      };
+      const first = await once();
+      if (first !== undefined) return first;
+      if (opts.signal?.aborted) throw new Error('stopped');
+      const second = await once();
+      if (second !== undefined) return second;
+      throw new Error(APP_NOT_LOADED);
     });
   }
 
