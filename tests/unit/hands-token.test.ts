@@ -127,6 +127,9 @@ test('HT-2: a run started again to think harder, on the same lane, never gets th
 });
 
 test('HT-3: a warm process replaced after its waiting time (10 minutes), and the spare started when a run takes one, each answer to their own token', { timeout: 20_000 }, async () => {
+  // The number kept ready is lower on Windows by default (SP-3): this test is about the full number.
+  const spares = process.env.AGENT_SPARES;
+  process.env.AGENT_SPARES = '2,2,2,2';
   const k = kit(true);
   try {
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
@@ -152,6 +155,8 @@ test('HT-3: a warm process replaced after its waiting time (10 minutes), and the
     assert.notEqual(/via (\S+)$/.exec(b.text)![1], used);
     assert.deepEqual(calls, ['a', 'b']);
   } finally {
+    if (spares === undefined) delete process.env.AGENT_SPARES;
+    else process.env.AGENT_SPARES = spares;
     mock.timers.reset();
     k.brain.close();
     k.done();

@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { AgentBrain } from '../../src/agent/agent-brain.js';
 import { agentPrompt, chatStyle, STYLE_D } from '../../src/agent/agent-prompt.js';
 import { CHATS } from '../golden/chats.js';
-import { leadReaction, leadSettled } from '../../src/feel.js';
+import { leadReaction, leadSettled, withoutNotes } from '../../src/feel.js';
 
 // The chat style he picked on 24 Dec ("D. Hinglish yaar") is off unless asked for: without it the prompt is the live one.
 
@@ -57,4 +58,34 @@ test('ST-6 a dot alone on the first line is the reaction line: never sent, no ta
   assert.equal(leadReaction('ok.\nfine', true), undefined);
   assert.equal(leadReaction('...\nfine', true), undefined);
   assert.equal(leadSettled('.\nhey'), false);
+});
+
+test('ST-7 its own notes are taken out wherever they stand, and never shown while the reply is being written', () => {
+  const T = 'hey, kya scene\n<mynote>he writes English, keep it English</mynote>\nwhat are you up to';
+  assert.equal(withoutNotes(T, true), 'hey, kya scene\nwhat are you up to');
+  assert.equal(withoutNotes('<mynote>no tap fits\nshort hello</mynote>\n.\nhey', true), '.\nhey');
+  assert.equal(withoutNotes('one <mynote>x</mynote>\ntwo', true), 'one\ntwo', 'the bubbles stay apart');
+  assert.equal(withoutNotes('one\n<mynote>\nnever closed\ntwo', true).trim(), 'one', 'a note never closed takes the rest with it');
+  assert.equal(withoutNotes('<mynote>\nYes he said ok, but to the news.\nNO', true), '', 'and can never turn a NO into a YES');
+  assert.equal(withoutNotes('done <mynote>x</mynote> 7pm', true), 'done 7pm');
+  assert.equal(withoutNotes('< mynote >a<mynote>b</mynote>c</mynote >hey', true), 'hey');
+  assert.equal(withoutNotes('a < b and <b>bold</b>', true), 'a < b and <b>bold</b>');
+  // Every step of the writing: nothing of the note, or of a tag half written, is ever shown.
+  for (let i = 1; i <= T.length; i++) assert.ok(!/my|note|keep it|<|>/.test(withoutNotes(T.slice(0, i), false)), T.slice(0, i));
+  assert.ok(agentPrompt(true, true, undefined, [], true).includes('<mynote>'));
+  assert.ok(!agentPrompt(true, true).includes('<mynote>'));
+});
+
+test('ST-8 (run 33) the dot is asked for by default, but never in a message it writes on its own: an errand\'s end began with ". "', () => {
+  const b = new AgentBrain(undefined, 'low', process.execPath);
+  try {
+    b.poke = true;
+    b.lead = true;
+    assert.equal(b.leadDot, true);
+    const a = b.textArgs();
+    assert.equal(a[a.indexOf('--system-prompt') + 1], agentPrompt(true, true));
+    assert.ok(!agentPrompt(true, true).includes('a single dot instead'));
+  } finally {
+    b.close();
+  }
 });

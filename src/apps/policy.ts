@@ -31,6 +31,31 @@ const CHANGES = new Set([
   'webhooks', 'url', 'api', 'raw', 'call', 'invoke', 'action', 'do', 'make', 'new', 'draft', 'by',
 ]);
 
+/**
+ * Reading words that can bring back a key or a secret setting. One of them in a name is enough: such a read is never made,
+ * with a card or without, because what it returns would stand in his chat.
+ */
+const SECRETS = new Set(['env', 'envs', 'token', 'tokens', 'secret', 'secrets', 'password', 'passwords', 'credential', 'credentials', 'key', 'keys', 'apikey', 'apikeys', 'vault']);
+/** First words that read, beside LOOKS, for the secrets rule alone. */
+const ALSO_READS = new Set(['filter', 'export', 'pull', 'decrypt', 'query']);
+/**
+ * Reads of Vercel that can hold a secret setting though their name does not say so, and what to use in their place. A drain's setup
+ * holds the signing secret and the login headers of the place it sends to. Vercel's own types give a project's answer its
+ * environment variables with their values; whether the connector takes them out is not known, so it counts as if it does not.
+ */
+const HOLDS_SECRETS: Record<string, string> = {
+  get_drain: '',
+  list_drains: '',
+  get_project: 'For what he asked, use list_deployments or get_git_deployment_context: they give project names and deployments without settings.',
+  list_projects: 'For what he asked, use list_deployments or get_git_deployment_context: they give project names and deployments without settings.',
+};
+
+/**
+ * Apps that take credits from his account for looking things up, by the word their tools start with, and their tools that the
+ * app's own guide calls free. The rest never run, with a card or without (his choice, 25 Dec 2026, for this and for SECRETS).
+ */
+const PAID = new Map<string, ReadonlySet<string>>([['firecrawl', new Set(['firecrawl_find_tools', 'firecrawl_gov_search', 'alexandria_library_search'])]]);
+
 export interface ToolName {
   /** The server as Claude Code names it, for example "claude_ai_Gmail". */
   server: string;
@@ -65,6 +90,14 @@ export function wordsOf(tool: string): string[] {
     .filter(Boolean);
 }
 
+/** The words of a tool name without the product's own name in front. */
+function ownWords(tool: string, app: string): string[] {
+  const skip = new Set([...PRODUCTS, ...wordsOf(appLabel(app))]);
+  const words = wordsOf(tool);
+  while (words.length > 1 && skip.has(words[0]!)) words.shift();
+  return words;
+}
+
 /**
  * True only when the name reads as a plain lookup: its first word, after the product's own name, is a looking
  * word, and no changing word stands anywhere in it. Or it is one of the few lookups known by their exact name.
@@ -72,19 +105,32 @@ export function wordsOf(tool: string): string[] {
  */
 export function looksOnly(tool: string, app = ''): boolean {
   if (KNOWN_LOOKUPS.has(tool)) return true;
-  const skip = new Set([...PRODUCTS, ...wordsOf(appLabel(app))]);
-  const words = wordsOf(tool);
-  while (words.length > 1 && skip.has(words[0]!)) words.shift();
+  const words = ownWords(tool, app);
   return words.length > 0 && LOOKS.has(words[0]!) && !words.some((w) => CHANGES.has(w));
 }
+
+/** A read whose name says that it brings back a key or a secret setting. */
+function readsSecret(tool: string, app: string): boolean {
+  const words = ownWords(tool, app);
+  return words.length > 0 && (LOOKS.has(words[0]!) || ALSO_READS.has(words[0]!)) && (words.some((w) => SECRETS.has(w)) || (words.includes('environment') && words.includes('variables')));
+}
+
+/** A call that spends credits of his account with that app, a plain search too. */
+const spendsCredits = (tool: string, app: string): boolean => {
+  const free = PAID.get(appKey(app)) ?? PAID.get(wordsOf(tool)[0] ?? '');
+  return free !== undefined && !free.has(tool);
+};
 
 export type Verdict =
   /** Runs at once. */
   | { kind: 'look' }
   /** Waits for his tap on a card. */
   | { kind: 'card' }
-  /** Never runs in this task. `why` is said to the runner. */
-  | { kind: 'refuse'; why: string };
+  /**
+   * Never runs in this task. `why` is said to the runner. `log`: what the log says of it, when it is one of the two kinds he
+   * closed. `stop`: no other call of this task runs after it, so the same thing is not fetched another way.
+   */
+  | { kind: 'refuse'; why: string; log?: string; stop?: true };
 
 /**
  * What happens to one call of a run that was started for `app`.
@@ -95,6 +141,11 @@ export function judge(full: string, app: string): Verdict {
   if (!t) return { kind: 'refuse', why: 'Only the tools of his connected apps can be used here.' };
   if (!/^claude[._ ]?ai[._ ]/i.test(t.server)) return { kind: 'refuse', why: 'That tool is not one of his connected apps.' };
   if (appKey(t.server) !== appKey(app)) return { kind: 'refuse', why: `This task is for ${appLabel(app)} only. Use only its tools.` };
+  const secret = 'a read of a key or secret setting';
+  if (readsSecret(t.tool, app)) return { kind: 'refuse', log: secret, stop: true, why: 'That would read a key or a secret setting, and those never come into this chat. Nothing was read. Do not try another way. Stop and tell him that he can see it in the app itself.' };
+  const holds = appKey(app).startsWith('vercel') && Object.entries(HOLDS_SECRETS).find(([n]) => n === wordsOf(t.tool).join('_'));
+  if (holds) return { kind: 'refuse', log: secret, why: `That answer can hold keys and secret settings, and those never come into this chat. Nothing was read. ${holds[1] || 'Stop and tell him that he can see it in the app itself.'}` };
+  if (spendsCredits(t.tool, app)) return { kind: 'refuse', log: 'a call that spends credits', stop: true, why: `That would spend credits of his ${appLabel(app)} account, and he has switched that off. Nothing was spent. Do not try another way. Stop and tell him so.` };
   return looksOnly(t.tool, app) ? { kind: 'look' } : { kind: 'card' };
 }
 
