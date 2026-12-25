@@ -377,6 +377,14 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     await stopBot(bot);
     const store = new Store(join(data, 'agent.sqlite'));
     const jobs = store.pendingJobs();
+    // Limits lane (25 Dec): the watchers as stored (what kind, how often, how many), and the PDFs as printed (pages and bytes from the bot's own log).
+    let watchState = 'Watchers: this build keeps none.';
+    try {
+      const ws = store.watchers('active');
+      watchState = `Watchers running in the bot's own records now: ${ws.length}${ws.length ? ` (${ws.map((w, i) => `${i + 1}. ${w.kind}, every ${w.everyHours} h, "${w.tellIf}"`).join('; ')})` : ''}.`;
+    } catch {
+      // an older build without watchers
+    }
     // Read back from the bot's own records (traps lane): what is armed, what fired, what waits for the brief.
     const kv = (k: string): string => store.getKv(k) ?? '(nothing)';
     const skillsState = kv('skills') === '(nothing)' || kv('skills') === '[]' ? 'none' : kv('skills');
@@ -397,6 +405,10 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     // Skills: what he taught, read back from the bot's own records (names, when, steps), not from what the bot said.
     if (checks.includes('skills')) tg.state(`Skills in the bot's own records now: ${skillsState}.`);
     if (checks.includes('traps')) tg.state(trapState);
+    if (checks.includes('watchers')) {
+      const pdfs = audit.filter((a) => /pdf printed|pdf: refused/.test(a)).map((a) => a.replace(/^\S+ \S+ /, ''));
+      tg.state(`${watchState} PDFs in the bot's own log: ${pdfs.length ? pdfs.join('; ') : 'none'}.`);
+    }
     if (checks.includes('brief')) tg.state(`${briefState} ${trapState}`);
     if (tg.unknown.size) console.error(`  calls the recorder does not know: ${[...tg.unknown].join(', ')}`);
     return { app: 'jigri', chat: c.n, recordedAt: new Date().toISOString(), via: 'trial', day: today, events: tg.events };

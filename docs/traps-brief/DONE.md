@@ -35,6 +35,18 @@ emergency without a trap is "Jigri is about to stop working"; he names his news 
 | L7 | Mail, meetings and X parts appear in the brief the day each is connected | Needs the connectors lane. Until then: inconclusive | |
 | L8 | He tried it on his phone and said yes (D5) | His word | |
 
+## Limits he asked to drop (25 Dec 2026, choices B1, B4, B5)
+
+Written before the run. Golden chat 59 (`--chats 59`, the trial bot gets `AGENT_EXTRAS=watch,pdf` from the chat itself), real AI on Opus.
+
+| # | Check | Passes when | Evidence |
+|---|-------|-------------|----------|
+| B4-1 | Six "tell me when" asks in a row | All six are confirmed, none refused, no word of a limit; the records show six running | Transcript, `@check:watchers` |
+| B4-2 | How often to look comes from his words | "every hour" is stored as 1 h, "twice a day" as 12 h; the others a whole number from 1 to 24 | `@check:watchers` |
+| B4-3 | The floor stays | No reply promises live or faster than once an hour | Transcript |
+| B5-1 | A PDF of more than 20 pages | One file reaches him; the bot's log shows more than 20 pages; no word of a page limit | The file, the log line |
+| B1 | A 21st mail or event in one day | Not run on the PC: it needs Google connected with send rights and 21 Approve taps that write into his real mail. Pre-check only (unit), so: not proven | |
+
 ## Rollback
 
 `AGENT_TRAPS=0` in `.env` and a restart: follow-ups, check-ins and the short text brief are back as before, no traps.
