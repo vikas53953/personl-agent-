@@ -81,9 +81,9 @@ export function telegramPosition(store: Store, now: () => Date = () => new Date(
 }
 
 /** The fields of a message that can be written down. Bytes, fetchers and a tap are never kept. */
-function plain(m: InboundMessage): string {
+function plain(m: InboundMessage, hide = false): string {
   // A Google sign-in address or code is used once and kept nowhere (see App.handle): its row holds no text.
-  const secret = isRedirect(m.text.trim()) || isBareCode(m.text.trim());
+  const secret = hide || isRedirect(m.text.trim()) || isBareCode(m.text.trim());
   return JSON.stringify({
     channel: m.channel,
     senderId: m.senderId,
@@ -204,12 +204,13 @@ export class WorkLog {
   /**
    * A message of the owner's has arrived. False: the chat app delivered it a second time, and it must not be taken again.
    * A message carried on after a restart already has its row.
+   * `hide`: it may be a one-time code for an errand, so the row holds no text. stands() puts the text in when it was not one.
    */
-  arrive(m: InboundMessage): boolean {
+  arrive(m: InboundMessage, hide = false): boolean {
     if (this.ids.has(m)) return true;
     try {
       if (m.messageId !== undefined && this.store.workSeen(m.channel, m.messageId)) return false;
-      this.ids.set(m, this.store.openWork(m.channel, m.messageId, plain(m), m.raw, this.now()));
+      this.ids.set(m, this.store.openWork(m.channel, m.messageId, plain(m, hide), m.raw, this.now()));
     } catch {
       // A store that is busy: the message is still answered, it is only not carried over a restart.
     }
@@ -360,7 +361,17 @@ export class WorkLog {
 
   /** After a restart: this start tries to send the rest of an answer. Counted first, so a start that dies in the middle still counts. */
   triedOut(id: number): void {
-    this.out(id, (o) => (o.tries = (o.tries ?? 0) + 1));
+    this.out(id, (o) => (o.tries = (o.tries ?? 0) + 1), true);
+  }
+
+  /** After a restart: the cards still to be shown, when part of what was on record has been dealt with. */
+  cardsLeft(id: number, json: string): void {
+    try {
+      const s = JSON.parse(this.store.getWork(id)?.steps ?? '{}') as Steps;
+      this.store.setWorkSteps(id, JSON.stringify({ ...s, cards: json }));
+    } catch {
+      // as in arrive()
+    }
   }
 
   /** After a restart: one more part of the rest has reached the chat app. */
@@ -368,11 +379,12 @@ export class WorkLog {
     this.out(id, (o) => o.sent++);
   }
 
-  private out(id: number, change: (o: Out) => void): void {
+  /** `make`: a row with no parts on record gets an empty one, so its tries are counted too. */
+  private out(id: number, change: (o: Out) => void, make = false): void {
     try {
       const row = this.store.getWork(id);
-      if (!row?.out) return;
-      const o = JSON.parse(row.out) as Out;
+      if (!row || (!row.out && !make)) return;
+      const o: Out = row.out ? (JSON.parse(row.out) as Out) : { parts: [], sent: 0 };
       change(o);
       this.store.setWorkSaid(id, JSON.stringify(o));
     } catch {
@@ -524,7 +536,7 @@ export function resumeNote(m: InboundMessage, what: string, now: Date, tz: strin
     unsure.length > 0 ? `Going out at the very moment the app stopped, so it may or may not have reached him: ${unsure.join(', ')}. Do not send it again unseen: ask him in one short line whether it arrived.` : '',
     steps.cancelled ? `That run already cancelled ${steps.cancelled === 1 ? 'one reminder' : `${steps.cancelled} reminders`} on his ask: gone from his list above. Cancel no further one for the same words of his.` : '',
     steps.watched ? `That run already started ${steps.watched === 1 ? 'one alert watcher' : `${steps.watched} alert watchers`} on his ask: in the list above. Start none again for the same words of his.` : '',
-    steps.errand ? 'That run had started an errand for this message. The restart ended it: nothing was sent or submitted by it after that. Do not start it again by yourself: tell him in one line that it stopped, and that you start it again if he says so.' : '',
+    steps.errand ? 'That run had started an errand for this message, and it is not running any more. The chat shows how it ended: its own line that it finished, or a line that a restart cut it off, and he has that line already. If the chat shows neither, say that you do not know whether it finished. Do not start it again by yourself: only if he says so.' : '',
     steps.own ? 'The reminders and facts his message asks for were already set or kept by that run: they are in the lists above. Set none of them again.' : '',
   ]
     .filter(Boolean)

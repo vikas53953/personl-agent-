@@ -12,7 +12,7 @@ import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import { TelegramAdapter } from '../../src/channels/telegram.js';
 import { Watchers } from '../../src/watchers.js';
-import { ERRAND_KEY, restartLine } from '../../src/errand/errand.js';
+import { ERRAND_KEY, ERRAND_UNTOLD_KEY, restartLine } from '../../src/errand/errand.js';
 import { canonical, hashOf } from '../../src/actions/proposal.js';
 import { COMMAND_CUT_TEXT, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_OFF_NOTE, GAVE_UP_TEXT, RESUME_TRIES, TASKS_MAX, WorkLog, telegramPosition } from '../../src/work.js';
 import { handTools } from '../../src/agent/hands-tools.js';
@@ -841,10 +841,15 @@ test('P-15j (secret): a one-time code typed for a waiting errand is never writte
   // An errand that waits for a code: the app hands his next plain line to it and to nothing else.
   (a.app as unknown as { errand: unknown }).errand = { e: { wantsCode: true, over: false, take: (t: string) => ((given = t), true) }, channel: 'telegram', to: OWNER, outside: false, done: Promise.resolve(), status: undefined };
   const seenInRecord: string[] = [];
-  const peek = setInterval(() => seenInRecord.push(...a.store.openWorkRows().map((r) => r.message + (r.raw ?? ''))), 1);
-  await a.app.enqueue(say(CODE, { chatId: OWNER }));
+  // Every write to the record, not only what stands there afterwards.
+  const open = a.store.openWork.bind(a.store);
+  a.store.openWork = (...x) => (seenInRecord.push(JSON.stringify(x)), open(...x));
+  const change = a.store.setWorkMessage.bind(a.store);
+  a.store.setWorkMessage = (...x) => (seenInRecord.push(JSON.stringify(x)), change(...x));
+  const typed = say(CODE, { chatId: OWNER });
+  await a.app.enqueue(typed);
   await tick();
-  clearInterval(peek);
+  assert.equal(seenInRecord.length, 1, 'one row, for its message id');
   assert.equal(given, CODE, 'the errand got the code');
   assert.equal(a.hands.runs.length, 0, 'no brain saw it');
   assert.ok(!seenInRecord.some((x) => x.includes(CODE)), 'it never stood in the work record');
@@ -855,6 +860,10 @@ test('P-15j (secret): a one-time code typed for a waiting errand is never writte
   await b.app.idle();
   assert.equal(b.hands.runs.length, 0);
   assert.deepEqual(b.all(), []);
+  // Telegram delivers the same message once more, now that no errand waits: dropped, not read as a new message.
+  await b.app.enqueue({ ...typed });
+  assert.equal(b.hands.runs.length, 0);
+  assert.equal(b.store.openWorkRows().length, 0);
   assert.ok(!b.store.recentMessages(20).some((t) => t.text.includes(CODE)));
 });
 
@@ -892,11 +901,166 @@ test('P-4j: the line about an errand a restart cut off is tried again at the nex
     throw new Error('telegram sendMessage failed');
   };
   await new App(store, new FakeBrain(), down, now, { timeZone: TZ, feel: LIVE, hands: new FakeHands() }).start();
-  assert.ok(store.getKv(ERRAND_KEY), 'still on record: he has not been told');
+  assert.ok(store.getKv(ERRAND_UNTOLD_KEY), 'still on record: he has not been told');
+  // A new errand starts and ends before the next start: its own record comes and goes, the untold one stays.
+  store.setKv(ERRAND_KEY, JSON.stringify({ what: 'another', presses: [] }));
+  store.deleteKv(ERRAND_KEY);
   const b = await boot(path);
   assert.equal(b.all().filter((t) => t === restartLine(record, TZ, now())).length, 1);
   const c = await boot(path);
   assert.deepEqual(c.all(), []);
+});
+
+/** An errand that waits for a one-time code and takes nothing: what he types is an ordinary message. */
+const waitsForCode = (app: App, takes = false): void => {
+  (app as unknown as { errand: unknown }).errand = { e: { wantsCode: true, over: false, what: 'an errand', phase: 'waiting for a code', startedAt: now(), presses: [], take: () => takes }, channel: 'telegram', to: OWNER, outside: false, done: Promise.resolve(), status: undefined };
+};
+/** A row as a killed run leaves it: the answer was going out, these cards were to follow. */
+const cutRow = (store: Store, parts: string[], sent: number, cards?: object): void => {
+  const id = store.openWork('telegram', String(++ids), JSON.stringify({ channel: 'telegram', senderId: OWNER, text: 'x', at: now().toISOString() }), undefined, now());
+  if (cards) store.setWorkSteps(id, JSON.stringify({ cards: JSON.stringify(cards) }));
+  store.setWorkSaid(id, JSON.stringify({ parts, sent }));
+};
+const mom = { at: '2026-12-15T03:30:00.000Z', repeat: 'none', text: 'call mom', urgent: false };
+const mail = { kind: 'mail', payload: { to: ['a@example.com'], subject: 'hi', body: 'hello' } };
+
+test('P-15k (D4): an ordinary line typed while an errand waits for a code is on record like any other: carried on after a kill, once, also when it was read together with the line before it', async () => {
+  const path = dbFile();
+  const a = await boot(path);
+  waitsForCode(a.app);
+  a.hands.steps.push(async () => NEVER, async () => NEVER);
+  const line = say('what is my plan for tomorrow', { chatId: OWNER });
+  void a.app.enqueue(line);
+  // Looks like a code, was not taken as one: its words are on record too.
+  void a.app.enqueue(say('hello', { chatId: OWNER }));
+  await tick();
+  void a.app.enqueue({ ...line });
+  await tick();
+  assert.equal(a.hands.runs.length <= 2, true, 'the second delivery is dropped');
+  const kept = a.store.openWorkRows().map((r) => r.message);
+  assert.equal(kept.length, 2);
+  assert.ok(kept[0]!.includes('what is my plan') && kept[1]!.includes('hello'));
+  const b = await boot(path);
+  b.hands.steps.push(async () => 'plan', async () => 'hey');
+  await b.app.idle();
+  assert.equal(b.hands.runs.length, 2);
+
+  const path2 = dbFile();
+  const feel: Feel = { ...LIVE, burstMs: 40 };
+  const c = await boot(path2, feel);
+  const one = c.app.enqueue(say('book me a table please', { chatId: OWNER }));
+  waitsForCode(c.app);
+  const two = c.app.enqueue(say('for four people', { chatId: OWNER }));
+  await Promise.all([one, two]);
+  assert.equal(c.hands.runs.length, 1, 'read as one');
+  assert.equal(c.store.openWorkRows().length, 0);
+});
+
+test('P-15l: /stop while the last part of a cut-off answer is going out: no card and no errand line follow, and nothing stays on record', async () => {
+  const path = dbFile();
+  const a = await boot(path);
+  cutRow(a.store, ['l1'], 0, { requests: [mom], write: mail, errands: 1 });
+  a.store.openWork('telegram', '9900', JSON.stringify({ channel: 'telegram', senderId: OWNER, text: '/memory forget 1', at: now().toISOString() }), undefined, now());
+  const store = new Store(path);
+  const slow = new Chat();
+  const sendNow = slow.send.bind(slow);
+  slow.send = async (m) => (await tick(30), sendNow(m));
+  const app = new App(store, new FakeBrain(), slow, now, { timeZone: TZ, feel: LIVE, hands: new FakeHands() });
+  const started = app.start();
+  await tick(10);
+  await app.enqueue(say('/stop'));
+  await started;
+  await tick(120);
+  assert.equal(slow.sent.filter((x) => x.buttons).length, 0, 'no card');
+  assert.equal(slow.sent.length, 2, JSON.stringify(slow.sent.map((x) => x.text)));
+  assert.equal(store.proposalsWith('pending').length, 0);
+  assert.equal(store.openWorkRows().length, 0);
+});
+
+test('P-15m (D3): a card the chat app does not take after a restart is shown at the next start; the errand line is said first and once', async () => {
+  clock = new Date('2026-12-14T18:30:00Z').getTime();
+  const path = dbFile();
+  const a = await boot(path);
+  cutRow(a.store, ['l1'], 1, { requests: [mom], errands: 1 });
+  const store = new Store(path);
+  const noCards = new Chat();
+  const sendNow = noCards.send.bind(noCards);
+  noCards.send = async (m) => {
+    if (m.buttons) throw new Error('telegram sendMessage failed');
+    return sendNow(m);
+  };
+  await new App(store, new FakeBrain(), noCards, now, { timeZone: TZ, feel: LIVE, hands: new FakeHands() }).start();
+  assert.equal(noCards.sent.filter((x) => x.text === ERRAND_CARD_CUT_TEXT).length, 1);
+  assert.equal(store.openWorkRows().length, 1, 'kept: the card has not reached him');
+  const b = await boot(path);
+  assert.ok(!b.all().includes(ERRAND_CARD_CUT_TEXT), 'the line is not said again');
+  assert.ok(b.channel.lastCard());
+  assert.equal(b.store.proposalsWith('pending').length, 1);
+  const c = await boot(path);
+  assert.deepEqual(c.all(), []);
+});
+
+test('P-15n (D3): a run carried on for one message does not take away the card a restart showed again for another', async () => {
+  clock = new Date('2026-12-14T18:30:00Z').getTime();
+  const path = dbFile();
+  const a = await boot(path);
+  a.hands.steps.push(async () => NEVER);
+  void a.app.enqueue(say('ten tomorrow, dad'));
+  await tick();
+  cutRow(a.store, [], 0, { requests: [mom] });
+  const b = await boot(path);
+  b.hands.steps.push(async (call) => (await tick(60), await call('set_reminder', { at: '2026-12-15T10:00', text: 'call dad' }), 'it waits for your tap'));
+  await b.app.idle();
+  await tick();
+  assert.deepEqual(b.store.proposalsWith('pending').map((p) => /call \w+/.exec(p.payload)![0]).sort(), ['call dad', 'call mom']);
+});
+
+test('P-15o (D2): an errand started before the kill is not started again by the carried-on run, which is not told that it was cut off when it may have ended', async () => {
+  const path = dbFile();
+  let browsers = 0;
+  const setup = (store: Store): object => ({ ...withAlerts(store), errands: { browser: async () => { browsers++; throw new Error('no browser'); }, runner: {} } });
+  const a = await boot(path, LIVE, setup);
+  a.brain.script.push('YES');
+  a.hands.steps.push(async (call) => (await call('run_errand', { task: 'book a table for two', site: 'https://example.com/' }), NEVER));
+  void a.app.enqueue(say('book a table for two at example.com', { chatId: OWNER }));
+  await until(() => browsers === 1, 'the errand started');
+  await tick();
+  const b = await boot(path, LIVE, setup);
+  b.brain.script.push('YES');
+  let again = '';
+  b.hands.steps.push(async (call) => {
+    again = await call('run_errand', { task: 'book a table for two', site: 'https://example.com/' }).catch((e: Error) => `REFUSED: ${e.message}`);
+    return 'ok';
+  });
+  await b.app.idle();
+  await tick();
+  assert.match(again, /^REFUSED: Nothing was started: this same message of his already started an errand/);
+  assert.equal(browsers, 1);
+  assert.match(b.hands.runs[0]!.note, /had started an errand for this message, and it is not running any more/);
+  assert.doesNotMatch(b.hands.runs[0]!.note, /The restart ended it/);
+});
+
+test('P-15p (D2): a PDF that was on its way when the bot was killed is not sent again unseen', async () => {
+  const path = dbFile();
+  const pdf = { pdf: async () => new Uint8Array(Buffer.from('%PDF-1.4\n1 0 obj\n<</Length 9>> stream\n(day one)\nendstream\nendobj\n2 0 obj\n<</Type /Page\n/MediaBox [0 0 594.95996 841.91998]>>\nendobj\n')) };
+  const a = await boot(path, LIVE, pdf);
+  let sending = false;
+  (a.channel as unknown as { sendFile: unknown }).sendFile = () => ((sending = true), NEVER);
+  a.hands.steps.push(async (call) => (await call('send_pdf', { name: 'plan', html: '<p>day one</p>' }), 'never'));
+  void a.app.enqueue(say('send me the plan as a pdf'));
+  await until(() => sending, 'the upload started');
+  const b = await boot(path, LIVE, pdf);
+  let files = 0;
+  (b.channel as unknown as { sendFile: unknown }).sendFile = async () => (files++, 'f1');
+  let first = '';
+  b.hands.steps.push(async (call) => {
+    first = await call('send_pdf', { name: 'plan', html: '<p>day one</p>' }).catch((e: Error) => `REFUSED: ${e.message}`);
+    return 'did it arrive?';
+  });
+  await b.app.idle();
+  assert.match(first, /^REFUSED: Not sent/);
+  assert.equal(files, 0);
+  assert.match(b.hands.runs[0]!.note, /may or may not have reached him: a file/);
 });
 
 test('P-16: the work_note tool is offered to the brain', () => {

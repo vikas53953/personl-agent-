@@ -84,6 +84,8 @@ export interface ErrandSetup {
 
 /** The store key of the record that survives a restart (S6-E8). */
 export const ERRAND_KEY = 'errand_open';
+/** Records of errands a restart cut off that he could not be told of yet: a new errand writes over ERRAND_KEY, never over these. */
+export const ERRAND_UNTOLD_KEY = 'errand_untold';
 
 /** What is kept in the store while an errand runs, to say after a restart that it was cut off (S6-E8). */
 export interface ErrandRecord {
@@ -147,6 +149,8 @@ const int = (v: unknown): number | undefined => (typeof v === 'number' && Number
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** S6-E6: what may be taken as a code: one word of 3 to 12 letters and digits, or "skip". */
 export const CODE_SHAPE = /^(?:[A-Za-z0-9]{3,12}|skip)$/i;
+/** What he typed, as take() reads it: a full stop at the end does not count. */
+export const codeText = (text: string): string => text.trim().replace(/\.$/, '');
 /** How long a runner that died by itself is given before the errand ends: a shutdown (Ctrl+C reaches it first) keeps the record. */
 const RUNNER_GONE_MS = 1500;
 /** The closing parts are each tried this often when the chat app fails (S6-E7). */
@@ -281,7 +285,7 @@ export class Errand {
    */
   take(text: string): boolean {
     const w = this.waiting;
-    const t = text.trim().replace(/\.$/, '');
+    const t = codeText(text);
     if (!w || w.kind !== 'code' || !CODE_SHAPE.test(t)) return false;
     w.settle({ kind: 'text', text: t });
     return true;

@@ -36,7 +36,7 @@ import { FileTooBig } from './media.js';
 import { IM_TEXT, type IMessageAdapter } from './channels/imessage/adapter.js';
 import { FOLLOWUP_TEXT, within, type Friend } from './followups.js';
 import { WATCH_TEXT, WatchExecutor, parseWatch, type WatchRequest, type Watchers } from './watchers.js';
-import { ERRAND_KEY, Errand, ErrandExecutor, restartLine, type ErrandIO, type ErrandSetup, type LoginAccess } from './errand/errand.js';
+import { CODE_SHAPE, ERRAND_KEY, ERRAND_UNTOLD_KEY, codeText, Errand, ErrandExecutor, restartLine, type ErrandIO, type ErrandSetup, type LoginAccess } from './errand/errand.js';
 import { ERRAND_ASK, ERRAND_TEXT, parseErrand, type ErrandRequest } from './errand/texts.js';
 import { LOGIN_TEXT, LoginDesk } from './logins.js';
 import { siteName } from './errand/site.js';
@@ -847,11 +847,21 @@ export class App {
           this.store.addMessage(c.channel, { role: 'assistant', text: c.known ? CUT_ANSWER_NOTE : CUT_PLAIN_NOTE }, this.now());
           this.store.audit('job', 'restart: something was cut off that is not taken up again; the chat says so');
         }
-        // An errand card is never shown late (his choice of 25 Dec): one that had not reached him is withdrawn, and he gets one plain line.
+        // An errand card is never shown late (decided 25 Dec): one that had not reached him is withdrawn, and he gets one plain line.
         let errandCut = false;
         if (c.cards) {
           const had = (JSON.parse(c.cards) as { errands?: number }).errands ?? 0;
           errandCut = had > 0 && !this.approvals.withdrawUnseen('errand', c.since);
+        }
+        if (epoch !== this.epoch) return;
+        if (errandCut) {
+          // First, and taken off the record once said: another card that cannot be shown neither holds this line back nor repeats it.
+          // Tried at as many starts as the rest of an answer is, then only the chat says so.
+          if (to && !c.spent) await this.channel.send({ channel: c.channel, to, text: ERRAND_CARD_CUT_TEXT });
+          this.work.cardsLeft(c.id, JSON.stringify({ ...(JSON.parse(c.cards!) as object), errands: 0 }));
+          this.store.addMessage(c.channel, { role: 'assistant', text: ERRAND_CARD_CUT_TEXT }, this.now());
+          this.store.audit('errand', 'restart: an errand card was cut off; not shown again, he was told');
+          if (epoch !== this.epoch) return;
         }
         if (c.cards && c.m && to && !c.spent) {
           const kept = JSON.parse(c.cards) as { requests?: { at: string; repeat: ReminderRequest['repeat']; text: string; urgent: boolean }[]; write?: WriteRequest; watches?: WatchRequest[]; tainted?: boolean };
@@ -873,12 +883,6 @@ export class App {
           if (missing) throw new Error('a card could not be shown');
           this.store.audit('job', 'restart: the card(s) that were to follow an answer are shown now');
         } else if (c.cards && !errandCut) this.store.addMessage(c.channel, { role: 'assistant', text: CUT_CARD_NOTE }, this.now());
-        if (errandCut) {
-          // Tried at as many starts as the rest of an answer is, then only the chat says so.
-          if (to && !c.spent) await this.channel.send({ channel: c.channel, to, text: ERRAND_CARD_CUT_TEXT });
-          this.store.addMessage(c.channel, { role: 'assistant', text: ERRAND_CARD_CUT_TEXT }, this.now());
-          this.store.audit('errand', 'restart: an errand card was cut off; not shown again, he was told');
-        }
         this.work.settle(c.id, 'done');
       } catch (e) {
         // It could not be sent now either: the row stays open, and the next start tries the rest once more (RESUME_TRIES in all).
@@ -890,6 +894,7 @@ export class App {
     // One line per chat app and kind, however many requests it is about. A row is settled only once he has been told.
     const told = new Set<string>();
     for (const g of left.gaveUp) {
+      if (epoch !== this.epoch) return;
       const owner = this.gate.isPaired(g.m.channel) && this.gate.isOwner(g.m.channel, g.m.senderId);
       if (!owner) {
         this.work.settle(g.id, 'gave_up');
@@ -922,6 +927,7 @@ export class App {
       this.work.close(m, true);
       return Promise.resolve();
     }
+    this.of(m); // its place is taken now, ahead of the cards shown again after this and of anything new
     const mine = this.heardFrom(m);
     this.ownerSeq++;
     this.markWaited(m);
@@ -982,9 +988,10 @@ export class App {
       return this.approvals.tap(m, owner).catch((e) => this.store.audit('error', `tap: ${errText(e)}`));
     }
     // Persistence: his message is on record from here until its turn is over. One the chat app delivers a second time is not taken again.
-    // A plain line of his while an errand waits for a code may be that code: it is typed into the page and kept nowhere, so it gets no row.
-    const maybeCode = this.errand?.e.wantsCode === true && !m.text.trim().startsWith('/') && !m.forwarded && !m.files?.length;
-    if (!maybeCode && this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId) && !this.work.arrive(m)) {
+    // What looks like a code while an errand waits for one is typed into the page and kept nowhere: its row holds no text (only
+    // the message's id, so a second delivery of it is dropped too).
+    const maybeCode = this.errand?.e.wantsCode === true && CODE_SHAPE.test(codeText(m.text));
+    if (this.gate.isPaired(m.channel) && this.gate.isOwner(m.channel, m.senderId) && !this.work.arrive(m, maybeCode)) {
       this.store.audit('drop', `${m.channel} message delivered a second time: not taken again`);
       return Promise.resolve();
     }
@@ -1074,7 +1081,12 @@ export class App {
     }
     // S6-E6: while an errand waits for a code, his next plain message is the code. It is typed into the page by the
     // errand and reaches no brain; the chat keeps only "[code given to the errand]". A command still works as one.
-    if (this.errand?.e.wantsCode && this.handOver(m)) return Promise.resolve();
+    if (this.errand?.e.wantsCode && this.handOver(m)) {
+      this.work.close(m, false);
+      return Promise.resolve();
+    }
+    // It was not taken as the code: an ordinary message, on record with its words like any other.
+    if (maybeCode) this.work.stands(m, false);
     // M2-1: his plain typed line waits a moment for the next one; anything else sends the waiting lines on first, so order is kept.
     const held = this.burst?.take(m);
     if (held) return held;
@@ -3171,7 +3183,7 @@ export class App {
           if (busy) throw new ToolRefused(busy);
           if (errandCards.length > 0) throw new ToolRefused('One errand card at a time. Nothing more was prepared.');
           // Carried on after a restart: the errand this message started was ended by it. It is never started again without a new word of his.
-          if (before.errand) throw new ToolRefused('Nothing was started: the errand this same message of his started was ended by the restart, and nothing was sent after that. Tell him in one line that it stopped and that you start it again if he says so.');
+          if (before.errand) throw new ToolRefused('Nothing was started: this same message of his already started an errand before the restart. The chat shows whether it finished or was cut off; if it shows neither, say that you do not know. It is started again only when he says so.');
           // S6-E2 (changed after the real-AI run of 16 Dec): with text he did not write in view (read in this run, or still
           // in the chat this run was given), code decides and no model: always the start card with the whole task and the
           // start address, and nothing is opened until he taps. The own-words check is asked only when nothing outside is in view.
@@ -3720,17 +3732,33 @@ export class App {
 
   /** S6-E8: after a restart no errand is resumed. One line says it was cut off and what, if anything, had been submitted. */
   private async errandCutOff(): Promise<void> {
-    const line = restartLine(this.store.getKv(ERRAND_KEY), this.tz, this.now());
-    if (!line) return;
+    let untold: string[] = [];
+    try {
+      const kept = JSON.parse(this.store.getKv(ERRAND_UNTOLD_KEY) ?? '[]') as unknown;
+      if (Array.isArray(kept)) untold = kept.filter((x): x is string => typeof x === 'string');
+    } catch {
+      // a record that cannot be read has nothing to say
+    }
+    const last = this.store.getKv(ERRAND_KEY);
+    if (last) untold.push(last);
+    if (untold.length === 0) return;
+    const keep = (): void => (untold.length > 0 ? this.store.setKv(ERRAND_UNTOLD_KEY, JSON.stringify(untold.slice(-5))) : this.store.deleteKv(ERRAND_UNTOLD_KEY));
+    // On its own record first: a new errand writes over the other one.
+    keep();
+    this.store.deleteKv(ERRAND_KEY);
     const main = this.channel.channel;
     const to = this.store.getOwner(main);
-    if (!to) return void this.store.deleteKv(ERRAND_KEY);
     try {
-      await this.channel.send({ channel: main, to, text: line });
-      // Taken off the record only once he has the line: a send that fails is tried again at the next start.
-      this.store.deleteKv(ERRAND_KEY);
-      this.store.addMessage(main, { role: 'assistant', text: line, tainted: true }, this.now());
-      this.store.audit('errand', 'told him an errand was cut off by a restart');
+      while (untold.length > 0) {
+        const line = to ? restartLine(untold[0], this.tz, this.now()) : undefined;
+        if (to && line) await this.channel.send({ channel: main, to, text: line });
+        // Taken off the record only once he has the line: a send that fails is tried again at the next start.
+        untold.shift();
+        keep();
+        if (!line) continue;
+        this.store.addMessage(main, { role: 'assistant', text: line, tainted: true }, this.now());
+        this.store.audit('errand', 'told him an errand was cut off by a restart');
+      }
     } catch (e) {
       this.store.audit('error', `errand restart line: ${errText(e)}`);
     }
@@ -4111,7 +4139,9 @@ export class App {
   private turn(m: InboundMessage, epoch: number): { front: Promise<void>; whole: Promise<void> } {
     let detach = () => {};
     const detached = new Promise<void>((r) => (detach = r));
-    const t: Turn = { m, seq: ++this.turnSeq, epoch, answered: false, ownDone: [], rowIn: false, speech: undefined, note: undefined, status: undefined, quoting: undefined, sourcesNow: undefined, job: undefined, detach };
+    // A message carried on after a restart keeps the place it took at the start (resume).
+    const seq = (m.resumed && this.turns.get(m)?.seq) || ++this.turnSeq;
+    const t: Turn = { m, seq, epoch, answered: false, ownDone: [], rowIn: false, speech: undefined, note: undefined, status: undefined, quoting: undefined, sourcesNow: undefined, job: undefined, detach };
     // Each turn has its own line. With hands it also follows the steps of the run (live status).
     if (this.feel.searching) {
       t.status = new StatusLine(this.raw, (kind, detail) => this.store.audit(kind, detail), this.hands ? this.liveStatus.steps : undefined);

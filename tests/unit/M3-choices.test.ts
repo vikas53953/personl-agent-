@@ -62,6 +62,9 @@ const modelCalls = (b: FakeBrain) => b.calls.length;
 
 // ---------- the directive ----------
 
+/** The token in capitals, never the token itself: one of digits only (about 1 in 43) has no capitals and would be a real tap. */
+const upperOf = (token: string): string => (token.toUpperCase() === token ? `${token.slice(0, -1)}A` : token.toUpperCase());
+
 test('M3-C1: a valid CHOICES line gives its options, cleaned', () => {
   assert.deepEqual(choicesOf(ASK), OPTIONS);
   assert.deepEqual(choicesOf('[[CHOICES {"options":["  Yes ", "No"]}]]'), ['Yes', 'No']);
@@ -357,9 +360,7 @@ test('M3-C24: data the app never made, a wrong token or an index out of range: d
   const a = await asked(s);
   const token = a.data[0]!.split(':')[1]!;
   const calls = modelCalls(s.brain);
-  // A token made of digits only (about 1 in 43) is the same in capitals and would be a real tap: then one letter is put in.
-  const other = token.toUpperCase() !== token ? token.toUpperCase() : `Z${token.slice(1)}`;
-  for (const d of ['ch:', 'ch:zz', `ch:${token}`, `ch:${token}:x`, `ch:${token}:10`, `ch:${other}:0`]) {
+  for (const d of ['ch:', 'ch:zz', `ch:${token}`, `ch:${token}:x`, `ch:${token}:10`, `ch:${upperOf(token)}:0`]) {
     await s.channel.press(d, OWNER, OWNER, a.id);
   }
   // Index 3 is the app's own "Something else" since Sprint 4 (S4-T3), so the first index out of range is 4.
