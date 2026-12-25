@@ -124,6 +124,9 @@ const PARTS: readonly [RegExp, (h: number) => boolean][] = [
   [/\btonight\b/i, (h) => h >= 17],
   [/\b(?:rat|raat|night)\b/i, (h) => h >= 19 || h < 4],
 ];
+const PART_WORD =
+  '(?:subah|subha|subeh|sube|suba|savere|sawere|savera|sawera|morning|dopahar|dupahar|dopaher|dupeher|afternoon|sham|shaam|shyam|evening|tonight|rat|raat|night)';
+const PART_AT_TIME = new RegExp(`\\d(?: ?(?:baje|vaje|o'?clock))? (?:(?:in the|at|this) )?${PART_WORD}\\b|\\b${PART_WORD} (?:(?:ko|ke|mein|me|at) )?\\d{1,2}(?:[: ]|$)`, 'i');
 const OTHER_DAY =
   /\b(?:tomorrow|next day|agle din|tmrw|tmr|kal|parso|parson|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december)\b|\b\d{1,2}\s*may\b|\bmay\s*\d{1,2}\b|\b\d{1,2}[/.-]\d{1,2}\b|\b\d{1,2}(?:st|nd|rd|th)\b/i;
 
@@ -171,7 +174,8 @@ export function saysTime(text: string, at: Date, tz: string, now?: Date): boolea
     if (f.h === w.h) return true;
     if (now === undefined || f.zero || f.h < 1 || f.h > 12) return false;
     // "11:50 tonight": the word says which half, so the time is as plain as "11:50 pm". Words that do not settle it keep the strict reading.
-    if (parts.length > 0) return f.h % 12 === w.h % 12 && !UNSETTLED.test(text);
+    // Only a word right at the time does that: "9:00. sleep well tonight" says nothing about which 9:00.
+    if (PART_AT_TIME.test(text)) return f.h % 12 === w.h % 12 && !UNSETTLED.test(text);
     if (DAY_PART.test(text)) return false;
     const away = at.getTime() - now.getTime();
     return f.h % 12 === w.h % 12 && away > 0 && away < 12 * 3600_000;
