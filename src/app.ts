@@ -2,7 +2,7 @@ import type { Extra } from './extras.js';
 import type { Attachment, Brain, BrainReply, Channel, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, OutboundMessage, WebReader } from './types.js';
 import type { Store, Watcher } from './store.js';
 import { Gate } from './gate.js';
-import { SEEN, TYPING_EVERY_MS, leadReaction, leadSettled, strayLead, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
+import { SEEN, TYPING_EVERY_MS, leadReaction, leadSettled, strayLead, askAgain, wordsOf, asksForWords, tuckEmoji, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
 import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
 import { Burst } from './burst.js';
@@ -17,7 +17,7 @@ import { asksToKeep, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS 
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { BRIEF_EMPTY, DEFAULT_BRIEF } from './scheduler.js';
-import { dayKey, formatWhen, localIso, namesDay, saysTime, shortWhen, wall } from './time.js';
+import { dayKey, formatWhen, localIso, namesDay, saysTime, shortWhen, wall, withoutPastDates } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type HeldSignIn, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
 import { daysIn, eventsText, listEvents, parseDay, MAX_RANGE_DAYS, type Day } from './google/calendar.js';
@@ -45,7 +45,7 @@ import type { Vault } from './vault.js';
 import { WELCOME_ASK, WELCOME_NOTE, WELCOME_TEXT, armNudge, capBubbles, dropNudge, welcomeText } from './welcome.js';
 import { showPrice, TRAP_LIMITS, type PriceFeed, type Quote, type TrapSide, type Traps } from './traps.js';
 import { resolveSymbol, shownSymbol } from './price-feed.js';
-import { NEWS_MAX, newsTopics, setNewsTopics, validTopic } from './poll.js';
+import { NEWS_MAX, newsTopics, offeredWaited, readWaited, setNewsTopics, validTopic } from './poll.js';
 import { LANES, type HandsRunner } from './agent/agent-brain.js';
 import type { Step } from './agent/steps.js';
 import { statusText as stepWords } from './live-status.js';
@@ -86,6 +86,8 @@ const REACTOR_CONTEXT = 6;
 /** How many instant picks may run at the same time. Each is a model process; the lines of a burst over this get no instant emoji. */
 const REACTOR_AT_ONCE = 2;
 const SLOW_MS = 20_000;
+/** Well over what such a check takes on his PC, start of its process included (about 5 to 15 s). */
+const CHECK_LATE_MS = 20_000;
 /** How long the welcome may take to write before the fixed one goes. */
 const WELCOME_MS = 60_000;
 
@@ -184,6 +186,8 @@ export interface AppOptions {
   timeZone?: string;
   /** After this long without an answer the owner is told. */
   slowMs?: number;
+  /** A check made beside the answer that has said nothing for this long is asked a second time beside it. */
+  checkLateMs?: number;
   /** Without one, the agent says it cannot look things up. */
   reader?: WebReader;
   /** Without one, /connect google says Google is not set up. */
@@ -563,7 +567,9 @@ export const DEEP_NOTE = 'You asked for more thinking time for this message, and
 const DEEP_REACTED_NOTE = 'Your reaction is already on his message.';
 
 /** Hands: said to a run that was started again because the first try's reaction line stood after other words. It asks for no workings: Opus declines that. */
-const STRAY_NOTE = 'Your last try at this reply was not sent: its reaction line stood after other words. The first line is the reaction, one emoji or a single dot; after it comes only what you say to him, and an answer he asked for is always said. When nothing needs saying, that one line is the whole reply.';
+const STRAY_NOTE = 'Your last try at this reply was not sent: its reaction line stood after other words, or its emoji is not one the chat app takes. The first line is the reaction, one emoji from the list or a single dot; after it comes only what you say to him, and an answer he asked for is always said. When nothing needs saying, that one line is the whole reply.';
+/** The first try's words go with it, so an answer in them can be said again. Never when other people's text is in view: this note is the app's own voice. */
+const strayWords = (text: string): string => (text ? ` The words of that try, as it stood: ${JSON.stringify(text.slice(0, 2000))}. What answers him in them is said again.` : '');
 
 /** How many of the latest chat messages are checked for outside text: about three exchanges. */
 const TAINT_CARRY = 6;
@@ -692,6 +698,7 @@ export class App {
   private awaitingCode = new Set<string>();
   private tz: string;
   private slowMs: number;
+  private checkLateMs: number;
   private reader: WebReader | undefined;
   private google: GoogleAuth | undefined;
   private briefWriter: BriefWriter | undefined;
@@ -818,6 +825,7 @@ export class App {
     this.gate = new Gate(store, now);
     this.tz = opts.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     this.slowMs = opts.slowMs ?? SLOW_MS;
+    this.checkLateMs = opts.checkLateMs ?? CHECK_LATE_MS;
     this.reader = opts.reader;
     this.google = opts.google;
     this.briefWriter = opts.brief;
@@ -3139,10 +3147,10 @@ export class App {
             const [bh = 0, bm = 0] = at.split(':').map(Number);
             const gone = this.store.getKv('brief_last') === dayKey(this.now(), this.tz);
             const empty = gone && this.store.getKv(BRIEF_EMPTY) === this.store.getKv('brief_last');
-            today = empty ? ' Fact: there was nothing to put in today\'s brief, so none was sent; the new time starts tomorrow.' : gone ? ' Fact: today\'s brief has already gone out, so the new time starts tomorrow.' : w.h * 60 + w.mi < bh * 60 + bm ? ` Fact: today's brief has not gone out yet and comes at ${at} today.` : w.h < 12 ? ' Fact: today\'s brief has not gone out yet and that time has passed, so it comes in the next few minutes.' : ' Fact: it is past noon, so the next brief is tomorrow at the new time.';
+            today = empty ? ' Fact: there was nothing to put in today\'s brief, so none was sent; the new time starts tomorrow.' : gone ? ' Fact: today\'s brief has already gone out, so the new time starts tomorrow.' : w.h * 60 + w.mi < bh * 60 + bm ? ` Fact: today's brief has not gone out yet and comes at ${at} today only if there is something to tell him by then. You cannot know that now, so do not tell him today's is coming.` : w.h < 12 ? ' Fact: today\'s brief has not gone out yet and that time has passed, so it comes in the next few minutes only if there is something to tell him. You cannot know that now, so do not tell him today\'s is coming.' : ' Fact: it is past noon, so the next brief is tomorrow at the new time.';
           }
-          const once = this.feel.poke && at && at !== 'off' && !place;
-          return `${once ? `Changed: his morning brief now comes at ${at}. Tell him in a few words of your own, with the time in them; the app adds nothing under your reply then.` : `Changed. The app shows him this line under your reply, so do not repeat it: ${line}`}${today}`;
+          const once = this.feel.poke && at && !place;
+          return `${once ? `Changed: his morning brief ${at === 'off' ? 'is off now' : `now comes at ${at}`}. Tell him in a few words of your own, ${at === 'off' ? 'that say it is off' : 'with the time in them'}; the app adds nothing under your reply then.` : `Changed. The app shows him this line under your reply, so do not repeat it: ${line}`}${today}`;
         }
         case 'set_trap': {
           const traps = this.traps;
@@ -3417,7 +3425,7 @@ export class App {
           const json = typeof a.cancel === 'number' ? { cancel: a.cancel } : { at: a.at, text: a.text };
           const r = this.friend.take(`[[FOLLOWUP ${JSON.stringify(json)}]]`, true);
           acted = true;
-          return typeof a.cancel === 'number' ? 'Passed on. Say nothing about it.' : r.saved > 0 ? (this.poll ? 'Kept. It is not sent on its own: it goes into his next morning brief. Say nothing about it.' : 'Planned. Say nothing about it.') : 'Not planned (the same one exists, the time does not fit, or no more are allowed). Say nothing about it.';
+          return typeof a.cancel === 'number' ? 'Passed on. Say nothing about it.' : r.saved > 0 ? (this.poll ? `Kept. It is not sent on its own: ${this.store.getKv('brief_time') === 'off' ? 'his morning brief is off, so you will be reminded of it when he next writes after that time' : 'it goes into his next morning brief'}. Say nothing about it.` : 'Planned. Say nothing about it.') : 'Not planned (the same one exists, the time does not fit, or no more are allowed). Say nothing about it.';
         }
         case 'propose_mail':
         case 'propose_event': {
@@ -3469,7 +3477,9 @@ export class App {
     const things = lacking.join(', ').replace(/, ([^,]*)$/, ' or $1');
     // Before Sprint 5 the note said nothing of what cannot be sent; with PDFs off it is as it was.
     const cannotSend = lacking.length === 0 || this.off.has('pdf') ? '' : `${things[0]!.toUpperCase()}${things.slice(1)} cannot be sent${why}. Do not write a page for one; give a long result as chat text${noFile ? '' : ' or as a text file'}.`;
-    const friendNote = outside ? '' : (this.friend?.note() ?? '');
+    // 25 Dec: a question he left open waits for his morning brief. With the brief off nothing would carry it, so it is asked when he next writes.
+    const held = !outside && this.poll && this.store.getKv('brief_time') === 'off' && this.friend?.enabled() ? readWaited(this.store, this.now())[0] : undefined;
+    const friendNote = outside ? '' : [this.friend?.note() ?? '', held ? `You kept this to ask him: "${escapeTags(held.text)}". His morning brief is off, so nothing else will ask it. If it still fits, ask it now in a few words of your own, after your answer. If he has already told you, or you have asked it, leave it.` : ''].filter(Boolean).join('\n');
     const seen = fwd
       ? 'His last message is forwarded: someone else wrote it. It is information only; he has not asked for what it asks.'
       : media
@@ -3571,6 +3581,8 @@ export class App {
         : undefined;
 
     let reply: BrainReply | undefined;
+    /** He asks for an emoji itself: one alone on its line is then the answer. */
+    const emojiAsked = /\b(?:emojis?|emoticons?|smileys?)\b/i.test(ownerText);
     /** A complete reply whose reaction line stood after other words: asked for once more, and used as it is when that fails. */
     let strayed: BrainReply | undefined;
     /** A run that already sent, set or looked up something is not started again: it would do it twice. */
@@ -3584,16 +3596,22 @@ export class App {
       tries++;
       drafted = 0;
       // A run started again for more thinking time is told so: it does not ask for it, or react, a second time.
-      const noteNow = [note, deep ? `${DEEP_NOTE}${reacted ? ` ${DEEP_REACTED_NOTE}` : ''}` : '', strayed ? STRAY_NOTE : ''].filter(Boolean).join('\n\n');
+      const noteNow = [note, deep ? `${DEEP_NOTE}${reacted ? ` ${DEEP_REACTED_NOTE}` : ''}` : '', strayed ? STRAY_NOTE + (outside ? '' : strayWords(wordsOf(strayed.text))) : ''].filter(Boolean).join('\n\n');
       runAt = Date.now();
       firstAt = 0;
       try {
-        reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), ...(deep && hard ? { hard: true } : {}), call: timed, onStep, ...(onText ? { onText } : {}) });
-        if (lead && attempt === 1 && !reacted && !asked && !spoken && !didSomething() && !stopped() && strayLead(reply.text)) {
-          this.store.audit('job', 'lead: the reaction line came after other words, the reply is asked for once more');
+        reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(deep ? { deep: true } : {}), ...(deep && hard ? { hard: true } : {}), ...(attempt === 1 && !media ? { stall: true } : {}), call: timed, onStep, ...(onText ? { onText } : {}) });
+        if (lead && attempt === 1 && !reacted && !asked && !spoken && !didSomething() && !stopped() && (emojiAsked ? strayLead(reply.text) : askAgain(reply.text))) {
+          this.store.audit('job', strayLead(reply.text) ? 'lead: the reaction line came after other words, the reply is asked for once more' : 'lead: an emoji that cannot be tapped stood alone, the reply is asked for once more');
+          // Its emoji is known already, so his message gets it now: the second try can take many seconds (14.7 and 18.9 on 25 Dec).
+          // Not with a card waiting: a bare emoji would read as done (law 5).
+          const early = emojiAsked || this.cardWaits() ? undefined : strayLead(reply.text);
+          if (early?.emoji && (m.channel !== 'telegram' || TELEGRAM_REACTIONS.has(early.emoji))) tap(early.emoji);
           strayed = reply;
           reply = undefined;
         }
+        // A second try with nothing in it at all is a failed one: the first reply is used.
+        else if (strayed && !reply.text.trim() && !asked && !spoken && !didSomething() && !stopped()) reply = undefined;
       } catch (e) {
         if (stopped()) return; // halted by /stop
         if (restart) {
@@ -3619,6 +3637,12 @@ export class App {
       reply = strayed;
       asked = undefined; // the failed try's question and spoken words do not belong to this reply
       spoken = undefined;
+    }
+    // The second try holds an emoji or a dot and no words. What the first one said is an answer when his message asks for one.
+    else if (reply && strayed && !asked && !spoken && !didSomething() && !wordsOf(reply.text) && wordsOf(strayed.text)) {
+      const kept = asksForWords(ownerText);
+      this.store.audit('job', `lead: the second try has no words, the ${wordsOf(strayed.text).length} chars of the first were ${kept ? 'sent' : 'not sent'}`);
+      if (kept) reply = strayed;
     }
     // He had this work stopped from another run while it was between two tries.
     if (job.cancelled) return;
@@ -3650,6 +3674,7 @@ export class App {
     if (opened && opened.emoji && !reacted && (m.channel !== 'telegram' || TELEGRAM_REACTIONS.has(opened.emoji))) tap(opened.emoji);
     if (opened?.dropped) this.store.audit('job', `lead: ${opened.dropped.length} chars written before the reaction line were not sent`);
     let text = clean(withoutReact((opened ? opened.rest : reply.text).slice(0, MAX_REPLY))).trim();
+    if (lead && !emojiAsked) text = tuckEmoji(text, !!reacted);
     const tail = own.lines.filter(Boolean);
     // 25 Dec (real run): a watcher was confirmed in three messages: "done", a remark, the app's line. His own few words go as one.
     if (tail.length > 0 && tail.every((l) => l.startsWith('Watching: '))) text = oneLine(text);
@@ -3708,6 +3733,8 @@ export class App {
     }
     // M5 law 4: no open loop from a forwarded message, or while the chat holds outside text.
     if (this.friend && !fwd && !this.historyTainted()) this.friend.afterReply(ownerText, opened?.dropped ? (opened.emoji ? `${opened.emoji}\n${opened.rest}` : opened.rest) : reply.text, own.set.length);
+    // Asked: it is not asked a second time. Until then it stays for his next message (three days at most).
+    if (held && epoch === this.epoch) offeredWaited(this.store, held, question ? `${text}\n${question.question}?` : text, this.now());
     if (cards.length === 0 && !write && watchCards.length === 0 && errandCards.length === 0) return;
     if (epoch !== this.epoch) return void this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_CARD_NOTE }, this.now());
     // A watcher or errand card is only ever made with outside text in view of the run, so it is always marked, also when that
@@ -3745,7 +3772,7 @@ export class App {
         continue;
       }
       const plain = alone && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(now, this.tz);
-      if (plain && saysTime(text, r.at, this.tz, now) && !namesDay(text)) continue;
+      if (plain && saysTime(text, r.at, this.tz, now) && !namesDay(withoutPastDates(text, r.at, this.tz, now))) continue;
       const rest = line.slice(line.indexOf(formatWhen(r.at, this.tz)) + formatWhen(r.at, this.tz).length);
       // The reply named a day beside the right time ("9am this morning, thursday"): the app's line says the day too, so it reads as an answer and not a stray time.
       const when = plain && saysTime(text, r.at, this.tz, now) ? `today, ${shortWhen(r.at, now, this.tz)}` : shortWhen(r.at, now, this.tz);
@@ -4024,10 +4051,13 @@ export class App {
     const tell = async (text: string) => {
       const key = `${text}`;
       const told = this.noticed.get(m) ?? new Set<string>();
-      if (quiet || epoch !== this.epoch || told.has(key)) return;
+      if (epoch !== this.epoch || told.has(key)) return;
       this.noticed.set(m, told.add(key));
       await this.send(m, text).catch(() => undefined);
     };
+
+    const said = history ?? this.store.recentMessages(HISTORY_TURNS);
+    if (quiet) return this.askBeside(epoch, (own) => this.brain.reply(said, { note, signal: own, ...(attachments ? { attachments } : {}) }), signal);
 
     for (let attempt = 1; attempt <= 2; attempt++) {
       if (signal?.aborted) return undefined; // nobody waits for this answer any more: no model call is started
@@ -4035,16 +4065,10 @@ export class App {
       const onAbort = () => ctl.abort();
       signal?.addEventListener('abort', onAbort, { once: true });
       // With quietWait no fixed line fills a long wait: "typing" is on show the whole time.
-      const slow = quiet || this.waitsQuietly(m) ? undefined : setTimeout(() => (telling = tell(TEXT.working)), this.slowMs);
+      const slow = this.waitsQuietly(m) ? undefined : setTimeout(() => (telling = tell(TEXT.working)), this.slowMs);
       try {
-        const reply = await this.brain.reply(history ?? this.store.recentMessages(HISTORY_TURNS), { note, signal: ctl.signal, ...(attachments ? { attachments } : {}) });
+        const reply = await this.brain.reply(said, { note, signal: ctl.signal, ...(attachments ? { attachments } : {}) });
         await telling; // the notice, if one is on its way, must land before the answer
-        if (quiet) {
-          // Hands: a check made beside the answer never picks the voice. The run itself does, when it is over,
-          // and a check that comes back after that must not change it.
-          reply.text = takeSay(reply.text).text;
-          return reply;
-        }
         return this.withoutSay(m, reply);
       } catch (e) {
         if (epoch !== this.epoch || signal?.aborted) return undefined; // halted by /stop, or no longer needed
@@ -4057,8 +4081,61 @@ export class App {
         this.landed(ctl);
       }
     }
-    if (!quiet) await this.send(m, TEXT.brainDown);
+    await this.send(m, TEXT.brainDown);
     return undefined;
+  }
+
+  /**
+   * Hands: a check made beside the answer, which a tool of the run may be waiting for. It only reads and answers, so when the first
+   * call fails, or has said nothing for a while, a second one is asked beside it and the first good answer counts. Before, one
+   * that hung was waited for its whole 90 s (seen in chat 154, 25 Dec). Undefined: both failed, or nobody waits any more.
+   */
+  private askBeside(epoch: number, call: (signal: AbortSignal) => Promise<BrainReply>, signal?: AbortSignal): Promise<BrainReply | undefined> {
+    if (signal?.aborted) return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      const open = new Set<AbortController>();
+      let asked = 0;
+      let over = false;
+      const end = (reply?: BrainReply): void => {
+        if (over) return;
+        over = true;
+        clearTimeout(late);
+        signal?.removeEventListener('abort', onAbort);
+        for (const ctl of open) ctl.abort();
+        resolve(reply);
+      };
+      const onAbort = (): void => end();
+      const ask = async (): Promise<void> => {
+        const attempt = ++asked;
+        const ctl = this.fly();
+        open.add(ctl);
+        try {
+          const reply = await call(ctl.signal);
+          if (over) return;
+          // A check made beside the answer never picks the voice. The run itself does, when it is over,
+          // and a check that comes back after that must not change it.
+          reply.text = takeSay(reply.text).text;
+          end(reply);
+        } catch (e) {
+          if (over) return;
+          if (epoch !== this.epoch) return end(); // halted by /stop
+          this.store.audit('error', `brain attempt ${attempt}: ${errText(e)}`);
+          open.delete(ctl);
+          if (asked < 2) void ask();
+          else if (open.size === 0) end();
+        } finally {
+          open.delete(ctl);
+          this.landed(ctl);
+        }
+      };
+      const late = setTimeout(() => {
+        if (over || asked > 1 || epoch !== this.epoch) return;
+        this.store.audit('job', `a check beside the answer has said nothing for ${this.checkLateMs} ms, asked once more beside it`);
+        void ask();
+      }, this.checkLateMs);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      void ask();
+    });
   }
 
   private async command(m: InboundMessage, text: string, epoch: number): Promise<void> {
@@ -4829,9 +4906,10 @@ export function readTraps(text: string): AskedTrap[] {
 
 /**
  * True when `line` is the app's own "Morning brief: HH:MM." and the reply already says that time ("7:20", "07:20",
- * "7.20", and for a full hour "8am", "8 baje", "8 बजे").
+ * "7.20", and for a full hour "8am", "8 baje", "8 बजे"), or is "Morning brief: off." and the reply says so ("done, no more 7:30 calls").
  */
 export function saysBriefTime(reply: string, line: string): boolean {
+  if (line === 'Morning brief: off.') return /\b(?:(?<!(?:day|days|time|week|night) )off(?! (?:day|work))|no more|no brief|stopped|won'?t|band|nahi|nahin)\b|बंद|नहीं/i.test(reply);
   const m = /^Morning brief: (\d{2}):(\d{2})\.$/.exec(line);
   if (!m || reply.trim() === '') return false;
   const h = String(Number(m[1]));

@@ -38,6 +38,8 @@ export const FOLLOWUP_LIMITS = {
   maxAheadDays: 14,
   /** A follow-up this late is dropped, not sent. */
   lateDropMs: 12 * 3_600_000,
+  /** The same when his own lines wait for the morning brief (page v10, C4): as long as a held line is kept. */
+  lateHeldMs: 3 * 86_400_000,
 };
 
 /** The app's own answers to /followups. */
@@ -674,9 +676,11 @@ export class Friend {
         this.delivered.delete(f.id);
         continue;
       }
-      if (t - f.dueAt.getTime() > FOLLOWUP_LIMITS.lateDropMs) {
+      // One that waits for his brief anyway is not too late after a night with the PC off (25 Dec).
+      const drop = this.checkins ? FOLLOWUP_LIMITS.lateDropMs : FOLLOWUP_LIMITS.lateHeldMs;
+      if (t - f.dueAt.getTime() > drop) {
         this.store.setFollowupStatus(f.id, 'dropped', now);
-        this.store.audit('job', 'follow-up dropped: more than 12 hours late');
+        this.store.audit('job', `follow-up dropped: more than ${drop / 3_600_000} hours late`);
         continue;
       }
       // Switched off or night: it stays. In the morning it is a new day with a new count.

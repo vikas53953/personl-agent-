@@ -7,6 +7,7 @@ import { App, DEEP_NOTE } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { FEEL_ON, TYPING_EVERY_MS, type Feel } from '../../src/feel.js';
 import type { BrainOptions, BrainReply, ChatTurn, InboundFile, InboundMessage, OutboundMessage, WebReader } from '../../src/types.js';
+import { memory } from '../../src/agent/claude-proc.js';
 import { AgentBrain, type HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import type { Step } from '../../src/agent/steps.js';
@@ -665,6 +666,9 @@ process.stdin.on('end', async () => {
   console.log(JSON.stringify({ type: 'result', is_error: false, result: JSON.stringify({ dir, effort, up }), usage: { input_tokens: 1, output_tokens: 1 } }));
 });
 `;
+
+// Little memory free would keep one process ready, not two (SP-4).
+memory.free = () => 8 * 1024 ** 3;
 
 test('L2-15: a thinking-harder process waits ready on both warm lanes, and a free lane whose process has waited longest is taken first', async (t) => {
   // The number kept ready is lower on Windows by default (SP-3): this test is about the full number.
