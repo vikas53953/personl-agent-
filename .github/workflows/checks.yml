@@ -7,6 +7,8 @@
 name: Lint and security scan
 on:
   push:
+  # A pull request from a branch here is already covered by its push; this is for one from a fork.
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,10 +18,11 @@ concurrency:
 jobs:
   lint:
     name: Lint
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -37,32 +40,35 @@ jobs:
 
   secrets:
     name: Secret scan
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the whole history of every branch, not only the newest commit
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
           cache: false
       # Built from source at a fixed version; Go checks the download against its public checksum record.
       - name: Install gitleaks
         run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
+      # Without --diff-merges a key that was added only while merging would be missed.
       - name: Scan the history
         run: |
           "$(go env GOPATH)/bin/gitleaks" git --redact=100 --no-banner --exit-code 0 \
-            --log-opts="--all" --report-format json --report-path "$RUNNER_TEMP/secrets.json" .
+            --log-opts="--all --diff-merges=first-parent" --report-format json --report-path "$RUNNER_TEMP/secrets.json" .
       - name: Summary
         if: always()
         run: node tools/report.mjs secrets "$RUNNER_TEMP/secrets.json"
 
   packages:
     name: Package scan
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       # Reads package-lock.json only: nothing is installed. npm audit ends with 1 when it finds something; the
@@ -75,13 +81,14 @@ jobs:
 
   code:
     name: Code scan
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
     permissions:
       contents: read
       security-events: write # results go to the repository's Security tab, not into the public log
     steps:
-      - uses: actions/checkout@v4
-      - uses: github/codeql-action/init@v3
+      - uses: actions/checkout@v7
+      - uses: github/codeql-action/init@v4
         with:
           languages: javascript-typescript
           queries: security-extended
@@ -89,6 +96,11 @@ jobs:
             paths:
               - src
               - scripts
-      - uses: github/codeql-action/analyze@v3
+      - uses: github/codeql-action/analyze@v4
+        id: analyze
         with:
           category: jigri
+      # Kinds and counts only: where each one is stays in the Security tab, because this log is public.
+      - name: Summary
+        if: always()
+        run: node tools/report.mjs code "${{ steps.analyze.outputs.sarif-output }}/javascript.sarif"

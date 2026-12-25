@@ -1,5 +1,5 @@
 // Turns a scanner's JSON result into a short summary: printed, and added to the run's summary page on GitHub.
-// Usage: node tools/report.mjs <lint|deps|secrets> <result.json>
+// Usage: node tools/report.mjs <lint|deps|secrets|code> <result.json>
 // Report only: a finding never changes the exit code. The one failure is a result that is missing or unreadable,
 // because that means the scan did not run. It never prints the text of a secret.
 import fs from 'node:fs';
@@ -76,6 +76,16 @@ if (data === null) {
     }
     table(['Kind', 'File', 'Commit', 'Count'], top(seen, 50).map(([k, n]) => [...k.split(' | '), n]));
   }
+} else if (kind === 'code') {
+  const found = (data.runs ?? []).flatMap((x) => x.results ?? []);
+  const byRule = {};
+  for (const x of found) byRule[x.ruleId] = (byRule[x.ruleId] ?? 0) + 1;
+  say(`## Code: ${found.length} finding${found.length === 1 ? '' : 's'}`);
+  if (found.length) {
+    say("Where each one is: the repository's Security tab.");
+    say();
+    table(['Kind', 'Count'], top(byRule, 30));
+  }
 } else {
   say(`Unknown report kind: ${kind}`);
 }
@@ -83,4 +93,4 @@ if (data === null) {
 const out = lines.join('\n') + '\n';
 process.stdout.write(out);
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out);
-if (data === null || (kind === 'deps' && data.error) || !['lint', 'deps', 'secrets'].includes(kind)) process.exitCode = 1;
+if (data === null || (kind === 'deps' && data.error) || !['lint', 'deps', 'secrets', 'code'].includes(kind)) process.exitCode = 1;

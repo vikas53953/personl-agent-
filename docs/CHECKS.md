@@ -1,6 +1,6 @@
 # Lint and security scan
 
-Four checks run on GitHub for every push, on every branch (`.github/workflows/checks.yml`). No AI runs in them.
+Four checks run on GitHub for every push, on every branch that has `.github/workflows/checks.yml` in it. No AI runs in them.
 
 | Check | Tool | What it looks for |
 |-------|------|-------------------|
@@ -30,5 +30,5 @@ layout rules: nothing asks for a reformat.
 Secret scan, with [gitleaks](https://github.com/gitleaks/gitleaks) installed:
 
 ```
-gitleaks git --redact=100 --log-opts="--all" .
+gitleaks git --redact=100 --log-opts="--all --diff-merges=first-parent" .
 ```
