@@ -42,6 +42,7 @@ async function paired() {
 }
 type Kit = Awaited<ReturnType<typeof paired>>;
 let ids = 9000;
+const plainTurn = (k: Kit, text: string) => turn(k, text);
 /** One turn: he writes `text`; the model calls these tools in order; the own-words check writes `directives`. */
 async function turn(k: Kit, text: string, calls: [string, Record<string, unknown>][] = [], directives = '', answer = 'ok'): Promise<string[]> {
   const said: string[] = [];
@@ -118,7 +119,7 @@ test('ERASE-3: another matter he had put away stays put away, and is neither era
   await turn(k, 'now erase it for good', [['erase', { n: 1, known: true }]], `${LINES}\n${ERASE}`, 'erased');
   assert.deepEqual(traces(k), []);
   assert.deepEqual(k.store.awayFacts().map((f) => f.fact), ['Cousin Jaspreet owes 40,000.']);
-  assert.doesNotMatch(JSON.stringify(k.channel), /Not all of it is gone/);
+  assert.doesNotMatch(JSON.stringify(k.channel), /aybe not all of it is gone/);
   await turn(k, 'is every copy gone?', [['bring_back', {}]], '[[FORGET {"away":1,"back":true}]]');
   assert.equal(k.store.facts().length, 0);
   await turn(k, 'bring back the thing about my cousin', [['bring_back', {}]], '[[FORGET {"away":1,"back":true}]]');
@@ -147,7 +148,7 @@ test('ERASE-5: what the erase cannot take away (a reminder he set) is told to hi
   k.store.addJob(new Date(T0.getTime() + 3_600_000), 'none', "call my friend about quitting and the startup in pune", false);
   const [told] = await turn(k, 'now erase it for good', [['erase', { n: 1, known: true }]], ERASE, 'done, erased');
   assert.match(told!, /do not say that it is erased or gone/);
-  assert.match(JSON.stringify(k.channel), /Not all of it is gone\..*a reminder/);
+  assert.match(JSON.stringify(k.channel), /aybe not all of it is gone\..*a reminder/);
 });
 
 test('ERASE-6: an erase that fails on disk changes nothing, and the app says that he still has it', async () => {
@@ -177,7 +178,7 @@ test('ERASE-8: a like note with another value is not erased, and he is told of i
   k.store.addFact('Passport expires in May 2027.', T0, "that's wrong, it's may 2027");
   await turn(k, 'erase the march one for good', [['erase', { n: 1, known: true }]], ERASE, 'erased');
   assert.deepEqual(k.store.facts().map((f) => f.fact), ['Passport expires in May 2027.']);
-  assert.match(JSON.stringify(k.channel), /Not all of it is gone\..*a note about you/);
+  assert.match(JSON.stringify(k.channel), /aybe not all of it is gone\..*a note about you/);
 });
 
 test('ERASE-9: an answer still being written beside the erase does not bring the plan back into the chat', async () => {
@@ -212,7 +213,140 @@ test('ERASE-11: the tables of the restart work are erased too, and a message sti
   assert.deepEqual(traces(k), []);
   assert.deepEqual(db.prepare('SELECT id, message FROM work').all().map((r) => [r.id, r.message]), [[1, '{}'], [2, '{"text":"now erase it for good"}'], [3, '{"text":"tea?"}']]);
   assert.deepEqual(db.prepare('SELECT title FROM tasks').all().map((r) => r.title), ['book the cab']);
-  assert.doesNotMatch(JSON.stringify(k.channel), /Not all of it is gone/);
+  assert.doesNotMatch(JSON.stringify(k.channel), /aybe not all of it is gone/);
+});
+
+// ---- What a fresh reviewer broke (25 Dec 2026). -----------------------------------------------------------------------
+
+const noted = (k: Kit, fact: string, said?: string) => k.store.addFact(fact, T0, said);
+const wrote = (k: Kit, text: string) => k.store.addMessage('telegram', { role: 'user', text }, T0);
+const inUse = (k: Kit) => k.store.facts().map((f) => f.fact);
+const chatHas = (k: Kit, text: string) => everywhere(k.store).some((r) => r.startsWith('messages') && r.includes(text));
+const erase1 = [['erase', { n: 1, known: true }]] as [string, Record<string, unknown>][];
+const shown = (k: Kit) => JSON.stringify(k.channel);
+
+for (const [a, b, ask] of [
+  ['Loan of 40 lakh from HDFC.', 'Loan of 15 lakh from HDFC.', 'erase the 40 lakh loan for good'],
+  ['Lent Rohan money for bike repair.', 'Lent Priya money for bike repair.', 'erase the rohan thing for good'],
+] as const)
+  test(`REV-1: "${a}" erased, "${b}" stays and he is told of it`, async () => {
+    const k = await paired();
+    noted(k, a);
+    noted(k, b);
+    await turn(k, ask, erase1, ERASE, 'erased');
+    assert.deepEqual(inUse(k), [b]);
+    assert.match(shown(k), /aybe not all of it is gone.*a note about you/);
+  });
+
+test('REV-2: one sentence, two matters: erasing the one by its words leaves the note of the other', async () => {
+  const k = await paired();
+  const line = 'i am thinking of quitting my job, and my flat number is B-204';
+  await turn(k, line, [['remember', { fact: 'x' }]], '[[REMEMBER {"fact":"Flat number is B-204.","quiet":true}]]');
+  await turn(k, 'erase what i said about quitting for good', [['erase', {}], ['erase', { n: 1, known: true }]], '[[FORGET {"lines":"thinking quitting job"}]]', 'erased');
+  assert.deepEqual(inUse(k), ['Flat number is B-204.']);
+  assert.deepEqual(everywhere(k.store).filter((r) => /quit/i.test(r)), []);
+});
+
+test('REV-3: two put-away secrets are two matters; the copies of the erased one are found by its own words', async () => {
+  const k = await paired();
+  const secret = async (line: string, words: string) => {
+    await plainTurn(k, line);
+    await turn(k, 'forget that', [['forget', { about: words }]], `[[FORGET {"lines":${JSON.stringify(words)}}]]`);
+  };
+  await secret('my atm pin is 4417', 'atm pin 4417');
+  await secret('my locker password is mango tree', 'locker password mango tree');
+  assert.equal(k.store.awayFacts().length, 2);
+  await turn(k, 'erase the locker one for good', [['erase', {}]], '[[FORGET {"away":2,"erase":true}]]', 'erased');
+  assert.equal(k.store.awayFacts().length, 1);
+  assert.ok(chatHas(k, '4417'));
+  assert.ok(!chatHas(k, 'mango'));
+});
+
+test('REV-4: a line or a follow-up that only shares words with a short note is not deleted', async () => {
+  const k = await paired();
+  noted(k, 'Wife is Priya.', 'priya is my wife');
+  for (const l of ['priya is my wife', "my wife priya's birthday is june 4", 'priya my wife is allergic to nuts']) wrote(k, l);
+  await turn(k, 'erase that note for good', erase1, ERASE, 'erased');
+  assert.ok(chatHas(k, 'june 4') && chatHas(k, 'allergic'));
+  assert.ok(!chatHas(k, 'priya is my wife'));
+  assert.match(shown(k), /aybe not all of it is gone.*a line in our chat/);
+  const q = await paired();
+  noted(q, 'Doctor said knee surgery is needed in January.');
+  q.store.addFollowup(new Date(T0.getTime() + 86_400_000), 'did the doctor give your kid the january flu shot?', T0);
+  await turn(q, 'erase the knee thing for good', erase1, ERASE, 'erased');
+  assert.equal(q.store.pendingFollowups().length, 1);
+});
+
+test('REV-5: filler words are no part of a matter', async () => {
+  const k = await paired();
+  noted(k, 'In cancer therapy.');
+  wrote(k, 'what can the doctor do');
+  wrote(k, 'can the plumber come');
+  await turn(k, 'erase it for good', erase1, ERASE, 'erased');
+  assert.ok(chatHas(k, 'what can the doctor do') && chatHas(k, 'can the plumber come'));
+  assert.doesNotMatch(shown(k), /aybe not all of it is gone/);
+});
+
+for (const t of ['remove milk from my list, and stop remembering where my sister lives', 'delete the 5pm reminder. and my sister is not in pune anymore', 'forget that, i should not have said it'])
+  test(`REV-6: "${t}" only puts the note away`, async () => {
+    const k = await paired();
+    noted(k, 'Sister lives in Pune.', 'my sister lives in pune');
+    await turn(k, t, [['forget', { n: 1 }]], '[[FORGET {"n":1}]]');
+    assert.deepEqual(k.store.awayFacts().map((f) => f.fact), ['Sister lives in Pune.']);
+  });
+
+for (const [t, d] of [
+  ['forget that, erase it for good', '[[FORGET {"lines":"sister lives pune"}]]\n[[FORGET {"n":1}]]'],
+  ['forget what i said about pune, delete it permanently', '[[FORGET {"n":1}]]'],
+  ['forget the offsite, and erase the sister thing for good', '[[FORGET {"lines":"sister lives pune","erase":true}]]\n[[FORGET {"n":1,"erase":true}]]'],
+] as const)
+  test(`REV-7: "${t}" erases it`, async () => {
+    const k = await paired();
+    noted(k, 'Sister lives in Pune.', 'my sister lives in pune');
+    wrote(k, 'my sister lives in pune');
+    await turn(k, t, [['erase', { n: 1, known: true }]], d, 'erased');
+    assert.equal(k.store.facts().length + k.store.awayFacts().length, 0);
+    assert.deepEqual(everywhere(k.store).filter((r) => /sister/i.test(r)), []);
+  });
+
+test('REV-8: a one-word matter and a Hindi one are looked for as well', async () => {
+  const k = await paired();
+  noted(k, 'Is bipolar.');
+  wrote(k, 'being bipolar is hard');
+  await turn(k, 'erase it for good', erase1, ERASE, 'erased');
+  assert.match(shown(k), /aybe not all of it is gone.*a line in our chat/);
+  const h = await paired();
+  noted(h, '\u092c\u0939\u0928 \u092a\u0941\u0923\u0947 \u092e\u0947\u0902 \u0930\u0939\u0924\u0940 \u0939\u0948\u0964');
+  wrote(h, '\u092c\u0939\u0928 \u092a\u0941\u0923\u0947 \u0938\u0947 \u0906 \u0930\u0939\u0940 \u0939\u0948');
+  await turn(h, 'erase it for good', erase1, ERASE, 'erased');
+  assert.match(shown(h), /aybe not all of it is gone.*a line in our chat/);
+});
+
+test('REV-10: a picture or a reminder removed is not taken for an erase from memory', async () => {
+  const k = await paired();
+  await turn(k, 'remove this from my photo permanently, the red car', [], '', 'the car is gone from the photo');
+  await turn(k, 'delete that reminder', [], '', 'deleted');
+  assert.doesNotMatch(shown(k), /Nothing was erased just now/);
+  await turn(k, 'erase it for good', [], '', 'removed, no trace left');
+  assert.match(shown(k), /Nothing was erased just now/);
+});
+
+test('REV-11: when the check itself cannot run he gets one line that says so', async () => {
+  const k = await paired();
+  await upToErase(k);
+  k.store.everyText = () => {
+    throw new Error('busy');
+  };
+  await turn(k, 'now erase it for good', erase1, ERASE, 'erased');
+  assert.match(shown(k), /could not check for other copies/);
+  assert.doesNotMatch(shown(k), /That is not erased/);
+});
+
+test('REV-9: more ways to ask for it back, and more that are no ask', () => {
+  for (const yes of ['never mind, bring it back', 'can i have it back please', "no don't delete it, bring it back", 'what i told you to forget, bring it back', 'kya tum woh wapas la sakte ho', 'undo', '\u0932\u094c\u091f\u093e \u0926\u094b', 'give that back to me'])
+    assert.equal(asksToBringBack(yes), true, yes);
+  for (const no of ['i want to know if every copy is gone, check again', 'is every copy gone? get back to me', 'get back to work', 'i need my money, call them again', 'kya woh wapas aa sakta hai?'])
+    assert.equal(asksToBringBack(no), false, no);
 });
 
 test('BACK-1: only a message of his that asks for it brings something back', () => {

@@ -18,7 +18,7 @@ export interface DiaryLine {
   at: Date;
 }
 
-const STOP = new Set(
+export const STOP = new Set(
   'the a an and or but if of to in on at for with from by is are was were be been do does did have has had i me my you your we our its this that these those he she they them his her what which whom when where why how tell told said say about any some there here not yes could would should just also than then so very much many most kya hai tha thi ka ki ke ko se mein me aur ya nahi nahin kab kahan kaun kaise kyun mera meri mere maine bola bataya'.split(
     ' ',
   ),
@@ -61,9 +61,9 @@ export function searchTerms(queries: readonly string[]): string[] {
   return out.slice(0, 8);
 }
 
-export const wordsOf = (text: string): string[] => text.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(stem);
+const wordsOf = (text: string): string[] => text.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(stem);
 /** A word of his line meets a search word: the same stem, or one begins with the other when both are 3 letters or more. */
-export const meets = (w: string, t: string): boolean => w === t || (w.length >= 3 && t.length >= 3 && !/^\d/.test(t) && (w.startsWith(t) || t.startsWith(w)));
+const meets = (w: string, t: string): boolean => w === t || (w.length >= 3 && t.length >= 3 && !/^\d/.test(t) && (w.startsWith(t) || t.startsWith(w)));
 
 export const MAX_HITS = 10;
 const PER_QUERY = 5;
@@ -158,7 +158,7 @@ export function linesToForget(store: Store, words: string, before?: number, need
 }
 
 /** Every word of a sentence that says something: three letters or more, no filler word, as its stem, each once. No cap, unlike a search. */
-export const matterWords = (text: string): string[] => [...new Set(text.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !STOP.has(w.toLowerCase())).map(stem))];
+const matterWords = (text: string): string[] => [...new Set(text.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !STOP.has(w.toLowerCase())).map(stem))];
 
 /** His line holds the matter of these words: at least two of them, or the only one. */
 export function carries(line: string | undefined, words: string): boolean {

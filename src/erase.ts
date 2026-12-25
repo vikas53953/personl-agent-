@@ -1,59 +1,103 @@
 import type { Fact, Store } from './store.js';
-import { matterWords, meets, wordsOf } from './recall.js';
+import { STOP, stem } from './recall.js';
 
 // "Erase it for good" (his choice 4, 19 Dec 2026), made to hold in code (run 39, 25 Dec 2026: the note was erased while his
 // own sentence had been put away as a second entry in the same step, and came back one message later).
 // The app itself finds every copy of the matter, erases it, then reads the whole database once more. What it cannot
 // erase is told to him by the app; the model's word is not relied on for either.
 
-/** How much of the matter a text holds: how many of its words, and how many it has. */
-function share(text: string, matter: string): { n: number; of: number } {
-  const terms = matterWords(matter);
-  const have = wordsOf(text);
-  return { n: terms.filter((t) => have.some((w) => meets(w, t))).length, of: terms.length };
-}
-
-/** The text is about this very matter: at least two of its words, and four in five of them. A changed value ("march", now "may") is not. */
-export function sameMatter(text: string, matter: string): boolean {
-  const s = share(text, matter);
-  return s.of >= 2 && s.n >= 2 && s.n >= s.of * 0.8;
-}
-
 /**
- * A line of his is a copy of the matter when it says the matter and little else. One that has the same words in it but is
- * about something else ("book a cab for priya, my sister is moving her stuff ...") is not deleted: he is told that it is there.
+ * The words of a text that say something, as stems, each once: no filler words; numbers of any length; a Hindi word whole,
+ * with its vowel signs. The look-up's own word list cuts more, which is right for finding and wrong for deleting.
  */
-const isCopy = (line: string, matter: string): boolean => {
-  if (!sameMatter(line, matter)) return false;
-  const own = share(matter, line);
-  return own.n >= own.of * 0.5;
+export function words(text: string): string[] {
+  const raw = text.replace(/(\d),(?=\d)/g, '$1').split(/[^\p{L}\p{M}\p{N}]+/u);
+  return [...new Set(raw.filter((w) => (/\d/.test(w) || [...w].length >= 3 || /[^\x00-\x7f]/.test(w)) && !FILLER.has(w.toLowerCase())).map(stem))];
+}
+const FILLER = new Set([...STOP, ...'between just really actually still also then than now not but very much such what who whom said says told tell telling been being has had have was were are will would could should can may might must did does done its it\'s let lets okay yeah yes please good thing things'.split(' '), ...'में है हैं हूँ हूं हो था थी थे से का की के को ने पर और या भी ही तो यह वह ये वो मैं मेरा मेरी मेरे मुझे आप तुम कि एक रहा रही रहे'.split(' ')]);
+
+/** The same word: one stem, or one begins with the other when the shorter has four letters or more. Numbers only when equal. */
+const same = (a: string, b: string): boolean => a === b || (Math.min(a.length, b.length) >= 4 && !/\d/.test(a + b) && (a.startsWith(b) || b.startsWith(a)));
+
+/** How many of the matter's words the text holds, and how many the matter has. */
+function share(text: string, matter: string): { n: number; of: number } {
+  const terms = words(matter);
+  const have = words(text);
+  return { n: terms.filter((t) => have.some((w) => same(w, t))).length, of: terms.length };
+}
+const holdsAll = (text: string, matter: string): boolean => {
+  const s = share(text, matter);
+  return s.of > 0 && s.n === s.of;
+};
+/** Enough of the matter is in the text for the text to be about it: half of its words and three of them, or all when it has fewer. */
+const enough = (text: string, matter: string): boolean => {
+  const s = share(text, matter);
+  return s.of > 0 && s.n >= Math.min(3, s.of) && s.n >= s.of * 0.5;
 };
 
-/** It may be about the matter: too much alike to call everything gone, not enough to erase it unasked. */
-export function likeMatter(text: string, matter: string): boolean {
-  const s = share(text, matter);
-  return s.of >= 2 && s.n >= Math.min(3, s.of) && s.n >= s.of * 0.5;
-}
+/** His one line that a note without its message was made from: three of the note's words or more, and most of them. */
+export const isSourceOf = (line: string, note: string): boolean => {
+  const s = share(line, note);
+  return s.n >= 3 && s.n >= s.of * 0.6;
+};
 
-/** An entry that is his whole sentence, kept because it was in no note. */
-const isSentence = (f: Fact): boolean => f.said !== undefined && f.said.slice(0, 300) === f.fact;
-const sameSaid = (a: Fact, b: Fact): boolean => a.said !== undefined && a.said === b.said;
+/** Alike enough to tell him of it, though not to erase it unasked: as `enough`, and two words when the matter has only three. */
+const near = (text: string, matter: string): boolean => {
+  const s = share(text, matter);
+  return enough(text, matter) || (s.of === 3 && s.n === 2);
+};
+
+/** Two notes are one matter when they have the same words, both ways. "40 lakh from HDFC" and "15 lakh from HDFC" are two. */
+const sameNote = (a: string, b: string): boolean => holdsAll(a, b) && holdsAll(b, a);
 
 /**
- * Every entry, in use or put away, that is the same matter as one he had erased. From a note to his sentence and to a
- * note that says the same. From his sentence to a note only when that is the one note made from it, and no note was
- * named: one sentence can hold two matters, and the other one stays. Another matter he had put away stays put away.
+ * A line of his is a copy when it says the matter and nothing else: no word in it is new. A line that adds something
+ * ("my wife priya's birthday is june 4" beside "Wife is Priya") is his: it is not deleted, he is told that it is there.
  */
-export function sameEntries(named: readonly Fact[], all: readonly Fact[]): Fact[] {
+const isCopy = (line: string, m: Matter): boolean =>
+  (m.all.some((x) => sameNote(line, x)) || m.named.some((x) => enough(line, x) && holdsAll([x, ...m.all].join(' '), line) && share(x, line).n * 2 > words(line).length)) && words(line).length > 0;
+
+/** The same for words of Jigri's own (a planned follow-up, a kept question): also when two words of the matter are half of the text. */
+const sideCopy = (text: string, m: Matter): boolean =>
+  m.named.some((x) => enough(text, x) || (share(text, x).n >= 2 && share(x, text).n * 2 >= words(text).length)) || m.all.some((x) => sameNote(text, x));
+
+/** The words of an entry that keeps none of his own: a PIN is never written into a note, not even a put-away one. */
+export const NO_WORDS = 'Something he asked to have forgotten.';
+/** An entry that is his whole sentence, kept because it was in no note. */
+const isSentence = (f: Fact): boolean => f.fact === NO_WORDS || (f.said !== undefined && f.said.slice(0, 300) === f.fact);
+const sameSaid = (a: Fact, b: Fact): boolean => a.said !== undefined && a.said === b.said;
+
+/** What was erased: `named` is the matter itself (the notes, or his sentence when there is no note), `all` every entry's words. */
+export interface Matter {
+  named: string[];
+  all: string[];
+}
+
+/**
+ * Every entry, in use or put away, that is the same matter as one he had erased: from a note to his sentence it was made
+ * from, and to a note with the same words. From his sentence to a note made from it only when the words he named it by
+ * (`by`) are in that note: one sentence can hold two matters, and the other one stays. What is only much alike is left
+ * and told to him (`leftOf`).
+ */
+export function sameEntries(named: readonly Fact[], all: readonly Fact[], by: readonly string[] = []): Fact[] {
   const out = new Map(named.map((f) => [f.id, f] as const));
-  const notes = named.filter((f) => !isSentence(f));
-  for (const f of notes) for (const o of all) if (!out.has(o.id) && ((isSentence(o) && (sameSaid(o, f) || sameMatter(o.fact, f.fact))) || (!isSentence(o) && sameMatter(o.fact, f.fact) && sameMatter(f.fact, o.fact)))) out.set(o.id, o);
-  if (notes.length === 0)
-    for (const f of named) {
-      const from = all.filter((o) => !out.has(o.id) && !isSentence(o) && (sameSaid(o, f) || sameMatter(f.fact, o.fact)));
-      if (from.length === 1) out.set(from[0]!.id, from[0]!);
-    }
+  const rest = (): Fact[] => all.filter((o) => !out.has(o.id) && o.fact !== NO_WORDS);
+  const add = (from: Fact): void => {
+    for (const o of rest()) if (sameNote(o.fact, from.fact) || (isSentence(o) && sameSaid(o, from))) out.set(o.id, o);
+  };
+  for (const f of named) {
+    if (f.fact === NO_WORDS) continue;
+    if (isSentence(f)) for (const o of rest()) if (!isSentence(o) && sameSaid(o, f) && by.some((b) => enough(o.fact, b) || enough(b, o.fact))) out.set(o.id, o);
+    add(f);
+  }
   return [...out.values()];
+}
+
+/** `lines`: his chat lines out under an entry. They are its words when the entry itself has none. */
+export function matterOf(entries: readonly Fact[], lines: (id: number) => string[]): Matter {
+  const text = (f: Fact): string[] => (f.fact === NO_WORDS ? lines(f.id) : [f.fact]);
+  const notes = entries.filter((f) => !isSentence(f));
+  return { named: (notes.length > 0 ? notes : entries).flatMap(text), all: entries.flatMap(text) };
 }
 
 /** Kept copies of what was said: a question with buttons, an open question of his, the last check-in, a reminder's words after it went out. */
@@ -83,52 +127,42 @@ function without(v: unknown, about: (text: string) => boolean): unknown {
   return typeof v === 'string' && about(v) ? undefined : v;
 }
 
-/** What was erased: `named` is the matter itself (the notes, or his sentence when there is no note), `all` every entry's words. */
-export interface Matter {
-  named: string[];
-  all: string[];
-}
-export function matterOf(entries: readonly Fact[]): Matter {
-  const notes = entries.filter((f) => !isSentence(f));
-  return { named: (notes.length > 0 ? notes : entries).map((f) => f.fact), all: entries.map((f) => f.fact) };
-}
-
 /** What is kept of his message when it named what he wanted erased. In brackets: a look-up in his own lines never finds it. */
 export const ERASE_ASKED = '[He asked you to erase something for good.]';
 /** The text holds any word of the matter. */
 export const names = (text: string, m: Matter): boolean => m.named.some((x) => share(text, x).n > 0);
 
-/** Beginnings of the matter's words, so the database hands over only texts that can hold it. Two words that meet share their first three letters. */
-function pieces(matters: readonly string[]): string[] {
-  const out = [...new Set(matters.flatMap(matterWords).map((w) => (/^\d/.test(w) ? w : w.slice(0, 3))))];
-  // The database compares other scripts letter for letter: then every text is read.
-  return out.every((w) => /^[\x20-\x7e]+$/.test(w) && !/[%_]/.test(w)) ? out : [];
+/** Beginnings of the matter's words, so the database hands over only texts that can hold it. Two words that are the same share their first three letters. */
+function pieces(m: Matter): string[] {
+  const out = [...new Set(m.all.flatMap(words).map((w) => (/\d/.test(w) ? w : w.slice(0, 3))))];
+  // The database compares other scripts letter for letter, and a number can be typed with commas: then every text is read.
+  return out.every((w) => /^[\x20-\x7e]+$/.test(w) && !/[%_]/.test(w) && !/^\d{4,}$/.test(w)) ? out : [];
 }
 
 /**
  * Erases the copies outside the entries themselves: chat lines of both sides, kept questions, follow-ups, the log.
- * `spare`: his message that asks for it; it stays unless it holds the matter itself (that is decided before this).
+ * `spare`: his message that asks for it.
  */
 export function eraseCopies(store: Store, m: Matter, spare?: number): void {
-  const look = pieces(m.all);
-  const about = (t: string): boolean => m.all.some((x) => sameMatter(t, x));
-  // An answer of Jigri's that names two words of the matter is about it: no word of his is lost with it. With a long sentence, three.
-  const answerAbout = (t: string): boolean => about(t) || m.named.some((x) => share(t, x).n >= (matterWords(x).length <= 8 ? 2 : 3));
+  const look = pieces(m);
+  const side = (t: string): boolean => sideCopy(t, m);
+  // An answer of Jigri's in the chat that names two words of the matter goes: no word of his is lost with it, and it would be repeated.
+  const answer = (t: string): boolean => side(t) || m.named.some((x) => share(t, x).n >= Math.min(words(x).length <= 8 ? 2 : 3, words(x).length || 1));
   // His line that is the source of another note in use stays with that note.
   const kept = new Set(store.facts().flatMap((f) => (f.said ? [f.said] : [])));
   for (const r of store.rowsWith(look)) {
-    if (r.role === 'assistant' ? answerAbout(r.text) : r.id !== spare && m.all.some((x) => isCopy(r.text, x)) && !kept.has(r.text.replace(/\s+/g, ' ').trim())) store.deleteRow(r.id);
+    if (r.role === 'assistant' ? answer(r.text) : r.id !== spare && isCopy(r.text, m) && !kept.has(r.text.replace(/\s+/g, ' ').trim())) store.deleteRow(r.id);
   }
   // A note that stays (one sentence, two matters) no longer carries the sentence with the erased one in it.
-  for (const f of [...store.facts(), ...store.awayFacts()]) if (f.said !== undefined && !about(f.fact) && m.named.some((x) => sameMatter(f.said!, x))) store.clearSaid(f.id);
+  for (const f of [...store.facts(), ...store.awayFacts()]) if (f.said !== undefined && (m.all.includes(f.said) || (!enough(f.fact, m.named[0] ?? '') && m.named.some((x) => words(x).length > 1 && holdsAll(f.said!, x))))) store.clearSaid(f.id);
   for (const key of COPIES) {
     const raw = store.getKv(key);
-    if (raw === undefined || !leaves(parsed(raw)).some(answerAbout)) continue;
-    const next = without(parsed(raw), answerAbout);
+    if (raw === undefined || !leaves(parsed(raw)).some(side)) continue;
+    const next = without(parsed(raw), side);
     if (next === undefined) store.deleteKv(key);
     else store.setKv(key, typeof next === 'string' ? next : JSON.stringify(next));
   }
-  store.eraseSideTexts(answerAbout, look);
+  store.eraseSideTexts((t) => leaves(parsed(t)).some(side), look);
 }
 
 /** Where a copy can still stand, in words for him. Anything unknown is a stored copy all the same. */
@@ -148,11 +182,11 @@ const PLACE_KV: Record<string, string> = { traps: 'a price alert', skills: 'some
  */
 export function leftOf(store: Store, m: Matter, spare?: number, ask?: string): string[] {
   const out = new Set<string>();
-  for (const t of store.everyText(pieces(m.all))) {
+  for (const t of store.everyText(pieces(m))) {
     if (t.table === 'messages' && t.rowid === spare) continue;
     for (const text of leaves(parsed(t.text))) {
       if (t.table === 'work' && ask !== undefined && text.trim() === ask.trim()) continue;
-      if (!m.all.some((x) => sameMatter(text, x)) && !m.named.some((x) => likeMatter(text, x))) continue;
+      if (!m.all.some((x) => holdsAll(text, x)) && !m.named.some((x) => near(text, x))) continue;
       if (t.table === 'memory') out.add(t.away ? 'something else you told me to forget' : 'a note about you');
       else if (t.table === 'kv') out.add(PLACE_KV[t.key ?? ''] ?? 'a setting');
       else out.add(PLACE[t.table] ?? 'my records');

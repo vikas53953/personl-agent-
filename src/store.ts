@@ -601,6 +601,12 @@ export class Store {
     return rows.map((r) => ({ rowid: Number(r.rowid_), text: r.text }));
   }
 
+  /** His own lines out under this fact. */
+  linesOf(factId: number): string[] {
+    const rows = this.db.prepare("SELECT text FROM messages WHERE away_fact = ? AND role = 'user'").all(factId) as unknown as { text: string }[];
+    return rows.map((r) => r.text);
+  }
+
   /** "Erase it for good": its lines are deleted. */
   eraseLinesOf(factId: number): number {
     return Number(this.db.prepare('DELETE FROM messages WHERE away_fact = ?').run(factId).changes);
