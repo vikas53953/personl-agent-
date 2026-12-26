@@ -40,6 +40,7 @@ export function warmArgs(profileDir: string): string[] {
     '--remote-debugging-pipe',
     '--disable-gpu',
     '--hide-scrollbars',
+    '--run-all-compositor-stages-before-draw',
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-extensions',
