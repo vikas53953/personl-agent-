@@ -184,6 +184,9 @@ const LIST_WORDS = [
   `${MERE}reminders?\\s+(?:kya\\s+(?:hai|hain|h)|kaun\\s+se\\s+(?:hai|hain)|ki\\s+(?:ne|han|hain)|kehde\\s+(?:ne|han))`,
 ];
 const LIST_ASK = new RegExp(`^(?:${LIST_WORDS.join('|')})${POLITE}$`);
+/** M12: the same bare ask in Devanagari and Gurmukhi. */
+const LIST_ASK_SCRIPT =
+  /^(?:(?:मुझे|ज़रा|जरा)\s+)?(?:(?:मेरे|मेरी|सारे|सभी|सब)\s+){0,2}(?:रिमाइंडर|रिमाइंडर्स|रिमाइन्डर)(?:\s+(?:दिखाओ|दिखा\s+दो|दिखाना|बताओ|बता\s+दो|क्या\s+(?:हैं|है)))$|^(?:(?:ਮੈਨੂੰ)\s+)?(?:(?:ਮੇਰੇ|ਸਾਰੇ)\s+){0,2}(?:ਰਿਮਾਈਂਡਰ|ਰਿਮਾਈਂਡਰਸ)(?:\s+(?:ਦਿਖਾਓ|ਦਿਖਾ\s+ਦੇ|ਦੱਸੋ|ਦੱਸ|ਕੀ\s+(?:ਨੇ|ਹਨ)))$/u;
 
 /**
  * True when the WHOLE message asks to see the reminder list, in plain words: "show my reminders",
@@ -202,6 +205,9 @@ export function asksForReminderList(message: string): boolean {
   if (/^(?:the\s+)?reminders?(?:\s+list)?$/.test(text)) return false;
   return text.length <= 60 && LIST_ASK.test(text);
 }
+
+/** M12: the same ask in his own script. Apart, so that the path before M12 keeps its words. */
+export const asksForListInScript = (message: string): boolean => LIST_ASK_SCRIPT.test(message.replace(/[\s.!?।]+$/u, '').replace(/\s+/g, ' ').trim().normalize('NFC'));
 
 /** "Under 120 words" (spec F3-5), for every brief, plain or written by the model. */
 export const BRIEF_WORDS = 119;

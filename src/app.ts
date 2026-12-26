@@ -13,11 +13,12 @@ import { unevenRow } from './csv-look.js';
 import { sentRow, sentSays, waitNote } from './job-notes.js';
 import { ReminderTaps } from './reminder-taps.js';
 import { Choices, SOMETHING_ELSE } from './choices.js';
-import { addAll, asksForReminderList, confirmation, extractReminders, listText, settingsNote, briefText, NOTE_MAX, sameDue, type ReminderRequest } from './reminders.js';
+import { addAll, asksForListInScript, asksForReminderList, confirmation, extractReminders, listText, settingsNote, briefText, NOTE_MAX, sameDue, type ReminderRequest } from './reminders.js';
 import { asksToKeep, awayCountNote, ERASED_KV, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS } from './memory.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { BRIEF_EMPTY, DEFAULT_BRIEF } from './scheduler.js';
+import { ReminderNews, changeSays, langOf, listSays, spareWords, storedSays } from './reminder-says.js';
 import { dayKey, formatWhen, localIso, saysTime, shortWhen, tellsReminder, wall } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type HeldSignIn, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
@@ -1403,6 +1404,8 @@ export class App {
     // M3: "show my reminders" and the like are answered with the list itself, with no model call.
     // Sprint 4 (S4-P1): the brain with tools is shown his reminders and answers in its own voice, so the list of phrases is not used there.
     if (!fwd && !this.hands && this.feel.reminderButtons && files.length === 0 && asksForReminderList(text)) return this.command(m, '/reminders', epoch);
+    // M12: with them too, when the whole message is that ask. Anything more in it goes to the brain.
+    if (!fwd && this.hands && this.feel.plainList && files.length === 0 && (asksForReminderList(text) || asksForListInScript(text))) return this.showList(m, text);
     // Typed words never approve (S2 law 5). The model is not asked, so it cannot be talked into it.
     // On WhatsApp the typed code is the button (S2-W6): a code the adapter did not match, or bare words, run nothing.
     const typedCodes = m.channel === 'whatsapp' || m.channel === 'imessage';
@@ -2485,6 +2488,10 @@ export class App {
     const errandCards: ErrandRequest[] = [];
     let write: WriteRequest | undefined;
     let reacted: string | undefined;
+    /** M12, way "app": what changed in his reminders and is still to be told by the app. Never beside a forwarded message. */
+    const news = this.feel.poke && this.feel.reminderVoice === 'app' && !fwd ? new ReminderNews() : undefined;
+    /** What the own-words check wrote: it says whether a move is still half done. Undefined until it has come back. */
+    let checkSaid: string | undefined;
     let delivered = 0;
     let acted = false;
     /** A reminder or memory tool has been called, so the own-words check is in use. Such a run is never started again. */
@@ -2593,6 +2600,7 @@ export class App {
         const clean = await this.ask(m, epoch, `${media ? CAPTION_NOTE : HIDDEN_NOTE}${apart}${skillsOwn}${changes}`, true, undefined, hisLines, true, job.check.signal);
         // A call that came back is in the log, used or not: it was made on his plan.
         if (clean && epoch === this.epoch) this.store.audit('model', `${clean.model} in=${clean.inputTokens} out=${clean.outputTokens}`);
+        checkSaid = clean?.text;
         return clean;
       })().catch(() => undefined));
 
@@ -2632,8 +2640,51 @@ export class App {
         own.lines.push(...r.lines);
         own.set.push(...r.set);
         own.ids.push(...r.ids);
+        r.set.forEach((x, i) => news?.wasSet(x, r.ids[i]!, confirmation(x, this.tz)));
         return [...r.lines, ...r.also];
       })());
+
+    /** M12: his message asks for another change that has not happened yet (the other half of a move, the second of two): it is told together. */
+    const halfDone = (): boolean => {
+      // Without the CANCEL lines (src/app.ts OWN_CHANGES) the check cannot say whether an old one is still to go.
+      if (checkSaid === undefined || (shownJobs.length > 0 && (!this.earlyCheck || m.viaTap === true || media !== undefined))) return true;
+      if (checked === undefined && /\[\[REMIND\b/.test(checkSaid)) return true;
+      return [...checkSaid.matchAll(/^CANCEL (\d{1,2})\s*$/gm)].some((c) => {
+        const j = shownJobs[Number(c[1]) - 1];
+        return j !== undefined && this.store.getJob(j.id) !== undefined;
+      });
+    };
+    /** M12, way "app": he is told now, or at the end of the run (`last`) when more is still to come. False: not told yet. */
+    const tellNews = async (last = false): Promise<boolean> => {
+      if (!news?.waiting || (!last && halfDone())) return false;
+      // "Done" goes out once it is on disk.
+      const kept = await this.store.savedSoon(KEPT_MS);
+      if (epoch !== this.epoch || job.cancelled || !news.waiting) return false;
+      const n = news.take(ownerText, this.now(), this.tz);
+      const says = kept ? n.says : `${n.says}\n${TEXT.notSaved}`;
+      // Off the run's own lines before it goes out, so that a /stop meanwhile does not tell it as well.
+      for (const l of n.lines) if (own.lines.includes(l)) own.lines.splice(own.lines.indexOf(l), 1);
+      this.between(m);
+      const quote = this.quoteThing(m);
+      try {
+        await this.channel.send({ channel: m.channel, to: m.senderId, text: says, ...(quote ? { replyTo: quote } : {}) });
+      } catch (e) {
+        this.store.audit('error', `reminder line not sent: ${errText(e)}`);
+        n.undo();
+        own.lines.push(...n.lines);
+        return false;
+      }
+      if (m.channel === 'telegram') this.lastOutFor = m.messageId ?? '';
+      t.speech?.said.push(says);
+      this.store.audit('send', `${m.channel} ${says.length} chars, a reminder told by the app`);
+      this.store.addMessage(m.channel, { role: 'assistant', text: [says, ...n.lines].join('\n'), ...(outside ? { tainted: true } : {}) }, this.now());
+      return true;
+    };
+    /** What the brain is told after such a change. */
+    const afterNews = (what: string): string => {
+      const left = news!.rest.length > 0 ? `Your reply answers only the rest of his message: ${news!.rest.join('; ')}.` : 'If his message holds nothing else, your reply has no words.';
+      return `${news!.told.length > 0 && !news!.waiting ? `Done, and the app has just texted him: ${JSON.stringify(news!.told.at(-1))}` : `Done: ${what}. The app texts him that itself, in one line`}. Never say it again in any form, no time, no day, no "done". ${left}`;
+    };
 
     const s = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
     /** One reminder, memory change or follow-up, as the line the app's own checks already read. */
@@ -2646,6 +2697,15 @@ export class App {
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       if (done) {
         acted = true;
+        // M12: one speaker. Way "app": the app tells him. Way "brain": the answer holds the stored day and time and he sees the brain's words alone.
+        if (this.feel.poke && this.feel.reminderVoice && !fwd && own.set.length > 0) {
+          await tellNews();
+          const set = done.filter((l) => l.startsWith('Reminder set'));
+          const beside = done.filter((l) => !set.includes(l) && !MEMORY_LINE.test(l));
+          const also = beside.length > 0 ? ` The app shows him this under your reply, so do not repeat it: ${beside.join(' | ')}` : '';
+          if (kind === 'REMIND' && news) return `${afterNews(own.set.map((r) => confirmation(r, this.tz)).join(' | '))}${also}`;
+          if (kind === 'REMIND') return `Stored: ${own.set.map((r) => storedSays(r, this.tz)).join(' | ')}. He sees only what you write: tell him that, day and time once, in a few words.${also}`;
+        }
         if (!outside && this.feel.poke && done.length > 0) {
           // M11: the model is told which of the two will happen, so the time is said once: by its own words, or by the app's short line.
           const r = own.set.length === 1 ? own.set[0]! : undefined;
@@ -3520,6 +3580,7 @@ export class App {
           return `Stopped. The app shows him this under your reply, so do not repeat it: ${told.join(' | ')}. What that work had already sent stays in the chat. If he wants something else instead, do it now.`;
         }
         case 'set_reminder':
+          news?.heard(a.lang, a.rest);
           return act('REMIND', { at: a.at, ...(typeof a.in_minutes === 'number' ? { in_minutes: a.in_minutes } : {}), repeat: typeof a.repeat === 'string' ? a.repeat : 'none', text: a.text, urgent: a.urgent === true });
         case 'remember':
           return act('REMEMBER', a.quiet === true ? { fact: a.fact, quiet: true } : { fact: a.fact });
@@ -3571,6 +3632,13 @@ export class App {
           const line = `Cancelled: ${words}`;
           own.lines.push(line);
           this.store.audit('job', 'hands: a reminder cancelled on his ask');
+          if (news) {
+            news.heard(a.lang, a.rest);
+            news.wasCancelled({ at: job.dueAt, repeat: job.repeat, ...(job.outside ? {} : { text: job.text }) }, line);
+            await tellNews();
+            return afterNews(`cancelled ${words}`);
+          }
+          if (this.feel.poke && this.feel.reminderVoice === 'brain') return `Cancelled: ${words}, due ${formatWhen(job.dueAt, this.tz)}. He sees only what you write. If he is moving it, set the new one and tell him only the new time; if not, tell him in a few words that it is gone.`;
           if (this.feel.poke) return `Cancelled: ${words}. Tell him in a few words of your own ("done, 7pm one is gone"). When he was moving it to another time, set the new one and say only the new time ("8pm it is").`;
           return `Cancelled. The app shows him this line under your reply, so do not repeat it: ${line}`;
         }
@@ -4141,6 +4209,13 @@ export class App {
     if (epoch !== this.epoch) return;
     if (!reply) {
       // What was done is still said; the rest is one honest line.
+      await tellNews(true);
+      if (epoch !== this.epoch) return;
+      // The reminder was all he asked for and he has been told: nothing failed that he needs to know of.
+      if (news && news.told.length > 0 && news.rest.length === 0 && !lookedUp && own.lines.length === 0 && cards.length + watchCards.length + errandCards.length === 0 && !write) {
+        t.answered = true;
+        return;
+      }
       if (own.lines.length > 0) await this.say(m, own.lines.join('\n'), fromUntrusted);
       if (delivered === 0 || own.lines.length === 0) await this.send(m, TEXT.brainDown);
       if (cards.length > 0 || write || watchCards.length > 0 || errandCards.length > 0) await this.propose(m, cards, write, true, () => epoch === this.epoch, watchCards, errandCards);
@@ -4170,6 +4245,17 @@ export class App {
       if (now !== text) this.store.audit('job', `hands: ${text.length - now.length} chars about work that is over or being stopped were not sent`);
       text = now;
     }
+    if (news) {
+      // What was held back for its other half, or did not go out the first time.
+      await tellNews(true);
+      if (epoch !== this.epoch) return;
+      // His message asked for nothing but the reminder, and the app has told him that: a word more would be the second speaker.
+      const alone = news.told.length > 0 && news.rest.length === 0 && !lookedUp && delivered === 0 && !asked && own.lines.length === 0 && cards.length === 0;
+      if (alone && text && spareWords(text) && (!ownerText.includes('?') || own.set.some((r) => saysTime(text, r.at, this.tz, this.now())))) {
+        this.store.audit('job', `reminder told by the app, ${text.length} chars of the brain's not sent`);
+        text = '';
+      }
+    }
     const tail = own.lines.filter(Boolean);
     /** As shown to him: the look-up line is for the chat the model reads only. */
     const tailShown = tail.filter((l) => !LOOKED_UP.test(l));
@@ -4193,7 +4279,7 @@ export class App {
     if (webText !== undefined && text) {
       // said above
     } else if (!text && tail.length === 0) {
-      if (delivered > 0 || cards.length > 0 || watchCards.length > 0 || errandCards.length > 0 || write || question) t.answered = true;
+      if (delivered > 0 || (news?.told.length ?? 0) > 0 || cards.length > 0 || watchCards.length > 0 || errandCards.length > 0 || write || question) t.answered = true;
       else if (reacted) {
         // The reaction it tapped is the whole answer. Law 5: with a card waiting, a bare emoji on "theek hai bhej do" would read as done.
         if (this.cardWaits() && this.tapHintDue()) await this.say(m, m.channel === 'whatsapp' || m.channel === 'imessage' ? WA_COMMAND_TEXT.typedApproval : CARD.typedApproval, fromUntrusted);
@@ -4262,6 +4348,12 @@ export class App {
     for (const line of own.lines.filter(Boolean)) {
       const r = byLine.get(line);
       if (LOOKED_UP.test(line)) continue;
+      // M12, way "brain": its words are the only teller and are not read. With none at all the app says it, so nothing is silent.
+      if (this.feel.reminderVoice === 'brain' && (r || line.startsWith('Cancelled: '))) {
+        if (text.trim() !== '') continue;
+        out.push(r ? changeSays([r], [], now, this.tz, langOf(said)) : line);
+        continue;
+      }
       if (!r) {
         // Goal page v10, C1 (18 Dec 2026): no "Saved:" or "Forgot:" line. His memory changes silently and the reply's own
         // words say so when he asked for it. Still shown: a line about a secret (never kept unseen), and any line when the
@@ -4760,6 +4852,23 @@ export class App {
   }
 
   /** A reminder removed, as /reminders cancel removes it. The caller says so to him and to the chat, once. */
+  /** M12: his bare "show my reminders", answered from the records. The chat the model reads keeps that he saw it, not its words: some may not be his. */
+  private async showList(m: InboundMessage, text: string): Promise<void> {
+    this.sweepErased();
+    this.store.addMessage(m.channel, { role: 'user', text: m.text }, m.at);
+    this.of(m).rowIn = true;
+    const lang = langOf(text);
+    const jobs = this.store.pendingJobs();
+    this.of(m).answered = true;
+    this.of(m).speech?.said.push(listSays(jobs, this.now(), this.tz, lang));
+    if (this.feel.reminderButtons && this.taps && m.channel === 'telegram') {
+      this.between(m);
+      await this.taps.sendList(m, lang, this.quoteThing(m));
+    } else await this.send(m, listSays(jobs, this.now(), this.tz, lang));
+    this.store.addMessage(m.channel, { role: 'assistant', text: `[his reminder list shown, ${jobs.length} pending]` }, this.now());
+    this.store.audit('job', 'reminder list shown, no model call');
+  }
+
   private dropReminder(id: number): void {
     this.store.deleteJob(id);
     this.store.deleteKv(`held:${id}`);

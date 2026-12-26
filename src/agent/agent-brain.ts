@@ -1,5 +1,5 @@
 import type { Extra } from '../extras.js';
-import { withoutNotes } from '../feel.js';
+import { withoutNotes, type ReminderVoice } from '../feel.js';
 import { randomBytes } from 'node:crypto';
 import { rmSync, writeFileSync } from 'node:fs';
 import { removeDir, workDir } from '../temp-sweep.js';
@@ -136,6 +136,8 @@ export class AgentBrain implements HandsRunner, Brain {
   poke = false;
   /** 18 Dec 2026: the reaction is the first line of the reply, not a tool. Set before the first message, like `poke`. */
   lead = false;
+  /** M12: who tells him about a reminder (src/feel.ts reminderVoice). Set before the first message, like `poke`. */
+  reminderVoice: ReminderVoice | undefined;
   /** 24 Dec 2026: the chat style he picked (AGENT_STYLE=d). None: the prompt as the live bot had it that day. */
   style: string | undefined = chatStyle();
   /** 25 Dec 2026: every reply opens with the reaction line, an emoji or a dot (run 33). AGENT_LEAD_DOT=0: the prompt as the live bot had it before. */
@@ -181,7 +183,7 @@ export class AgentBrain implements HandsRunner, Brain {
   private settings(lane: number, token: string): string {
     const host = (this.lanes[lane] ?? this.lanes[0]!).host;
     const config = join(this.cwd, `hands-${lane}-${++this.spawned}.json`);
-    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.jigri ? { HANDS_TOOLS: 'jigri' } : {}), ...(this.poke ? { HANDS_POKE: '1' } : {}), ...(this.lead ? { HANDS_LEAD: '1' } : {}), ...(this.without.length ? { HANDS_WITHOUT: this.without.join(',') } : {}), ...((apps) => (apps ? { HANDS_APPS: apps === 'only' ? 'only' : '1' } : {}))(this.appsNow?.() ?? this.apps), ...(this.skills ? { HANDS_SKILLS: '1' } : {}) } };
+    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.jigri ? { HANDS_TOOLS: 'jigri' } : {}), ...(this.poke ? { HANDS_POKE: '1' } : {}), ...(this.lead ? { HANDS_LEAD: '1' } : {}), ...(this.reminderVoice ? { HANDS_REMINDER_VOICE: this.reminderVoice } : {}), ...(this.without.length ? { HANDS_WITHOUT: this.without.join(',') } : {}), ...((apps) => (apps ? { HANDS_APPS: apps === 'only' ? 'only' : '1' } : {}))(this.appsNow?.() ?? this.apps), ...(this.skills ? { HANDS_SKILLS: '1' } : {}) } };
     writeFileSync(config, JSON.stringify({ mcpServers: { [HANDS_SERVER]: server } }), { mode: 0o600 });
     return config;
   }
@@ -202,14 +204,14 @@ export class AgentBrain implements HandsRunner, Brain {
       '--tools', '',
       '--mcp-config', config,
       '--strict-mcp-config',
-      '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS], { poke: this.poke, lead: this.lead, without: this.without, apps: this.appsNow?.() ?? this.apps, skills: this.skills })),
+      '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS], { poke: this.poke, lead: this.lead, reminderVoice: this.reminderVoice, without: this.without, apps: this.appsNow?.() ?? this.apps, skills: this.skills })),
       '--setting-sources', 'project',
       '--disable-slash-commands',
       '--no-session-persistence',
       '--permission-prompts', 'none',
       '--max-turns', String(MAX_STEPS),
       '--effort', effort,
-      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.without, this.leadDot),
+      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.without, this.leadDot, this.reminderVoice),
       ...STREAM_ARGS,
       // Live status: the output also says when the model starts a tool call, not only when the call is written out in full.
       // A long picture page then shows its step while it is still being written.

@@ -1,7 +1,7 @@
 import type { Extra } from '../extras.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
-import { SEEN } from '../feel.js';
+import { SEEN, type ReminderVoice } from '../feel.js';
 
 /**
  * Hands: the prompt of the brain that has real tools.
@@ -187,10 +187,20 @@ const DOT_FROM = 'alone on its line, before anything else you write or do. It is
 /** Never ask here for notes, workings or reasoning in the reply: Opus 5.5 declines such a prompt (refusal category reasoning_extraction; 25 Dec: every answer of the test bot failed). */
 const DOT_TO = 'alone on its line, before anything else you write or do. It is tapped on his message the moment you write it and is not sent as text. When no tap fits, that first line is a single dot instead: every reply of yours opens with that one line, the emoji or the dot, and your words start on the line after it. Everything after it is sent to him as it stands, so write only what you say to him.';
 
+/** M12 (26 Dec 2026): one speaker for a reminder. The one sentence of the Poke look that shared it between the two. */
+const VOICE_FROM =
+  'A reminder you set: the tool\'s answer gives you the time it is stored for, and your own few words carry that time, the way a friend texts back "done, 10am". The app adds a short line of its own only where your words leave the time out, or for another day, a repeating one or several at once.';
+const VOICE_TO: Record<ReminderVoice, string> = {
+  app: 'A reminder set, moved or cancelled: the app texts him that itself, in one line in his language with the day and time, the moment it is done. So you never say it in any form, not even "done". You answer what else is in his message; when there is nothing else, your reply has no words.',
+  brain:
+    'A reminder you set, move or cancel: the tool\'s answer gives you the day and time it is stored for, and only your own words tell him, so nothing is added to them. Say that day and time once, in a few words, the way a friend texts back "done, 10am": the day when it is not today, how often when it repeats, each one when there are several. Moved: only the new time. Cancelled: that it is gone.',
+};
+
 /** The prompt the brain is started with. `style` 'd' adds the chat style he picked on 24 Dec. `without`: the extras that are switched off (src/extras.ts). `dot`: see DOT_TO. */
-export function agentPrompt(poke = false, lead = false, style?: string, without: readonly Extra[] = [], dot = false): string {
+export function agentPrompt(poke = false, lead = false, style?: string, without: readonly Extra[] = [], dot = false, voice?: ReminderVoice): string {
   let base = lead ? (poke ? POKE_LEAD_PROMPT : LEAD_PROMPT) : poke ? POKE_PROMPT : AGENT_PROMPT;
   for (const e of without) base = swapAll(base, WITHOUT[e] ?? []);
+  if (voice && poke) base = swapAll(base, [[VOICE_FROM, VOICE_TO[voice]]]);
   if (dot && lead) {
     if (!base.includes(DOT_FROM)) throw new Error('the hands prompt no longer has the reaction line the dot is added to');
     base = base.replace(DOT_FROM, DOT_TO);

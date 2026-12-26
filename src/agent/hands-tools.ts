@@ -6,6 +6,7 @@
  * the descriptions only tell the model what each one is for.
  */
 
+import type { ReminderVoice } from '../feel.js';
 import type { Extra } from '../extras.js';
 
 export interface HandTool {
@@ -77,7 +78,7 @@ export function skillTools(): HandTool[] {
  * `apps`: his connected apps ('only': without the tools of the old Google link). `skills`: what he taught it once.
  * The second value is `poke` itself, or the settings as one object.
  */
-export function handTools(reactions: readonly string[], how: boolean | { poke?: boolean; lead?: boolean; jigri?: boolean; without?: readonly Extra[]; apps?: boolean | 'only'; skills?: boolean } = false, leadToo = false): HandTool[] {
+export function handTools(reactions: readonly string[], how: boolean | { poke?: boolean; lead?: boolean; reminderVoice?: ReminderVoice | undefined; jigri?: boolean; without?: readonly Extra[]; apps?: boolean | 'only'; skills?: boolean } = false, leadToo = false): HandTool[] {
   const o = typeof how === 'object' ? how : { poke: how, lead: leadToo };
   const poke = o.poke === true;
   const lead = o.lead === true;
@@ -85,6 +86,16 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
   const off = new Set<Extra>('without' in o ? (o.without ?? []) : []);
   const apps: boolean | 'only' = typeof how === 'object' ? (how.apps ?? false) : false;
   const skills = typeof how === 'object' && how.skills === true;
+  const voice = poke && typeof how === 'object' ? how.reminderVoice : undefined;
+  /** M12, way "app": what the app needs from the brain to tell him itself. */
+  const forTheApp: Record<string, unknown> =
+    voice === 'app'
+      ? {
+          lang: { type: 'string', enum: ['english', 'hinglish', 'punjabi'], description: 'The language of his message ("hinglish" for Hindi too). The app tells him in it.' },
+          rest: str('What else his message asks or says that needs words from you, beside its reminders, in a few words. Empty when there is nothing else.'),
+        }
+      : {};
+  const alsoNeeds = voice === 'app' ? ['lang', 'rest'] : [];
   const all: HandTool[] = [
     {
       name: 'react',
@@ -162,7 +173,11 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     },
     {
       name: 'set_reminder',
-      description: poke
+      description: voice === 'app'
+        ? 'Set a reminder he asked for. The app itself tells him it is set, with its day and time, in one line in his language. So never say it yourself.'
+        : voice === 'brain'
+        ? 'Set a reminder he asked for. The answer gives the day and time it is stored for. Nothing but your own words tells him, so say that day and time once, in a few words, the way a friend texts back "done, 10am".'
+        : poke
         ? 'Set a reminder he asked for. The answer gives you the time it is stored for. Tell him in a few words of your own that carry that time, the way a friend texts back "done, 10am".'
         : 'Set a reminder he asked for. The app confirms it to him with its own "Reminder set" line under your reply. That line is the confirmation, so your words need not say it is set or repeat the details.',
       inputSchema: {
@@ -173,8 +188,9 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
           text: str('What to remind him of, in his words.'),
           repeat: { type: 'string', enum: ['none', 'daily', 'weekdays', 'weekly'], description: 'Default none.' },
           urgent: { type: 'boolean', description: 'True only when he said it must not be missed.' },
+          ...forTheApp,
         },
-        required: ['at', 'text'],
+        required: ['at', 'text', ...alsoNeeds],
       },
     },
     {
@@ -205,8 +221,14 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     },
     {
       name: 'cancel_reminder',
-      description: 'Cancel one of his pending reminders when he asks, by its number in the list in <context>. The app shows its own "Cancelled" line under your reply.',
-      inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'Number of the reminder in the list in <context>.' } }, required: ['n'] },
+      description: `Cancel one of his pending reminders when he asks, by its number in the list in <context>. ${
+        voice === 'app'
+          ? 'To move one, cancel it and set the new one. The app itself tells him, in one line in his language. So never say it yourself.'
+          : voice === 'brain'
+            ? 'To move one, cancel it and set the new one. Nothing but your own words tells him, in a few words.'
+            : 'The app shows its own "Cancelled" line under your reply.'
+      }`,
+      inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'Number of the reminder in the list in <context>.' }, ...forTheApp }, required: ['n', ...alsoNeeds] },
     },
     {
       name: 'set_brief',

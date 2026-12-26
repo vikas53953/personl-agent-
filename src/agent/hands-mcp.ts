@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { handTools, type HandTool } from './hands-tools.js';
 import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
+import { reminderVoice } from '../feel.js';
 import { errandTools } from '../errand/runner-tools.js';
 import { EXTRAS, type Extra } from '../extras.js';
 
@@ -40,7 +41,7 @@ export function toolsFor(set: string | undefined): HandTool[] {
   if (set === 'errand' || set === 'errand-mail') return errandTools({ mail: set === 'errand-mail' });
   // HANDS_WITHOUT: the extras that are switched off (src/extras.ts), written by the app like the rest.
   const without = (process.env.HANDS_WITHOUT ?? '').split(',').filter((e): e is Extra => (EXTRAS as readonly string[]).includes(e));
-  return handTools([...TELEGRAM_REACTIONS], { jigri: set === 'jigri', poke: process.env.HANDS_POKE === '1', lead: process.env.HANDS_LEAD === '1', without, apps: process.env.HANDS_APPS === 'only' ? 'only' : process.env.HANDS_APPS === '1', skills: process.env.HANDS_SKILLS === '1' });
+  return handTools([...TELEGRAM_REACTIONS], { jigri: set === 'jigri', poke: process.env.HANDS_POKE === '1', lead: process.env.HANDS_LEAD === '1', reminderVoice: reminderVoice(process.env.HANDS_REMINDER_VOICE), without, apps: process.env.HANDS_APPS === 'only' ? 'only' : process.env.HANDS_APPS === '1', skills: process.env.HANDS_SKILLS === '1' });
 }
 
 /** Answers one MCP message. Undefined for a notification, which gets no answer. */
