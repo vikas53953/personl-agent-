@@ -325,3 +325,21 @@ test('R9 the stored copy of an erase reply names nothing of the erased thing', a
   assert.equal(out, "it's erased for good this time, can't be brought back");
   assert.equal(withoutMatter('done, erased', [fact], 'now erase it for good'), 'done, erased');
 });
+
+test('R4: after "forget that" no answer to his question about it stays in the chat, also a short one with only the value (real Telegram, 26 Dec)', async () => {
+  const k = await paired();
+  await tool(k, 'remember that my car service is due on 14 march', '[[REMEMBER {"fact":"Car service is due on 14 March 2027."}]]', 'remember', { fact: 'Car service is due on 14 March 2027.' }, 'noted, 14 march');
+  await plain(k, 'chai or coffee, pick one', 'chai');
+  await plain(k, 'when is my car service due?', '14 march 2027\nyou literally told me ten minutes ago');
+  await plain(k, 'when is the match?', '14 march, i think');
+  await k.app.enqueue(say('/memory'));
+  await tool(k, 'forget the car service thing', '[[FORGET {"n":1}]]', 'forget', { n: 1 }, "I've forgotten the car service date. You can ask me to bring it back.");
+  let seen: string[] = [];
+  k.hands.steps.push(async (_call, history) => ((seen = history.map((h) => h.text)), 'no idea'));
+  await k.app.enqueue(say('when is my car service due?'));
+  assert.deepEqual(seen.filter((t) => /2027|literally|noted, 14/.test(t)), [], seen.join('\n---\n'));
+  assert.ok(seen.includes('14 march, i think'), 'an answer to another question stays');
+  assert.ok(seen.includes('chai'));
+  await tool(k, 'bring back that car thing', '[[FORGET {"away":1,"back":true}]]', 'bring_back', {}, "it's back");
+  assert.ok(chat(k.store).some((x) => /14 march 2027/.test(x)), 'brought back, the answer is in the chat again');
+});

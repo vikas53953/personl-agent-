@@ -177,6 +177,36 @@ export function echoes(text: string, fact: string): boolean {
   return terms.filter((t) => have.some((w) => meets(w, t))).length >= Math.min(3, terms.length);
 }
 
+/**
+ * The rows of the chat, both sides, that are Jigri's answers holding a fact, by their ids. An answer that repeats it (`echoes`) is one.
+ * So is a short one to his question about it, which holds only the value: "when is my car service due?", "14 march 2027 / you literally
+ * told me ten minutes ago". Left in the chat after "forget that", that one made the next answer say the date again and call it made up
+ * (real Telegram, 26 Dec 2026). All answers to that question go then; his question stays, it holds nothing. `rows` in the order they were said.
+ */
+export function answersHolding(rows: readonly { id: number; role: string; text: string }[], fact: string): number[] {
+  const terms = [...new Set([...matterWords(fact), ...wordsOf(fact).filter((w) => /^\d/.test(w))])];
+  const out: number[] = [];
+  let asked: string[] | undefined;
+  let answers: { id: number; text: string }[] = [];
+  const close = (): void => {
+    const q = asked;
+    // The words of the fact that his question did not say itself: its value.
+    const value = q === undefined ? [] : terms.filter((t) => !q.some((w) => meets(w, t)));
+    const tells = value.length > 0 && value.length < terms.length && answers.some((a) => wordsOf(a.text).some((w) => value.some((t) => meets(w, t))));
+    for (const a of answers) if (tells || echoes(a.text, fact)) out.push(a.id);
+    answers = [];
+  };
+  for (const r of rows) {
+    if (r.role === 'assistant') answers.push(r);
+    else {
+      close();
+      asked = carries(r.text, fact) ? wordsOf(r.text) : undefined;
+    }
+  }
+  close();
+  return out;
+}
+
 /** Lines of Jigri's own reply that name any word of a matter he has just erased, other than words of his asking line. */
 export function withoutMatter(reply: string, facts: string[], ask: string): string {
   const said = new Set(wordsOf(ask));

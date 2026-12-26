@@ -61,7 +61,7 @@ import { readerClock } from './agent/reader.js';
 import { BlankPicture, BrowserSlow, NoBrowser, pageText } from './picture.js';
 import { BlankPdf, PDF_MAX, PdfCut, PdfNotA4, PdfTooBig, pdfFits, unlinked, type Printer } from './pdf.js';
 import { ERASE_ASKED, NO_WORDS, alsoGone, eraseCopies, holdsMost, isSourceOf, leftOf, matterOf, names, namesNothing, sameEntries, type Matter } from './erase.js';
-import { carries, echoes, linesToForget, recallNote, recallWithAfter, withoutMatter } from './recall.js';
+import { answersHolding, carries, linesToForget, recallNote, recallWithAfter, withoutMatter } from './recall.js';
 import { asksToBringBack, asksToEraseIt, asksToForget, asksToPutAway, erasesFor, meantBy, holdsSecret, saysErased, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
@@ -1968,7 +1968,7 @@ export class App {
     // three of its own replies still held the plan, and the next answer named it again). Only its own rows: a later
     // line of his on a like matter is his, and stays.
     const hideEchoes = (f: { id: number; fact: string }): void => {
-      for (const r of this.store.visibleRows()) if (r.role === 'assistant' && echoes(r.text, f.fact)) this.store.hideRow(f.id, r.id);
+      for (const id of answersHolding(this.store.visibleRows().reverse(), f.fact)) this.store.hideRow(f.id, id);
       // A follow-up planned about it and an open loop that quotes it are shown to the model each turn: they go as well.
       this.friend?.forgetMatter(f.fact);
     };
