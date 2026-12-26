@@ -246,6 +246,43 @@ test('P2-d: a photo reminder moved by words still answers its photo, in either o
   }
 });
 
+test('P2-e (run 41, chat 168): the line right after a photo is his own typed words too: a reminder is moved without a card, and the check never gets the photo', async () => {
+  for (const confirm of ['YES', 'NO']) {
+    const { app, hands, store, brain, channel, gym, mom } = await paired();
+    const remind = (at_: string, text: string) => `[[REMIND ${JSON.stringify({ at: at_, repeat: 'none', text })}]]`;
+    brain.script.push(remind('2026-12-15T18:00', 'claim this (the photo)'));
+    hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T18:00', text: 'claim this' }), 'done, 6pm'));
+    await app.enqueue(say('remind me to claim this at 6pm', { files: [photo()], messageId: '77' }));
+    await app.idle();
+    const first = store.pendingJobs().find((j) => j.id !== gym && j.id !== mom)!;
+    assert.equal(store.getKv(aboutKey(first.id)), '77');
+
+    // The model reads the photo once more and puts its details in; only what the check writes from his words is set.
+    brain.confirm = confirm;
+    if (confirm === 'YES') brain.script.push(remind('2026-12-15T20:00', 'claim this (the photo)'));
+    else brain.script.push('Nothing to do.');
+    const got: string[] = [];
+    hands.steps.push(async (call) => {
+      got.push(await tryCall(call, 'set_reminder', { at: '2026-12-15T20:00', text: 'claim Rs 340, receipt 88213' }));
+      got.push(await tryCall(call, 'cancel_reminder', { n: 2 }));
+      return '8pm it is';
+    });
+    await app.enqueue(say(confirm === 'YES' ? 'make it 8' : 'nice'));
+    await app.idle();
+    const now = store.pendingJobs().filter((j) => j.id !== gym && j.id !== mom);
+    if (confirm === 'YES') {
+      assert.deepEqual(now.map((j) => j.text), ['claim this (the photo)'], JSON.stringify(got));
+      assert.notEqual(now[0]!.id, first.id);
+      assert.equal(store.getKv(aboutKey(now[0]!.id)), '77');
+      assert.ok(!channel.sent.some((m) => m.buttons || m.text.includes('Set this reminder?')), 'no card');
+    } else {
+      assert.deepEqual(now.map((j) => j.id), [first.id], 'words of his that ask for nothing change nothing');
+      assert.match(got[1]!, /^REFUSED/);
+    }
+    assert.ok(brain.attachments.every((a) => a === undefined || a.length === 0), 'the check is never given the photo');
+  }
+});
+
 test('P3-a: set_brief time, off, city and city off are stored as /brief stores them, with one app line under the reply', async () => {
   const { app, hands, store, texts } = await paired();
   const step = (args: Record<string, unknown>, words: string): Step => async (call) => (await call('set_brief', args), words);
