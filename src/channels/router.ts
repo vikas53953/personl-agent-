@@ -84,8 +84,9 @@ export class ChannelRouter implements ChannelAdapter {
   }
 
   /** An answer shown while it is written, on a channel that can show one. Others are skipped quietly. */
-  async draft(to: string, draftId: number, text: string, channel: Channel = this.main.channel): Promise<void> {
-    await this.pick(channel).draft?.(to, draftId, text);
+  async draft(to: string, draftId: number, text: string, channel: Channel = this.main.channel): Promise<void | false> {
+    const on = this.pick(channel);
+    return on.draft ? on.draft(to, draftId, text) : false;
   }
 
   async typing(to: string, channel: Channel = this.main.channel): Promise<void> {
