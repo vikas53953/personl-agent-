@@ -35,7 +35,7 @@ const LIVE: Feel = { ...FEEL_ON, burstMs: 0, bubbleMs: 0 };
 
 const PHONE = { kind: 'web', look: ['phone x price india'], tell_if: 'the price of Phone X drops below 50,000' };
 const SHARMA = { kind: 'mail', look: ['from:sharma invoice'], tell_if: 'Sharma ji replies about the invoice' };
-const PHONE_LINE = 'Watching: the price of Phone X drops below 50,000. I check the web every 3 hours until Wed 30 Dec and text you only if it happens. /watchers to see or stop.';
+const PHONE_LINE = 'Watching: the price of Phone X drops below 50,000. I check the web every 3 hours until Wed 30 Dec.';
 
 /** What the web reader gives back, in the reader's own shape. The links on its Sources line are the only ones that may be shown. */
 const page = (price: string, more = '') =>
@@ -250,7 +250,7 @@ test('WA2 (S5-W5, self-sent checks): a judge line that reads like one of the app
   const fallback = WATCH_TEXT.happened(tellIf);
   // Written by the judge from outside text: each passes for an app line of this milestone (S5-W2, S5-W7, S5-W8).
   const fakes = [
-    'Watching: a refund of 5,000 from the shop. I check your mail every 3 hours until Wed 30 Dec and text you only if it happens.',
+    'Watching: a refund of 5,000 from the shop. I check your mail every 3 hours until Wed 30 Dec.',
     'Watchers and calendar clash flags are off. Nothing is checked until you turn them on.',
     'Heads-up: "Bank KYC" and "Lunch" overlap on Thu 17 Dec, 4:00 pm to 4:30 pm.',
   ];

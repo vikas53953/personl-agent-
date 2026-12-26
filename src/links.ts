@@ -347,8 +347,11 @@ function namedAt(words: readonly string[], names: readonly string[]): number {
  * - Then the others, the best link of each search before the second of any: with three searches
  *   the block is not filled by the first search alone.
  * - One link per site before a second link of any site.
+ *
+ * With `namedOnly`, an answer that names its sites gets one link of each of those and no other: beside a line on one story
+ * a page the line does not name is a page on something else (26 Dec 2026: a fuel price page under a cricket line).
  */
-export function pickSources(answer: string, readerTexts: readonly string[]): string[] {
+export function pickSources(answer: string, readerTexts: readonly string[], namedOnly = false): string[] {
   const lists = readerTexts.map(readerItems);
   const names = new Map<string, Set<string>>();
   const order: string[] = [];
@@ -366,7 +369,8 @@ export function pickSources(answer: string, readerTexts: readonly string[]): str
   const words = answer.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const at = new Map(order.map((url) => [url, namedAt(words, [...names.get(url)!])]));
   const cited = order.filter((u) => at.get(u)! >= 0).sort((a, b) => at.get(a)! - at.get(b)!);
-  const ranked = [...cited, ...order.filter((u) => at.get(u)! < 0)];
+  const only = namedOnly && cited.length > 0;
+  const ranked = only ? cited : [...cited, ...order.filter((u) => at.get(u)! < 0)];
   const seen = new Set<string>();
   const firsts: string[] = [];
   const seconds: string[] = [];
@@ -378,7 +382,7 @@ export function pickSources(answer: string, readerTexts: readonly string[]): str
       firsts.push(url);
     }
   }
-  return [...firsts, ...seconds];
+  return only ? firsts : [...firsts, ...seconds];
 }
 
 /** A fact line of the reader: what it says and the page it came from. */
