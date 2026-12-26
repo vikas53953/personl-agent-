@@ -200,3 +200,82 @@ test('OF-11: a length of time reads as one, a month alone as a date; a hidden ro
   assert.match(t, /1: 36:00 \| 36:00:01 \| 2025-12-09 \| 2\.5$/m);
   assert.match(t, /^2 \(hidden\): 7 \|.*\| \[column CA\] 8$/m);
 });
+
+const run = (words: string, look = '') => `<w:r><w:rPr>${look}</w:rPr><w:t xml:space="preserve">${words}</w:t></w:r>`;
+
+// Found with files from python-docx, xlsxwriter and LibreOffice, 26 Dec: each of these gave him a wrong number or a gap without a word.
+test('OF-12: Word: ports with a fixed hyphen, 10 with a raised 6, struck out words, signs and a sum keep their meaning', () => {
+  assert.equal(officeText(wordFile(`<w:p>${run('443')}<w:r><w:noBreakHyphen/></w:r>${run('445')}</w:p>`))!.text, '443-445');
+  assert.equal(officeText(wordFile(`<w:p>${run('10')}${run('6', '<w:vertAlign w:val="superscript"/>')}${run(' hosts, 1')}${run('st', '<w:vertAlign w:val="superscript"/>')}</w:p>`))!.text, '10^6 hosts, 1st');
+  assert.equal(officeText(wordFile(`<w:p>${run('50 lakh', '<w:strike/>')}${run(' 60 lakh', '<w:strike w:val="0"/>')}</w:p>`))!.text, '[struck out: 50 lakh] 60 lakh');
+  // How it looked before a tracked change is not how it looks now.
+  assert.equal(officeText(wordFile(`<w:p>${run('60 lakh', '<w:rPrChange><w:rPr><w:strike/></w:rPr></w:rPrChange>')}</w:p>`))!.text, '60 lakh');
+  assert.equal(officeText(wordFile('<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FE"/><w:t> done </w:t><w:sym w:font="Webdings" w:char="F001"/></w:r></w:p>'))!.text, '☑ done [sign]');
+  assert.equal(officeText(wordFile('<w:p><m:oMath><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath></w:p>'))!.text, '(1)/(2)');
+});
+
+test('OF-13: Word: a cell over two columns keeps the ones after it under their heading; a text box does not run into the line it stands in', () => {
+  const cell = (words: string, look = '') => `<w:tc><w:tcPr>${look}</w:tcPr><w:p>${run(words)}</w:p></w:tc>`;
+  const t = officeText(wordFile(`<w:tbl><w:tr>${cell('Region')}${cell('Q1')}${cell('Q2')}</w:tr><w:tr>${cell('Both', '<w:gridSpan w:val="2"/>')}${cell('30')}</w:tr></w:tbl>`))!.text;
+  assert.equal(t, 'Region | Q1 | Q2\nBoth |  | 30');
+  assert.equal(officeText(wordFile(`<w:p>${run('before')}<w:r><w:txbxContent><w:p>${run('box')}</w:p></w:txbxContent></w:r>${run(' after')}</w:p>`))!.text, 'box\nbefore after');
+});
+
+test('OF-14: Word: clauses and steps have the numbers Word shows', () => {
+  const level = (i: number, format: string, text: string, more = '') => `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="${format}"/>${more}<w:lvlText w:val="${text}"/></w:lvl>`;
+  const line = (words: string, look: string) => `<w:p><w:pPr>${look}</w:pPr>${run(words)}</w:p>`;
+  const list = (num: number, i: number) => `<w:numPr><w:ilvl w:val="${i}"/><w:numId w:val="${num}"/></w:numPr>`;
+  const t = officeText(
+    zip({
+      '_rels/.rels': top('word/document.xml'),
+      'word/document.xml': [
+        line('Scope', '<w:pStyle w:val="H1"/>'),
+        line('Terms', '<w:pStyle w:val="H1"/>'),
+        line('Payment', '<w:pStyle w:val="H2"/>'),
+        line('in 30 days', list(1, 2)),
+        line('no number', '<w:pStyle w:val="H2"/><w:numPr><w:numId w:val="0"/></w:numPr>'),
+        line('Penalty', '<w:pStyle w:val="H2"/>'),
+        line('2% a month', list(1, 2)),
+        line('point', list(2, 0)),
+        line('step', list(3, 0)),
+        line('step', list(3, 0)),
+        line('again', list(4, 0)),
+      ].join(''),
+      'word/_rels/document.xml.rels': `<Relationships><Relationship Id="a" Type="${OFFICE_REL}/numbering" Target="numbering.xml"/><Relationship Id="b" Type="${OFFICE_REL}/styles" Target="styles.xml"/></Relationships>`,
+      'word/styles.xml': '<w:styles><w:style w:styleId="H1"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style><w:style w:styleId="H2"><w:basedOn w:val="H1"/></w:style></w:styles>',
+      'word/numbering.xml': `<w:numbering><w:abstractNum w:abstractNumId="7">${level(0, 'decimal', '%1.', '<w:pStyle w:val="H1"/>')}${level(1, 'decimal', '%1.%2', '<w:pStyle w:val="H2"/>')}${level(2, 'lowerRoman', '(%3)')}</w:abstractNum><w:abstractNum w:abstractNumId="8">${level(0, 'bullet', 'x')}</w:abstractNum><w:abstractNum w:abstractNumId="9">${level(0, 'upperLetter', 'Step %1:')}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="7"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="8"/></w:num><w:num w:numId="3"><w:abstractNumId w:val="9"/></w:num><w:num w:numId="4"><w:abstractNumId w:val="9"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num></w:numbering>`,
+    }),
+  )!.text;
+  assert.equal(t, '1. Scope\n2. Terms\n2.1 Payment\n(i) in 30 days\nno number\n2.2 Penalty\n(i) 2% a month\n- point\nStep A: step\nStep B: step\nStep A: again');
+});
+
+test('OF-15: Excel: paise, leading zeros, a raised figure, hidden columns and text boxes', () => {
+  const t = officeText(
+    sheetFile(
+      '<cols><col min="3" max="4" hidden="1"/></cols><row r="1"><c r="A1"><v>123456789012.34</v></c><c r="B1" s="1"><v>123</v></c><c r="C1" t="s"><v>0</v></c><c r="D1"><v>0.30000000000000004</v></c><c r="E1" t="s"><v>5</v></c></row>',
+      '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="00000"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>',
+      {
+        'xl/_rels/workbook.xml.rels': `<Relationships><Relationship Id="rId1" Type="${OFFICE_REL}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${OFFICE_REL}/styles" Target="styles.xml"/><Relationship Id="rId3" Type="${OFFICE_REL}/sharedStrings" Target="s.xml"/></Relationships>`,
+        'xl/s.xml': '<sst><si><r><t>10</t></r><r><rPr><vertAlign val="superscript"/></rPr><t>6</t></r></si></sst>',
+        'xl/worksheets/_rels/sheet1.xml.rels': `<Relationships><Relationship Id="rId1" Type="${OFFICE_REL}/drawing" Target="../drawings/drawing1.xml"/></Relationships>`,
+        'xl/drawings/drawing1.xml': '<xdr:sp><xdr:txBody><a:p><a:r><a:t>Freeze from 20 Dec</a:t></a:r></a:p></xdr:txBody></xdr:sp>',
+      },
+    ),
+  )!.text;
+  assert.match(t, /\(hidden in Excel: columns C to D\)\n1: 123456789012\.34 \| 00123 \| 10\^6 \| 0\.3 \| \[words not read\]\nText boxes on this sheet:\nFreeze from 20 Dec$/);
+});
+
+test('OF-16: Excel: a long first sheet does not push out the short one after it, and too much to unpack is a cut, not a refusal', () => {
+  const book = (first: string) =>
+    zip({
+      '_rels/.rels': top('xl/workbook.xml'),
+      'xl/workbook.xml': '<workbook><sheets><sheet name="Log" x:id="a" xmlns:x="u"/><sheet name="Summary" x:id="b"/></sheets></workbook>',
+      'xl/_rels/workbook.xml.rels': `<Relationships><Relationship Id="a" Type="${OFFICE_REL}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="b" Type="${OFFICE_REL}/worksheet" Target="worksheets/sheet2.xml"/></Relationships>`,
+      'xl/worksheets/sheet1.xml': first,
+      'xl/worksheets/sheet2.xml': '<row r="1"><c r="A1" t="str"><v>Failures</v></c><c r="B1"><v>42</v></c></row>',
+    });
+  const t = officeText(book('<row><c t="str"><v>one line of a log</v></c></row>'.repeat(40_000)))!.text;
+  assert.match(t, /Only this much of it was read\.\]\n\n\[Sheet "Summary"; each line: row number, then its cells\]\n1: Failures \| 42$/);
+  assert.ok(t.length < OFFICE_TEXT_MAX + 300);
+  assert.match(officeText(book('<row r="1"/>'.repeat(1_200_000)))!.text, /Only this much of it was read\.\]\n\n\[Sheet "Summary".*\n1: Failures \| 42$/);
+});
