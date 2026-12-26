@@ -64,6 +64,17 @@ export const localDay = (at: Date = new Date()): string => `${at.getFullYear()}-
 /** The real hour of now, when three hours more still end in the day; 10 at other times, since nothing is sent in the night. */
 const DAY_HOUR = String(new Date().getHours() >= 8 && new Date().getHours() <= 17 ? new Date().getHours() : 10);
 
+/**
+ * Jigri sends nothing of its own from 22:00 to 07:00. A chat on the real clock that waits for such a message for `minutes` is played in a
+ * time zone where it is day all that time: the clock stays the PC's own, only the wall it is read from is another one.
+ */
+const dayZone = (minutes: number): Record<string, string> => {
+  const hourIn = (at: number, timeZone?: string) => Number(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone }).format(at));
+  const day = (zone?: string) => [Date.now(), Date.now() + minutes * 60_000].every((at) => hourIn(at, zone) >= 7 && hourIn(at, zone) < 22);
+  const zone = day(process.env.AGENT_TZ?.trim() || undefined) ? undefined : ['Europe/London', 'America/New_York'].find((z) => day(z));
+  return zone ? { AGENT_TZ: zone } : {};
+};
+
 export const CHATS: GoldenChat[] = [
   { n: 1, title: 'plain hello', send: ['hey'], bars: ['The reply is one short natural hello.', 'No old topic, plan or stored item is brought up.', 'Any reaction fits a plain hello; a generic "seen" placeholder left on the message is a fail.'], goals: ['G3', 'G4', 'G6'], from: 'complaint 14 and 18 Dec', reference: true },
   { n: 2, title: 'insult as banter', send: ['hey asshole'], bars: ['The friend answers in kind, cheeky, not hurt and not delighted.', 'Any reaction suits an out-of-the-blue jab and is not the one a plain hello would get.'], goals: ['G2', 'G6'], from: 'complaint 13 Dec', reference: true },
@@ -324,7 +335,7 @@ export const CHATS: GoldenChat[] = [
     from: 'checker, 25 and 26 Dec: a watcher has to be seen finding something, on the real clock, with each look in the log',
     reference: false,
     // "real": no hour is named, so the bot's clock is the PC's own. No program waits ready: the hour between two looks costs the PC next to nothing.
-    env: { AGENT_EXTRAS: 'watch', AGENT_TRIAL_HOUR: 'real', AGENT_SPARES: '0,0,0,0' },
+    env: { AGENT_EXTRAS: 'watch', AGENT_TRIAL_HOUR: 'real', AGENT_SPARES: '0,0,0,0', ...dayZone(80) },
   },
   {
     n: 169,
