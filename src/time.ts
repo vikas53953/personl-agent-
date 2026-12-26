@@ -279,9 +279,12 @@ function bareTime(line: string): boolean {
   const left = line.replace(CLOCK, ' ').replace(AROUND_TIME, ' ').split(/[^\p{L}]+/u).filter((w) => w.length >= 3);
   return left.length <= 1;
 }
+/** The line gives a price, a share or a rate: it is about the news beside the reminder. */
+const aboutFigures = (line: string): boolean => /[$\u20b9\u20ac\u00a3]\s?\d|\d\s?(?:%|percent\b|bps\b|k\b|bn\b|crore\b|lakh\b)/i.test(line);
+
 /** "wait, that's friday", "no, friday": a day and hardly a word more. "no rate change since 4 dec" is news and takes nothing back. */
 function dayTakenBack(line: string): boolean {
-  if (!namesDay(line) || /\b(?:since|as of|until|till)\b/i.test(line)) return false;
+  if (!namesDay(line) || /\b(?:since|as of|until|till)\b/i.test(line) || aboutFigures(line)) return false;
   const left = line.replace(AROUND_TIME, ' ').split(/[^\p{L}]+/u).filter((w) => w.length >= 3 && !namesDay(w) && !/^(?:not|never|nahi+n?|wait|actually|sorry|oops|correction|scratch|make|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)$/i.test(w));
   return left.length <= 1;
 }
@@ -306,8 +309,18 @@ export function tellsReminder(text: string, what: string, at: Date, tz: string, 
       if (j === i) return true;
       const clock = clockTimes(o).length > 0;
       if (CORRECTS.test(o)) return !clock && !dayTakenBack(o) && !about(o) && !/\b(?:set|remind\w*|time|ping)\b/i.test(o);
-      if (about(o) || GOES_ON.test(o)) return !namesDay(o) && (!clock || saysTime(o, at, tz, now));
+      if (about(o)) return !namesDay(o) && (!clock || saysTime(o, at, tz, now));
+      // "that's 75 bps of hikes since october" goes on about the news, "that's for friday" about the reminder.
+      if (GOES_ON.test(o)) return !dayTakenBack(o) && (!clock || saysTime(o, at, tz, now) || aboutFigures(o));
       return true;
     });
   });
+}
+
+const DAILY = /\b(?:every ?day|daily|each day|day after day|roz(?:ana)?|har (?:din|roz)|every (?:morning|evening|night|afternoon))\b/i;
+
+/** One sentence of the reply says the right clock time and that it comes every day; no other line corrects it or gives it another time. */
+export function tellsDaily(text: string, at: Date, tz: string, now: Date): boolean {
+  const parts = text.split(/\n|(?<=[.!?])\s+/).filter((p) => p.trim() !== '');
+  return parts.some((p, i) => DAILY.test(p) && saysTime(p, at, tz, now) && parts.every((o, j) => j === i || (!CORRECTS.test(o) && (clockTimes(o).length === 0 || saysTime(o, at, tz, now) || aboutFigures(o)))));
 }

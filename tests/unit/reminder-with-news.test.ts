@@ -12,6 +12,7 @@ const OWNER = '1001';
 const T0 = new Date('2026-12-26T09:22:00Z');
 for (const [answer, form] of [
   ["oven at 11:40 pm, done\nrepo's at 6.00%, rbi hiked it on 4 dec", false],
+  ["oven at 11:40, done\nrepo's at 6.00% after a 50 bps hike at the december policy, around 4 dec per taxguru\nthat's 75 bps of hikes since october, so loans are going to cost more", false],
   ["oven is set\nrepo's at 6.00%, rbi hiked it on 4 dec", true],
   ["oven at 11:20 pm, done\nrepo's at 6.00%", true],
 ] as const)
@@ -37,7 +38,7 @@ for (const [answer, form] of [
     await app.enqueue({ ...msg(OWNER, "remind me at 11:40 pm to check the oven\nwhat's the latest on the repo rate?"), messageId: '77' });
     const out = channel.sent.slice(before).map((m) => m.text).join('\n');
     assert.match(out, /rbi\.org\.in/);
-    assert.equal((out.match(/11:40 ?pm/gi) ?? []).length, 1, out);
+    assert.equal((out.match(/11:40/gi) ?? []).length, 1, out);
     assert.doesNotMatch(out, /Reminder set:/);
     assert.ok(store.recentMessages(20).some((r) => /Reminder set: .*11:40 pm/.test(r.text)), 'the chat the model reads keeps the full line');
   });
