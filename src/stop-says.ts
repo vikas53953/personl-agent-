@@ -22,3 +22,13 @@ export function stopSays(halted: InboundMessage | undefined): string | undefined
   const words = chars.join('').replace(/[.!?\s]+$/, '');
   return words ? `Stopped: ${words}.` : STOP_SAYS_NO_TEXT;
 }
+
+/** Words that say a piece of work was ended, English and Hinglish. */
+const STOPPED_WORDS = /\b(stopped|dropped|killed|cancell?ed|scrapped|binned|ditched|called (it )?off|pulled the plug|rok (di?ya|di)|band (kar|kiya)|cancel (kar|kiya|ho)|hata (di?ya|di)|chhod (di?ya|di))\b|(रोक|बंद कर|कैंसल|हटा) ?(दिया|दी)?/i;
+/** Words that could turn it round ("couldn't", "not stopped", "nahi"): then the app's own line stays. */
+const TURNED_ROUND = /\b(not|never|cannot|nahi|nahin|nhi|mat|unless|if|should|want me)\b|n['’]t\b|\?|नहीं/i;
+
+/** Do the reply's own words plainly say that the work was stopped? When in doubt no, and the app's line is shown as well. */
+export function saysStopped(text: string): boolean {
+  return text.split(/\n|(?<=[.!?])\s+/).some((part) => STOPPED_WORDS.test(part) && !TURNED_ROUND.test(part));
+}

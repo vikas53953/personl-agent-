@@ -7,7 +7,7 @@ import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
 import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
 import { Burst } from './burst.js';
 import { StatusLine, type StepOptions } from './status-line.js';
-import { STOP_SAYS_NO_TEXT, stopSays } from './stop-says.js';
+import { STOP_SAYS_NO_TEXT, saysStopped, stopSays } from './stop-says.js';
 import { guardLinks, guardRawReply, pickSources, readerLinks, sourcesBlock } from './links.js';
 import { sentRow, sentSays, waitNote } from './job-notes.js';
 import { ReminderTaps } from './reminder-taps.js';
@@ -3095,6 +3095,8 @@ export class App {
           }
           own.lines.push(...told);
           this.store.audit('stop', `hands: ${mine.length} run(s)${errandToo ? ' and the errand' : ''} stopped on his ask`);
+          if (this.feel.poke && mine.length + (errandToo ? 1 : 0) === 1)
+            return `Stopped, it sends nothing more: ${told.join(' | ')} Say so in one short line of your own ("ok, dropped it"), one bubble, in words that say it is stopped, nothing else about it. What that work had already sent stays in the chat. If he wants something else instead, do it now and say in a few words that the first one is dropped.`;
           return `Stopped. The app shows him this under your reply, so do not repeat it: ${told.join(' | ')}. What that work had already sent stays in the chat. If he wants something else instead, do it now.`;
         }
         case 'set_reminder':
@@ -3759,7 +3761,8 @@ export class App {
    * urgent, and the reply's own words carry its clock time. Any other reminder is shown the short way
    * ("tomorrow 9:00 am: pay rent"), with the time as the app stored it, so a wrong day or time is always seen.
    * Notes kept or dropped ("Saved: ...", "Forgot: ...") are left out when the reply has words, but for one that holds a secret.
-   * Every other line ("Stopped: ...", "not saved") is shown as it is.
+   * "Stopped: ..." is left out when the reply's own words say so and one piece of work was stopped.
+   * Every other line ("not saved") is shown as it is.
    */
   private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[] }): string[] {
     const now = this.now();
@@ -3776,6 +3779,9 @@ export class App {
         // 18 Dec (page v10, C1 and G8): a reminder cancelled on his ask is told in the reply's own few words, not by a form line under it.
         // The chat the model reads keeps the line. With no words in the reply the line is shown, so a cancel is never silent.
         if (line.startsWith('Cancelled: ') && text.trim() !== '') continue;
+        // 26 Dec (feature 10, one short line): one piece of work he had stopped is told once. The app's line is left out only when the
+        // reply's own words plainly say it stopped; "ok" alone, an emoji, no words, or more than one piece of work keeps it.
+        if (line.startsWith('Stopped: ') && saysStopped(text) && own.lines.filter((l) => l.startsWith('Stopped: ')).length === 1) continue;
         // 25 Dec (real run, C1): a brief time he asked for is confirmed once. When the reply's own words carry the new time,
         // the app's "Morning brief: 07:20." under it is a second confirm and is left out. A reply without the time keeps it.
         if (saysBriefTime(text, line)) continue;
