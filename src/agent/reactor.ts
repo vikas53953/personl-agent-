@@ -1,6 +1,4 @@
-import { mkdtempSync } from 'node:fs';
-import { removeDir } from '../temp-sweep.js';
-import { tmpdir } from 'node:os';
+import { removeDir, workDir } from '../temp-sweep.js';
 import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
 import { ClaudeProc, STREAM_ARGS, resultOf } from './claude-proc.js';
@@ -70,7 +68,7 @@ export function readEmoji(out: string): string | undefined {
  * make the app do anything else.
  */
 export class ClaudeCodeReactor implements Reactor {
-  private cwd = mkdtempSync(join(tmpdir(), 'agent-reactor-'));
+  private cwd = workDir('agent-reactor-');
   private proc: ClaudeProc;
 
   constructor(

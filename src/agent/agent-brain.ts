@@ -1,9 +1,8 @@
 import type { Extra } from '../extras.js';
 import { withoutNotes } from '../feel.js';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { removeDir } from '../temp-sweep.js';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync } from 'node:fs';
+import { removeDir, workDir } from '../temp-sweep.js';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from './find-claude.js';
@@ -84,7 +83,7 @@ export const TEXT_ONLY_NOTE = 'For this message your tools are off: nothing can 
  * for any of it (law S-3): every lane talks to the app through its own private folder.
  */
 export class AgentBrain implements HandsRunner, Brain {
-  private cwd = mkdtempSync(join(tmpdir(), 'agent-hands-'));
+  private cwd = workDir('agent-hands-');
   private lanes: Lane[] = [];
   /** Runs waiting for a lane, oldest first. The app starts no more runs than there are lanes, so this is empty in normal use. */
   private waiting: (() => void)[] = [];

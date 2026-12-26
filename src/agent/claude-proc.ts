@@ -1,4 +1,5 @@
 import { freemem } from 'node:os';
+import { back } from '../temp-sweep.js';
 import { spawnOff, type OffChild } from './off-thread.js';
 
 /**
@@ -408,6 +409,7 @@ export class ClaudeProc {
 
   private start(): Running {
     const t0 = Date.now();
+    back(this.cwd); // a process cannot start in a folder that is gone
     const how = this.args();
     const t1 = Date.now();
     const [argv, tag, gone] = Array.isArray(how) ? [how, undefined, undefined] : [how.args, how.tag, how.ended];

@@ -1,6 +1,4 @@
-import { mkdtempSync } from 'node:fs';
-import { removeDir } from '../temp-sweep.js';
-import { tmpdir } from 'node:os';
+import { removeDir, workDir } from '../temp-sweep.js';
 import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
 import { ClaudeProc, STREAM_ARGS, resultOf, whyFailed, spareCounts } from './claude-proc.js';
@@ -56,7 +54,7 @@ export function readerClock(now: Date, timeZone?: string): string {
  * returns is treated as untrusted text by the caller.
  */
 export class ClaudeCodeReader implements WebReader {
-  private cwd = mkdtempSync(join(tmpdir(), 'agent-reader-'));
+  private cwd = workDir('agent-reader-');
 
   private proc: ClaudeProc;
   /** The answer is taken when the reader's last message ends, not at Claude Code's closing line about 2 s later. Set before the first process starts. */
