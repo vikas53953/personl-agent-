@@ -903,6 +903,34 @@ test('P-64b: the picture waits for the last bubble of that answer (his PC, 26 De
   assert.ok(r.log.indexOf('photo') > r.log.indexOf(said[1]!), r.log.join(' / '));
 });
 
+test('P-64c: a stop that still waits for more lines counts: the answer going out meanwhile does not call that work still going (his PC, 26 Dec)', async () => {
+  for (const line of ['stop the infographic', 'what time is it in Toronto']) {
+    const k = await paired({ ...POKE_ON, burstMs: 150, bubbleMs: 0 });
+    let end = () => {};
+    const over = new Promise<void>((r) => (end = r));
+    let answer = () => {};
+    const door = new Promise<void>((r) => (answer = r));
+    let both = 0;
+    k.hands.steps.push(async () => (both++, await over, ''));
+    k.hands.steps.push(async () => (both++, await door, "osi csv's in. the bgp states picture is still cooking"));
+    k.hands.steps.push(async () => 'ok');
+    const first = k.app.enqueue(say('make me an infographic of BGP states'));
+    while (both < 1) await new Promise((r) => setTimeout(r, 5));
+    const second = k.app.enqueue(say('also a csv of the 7 OSI layers'));
+    while (both < 2) await new Promise((r) => setTimeout(r, 5));
+    const third = k.app.enqueue(say(line));
+    await new Promise((r) => setTimeout(r, 20));
+    answer(); // its answer goes out while his newest line still waits
+    await second;
+    const said = k.texts().filter((t) => /osi csv/.test(t));
+    assert.deepEqual(said, [line.startsWith('stop') ? "osi csv's in." : "osi csv's in. the bgp states picture is still cooking"]);
+    await third;
+    end();
+    await first;
+    await k.app.idle();
+  }
+});
+
 test('P-65: a stop that comes after the picture is out is never called a stop', async () => {
   let told = '';
   const r = await lateStop('stop that, not needed', async (call) => ((told = await call('stop_job', {})), 'too late, it had just gone out'), { stopAfterSent: true });

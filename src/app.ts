@@ -4164,7 +4164,8 @@ export class App {
     if (own.set.length === 0 && own.lines.every((l) => /^Forgot: /.test(l) || l === TEXT.memoryRejected) && asksToEraseIt(meant) && saysErased(text) && !(this.now().getTime() - Date.parse(this.store.getKv(ERASED_KV) ?? '') < 10 * 60_000)) own.lines.push(TEXT.nothingErased);
     // Looked at now, as the words go out: his other work may have been stopped or sent while this answer was being written.
     // So also when he has asked for a stop in a line that is still being read (his PC, 26 Dec: "still cooking" 3 s after "stop the infographic").
-    const stopAsked = this.unanswered(m).some((x) => (this.arrivedAt.get(x) ?? 0) > job.bornAt && looksLikeStop(x.text ?? ''));
+    // Or in one that still waits a moment for more lines (his PC, 26 Dec, 1.1 s after his stop).
+    const stopAsked = this.unanswered(m).some((x) => (this.arrivedAt.get(x) ?? 0) > job.bornAt && looksLikeStop(x.text ?? '')) || (this.burst?.lines ?? []).some((x) => looksLikeStop(x.text));
     if (others.length > 0 && (stopAsked || (!others.some((j) => this.jobs.has(j)) && !(shownErrand && !shownErrand.e.over)))) {
       const now = withoutStillGoing(text, stopAsked && delivered > 0);
       if (now !== text) this.store.audit('job', `hands: ${text.length - now.length} chars about work that is over or being stopped were not sent`);
