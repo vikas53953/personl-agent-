@@ -22,7 +22,7 @@ A job also goes red when its scan could not run or did not cover everything.
 
 A red check is a stop sign, not a lock: GitHub does not refuse the merge by itself, whoever merges has to look.
 
-Chosen on 25 Dec 2026 by the project's coordinator, not by Vikas, as a small choice that can be undone. To undo it,
+Chosen on 25 Dec 2026 by the project's coordinator, not by the owner, as a small choice that can be undone. To undo it,
 drop the two `stop = ` lines in `tools/report.mjs`.
 
 **If a key is found:** change the key first, because it is already public. Deleting it in a new commit does not help: it

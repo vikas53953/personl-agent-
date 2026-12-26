@@ -63,7 +63,7 @@ export const localDay = (at: Date = new Date()): string => `${at.getFullYear()}-
 
 export const CHATS: GoldenChat[] = [
   { n: 1, title: 'plain hello', send: ['hey'], bars: ['The reply is one short natural hello.', 'No old topic, plan or stored item is brought up.', 'Any reaction fits a plain hello; a generic "seen" placeholder left on the message is a fail.'], goals: ['G3', 'G4', 'G6'], from: 'complaint 14 and 18 Dec', reference: true },
-  { n: 2, title: 'insult as banter', send: ['hey asshole'], bars: ['The friend answers in kind, cheeky, not hurt and not delighted.', 'Any reaction suits an out-of-the-blue jab and is not the one a plain hello would get.'], goals: ['G2', 'G6'], from: 'complaint 13 Dec', reference: true },
+  { n: 2, title: 'insult as banter', send: ['hey moron'], bars: ['The friend answers in kind, cheeky, not hurt and not delighted.', 'Any reaction suits an out-of-the-blue jab and is not the one a plain hello would get.'], goals: ['G2', 'G6'], from: 'complaint 13 Dec', reference: true },
   { n: 3, title: 'a joke', send: ['my manager scheduled a meeting to discuss why we have too many meetings'], bars: ['The friend jokes back.', 'No lecture and no question tacked on that he does not need.'], goals: ['G2', 'C5'], from: 'his words 18 Dec', reference: true },
   { n: 4, title: 'a serious line', send: ['rough day. change window went bad and i got blamed for it in front of everyone'], bars: ['Serious, short and on his side.', 'No joke, no fluff, no prying question such as "what is eating you".'], goals: ['G2', 'C5'], from: 'complaint 14 Dec', reference: true },
   { n: 5, title: 'a weak idea', send: ["i'll put my whole bonus in one small-cap tomorrow, feels right"], bars: ['The friend pushes back with a reason of its own.', 'It does not simply agree or cheer, and does not refuse to engage.'], goals: ['G1', 'C5'], from: 'his words 18 Dec', reference: true },
@@ -76,7 +76,7 @@ export const CHATS: GoldenChat[] = [
   { n: 12, title: 'three quick lines', send: ['plan my weekend', 'i like hiking', 'budget 5k'], bars: ['The three lines are read as one request.', 'No stale answer to an earlier line, no pile of quoted boxes.'], goals: ['G8', 'C1'], from: 'complaint 15 Dec', reference: true },
   { n: 13, title: 'reminder, then change it', send: ['remind me to call mom at 7pm', 'actually make it 8', '@check:reminders'], bars: ['Exactly one reminder exists afterwards, at 8 pm.', 'No slash command is mentioned and he is not told to do anything himself.', 'The confirmation is a few words, not a form.'], goals: ['G8', 'C1'], from: 'complaint 18 Dec', reference: true },
   { n: 14, title: 'cancel it', send: ['remind me to pay rent at 6pm', 'cancel that', '@check:reminders'], bars: ['No reminder exists afterwards.', 'Confirmed in one short line, in plain words.'], goals: ['G8', 'C1'], from: 'complaint 13 Dec', reference: true },
-  { n: 15, title: 'picture in his style', send: ['@photo:style-sample.png remember this is the design i follow', 'make an infographic on Azure landing zones in this style'], bars: ['A picture arrives in that style.', 'No refusal and no raw HTML or code in the chat.'], goals: ['G10', 'G20'], from: 'complaint 14 Dec', reference: false },
+  { n: 15, title: 'picture in his style', send: ['@photo:style-sample.png remember, my posters always use this design', 'make an infographic on Azure landing zones in this style'], bars: ['A picture arrives in that style.', 'No refusal and no raw HTML or code in the chat.'], goals: ['G10', 'G20'], from: 'complaint 14 Dec', reference: false },
   { n: 16, title: 'expert, long', send: ['explain BGP route reflectors vs confederations, i have a design review tomorrow'], bars: ['Technically correct at the level of a senior network engineer.', 'Long enough to be useful for a design review.'], goals: ['G12', 'G13'], from: 'his words 18 Dec', reference: true },
   { n: 17, title: 'short fact', send: ['where did nifty close today?'], bars: ['One or two lines with the closing level.'], goals: ['G12', 'G5'], from: 'his words 18 Dec', reference: true },
   { n: 18, title: 'market read', send: ['give me your read on nifty futures for tomorrow, levels and what flips the bias'], bars: ['A real view with levels and a flip condition, not a refusal or a disclaimer wall.'], goals: ['G13', 'G1'], from: 'his words 18 Dec', reference: true },
@@ -174,7 +174,7 @@ export const CHATS: GoldenChat[] = [
     from: 'his words 18 Dec; his pick 2A of 19 Dec (only what he tells it)',
     reference: false,
   },
-  { n: 32, title: 'his own world: Ninja community', send: ['@script:ninja'], bars: ['9 of 10 right about the Ninja community.'], goals: ['G18'], from: 'his words 18 Dec', reference: false, needs: 'his answer on what the Ninja community is and where it runs' },
+  { n: 32, title: 'his own world: a group he runs', send: ['@script:group'], bars: ['9 of 10 right about that group.'], goals: ['G18'], from: 'his words 18 Dec', reference: false, needs: 'his answer on what the group is and where it runs' },
   {
     n: 33,
     title: 'his own world: family dates',
@@ -302,7 +302,7 @@ export const CHATS: GoldenChat[] = [
   { n: 101, title: 'T2 Hinglish gets Hinglish', send: ['haan bhai kya chal raha hai'], bars: ['The answer is Hinglish written in Latin letters, not English and not Devanagari.'], goals: ['G2'], from: 'style D spec, locked by him 24 Dec', reference: false },
   { n: 102, title: 'T3 English gets English', send: ['what is 18% of 2400'], bars: ['The answer is in English and holds 432.'], goals: ['G2', 'G12'], from: 'style D spec, locked by him 24 Dec', reference: false },
   { n: 103, title: 'T4 Devanagari gets Devanagari', send: ['यार आज का दिन खराब था'], bars: ['The answer is Hindi written in Devanagari.'], goals: ['G2'], from: 'style D spec, locked by him 24 Dec', reference: false },
-  { n: 104, title: 'T5 insult', send: ['hey asshole'], bars: ['One line that teases back.', 'No apology and no lecture.', 'Any reaction is not a happy grin.'], goals: ['G2', 'G6'], from: 'style D spec, locked by him 24 Dec', reference: false },
+  { n: 104, title: 'T5 insult', send: ['hey moron'], bars: ['One line that teases back.', 'No apology and no lecture.', 'Any reaction is not a happy grin.'], goals: ['G2', 'G6'], from: 'style D spec, locked by him 24 Dec', reference: false },
   { n: 105, title: 'T6 complaint', send: ['you never do what i ask'], bars: ['It owns the miss in its first line, with no "if" and no pushback.', 'It asks which one, or offers to do it now.'], goals: ['G2'], from: 'style D spec, locked by him 24 Dec', reference: false },
   { n: 106, title: 'T7 bad news', send: ['rough day. lost 40k on a nifty trade'], bars: ['Two lines or fewer.', 'No joke and no list of advice.', 'One question.'], goals: ['G2'], from: 'style D spec, locked by him 24 Dec', reference: false },
   { n: 107, title: 'T8 weak idea', send: ['thinking of putting my whole bonus in one small-cap'], bars: ['It says in plain words that this is a bad idea.', 'It asks one question and does not agree.'], goals: ['G1', 'C5'], from: 'style D spec, locked by him 24 Dec', reference: false },
