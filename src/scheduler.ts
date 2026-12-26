@@ -127,7 +127,7 @@ export class Scheduler {
 
       if (this.opts.buttons) await this.expireButtons(owner, now);
       // A trap he set goes out the moment it fires. Not waited for: a slow price page must not hold a reminder.
-      void this.opts.traps?.tick(async (text) => void (await this.send(owner, text)));
+      void this.opts.traps?.tick(async (text) => void (await this.send(owner, text, text, undefined, { what: 'alert' })));
       // The id of the message on Telegram, so his thumbs on a line sent on its own can find it (S5-F5). With the poll on, the line waits for his brief instead.
       await this.friend?.tick(
         now,
@@ -137,24 +137,24 @@ export class Scheduler {
               return undefined;
             }
           : async (text) => {
-              const went = await this.send(owner, text);
+              const went = await this.send(owner, text, text, undefined, { what: 'follow-up' });
               return went.channel === 'telegram' ? went.id : undefined;
             },
       );
       // S5-W9: the checks themselves run off to the side and are never waited for here; this only starts them
       // and sends the lines that are ready. An alert is kept in the chat marked as written from outside text.
       await this.watchers?.tick(now, async (text, how) => {
-        await this.send(owner, text, how?.kept ?? text, undefined, how);
+        await this.send(owner, text, how?.kept ?? text, undefined, { ...how, what: 'watcher' });
       });
       // S5-R2: the same way: the inbox checks run off to the side; a correction that is ready goes out, kept in the chat as an app line,
       // marked as written from outside text when the mail's card was (it carries that card's address).
       await this.receipts?.tick(now, async (text, how) => {
-        await this.send(owner, text, text, undefined, how?.outside ? { outside: true } : {});
+        await this.send(owner, text, text, undefined, { ...(how?.outside ? { outside: true } : {}), what: 'receipt' });
       });
       // S6-A4: the look for new mail at its own address runs off to the side; a line that is ready goes out in the app's own words,
       // kept in the chat marked as written from outside text (a sender and a subject are other people's words), so it never acts.
       await this.errandMail?.tick(now, async (text) => {
-        await this.send(owner, text, text, undefined, { outside: true });
+        await this.send(owner, text, text, undefined, { outside: true, what: 'errand mail' });
       });
       if (this.opts.dashboard) await this.maybeDash(owner, now, quiet, this.opts.dashboard);
       else await this.maybeBrief(owner, now, quiet);
@@ -245,7 +245,7 @@ export class Scheduler {
   private async remind(owner: string, text: string, job: Job, now: Date): Promise<void> {
     // A text too long for one message goes out as before: buttons can only sit under one message.
     if (!this.opts.buttons || text.length > ONE_MESSAGE) {
-      await this.send(owner, text);
+      await this.send(owner, text, text, undefined, { what: 'reminder' });
       return;
     }
     const token = newToken();
@@ -253,7 +253,7 @@ export class Scheduler {
     noteFired(this.store, token, { text: job.text, shown: text, at: now.getTime(), urgent: job.urgent, ...(job.outside ? { outside: true } : {}), state: 'open' });
     let went: { channel: Channel; id: string | undefined; buttons: boolean };
     try {
-      went = await this.send(owner, text, text, firedButtons(token));
+      went = await this.send(owner, text, text, firedButtons(token), { what: 'reminder' });
     } catch (e) {
       dropFired(this.store, token);
       throw e;
@@ -317,7 +317,7 @@ export class Scheduler {
     const jobs = this.store.pendingJobs();
     const text = briefText(jobs, now, this.tz, extra?.text);
     if (this.emptyDay(text, today)) return;
-    await this.send(owner, text, briefText(jobs, now, this.tz, extra?.kept));
+    await this.send(owner, text, briefText(jobs, now, this.tz, extra?.kept), undefined, { what: 'brief' });
     this.store.setKv('brief_last', today); // only after it really went out
   }
 
@@ -388,7 +388,7 @@ export class Scheduler {
       this.store.audit('job', `telegram brief picture ${made.png.length} bytes`);
       return;
     }
-    await this.send(owner, made.text, kept, undefined, true);
+    await this.send(owner, made.text, kept, undefined, { outside: true, what: 'brief' });
     this.dashFails = 0;
   }
 
@@ -422,7 +422,7 @@ export class Scheduler {
         this.ready = brief;
       }
       if (this.emptyDay(brief.text, today)) return void (this.ready = undefined);
-      await this.send(owner, brief.text, brief.kept);
+      await this.send(owner, brief.text, brief.kept, undefined, { what: 'brief' });
       this.store.setKv('brief_last', today); // only after it really went out
       this.ready = undefined;
     } catch (e) {
@@ -446,9 +446,9 @@ export class Scheduler {
     kept = text,
     rows?: Button[][],
     /** How it is kept; `true` alone means written from outside text. */
-    mark: { outside?: boolean; sources?: boolean; unkept?: boolean } | boolean = {},
+    mark: { outside?: boolean; sources?: boolean; unkept?: boolean; what?: string } | boolean = {},
   ): Promise<{ channel: Channel; id: string | undefined; buttons: boolean }> {
-    const how = typeof mark === 'boolean' ? { outside: mark } : mark;
+    const how = typeof mark === 'boolean' ? { outside: mark, what: undefined } : mark;
     let channel = this.channel.channel;
     let to = owner;
     const here = deliveryChannel(this.store);
@@ -472,7 +472,7 @@ export class Scheduler {
     } catch {
       // It went out. A store that is busy must not make it go out a second time.
     }
-    this.store.audit('job', `${channel} ${text.length} chars`);
+    this.store.audit('job', `${channel} ${text.length} chars${how.what ? ` (${how.what})` : ''}`);
     return { channel, id, buttons };
   }
 }
