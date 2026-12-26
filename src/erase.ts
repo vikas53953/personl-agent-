@@ -149,6 +149,17 @@ export function alsoGone(gone: readonly Fact[], m: Matter, stays: readonly Fact[
   });
 }
 
+/**
+ * He only asked for it: "when is my car service due?" names what the note was about and not what it said, so it is no copy. Only a
+ * question that asks when, what, where, who or how much, with at most half of the matter's words in it and none of its numbers.
+ */
+const asksOnly = (text: string, matter: string): boolean => {
+  if (!/\?\s*$/.test(text) || !/^\W*(?:(?:hey|ok|and|so|btw|yaar|bhai)\W+)*(?:when|what|where|who|which|how (?:much|many|long|old)|kab|kya|kahan|kaun|kitn[aei])\b/i.test(text)) return false;
+  const have = words(text);
+  const shared = words(matter).filter((t) => have.some((w) => same(w, t)));
+  return shared.length * 2 <= words(matter).length && !shared.some((w) => /\d/.test(w));
+};
+
 /** How many chat rows count as the talk about it. */
 const RECENT = 40;
 /** Kept copies of what was said: a question with buttons, an open question of his, the last check-in, a reminder's words after it went out. */
@@ -248,7 +259,7 @@ export function leftOf(store: Store, m: Matter, spare?: number, ask?: string): s
     if (t.table === 'messages' && t.rowid === spare) continue;
     for (const text of leaves(parsed(t.text))) {
       if (t.table === 'work' && ask !== undefined && text.trim() === ask.trim()) continue;
-      if (!m.all.some((x) => holdsAll(text, x)) && !m.named.some((x) => (t.table === 'memory' ? enough(text, x) : t.table === 'jobs' ? named1(text, x) : near(text, x)))) continue;
+      if (!m.all.some((x) => holdsAll(text, x)) && !m.named.some((x) => (t.table === 'memory' ? enough(text, x) : t.table === 'jobs' ? named1(text, x) : near(text, x) && !(t.table === 'messages' && asksOnly(text, x))))) continue;
       if (t.table === 'memory') out.add(t.away ? 'something else you told me to forget' : 'a note about you');
       else if (t.table === 'kv') out.add(PLACE_KV[t.key ?? ''] ?? 'a setting');
       else out.add(PLACE[t.table] ?? 'my records');
