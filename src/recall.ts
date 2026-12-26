@@ -195,14 +195,43 @@ export function echoes(text: string, fact: string): boolean {
   });
 }
 
-/** A number, or the name of a month or a day. */
-export const DATE_WORD = /^(?:\d|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)[a-z]*$)/;
-/** His line is about the matter: two of its words, or the only one, and not by a month or a year. */
-function asksOf(line: string, fact: string): boolean {
-  const terms = matterWords(fact).filter((t) => !DATE_WORD.test(t));
-  const have = wordsOf(line);
-  return terms.length === 0 ? carries(line, fact) : terms.filter((t) => have.some((w) => sameWord(w, t))).length >= Math.min(2, terms.length);
+const MONTH_OR_DAY =
+  /^(?:january|jan|february|feb|march|april|apr|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec|monday|tuesday|tues|tue|wednesday|thursday|thurs|thur|thu|friday|fri|saturday|sunday)$/i;
+/** Names of a month or a day that are other words too: only beside a number ("5 may", "mar 14"). */
+const MAYBE_DATE = /^(?:may|mar|mon|wed|sat|sun)$/i;
+const AMOUNT = /^(?:lakhs?|crores?|rs|inr|rupees?)$/i;
+/**
+ * The words of a text, as stems, that are only its date or its amount: numbers, months, days, "lakh". Many things have the same ones, so
+ * a text is not about a matter because of them. Whole names: "wedding", "friend", "market" and "Sunita" are no dates.
+ */
+export function valueWords(text: string): Set<string> {
+  const raw = text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const number = (w: string | undefined): boolean => w !== undefined && /^\d/.test(w);
+  return new Set(raw.filter((w, i) => number(w) || MONTH_OR_DAY.test(w) || AMOUNT.test(w) || (MAYBE_DATE.test(w) && (number(raw[i - 1]) || number(raw[i + 1])))).map(stem));
 }
+
+const holds = (have: readonly string[], terms: readonly string[]): string[] => terms.filter((t) => have.some((w) => sameWord(w, t)));
+/** Words in a question that name nothing: "what date was the wedding again?". */
+const ASKING = new Set('date day time year month again exactly remember remind know number place name much long tell'.split(' ').map(stem));
+/**
+ * His line is about the matter: two of its words that are no date or amount, or the only one it has. One is enough when the line names
+ * nothing else ("when is the wedding?").
+ */
+function asksOf(line: string, fact: string): boolean {
+  const dates = valueWords(fact);
+  const terms = matterWords(fact).filter((t) => !dates.has(t));
+  if (terms.length === 0) return carries(line, fact);
+  const n = holds(wordsOf(line), terms).length;
+  return n >= Math.min(2, terms.length) || (n === 1 && matterWords(line).every((w) => ASKING.has(w) || terms.some((t) => sameWord(w, t))));
+}
+
+/** A line that is nothing but words of the matter, two or more, or the one that is half of it: "40 lakh", "14 march 2027". */
+const onlyValue = (text: string, terms: readonly string[]): boolean =>
+  text.split('\n').some((line) => {
+    const said = line.split(/[^\p{L}\p{N}]+/u).filter((w) => w && !STOP.has(w.toLowerCase())).map(stem);
+    const n = holds(said, terms).length;
+    return said.length > 0 && said.every((w) => terms.some((t) => sameWord(w, t))) && (n >= 2 || (n * 2 >= terms.length && !/^\d/.test(said[0]!)));
+  });
 
 /** His line names no matter of its own: no word that says something, or one or two beside "it", "that" and the like. */
 const goesOn = (line: string): boolean => {
@@ -216,11 +245,15 @@ const goesOn = (line: string): boolean => {
  * told me ten minutes ago". Left in the chat after "forget that", that one made the next answer say the date again and call it made up
  * (real Telegram, 26 Dec 2026). All answers to that question go then; his question stays, it holds nothing. `rows` in the order they were said.
  * A question that names nothing of its own ("when is it due?", "is that a saturday?") goes on with the one before it, and lines he
- * sent in a row, with no answer between, are one question.
+ * sent in a row, with no answer between, are one question. An answer that is nothing but the value goes whatever he asked,
+ * but for a question about one of his other notes (`others`).
  */
-export function answersHolding(rows: readonly { id: number; role: string; text: string }[], fact: string): number[] {
+export function answersHolding(rows: readonly { id: number; role: string; text: string }[], fact: string, others: readonly string[] = []): number[] {
   const terms = [...new Set([...matterWords(fact), ...wordsOf(fact).filter((w) => /^\d/.test(w))])];
+  const dates = valueWords(fact);
   const out: number[] = [];
+  // Before he told it, an answer with the same value was about something else.
+  const from = rows.find((r) => r.role !== 'assistant' && asksOf(r.text, fact))?.id ?? 0;
   let asked: string[] | undefined;
   let lines: string[] = [];
   let answers: { id: number; text: string }[] = [];
@@ -230,10 +263,17 @@ export function answersHolding(rows: readonly { id: number; role: string; text: 
     else if (!lines.every(goesOn)) asked = undefined;
     const q = asked;
     // The words of the fact that his question did not say itself: its value.
-    const value = q === undefined ? [] : terms.filter((t) => !q.some((w) => sameWord(w, t)));
-    const tells = value.length > 0 && value.length < terms.length && answers.some((a) => wordsOf(a.text).some((w) => value.some((t) => sameWord(w, t))));
+    // A line of his that says the value too ("my car service is due on 14 march"): then every word of the fact is.
+    const value = q === undefined ? [] : holds(q, terms.filter((t) => dates.has(t))).length > 0 ? terms : terms.filter((t) => !q.some((w) => sameWord(w, t)));
+    const tells = answers.some((a) => {
+      const got = holds(wordsOf(a.text), value);
+      // "5 june" does not tell "5 may".
+      return got.some((t) => !/^\d/.test(t)) || (got.length > 0 && [...valueWords(a.text)].every((w) => /^\d/.test(w) || terms.some((t) => sameWord(w, t))));
+    });
+    // "when does my passport expire?", "march 2027": the same value, of another note.
+    const elsewhere = about.length === 0 && lines.some((l) => others.some((o) => asksOf(l, o)));
     // A long answer (a page, a list) goes only when it repeats the matter itself.
-    for (const a of answers) if ((tells && places(a.text).length === 1) || echoes(a.text, fact)) out.push(a.id);
+    for (const a of answers) if ((places(a.text).length === 1 && (tells || (!elsewhere && a.id >= from && onlyValue(a.text, terms)))) || echoes(a.text, fact)) out.push(a.id);
     answers = [];
     lines = [];
   };
