@@ -12,6 +12,7 @@ import { MAX_BUBBLES_POKE, bubbles, plain } from '../../src/bubbles.js';
 import { textOf } from '../../src/agent/steps.js';
 import { namesDay, saysTime, withoutOldTimes, shortWhen, withoutPastDates } from '../../src/time.js';
 import { Friend } from '../../src/followups.js';
+import { saysStopped } from '../../src/stop-says.js';
 import { TelegramAdapter } from '../../src/channels/telegram.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
@@ -805,4 +806,46 @@ test('P-8c: the date on a receipt is not the day of the reminder; a day beside t
   const names = (t: string): boolean => namesDay(withoutPastDates(t, at, 'Asia/Kolkata', now));
   assert.equal(names("done, 7pm\nthat's the parking receipt, ₹340 from 22 dec. keep the photo handy"), false);
   for (const yes of ['done, 7pm on 22 dec', "done, 7pm\nthat's for tomorrow", 'done, 7pm\nfor 28 dec', 'done, 7pm\nfor 14 march']) assert.equal(names(yes), true, yes);
+});
+
+/** `jobs` pieces of work are running; the next line stops all of them, and `answer` is what the reply says. */
+async function stopped(jobs: number, answer: string) {
+  const k = await paired();
+  let open = () => {};
+  const door = new Promise<void>((r) => (open = r));
+  const works = ['make an infographic of NAT vs PAT', 'make a csv of the OSI layers'].slice(0, jobs);
+  let result = '';
+  let started = 0;
+  for (const _ of works) k.hands.steps.push(async () => (started++, await door, 'here it is'));
+  k.hands.steps.push(async (call) => ((result = await call('stop_job', {})), answer));
+  const running: Promise<void>[] = [];
+  for (const [i, w] of works.entries()) {
+    running.push(k.app.enqueue(say(w)));
+    while (started <= i) await new Promise((r) => setTimeout(r, 2));
+  }
+  await k.app.enqueue(say('stop that, not needed'));
+  open();
+  await Promise.all(running);
+  await k.app.idle();
+  return { ...k, result, said: k.texts() };
+}
+
+test('P-60: one piece of work he had stopped is told once, by the reply\'s own words; the chat the model reads keeps the full line', async () => {
+  const r = await stopped(1, 'ok, dropped it');
+  assert.deepEqual(r.said, ['ok, dropped it']);
+  assert.match(r.result, /one short line/);
+  assert.ok(chat(r.store).some((t) => t.includes('Stopped: make an infographic of NAT vs PAT.')));
+});
+
+test('P-61: a stop is never silent: with no words in the reply, or two pieces of work stopped, the app\'s lines are shown', async () => {
+  assert.deepEqual((await stopped(1, '')).said, ['Stopped: make an infographic of NAT vs PAT.']);
+  assert.deepEqual((await stopped(1, 'ok')).said, ['ok', 'Stopped: make an infographic of NAT vs PAT.'], '"ok" alone does not say it stopped');
+  const two = (await stopped(2, 'ok, dropped both')).said.join('\n');
+  assert.match(two, /Stopped: make an infographic of NAT vs PAT\./);
+  assert.match(two, /Stopped: make a csv of the OSI layers\./);
+});
+
+test('P-62: only words that plainly say it stopped count', () => {
+  for (const t of ['ok, dropped it', '8 seconds and you already changed your mind? fine, I killed it', 'done, stopped', 'theek hai, rok diya', 'band kar diya', 'cancelled, no picture then']) assert.ok(saysStopped(t), t);
+  for (const t of ['ok', 'fine', '👍', '', 'got it', "couldn't stop it, it's not stopped", 'nahi roka', 'want me to have it cancelled?', 'udaipur it is, drawing that now']) assert.ok(!saysStopped(t), t);
 });
