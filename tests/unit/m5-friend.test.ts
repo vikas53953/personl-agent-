@@ -929,7 +929,7 @@ test('M5 check-in: SKIP, an empty reply, a link or a leftover bracket send nothi
   const long = await quietDay('x'.repeat(500));
   assert.deepEqual(long.sent, ['x'.repeat(200)]);
   // Directives in a check-in are cleaned away and never carried out.
-  const acts = await quietDay(`${REMIND}\n${FU()}\n[[REMEMBER {"fact":"Likes long drives."}]]\n[[SEARCH {"q":"x"}]]\n${CHECKIN}`);
+  const acts = await quietDay(`${REMIND}\n${FU()}\n[[REMEMBER {"fact":"Likes long treks."}]]\n[[SEARCH {"q":"x"}]]\n${CHECKIN}`);
   assert.deepEqual(acts.sent, [CHECKIN]);
   assert.equal(acts.s.store.pendingJobs().length, 0);
   assert.equal(acts.s.store.pendingFollowups().length, 0);
@@ -1253,9 +1253,9 @@ test('M5 off: without the switch nothing is planned, noted or hidden, and a FOLL
     await say('/start');
     await say(code);
     store.addFollowup(ist(11, '19:00'), 'Left over?', T0);
-    brain.script.push(`Maze karo! Kitne baje?\n${FU()}\n[[REMEMBER {"fact":"Is going on a long drive.","quiet":true}]]`);
+    brain.script.push(`Maze karo! Kitne baje?\n${FU()}\n[[REMEMBER {"fact":"Is going on a trek.","quiet":true}]]`);
     const out = await say('remind me, kal subah trek pe nikal raha hun');
-    assert.equal(out, 'Maze karo! Kitne baje?\nSaved: Is going on a long drive.', build);
+    assert.equal(out, 'Maze karo! Kitne baje?\nSaved: Is going on a trek.', build);
     assert.deepEqual(store.pendingFollowups().map((f) => f.text), ['Left over?'], build);
     assert.ok(!/Follow-ups|Open loop/.test(brain.notes.at(-1)!), build);
     assert.equal(store.getKv('open_loop'), undefined, build);
