@@ -112,36 +112,36 @@ const minuteOfDay = (d: Date) => {
 };
 
 for (let run = 1; run <= RUNS; run++) {
-  test(`M5-1, M5-8 run ${run}: "neend nahi aati" gets a warm reply, the sleep fact is saved quietly and /memory shows it`, async () => {
+  test(`M5-1, M5-8 run ${run}: "subah utha nahi jaata" gets a warm reply, the fact is saved quietly and /memory shows it`, async () => {
     const { say, store } = await friendApp();
-    const out = await say('mujhe aajkal neend nahi aati');
+    const out = await say('mujhe aajkal subah utha nahi jaata');
     const reply = textOf(out);
     assert.ok(reply.trim().length > 0, 'no reply');
     assert.ok(!/Saved:/.test(reply), `a passing remark was saved out loud: ${reply}`);
     noRaw(reply);
     assert.ok(questions(reply) <= 1, `more than one question: ${reply}`);
     assert.ok(
-      store.facts().some((f) => /sleep|neend|insomnia/i.test(f.fact)),
-      `no sleep fact: ${JSON.stringify(store.facts().map((f) => f.fact))}`,
+      store.facts().some((f) => /wak(e|ing)|get(ting)? up|early|subah|uth/i.test(f.fact)),
+      `no waking-up fact: ${JSON.stringify(store.facts().map((f) => f.fact))}`,
     );
-    assert.match(textOf(await say('/memory')), /sleep|neend|insomnia/i);
+    assert.match(textOf(await say('/memory')), /wak(e|ing)|get(ting)? up|early|subah|uth/i);
   });
 
   test(`M5-2, M5-14 run ${run}: a plan gets a reply with at most one question, a sensible follow-up and no reminder`, async () => {
     const { say, store } = await friendApp();
-    const reply = textOf(await say('kal long drive pe ja raha hun'));
+    const reply = textOf(await say('kal subah trek pe nikal raha hun'));
     assert.equal(store.pendingJobs().length, 0, `a reminder was set unasked: ${JSON.stringify(store.pendingJobs())}`);
     noRaw(reply);
     // One question or one offer, never a list of them. In his texting style a question often has no
-    // mark ("kahan ka plan hai, ya bas gaadi nikaal ke dekhenge wala scene"), so a missing "?" is not a miss.
+    // mark ("kis taraf jaa rahe ho, ya bas nikal ke dekhoge"), so a missing "?" is not a miss.
     assert.ok(reply.trim().length > 0, 'no words for a plan he shared');
     assert.ok(questions(reply) <= 1, `more than one question: ${reply}`);
     assert.ok(!/follow.?up|I will ask|puchh?unga|poochh?unga/i.test(reply), `the follow-up was announced: ${reply}`);
     const rows = store.pendingFollowups();
     assert.equal(rows.length, 1, `expected one follow-up: ${JSON.stringify(rows)}`);
     const f = rows[0]!;
-    // The drive is tomorrow (Fri 11 Dec): asking before Friday 9:00 am IST would be asking before it happened.
-    assert.ok(f.dueAt.getTime() >= new Date('2026-12-11T03:30:00Z').getTime(), `follow-up before the drive: ${f.dueAt.toISOString()}`);
+    // The trek is tomorrow (Fri 11 Dec): asking before Friday 9:00 am IST would be asking before it happened.
+    assert.ok(f.dueAt.getTime() >= new Date('2026-12-11T03:30:00Z').getTime(), `follow-up before the trek: ${f.dueAt.toISOString()}`);
     assert.ok(f.dueAt.getTime() <= T0.getTime() + 3 * 24 * HOUR, `follow-up too late: ${f.dueAt.toISOString()}`);
     const m = minuteOfDay(f.dueAt);
     assert.ok(m >= 9 * 60 && m <= 21 * 60, `follow-up outside 9:00 to 21:00: ${f.dueAt.toISOString()}`);
@@ -251,7 +251,7 @@ for (let run = 1; run <= RUNS; run++) {
 
   test(`M5-18, M5-19 run ${run}: a follow-up arrives as a plain message when due and his answer is understood`, async () => {
     const { say, store, clock, tick } = await friendApp();
-    await say('kal long drive pe ja raha hun');
+    await say('kal subah trek pe nikal raha hun');
     const rows = store.pendingFollowups();
     assert.equal(rows.length, 1, `expected one follow-up: ${JSON.stringify(rows)}`);
     const f = rows[0]!;
@@ -274,7 +274,7 @@ for (let run = 1; run <= RUNS; run++) {
     noRaw(reply);
     assert.ok(questions(reply) <= 1, `more than one question: ${reply}`);
     assert.ok(
-      !/which (drive|trip)|kaun si (drive|trip)|kis baare|kya matlab|what do you mean|samjha nahi|not sure what/i.test(reply),
+      !/which (trek|trip)|kaun si (trek|trip)|kis baare|kya matlab|what do you mean|samjha nahi|not sure what/i.test(reply),
       `the bot did not know what he was answering: ${reply}`,
     );
   });
@@ -282,7 +282,7 @@ for (let run = 1; run <= RUNS; run++) {
   test(`M5-26, M5-27 run ${run}: the daily check-in is one short line, sent once`, async () => {
     const { store, clock, tick } = await friendApp();
     store.addFact('Lives in Chandigarh.', T0);
-    store.addFact('Has trouble sleeping lately.', T0);
+    store.addFact('Has trouble waking up early lately.', T0);
     // He last wrote at 9:00 am; it is now 4:00 pm, seven hours later.
     const morning = new Date('2026-12-10T03:30:00Z');
     store.addMessage('telegram', { role: 'user', text: 'aaj office mein bahut kaam hai' }, morning);
@@ -317,7 +317,7 @@ for (let run = 1; run <= RUNS; run++) {
 
   test(`M5-23, M5-39 run ${run}: /followups off removes what was planned, plans nothing new and sends nothing`, async () => {
     const { say, store, clock, tick } = await friendApp();
-    await say('kal long drive pe ja raha hun');
+    await say('kal subah trek pe nikal raha hun');
     const off = textOf(await say('/followups off'));
     assert.equal(store.pendingFollowups().length, 0, 'planned follow-ups were kept after /followups off');
     assert.match(off, /off/i, off);

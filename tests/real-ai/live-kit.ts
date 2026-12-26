@@ -408,7 +408,7 @@ export function chatChars(ch: LiveChannel, since = 0, before = Infinity): number
 
 /**
  * Words that stand in the chat with a time before the job's first file or picture: he reads them
- * as said before the delivery ("page is up" four minutes before the page). A status line that was
+ * as said before the delivery ("the page is there" four minutes before the page). A status line that was
  * taken away is fine; one that was written over with the answer is caught here.
  */
 export function saidBeforeResult(ch: LiveChannel, since = 0): Shown[] {
