@@ -2595,6 +2595,8 @@ export class App {
             // How long the drawing took and how big the page was, for finding slow steps. Numbers only.
             this.store.audit('job', `picture drawn in ${Date.now() - began} ms from a page of ${html.length} chars`);
           } catch (e) {
+            // Stopped by him or with its run: that is not a failure of the page or the PC.
+            if (stopped() || ctl.signal.aborted) throw new ToolRefused('He stopped this. Do nothing more.');
             if (e instanceof NoBrowser) throw new ToolRefused('No browser was found on the PC to draw with. Tell him: Edge or Chrome is needed, or AGENT_BROWSER in .env must point to one.');
             if (e instanceof BlankPicture && e.unpainted) {
               this.store.audit('error', 'picture: the browser had not drawn the page after every try');
