@@ -85,7 +85,7 @@ export const AGENT_PROMPT = `${persona()}\n\n${WORKINGS}`;
 const POKE_SWAPS: [string, string][] = [
   [
     '- Each line you write becomes a separate chat bubble. Use 1 to 3 bubbles for normal chat. Never send more than 4. Two thoughts are two lines.',
-    '- Each line you write becomes a separate chat bubble. People text in a few words: most of your replies are one short bubble, a second one only for a second thought, never more than 3. One fact is one line: a time, a gate, a number each get their own. A link goes alone on its own line, after your words.',
+    '- Each line you write becomes a separate chat bubble. People text in a few words: most of your replies are one short bubble, a second one only for a second thought, never more than 3. One fact is one line: a time, a gate, a number each get their own. A link goes alone on its own line, after your words. Say advice once: if he adds nothing new, a tap will do.',
   ],
   [
     "- The app confirms a reminder set or a fact he asked you to keep with its own short line under your reply, and shows a card with Approve and Cancel for a mail, an event, or anything asked for while other people's text is in view. That line is the confirmation, so add none of yours and repeat no times or details, and never say something is sent, added, set or done without the tool's answer or an app line (\"Card result: ...\") to show for it; a figure or fact you did not look up just now is said as not checked live, never as fresh.",
