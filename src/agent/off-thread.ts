@@ -34,6 +34,8 @@ export interface OffChild {
   end(input: string): void;
   /** Ends it (on Windows its whole tree), forced after a moment. */
   kill(): void;
+  /** Asks it to stop its work, and ends it once it has said that it did, or after a short wait. Only where the way it was started can do that (sdk-child.ts). */
+  stop?(): Promise<'said so' | 'ended'>;
   /** Last resort when leaving: ends it from the caller's own thread, if its id is known. */
   killNow(): void;
 }

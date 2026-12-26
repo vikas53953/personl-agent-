@@ -692,6 +692,8 @@ export class App implements JigriParts {
   private slotWaiters: (() => void)[] = [];
   /** Every lookup, download and model call going on now, of every turn. /stop ends them all. */
   private flights = new Set<AbortController>();
+  /** Every hands run until its model has stopped or answered. /stop says "Stopped" once these are over. */
+  private running = new Set<Promise<unknown>>();
   /** Cards of two turns are made one turn after the other. */
   private cardLine: Promise<void> = Promise.resolve();
   private liveStatus: { holdMs: number; steps: StepOptions };
@@ -945,8 +947,7 @@ export class App implements JigriParts {
       for (const skip of [...this.skips]) skip(); // a reply going out bubble by bubble finishes now, and "Stopped" comes after it
       // A card for an app action is closed at once too: the call waiting on it gets its no before anything else happens.
       void this.appCards?.stopAll().catch(() => undefined);
-      return this.approvals
-        .stopAll()
+      return (this.running.size > 0 ? this.approvals.stopAll().then(() => this.modelsStopped()) : this.approvals.stopAll())
         .then(() => Promise.all([...this.bubblings, ...(this.previewing.size > 0 ? [Promise.race([Promise.all(this.previewing), new Promise<void>((go) => setTimeout(go, 1500).unref())])] : [])]))
         // An errand says itself that it stopped and that nothing was sent. With nothing else halted, "Stopped. Nothing is
         // running now." under it would say the same thing again.
@@ -2980,7 +2981,11 @@ export class App implements JigriParts {
       runAt = Date.now();
       firstAt = 0;
       try {
-        reply = await hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(state.deep ? { deep: true } : {}), ...(state.deep && state.hard ? { hard: true } : {}), ...(attempt === 1 && !media ? { stall: true } : {}), call: timed, onStep, ...(onText ? { onText } : {}) });
+        const running = hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(state.deep ? { deep: true } : {}), ...(state.deep && state.hard ? { hard: true } : {}), ...(attempt === 1 && !media ? { stall: true } : {}), call: timed, onStep, ...(onText ? { onText } : {}) });
+        const over = running.then(() => undefined, () => undefined);
+        this.running.add(over);
+        void over.then(() => this.running.delete(over));
+        reply = await running;
         if (lead && attempt === 1 && !state.reacted && !state.asked && !state.spoken && !didSomething() && !stopped() && (emojiAsked ? strayLead(reply.text) : askAgain(reply.text))) {
           this.store.audit('job', strayLead(reply.text) ? 'lead: the reaction line came after other words, the reply is asked for once more' : 'lead: an emoji that cannot be tapped stood alone, the reply is asked for once more');
           // Its emoji is known already, so his message gets it now: the second try can take many seconds (14.7 and 18.9 on 25 Dec).
@@ -3466,6 +3471,13 @@ export class App implements JigriParts {
     while (!j.cancelled && Date.now() - since < NEWER_LINE_MS && (unread() || this.bubblings.size > 0)) await new Promise((r) => setTimeout(r, 50));
     const waited = Date.now() - since;
     if (waited >= 50) this.store.audit('job', `hands: a finished picture or file waited ${waited} ms for his newer line${j.cancelled ? ', which stopped it' : ''}`);
+  }
+
+  /** "Stopped" is said only once the model has stopped (a second at most with the Agent SDK; the old way ends the process and does not wait). */
+  private async modelsStopped(): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([Promise.all(this.running), new Promise<void>((go) => (timer = setTimeout(go, 1500)))]);
+    clearTimeout(timer);
   }
 
   /** Hands: he had one run stopped from another (stop_job). It sends nothing more; what it already sent stays. */

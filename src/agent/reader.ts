@@ -1,7 +1,8 @@
 import { removeDir, workDir } from '../temp-sweep.js';
 import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
-import { ClaudeProc, STREAM_ARGS, resultOf, whyFailed, spareCounts } from './claude-proc.js';
+import { cliArgs, plainSpawn, type ClaudeOptions } from './claude-options.js';
+import { ClaudeProc, resultOf, whyFailed, spareCounts } from './claude-proc.js';
 import { EndWatch, stepOf } from './steps.js';
 import type { WebReader, WebResult } from '../types.js';
 
@@ -69,28 +70,27 @@ export class ClaudeCodeReader implements WebReader {
     /** The owner's zone, so the reader's "today" is his. Not private: the search words name the place anyway. */
     private timeZone?: string,
   ) {
-    this.proc = new ClaudeProc(this.bin, () => this.args(), this.cwd, 'the web reader', warm && spareCounts().reader > 0, Math.max(1, spareCounts().reader));
+    this.proc = new ClaudeProc(this.bin, () => plainSpawn(this.bin, this), this.cwd, 'the web reader', warm && spareCounts().reader > 0, Math.max(1, spareCounts().reader));
   }
 
   args(): string[] {
-    const a = [
-      '-p',
-      '--tools', 'WebSearch,WebFetch',
-      '--allowedTools', 'WebSearch,WebFetch',
-      '--disallowedTools', 'mcp__*',
-      '--strict-mcp-config',
-      '--setting-sources', 'project',
-      '--disable-slash-commands',
-      '--no-session-persistence',
-      '--permission-prompts', 'none',
-      '--max-turns', '4',
-      '--effort', 'low',
-      '--system-prompt', READER_PROMPT,
-      ...STREAM_ARGS,
-    ];
-    if (this.earlyEnd) a.push('--include-partial-messages');
-    if (this.model) a.push('--model', this.model);
-    return a;
+    return cliArgs(this.limits());
+  }
+
+  limits(): ClaudeOptions {
+    return {
+      tools: ['WebSearch', 'WebFetch'],
+      allowedTools: ['WebSearch', 'WebFetch'],
+      disallowedTools: ['mcp__*'],
+      strictMcpConfig: true,
+      settingSources: ['project'],
+      permissionPrompts: 'none',
+      maxTurns: 4,
+      effort: 'low',
+      systemPrompt: READER_PROMPT,
+      includePartialMessages: this.earlyEnd,
+      model: this.model,
+    };
   }
 
   async search(query: string, signal?: AbortSignal): Promise<WebResult> {

@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { HandsHost } from '../../src/agent/hands-host.js';
 import { AgentBrain } from '../../src/agent/agent-brain.js';
+import { ClaudeProc, STREAM_ARGS } from '../../src/agent/claude-proc.js';
+import { cliArgs, sdkOptions, type ClaudeOptions } from '../../src/agent/claude-options.js';
+import type { OffChild } from '../../src/agent/off-thread.js';
+import { tmpdir } from 'node:os';
 
 // The Agent SDK way (docs/feel/M12-split.md, step 3): the tools are served inside the bot, under the rule of the folder.
 
@@ -39,4 +43,44 @@ test('SDK-2: it is off unless AGENT_SDK=1', () => {
     if (had === undefined) delete process.env.AGENT_SDK;
     else process.env.AGENT_SDK = had;
   }
+});
+
+/** A process as sdk-child.ts gives one, that says it stopped when `free` is called. */
+function slowToStop(): { child: OffChild; free: () => void; asked: () => boolean } {
+  let free = (): void => undefined;
+  let asked = false;
+  const child: OffChild = {
+    pid: 1, gone: false, code: null, onData: undefined, onEnd: undefined, onSpawned: undefined, onSlow: undefined,
+    end: () => undefined,
+    kill: () => undefined,
+    killNow: () => undefined,
+    stop: () => ((asked = true), new Promise((go) => (free = () => go('said so')))),
+  };
+  return { child, free: () => free(), asked: () => asked };
+}
+
+test('SDK-3: a stopped request is over only once the model has stopped, and nothing it still writes is passed on', async () => {
+  const p = slowToStop();
+  const proc = new ClaudeProc('nothing', () => ({ args: [], open: () => p.child }), tmpdir(), 'a test');
+  const lines: string[] = [];
+  const ctl = new AbortController();
+  let over: string | undefined;
+  const run = proc.run('hi', ctl.signal, 5000, [], (l) => lines.push(l)).then(() => (over = 'answered'), (e: Error) => (over = e.message));
+  p.child.onData?.('{"type":"one"}\n');
+  ctl.abort();
+  assert.equal(p.asked(), true, 'the model is asked at once');
+  p.child.onData?.('{"type":"two"}\n{"type":"result","result":"late"}\n');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(over, undefined, 'not over while it still works');
+  p.free();
+  await run;
+  assert.equal(over, 'stopped');
+  assert.deepEqual(lines, ['{"type":"one"}']);
+  proc.close();
+});
+
+test('SDK-4: both ways are made from the same limits, and no process gets tools of Claude Code beside the reader', () => {
+  const o: ClaudeOptions = { tools: [], disallowedTools: ['mcp__*'], strictMcpConfig: true, settingSources: ['project'], permissionPrompts: 'none', maxTurns: 1, effort: 'low', systemPrompt: 'p', model: undefined };
+  assert.deepEqual(cliArgs(o), ['-p', '--tools', '', '--disallowedTools', 'mcp__*', '--strict-mcp-config', '--setting-sources', 'project', '--disable-slash-commands', '--no-session-persistence', '--permission-prompts', 'none', '--max-turns', '1', '--effort', 'low', '--system-prompt', 'p', ...STREAM_ARGS]);
+  assert.deepEqual(sdkOptions(o), { tools: [], disallowedTools: ['mcp__*'], strictMcpConfig: true, settingSources: ['project'], permissionPrompts: 'none', maxTurns: 1, effort: 'low', systemPrompt: 'p', extraArgs: { 'disable-slash-commands': null }, persistSession: false, title: 'chat' });
 });

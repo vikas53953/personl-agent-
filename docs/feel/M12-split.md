@@ -71,6 +71,16 @@ means: not more than 0.5 s or 20% slower, whichever is more.
 
 One bar missed: not live, the old way stays, the miss is looked into.
 
+## The full move (written and tried without AI; 6fb73a5 is the build before it: the brain alone through the SDK)
+
+- What a process may do is said once per user, in `src/agent/claude-options.ts`; both ways are made from it. With AGENT_SDK=1 all go through the SDK:
+  Jigri's lanes and the lines it writes by itself, the check of his own words, the reaction picker, the web reader, the errand's runner, the app runner.
+- The app runner's gate: Claude Code asks the app itself (`canUseTool`), for every call. No gate process, no question files. No answer in time or one that cannot be read is a no.
+- A stop goes to the model (`interrupt()`). From that moment no tool call is carried out. "Stopped" is sent once the model has said that it stopped, at most a second later; then the process is ended.
+- Check: `node dist/tests/golden/sdk-users-probe.js --way cli`, then `--way sdk`: no AI, about 20 s each, every row "ok".
+- Before live, on real AI: the proof chats (194 holds the news, 135 the stop), then 142 (errand, Cancel), 81 (app look-up) and 84 (app card, Cancel), once each way.
+- Then: the old way, `hands-mcp.ts` as a process, `gate-mcp.ts` as a process and the question files leave the code, in a commit of their own.
+
 ## Read in other agents (as code; nothing was copied)
 
 - NanoClaw (622e16e, MIT), `container/agent-runner/src/providers/claude.ts` 60 to 90: limit news comes on healthy turns too; only

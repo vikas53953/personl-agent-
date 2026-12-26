@@ -11,6 +11,8 @@ import { spawnOff, type OffChild } from './off-thread.js';
  * `claude -p` handling. Off unless AGENT_SDK=1. To the rest of the app it looks like any other started process (OffChild), so
  * the waiting processes, /stop, live writing and the checks on every tool call are the same code either way.
  *
+ * A stop goes to the model first (interrupt()), and the process is ended when it has said that it stopped, or after a second.
+ *
  * What differs: the tools are served inside this program, over the pipe the process already has. There is no second helper
  * process beside each brain and no private folder of request files.
  *
@@ -25,36 +27,56 @@ const START_MS = 180_000;
 /** As long as hands-mcp.ts waits for the app. */
 const TOOL_MS = 200_000;
 
+/** How long a stop waits for the model's own word that it stopped, before the process is ended. */
+const STOP_MS = 1000;
+
 /** The parts of the SDK used here. */
+interface Run extends AsyncIterable<unknown> {
+  interrupt(): Promise<unknown>;
+}
 interface Sdk {
-  startup(p: { options: Record<string, unknown>; initializeTimeoutMs: number }): Promise<{ query(prompt: AsyncIterable<unknown>): AsyncIterable<unknown> & { close(): void }; close(): void }>;
+  startup(p: { options: Record<string, unknown>; initializeTimeoutMs: number }): Promise<{ query(prompt: AsyncIterable<unknown>): Run; close(): void }>;
 }
 interface ToolServer {
   server: { setRequestHandler(schema: unknown, fn: (req: { params?: Record<string, unknown> }) => Promise<object>): void };
 }
 
-export interface SdkStart {
+/** The answer to "may this tool run with this input?". */
+export type MayUse = { behavior: 'allow'; updatedInput: Record<string, unknown> } | { behavior: 'deny'; message: string };
+
+/** What a process gets beside its limits. */
+export interface SdkMore {
+  /** Tools of ours, served inside this program. */
+  server?: {
+    name: string;
+    tools: HandTool[];
+    /** Where a call of one goes. */
+    forward: Forward;
+    /** How long one call may take. */
+    callMs?: number;
+  };
+  /** Asked before every tool call that is not allowed ahead of time (the app runner's gate). */
+  mayUse?: (tool: string, input: Record<string, unknown>, id: string) => Promise<MayUse>;
+}
+
+export interface SdkStart extends SdkMore {
   bin: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
   killWaitMs: number;
   /** The SDK's own options: prompt, effort, model, what is allowed. */
   options: Record<string, unknown>;
-  serverName: string;
-  tools: HandTool[];
-  /** Where a tool call goes. */
-  forward: Forward;
 }
 
 /** The brain's tools as a server inside this program. The answers are made by the same code as those of the helper process (hands-mcp.ts). */
-async function toolServer(o: SdkStart): Promise<object> {
+async function toolServer(o: NonNullable<SdkMore['server']>): Promise<object> {
   const { McpServer } = (await load(`${MCP}/server/mcp.js`)) as { McpServer: new (info: object, more: object) => ToolServer };
   const { ListToolsRequestSchema, CallToolRequestSchema } = (await load(`${MCP}/types.js`)) as Record<string, unknown>;
-  const instance = new McpServer({ name: o.serverName, version: '1.0.0' }, { capabilities: { tools: {} } });
+  const instance = new McpServer({ name: o.name, version: '1.0.0' }, { capabilities: { tools: {} } });
   const say = async (method: string, params?: Record<string, unknown>): Promise<object> => ((await answer({ id: 1, method, ...(params ? { params } : {}) }, o.forward, o.tools)) as { result: object }).result;
   instance.server.setRequestHandler(ListToolsRequestSchema, () => say('tools/list'));
   instance.server.setRequestHandler(CallToolRequestSchema, (req) => say('tools/call', req.params));
-  return { type: 'sdk', name: o.serverName, instance, timeout: TOOL_MS };
+  return { type: 'sdk', name: o.name, instance, timeout: o.callMs ?? TOOL_MS };
 }
 
 export function sdkChild(o: SdkStart): OffChild {
@@ -62,6 +84,12 @@ export function sdkChild(o: SdkStart): OffChild {
   let killed = false;
   let real: ReturnType<typeof spawnOff> | undefined;
   let waiting: Awaited<ReturnType<Sdk['startup']>> | undefined;
+  /** The request being answered, until its result is in. */
+  let run: Run | undefined;
+  /** He said stop: from here no tool call is carried out, whatever the model still sends. */
+  let stopping = false;
+  let over = (): void => undefined;
+  const answered = new Promise<void>((go) => (over = go));
   const ended = new AbortController();
   const child: OffChild = {
     get pid() {
@@ -87,7 +115,20 @@ export function sdkChild(o: SdkStart): OffChild {
       real?.kill();
       ended.abort();
       waiting?.close();
+      over();
       finish();
+    },
+    async stop() {
+      stopping = true;
+      let said = false;
+      let timer: NodeJS.Timeout | undefined;
+      if (run && !killed && !gone) {
+        const stopped = run.interrupt().then(() => answered);
+        said = await Promise.race([stopped.then(() => !killed, () => false), new Promise<boolean>((go) => (timer = setTimeout(() => go(false), STOP_MS)))]);
+        clearTimeout(timer);
+      }
+      child.kill();
+      return said ? 'said so' : 'ended';
     },
     killNow() {
       real?.killNow();
@@ -141,9 +182,14 @@ export function sdkChild(o: SdkStart): OffChild {
 
   const ready = (async () => {
     const { startup } = (await load(SDK)) as Sdk;
-    const mcpServers = { [o.serverName]: await toolServer(o) };
+    const s = o.server;
+    const forward: Forward = async (name, args) => (stopping ? { text: 'He stopped this. Do nothing more.', isError: true } : s!.forward(name, args));
+    const mcpServers = s ? { [s.name]: await toolServer({ ...s, forward }) } : undefined;
+    const canUseTool = o.mayUse
+      ? async (tool: string, input: Record<string, unknown>, at: { toolUseID: string }): Promise<MayUse> => (stopping ? { behavior: 'deny', message: 'He stopped this. Do nothing more.' } : o.mayUse!(tool, input, at.toolUseID))
+      : undefined;
     if (killed) throw new Error('stopped');
-    waiting = await startup({ initializeTimeoutMs: START_MS, options: { ...o.options, mcpServers, strictMcpConfig: true, pathToClaudeCodeExecutable: o.bin, cwd: o.cwd, env: o.env, abortController: ended, spawnClaudeCodeProcess } });
+    waiting = await startup({ initializeTimeoutMs: START_MS, options: { ...o.options, ...(mcpServers ? { mcpServers } : {}), ...(canUseTool ? { canUseTool } : {}), pathToClaudeCodeExecutable: o.bin, cwd: o.cwd, env: o.env, abortController: ended, spawnClaudeCodeProcess } });
     if (killed) waiting.close();
     return waiting;
   })();
@@ -152,15 +198,21 @@ export function sdkChild(o: SdkStart): OffChild {
   const ask = async (line: string): Promise<void> => {
     try {
       const said = JSON.parse(line) as object;
-      const run = (await ready).query(
+      run = (await ready).query(
         (async function* () {
           yield { ...said, parent_tool_use_id: null };
+          // The way in stays open until the answer is there: a stop goes through it.
+          await answered;
         })(),
       );
       for await (const m of run) {
         if (gone) return;
         child.onData?.(`${JSON.stringify(m)}\n`);
+        // One request per process, so the first result is the end of it.
+        if ((m as { type?: string }).type === 'result') break;
       }
+      run = undefined;
+      over();
       finish();
     } catch (e) {
       finish(killed ? undefined : e instanceof Error ? e : new Error(String(e)));

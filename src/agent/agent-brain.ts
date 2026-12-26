@@ -6,13 +6,12 @@ import { removeDir, workDir } from '../temp-sweep.js';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from './find-claude.js';
-import { ClaudeProc, STREAM_ARGS, resultOf, whyFailed, spareCounts, type Spawn, type Stall } from './claude-proc.js';
+import { ClaudeProc, resultOf, whyFailed, spareCounts, type Spawn, type Stall } from './claude-proc.js';
 import { escapeTags, mediaBlocks } from './claude-code-brain.js';
 import { agentPrompt, chatStyle } from './agent-prompt.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
-import type { OffChild } from './off-thread.js';
-import { sdkChild } from './sdk-child.js';
-import { HANDS_SERVER, allowedToolNames, handTools } from './hands-tools.js';
+import { cliArgs, sdkOn, sdkSpawn, type ClaudeOptions } from './claude-options.js';
+import { HANDS_SERVER, allowedToolNames, handTools, type HandTool } from './hands-tools.js';
 import { EndWatch, stepOf, type Step, textOf } from './steps.js';
 import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
 import type { Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
@@ -28,8 +27,6 @@ const TEXT_TIMEOUT_MS = 90_000;
 /** How many steps (a tool call and its result is one) the brain may take for one message. */
 export const MAX_STEPS = 14;
 
-/** Claude Code's switch for output lines while a message is still being written (only with stream-json output). */
-export const PARTIAL_ARG = '--include-partial-messages';
 /** How many runs can go on side by side. Each has its own lane; the app starts no more than this. */
 export const LANES = 3;
 /** How many lanes keep a started process ready. The first answers his message; the second answers a line he sends while the first is busy. */
@@ -122,7 +119,7 @@ export class AgentBrain implements HandsRunner, Brain {
         busy: false,
       });
     }
-    this.textProc = new ClaudeProc(this.bin, () => [...this.pre, ...this.textArgs()], this.cwd, 'Claude Code');
+    this.textProc = new ClaudeProc(this.bin, () => (this.sdk ? sdkSpawn(this.bin, this.textLimits()) : [...this.pre, ...this.textArgs()]), this.cwd, 'Claude Code');
     for (const [k, l] of this.lanes.entries()) {
       l.proc.extra = l.deepProc.extra = k > 0;
       l.proc.timing = (line) => this.timing?.(`lane ${k}: ${line}`);
@@ -138,8 +135,8 @@ export class AgentBrain implements HandsRunner, Brain {
   poke = false;
   /** 18 Dec 2026: the reaction is the first line of the reply, not a tool. Set before the first message, like `poke`. */
   lead = false;
-  /** M12, the proof: AGENT_SDK=1 runs the brain through Anthropic's Agent SDK (sdk-child.ts). Off: `claude -p`, as before. */
-  sdk = process.env.AGENT_SDK?.trim() === '1';
+  /** M12: through Anthropic's Agent SDK (claude-options.ts). */
+  sdk = sdkOn();
   /** M12: who tells him about a reminder (src/feel.ts reminderVoice). Set before the first message, like `poke`. */
   reminderVoice: ReminderVoice | undefined;
   /** 24 Dec 2026: the chat style he picked (AGENT_STYLE=d). None: the prompt as the live bot had it that day. */
@@ -175,7 +172,11 @@ export class AgentBrain implements HandsRunner, Brain {
    */
   private spawn(effort: string, lane: number): Spawn {
     const token = randomBytes(24).toString('hex');
-    if (this.sdk) return { args: [], tag: token, open: (how) => this.openSdk(effort, lane, token, how) };
+    if (this.sdk) {
+      const tools = this.tools();
+      const host = (this.lanes[lane] ?? this.lanes[0]!).host;
+      return sdkSpawn(this.bin, this.limits(effort, tools), { tag: token, server: { name: HANDS_SERVER, tools, forward: (name, args) => host.callFrom(token, name, args) } });
+    }
     const config = this.settings(lane, token);
     return {
       args: [...this.pre, ...this.argsWith(effort, config)],
@@ -184,33 +185,27 @@ export class AgentBrain implements HandsRunner, Brain {
     };
   }
 
-  /** M12, the proof: the same process with the same limits as argsWith(), through Anthropic's Agent SDK. */
-  private openSdk(effort: string, lane: number, token: string, how: { cwd: string; env: NodeJS.ProcessEnv; killWaitMs: number }): OffChild {
-    const tools = handTools([...TELEGRAM_REACTIONS], { jigri: this.jigri, poke: this.poke, lead: this.lead, reminderVoice: this.reminderVoice, without: this.without, apps: this.appsNow?.() ?? this.apps, skills: this.skills });
-    const host = (this.lanes[lane] ?? this.lanes[0]!).host;
-    return sdkChild({
-      ...how,
-      bin: this.bin,
-      serverName: HANDS_SERVER,
-      tools,
-      forward: (name, args) => host.callFrom(token, name, args),
-      options: {
-        // None of Claude Code's own tools: no shell, no files, no web fetch.
-        tools: [],
-        allowedTools: allowedToolNames(tools),
-        settingSources: ['project'],
-        extraArgs: { 'disable-slash-commands': null },
-        persistSession: false,
-        // Without a name the SDK way asks the model for one, two more requests with his message in them on every message.
-        title: 'chat',
-        permissionPrompts: 'none',
-        maxTurns: MAX_STEPS,
-        effort,
-        systemPrompt: agentPrompt(this.poke, this.lead, this.style, this.without, this.leadDot, this.reminderVoice),
-        includePartialMessages: true,
-        ...(this.model ? { model: this.model } : {}),
-      },
-    });
+  /** What a process of any lane may do. The same whichever way it is started. */
+  private limits(effort: string, tools: HandTool[]): ClaudeOptions {
+    return {
+      // None of Claude Code's own tools: no shell, no files, no web fetch.
+      tools: [],
+      allowedTools: allowedToolNames(tools),
+      strictMcpConfig: true,
+      settingSources: ['project'],
+      permissionPrompts: 'none',
+      maxTurns: MAX_STEPS,
+      effort,
+      systemPrompt: agentPrompt(this.poke, this.lead, this.style, this.without, this.leadDot, this.reminderVoice),
+      // Live status: the output also says when the model starts a tool call, not only when the call is written out in full.
+      // A long picture page then shows its step while it is still being written.
+      includePartialMessages: true,
+      model: this.model,
+    };
+  }
+
+  private tools(): HandTool[] {
+    return handTools([...TELEGRAM_REACTIONS], { jigri: this.jigri, poke: this.poke, lead: this.lead, reminderVoice: this.reminderVoice, without: this.without, apps: this.appsNow?.() ?? this.apps, skills: this.skills });
   }
 
   /** Writes a settings file for one process: where its tool server is, which folder it shares with the app, and its token. */
@@ -232,27 +227,7 @@ export class AgentBrain implements HandsRunner, Brain {
 
   /** `config`: the settings file the process reads. Everything else is the same for every lane and process. */
   private argsWith(effort: string, config: string): string[] {
-    const a = [
-      '-p',
-      // None of Claude Code's own tools: no shell, no files, no web fetch.
-      '--tools', '',
-      '--mcp-config', config,
-      '--strict-mcp-config',
-      '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS], { poke: this.poke, lead: this.lead, reminderVoice: this.reminderVoice, without: this.without, apps: this.appsNow?.() ?? this.apps, skills: this.skills })),
-      '--setting-sources', 'project',
-      '--disable-slash-commands',
-      '--no-session-persistence',
-      '--permission-prompts', 'none',
-      '--max-turns', String(MAX_STEPS),
-      '--effort', effort,
-      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.without, this.leadDot, this.reminderVoice),
-      ...STREAM_ARGS,
-      // Live status: the output also says when the model starts a tool call, not only when the call is written out in full.
-      // A long picture page then shows its step while it is still being written.
-      PARTIAL_ARG,
-    ];
-    if (this.model) a.push('--model', this.model);
-    return a;
+    return cliArgs(this.limits(effort, this.tools()), { mcpConfig: config });
   }
 
   /**
@@ -260,22 +235,21 @@ export class AgentBrain implements HandsRunner, Brain {
    * on its own (an errand's end, a brief, a check-in) has no line of his to react to, and the dot went out as text (run 33, chat 148).
    */
   textArgs(): string[] {
-    const a = [
-      '-p',
-      '--tools', '',
-      '--disallowedTools', 'mcp__*',
-      '--strict-mcp-config',
-      '--setting-sources', 'project',
-      '--disable-slash-commands',
-      '--no-session-persistence',
-      '--permission-prompts', 'none',
-      '--max-turns', '1',
-      '--effort', this.effort,
-      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.without),
-      ...STREAM_ARGS,
-    ];
-    if (this.model) a.push('--model', this.model);
-    return a;
+    return cliArgs(this.textLimits());
+  }
+
+  private textLimits(): ClaudeOptions {
+    return {
+      tools: [],
+      disallowedTools: ['mcp__*'],
+      strictMcpConfig: true,
+      settingSources: ['project'],
+      permissionPrompts: 'none',
+      maxTurns: 1,
+      effort: this.effort,
+      systemPrompt: agentPrompt(this.poke, this.lead, this.style, this.without),
+      model: this.model,
+    };
   }
 
   /**

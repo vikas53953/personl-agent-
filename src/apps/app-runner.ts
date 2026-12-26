@@ -4,11 +4,13 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from '../agent/find-claude.js';
-import { ClaudeProc, STREAM_ARGS, resultOf, type Spawn } from '../agent/claude-proc.js';
+import { ClaudeProc, resultOf, type Spawn } from '../agent/claude-proc.js';
+import { cliArgs, sdkOn, sdkSpawn, type ClaudeOptions } from '../agent/claude-options.js';
+import type { MayUse } from '../agent/sdk-child.js';
 import { HandsHost } from '../agent/hands-host.js';
 import { runnerEnv } from '../errand/runner.js';
 import { removeDir, workDir } from '../temp-sweep.js';
-import { DENY, GATE_SERVER, GATE_TOOL_NAME } from './gate-mcp.js';
+import { DENY, GATE_SERVER, GATE_TOOL, GATE_TOOL_NAME } from './gate-mcp.js';
 import { appKey, appLabel } from './policy.js';
 
 /** One app on his Claude account, as Claude Code reports it at start. */
@@ -58,6 +60,7 @@ const APPS_FRESH_MS = 6 * 60 * 60_000;
 export const APP_STEPS = 8;
 /** How long one connector call may wait, mostly for his tap on a card. The gate gives up a little earlier. */
 export const TOOL_WAIT_MS = 160_000;
+const GATE_WAIT_MS = TOOL_WAIT_MS - 20_000;
 
 export const RUNNER_PROMPT = `You do one task in one of the owner's apps for another program. The input gives the date and time, the app and the task.
 Rules:
@@ -350,9 +353,31 @@ export class ClaudeAppRunner implements AppRunner {
     const settings = join(this.cwd, `settings-${id}.json`);
     writeFileSync(
       mcp,
-      JSON.stringify({ mcpServers: { [GATE_SERVER]: { command: process.execPath, args: [this.gateFile], env: { GATE_DIR: this.host.dir, GATE_TOKEN: token, GATE_WAIT_MS: String(TOOL_WAIT_MS - 20_000) } } } }),
+      JSON.stringify({ mcpServers: { [GATE_SERVER]: { command: process.execPath, args: [this.gateFile], env: { GATE_DIR: this.host.dir, GATE_TOKEN: token, GATE_WAIT_MS: String(GATE_WAIT_MS) } } } }),
       { mode: 0o600 },
     );
+    writeFileSync(settings, this.settings(only), { mode: 0o600 });
+    return { args: [...this.pre, ...cliArgs(this.limits(steps), { mcpConfig: mcp, promptTool: GATE_TOOL_NAME, settings })], files: [mcp, settings] };
+  }
+
+  /** What a process may do. The same whichever way it is started. */
+  private limits(steps: number): ClaudeOptions {
+    return {
+      // None of Claude Code's own tools: no shell, no files, no web.
+      tools: [],
+      // Every connector call is put to the gate. Nothing is allowed ahead of time.
+      permissionMode: 'default',
+      // His Claude account's connectors load only with his own settings in view (measured on his PC, 18 Dec).
+      settingSources: ['user'],
+      maxTurns: steps,
+      effort: 'low',
+      systemPrompt: RUNNER_PROMPT,
+      model: this.model,
+    };
+  }
+
+  /** The settings that go before his own. `only`: as for args(). */
+  private settings(only: AppInfo | undefined): string {
     // Every tool server seen at the last look is left out, his own plugins and local servers too: all but the gate and this task's app.
     // A look at the list (`only` undefined) must still load every connector of his account, or it would see none: there only
     // what is not a connector of his account (a local or plugin server) is left out.
@@ -364,46 +389,38 @@ export class ClaudeAppRunner implements AppRunner {
       .filter((n) => n !== GATE_SERVER && n !== only?.name && (only !== undefined || !CONNECTOR.test(n)))
       .map((n) => ({ serverName: n }));
     const plugins = [...this.extras.plugins];
-    writeFileSync(
-      settings,
-      JSON.stringify({
-        disableAllHooks: true,
-        // Whatever his own settings allow ahead of time, here every tool call is asked about, so each one reaches the gate.
-        // Claude Code joins the rules of all settings and takes deny first, then ask, then allow, however specific a rule is
-        // (its documentation, "Manage permissions"), so an "always allow" of his own does not go before this. run() checks it held.
-        permissions: { defaultMode: 'default', ask: ['mcp__*'] },
-        ...(others.length > 0 ? { deniedMcpServers: others } : {}),
-        // His own plugins, seen at the last look, are switched off for this process: a setting given at start outranks his own.
-        ...(plugins.length > 0 ? { enabledPlugins: Object.fromEntries(plugins.map((id) => [id, false])) } : {}),
-      }),
-      { mode: 0o600 },
-    );
-    const a = [
-      ...this.pre,
-      '-p',
-      // None of Claude Code's own tools: no shell, no files, no web.
-      '--tools', '',
-      '--mcp-config', mcp,
-      // Every connector call is put to the gate. Nothing is allowed ahead of time.
-      '--permission-prompt-tool', GATE_TOOL_NAME,
-      '--permission-mode', 'default',
-      // His Claude account's connectors load only with his own settings in view (measured on his PC, 18 Dec).
-      '--setting-sources', 'user',
-      '--settings', settings,
-      '--disable-slash-commands',
-      '--no-session-persistence',
-      '--max-turns', String(steps),
-      '--effort', 'low',
-      '--system-prompt', RUNNER_PROMPT,
-      ...STREAM_ARGS,
-    ];
-    if (this.model) a.push('--model', this.model);
-    return { args: a, files: [mcp, settings] };
+    return JSON.stringify({
+      disableAllHooks: true,
+      // Whatever his own settings allow ahead of time, here every tool call is asked about, so each one reaches the gate.
+      // Claude Code joins the rules of all settings and takes deny first, then ask, then allow, however specific a rule is
+      // (its documentation, "Manage permissions"), so an "always allow" of his own does not go before this. run() checks it held.
+      permissions: { defaultMode: 'default', ask: ['mcp__*'] },
+      ...(others.length > 0 ? { deniedMcpServers: others } : {}),
+      // His own plugins, seen at the last look, are switched off for this process: a setting given at start outranks his own.
+      ...(plugins.length > 0 ? { enabledPlugins: Object.fromEntries(plugins.map((id) => [id, false])) } : {}),
+    });
+  }
+
+  /** The Agent SDK way: Claude Code asks the app itself, over the pipe, and there is no gate process. Whatever goes wrong, the answer is a no. */
+  private async mayUse(token: string, tool: string, input: Record<string, unknown>, id: string): Promise<MayUse> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<undefined>((go) => (timer = setTimeout(() => go(undefined), GATE_WAIT_MS)));
+    const out = await Promise.race([this.host.callFrom(token, GATE_TOOL, { tool_name: tool, input, tool_use_id: id }), late]);
+    clearTimeout(timer);
+    try {
+      const said = JSON.parse(out && !out.isError ? out.text : '') as { behavior?: unknown; message?: unknown };
+      if (said.behavior === 'allow') return { behavior: 'allow', updatedInput: input };
+      if (said.behavior === 'deny' && typeof said.message === 'string') return { behavior: 'deny', message: said.message };
+    } catch {
+      // no answer that can be read
+    }
+    return { behavior: 'deny', message: 'The app could not be asked, so this was not done.' };
   }
 
   private proc(only?: AppInfo, steps = APP_STEPS): ClaudeProc {
     const spawn = (): Spawn => {
       const token = randomBytes(24).toString('hex');
+      if (sdkOn()) return sdkSpawn(this.bin, { ...this.limits(steps), settings: this.settings(only) }, { tag: token, mayUse: (tool, input, id) => this.mayUse(token, tool, input, id) });
       const made = this.args(token, only, steps);
       return { args: made.args, tag: token, ended: () => made.files.forEach((f) => rmSync(f, { force: true })) };
     };

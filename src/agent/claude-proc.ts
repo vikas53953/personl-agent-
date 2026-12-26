@@ -116,7 +116,7 @@ export function resultOf(stdout: string): ClaudeResult | undefined {
  * process (the hands brain gives each process a token of its own); the request that takes the
  * process is told it. `ended` is called once the process is gone.
  */
-export type Spawn = string[] | { args: string[]; tag: string; ended?: () => void; /** M12: started this way in place of `bin` with `args` (sdk-child.ts). */ open?: (how: { cwd: string; env: NodeJS.ProcessEnv; killWaitMs: number }) => OffChild };
+export type Spawn = string[] | { args: string[]; tag?: string | undefined; ended?: () => void; /** M12: started this way in place of `bin` with `args` (sdk-child.ts). */ open?: (how: { cwd: string; env: NodeJS.ProcessEnv; killWaitMs: number }) => OffChild };
 
 /**
  * The environment every Claude Code process of the agent gets. Claude Code reads instruction
@@ -389,7 +389,18 @@ export class ClaudeProc {
         if (err) reject(err);
         else resolve(running.stdout);
       };
-      const onAbort = () => finish(new Error('stopped'));
+      const onAbort = () => {
+        const child = running.child;
+        if (done || running.ended || !child.stop) return finish(new Error('stopped'));
+        // The request is over for the caller only once the model has stopped: "stopped" is never said before it is true.
+        running.onLine = undefined;
+        running.onEnd = undefined;
+        const asked = Date.now();
+        void child.stop().then((how) => {
+          this.say(`stopped after ${Date.now() - asked} ms, ${how === 'said so' ? 'it said so itself' : 'its process was ended'}`);
+          finish(new Error('stopped'));
+        });
+      };
       const timer = setTimeout(() => finish(new Error(`${this.label} timed out`)), timeoutMs);
       stalled = () => finish(new Error(`the model had not started ${Date.now() - sentAt} ms after the message went in`));
       const settle = () => (running.ended instanceof Error && !running.hasResult ? finish(running.ended) : finish());
