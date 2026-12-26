@@ -963,3 +963,35 @@ test('P-66: he asked for two things and stops the second: the first is named as 
     }
   }
 });
+
+test('P-67: a drawing cut off by his stop is not logged as an error', async () => {
+  const store = new Store(':memory:');
+  const brain = new FakeBrain();
+  brain.delayMs = 1;
+  const hands = new FakeHands();
+  const channel = Object.assign(new Channel(), { sendPhoto: async () => 'p' });
+  let drawing = false;
+  const picture = (_html: string, _w?: number, _h?: number, signal?: AbortSignal): Promise<Uint8Array> =>
+    new Promise((_, no) => {
+      drawing = true;
+      signal?.addEventListener('abort', () => no(new Error('stopped')), { once: true });
+    });
+  const app = new App(store, brain, channel, () => T0, { timeZone: TZ, feel: LIVE, hands, friend: new Friend(store, TZ, () => T0), picture });
+  await app.start();
+  const code = app.gate.newPairingCode();
+  await app.enqueue(msg(OWNER, '/start'));
+  await app.enqueue(msg(OWNER, code));
+  let said = '';
+  hands.steps.push(async (call) => {
+    await call('send_picture', { html: '<b>x</b>' }).catch((e) => (said = String(e)));
+    return '';
+  });
+  hands.steps.push(async (call) => (await call('stop_job', {}), 'ok, dropped it'));
+  const job = app.enqueue(say('make me an infographic of NAT vs PAT'));
+  while (!drawing) await new Promise((r) => setTimeout(r, 2));
+  await app.enqueue(say('stop that, not needed'));
+  await job;
+  await app.idle();
+  assert.match(said, /He stopped this/);
+  assert.deepEqual(store.auditTail(80).map((x) => x.detail).filter((d) => d.startsWith('picture:')), []);
+});
