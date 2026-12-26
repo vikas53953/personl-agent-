@@ -29,7 +29,7 @@ One run per chat per way first. The checker picks the way that tells the right t
 - B7 Unchanged: a reminder needs his own words (the own-words check); with other people's text in view and no clear yes from him it is a card. /stop, the chat the model reads (it keeps the app's full lines) and every chat with the switches off.
 - B8 A line that could not be sent is not lost: it comes under the answer.
 
-Chats: 180, 182, 183 (with AGENT_REMINDER_VOICE set) and 190 to 194. Unit rows: `tests/unit/one-speaker.test.ts`.
+Chats: 180, 182, 183 (with AGENT_REMINDER_VOICE set) and 200 to 204. Unit rows: `tests/unit/one-speaker.test.ts`.
 
 ## Beside published practice
 Read on 26 Dec 2026.
