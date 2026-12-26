@@ -23,7 +23,7 @@ save_login, run_errand, follow_up. Reading and writing are never put into one to
 
 ## Loading rare tools only when needed
 
-- Today it is off: we start Claude Code with none of its own tools, and its tool search is one of them. All 31 tools of a test
+- Today it is off: we start Claude Code with none of its own tools, and its tool search is one of them. All 30 tools of a test
   setup went out with every message (about 20,000 characters).
 - With only that one switched on, the same setup sent about 1,600 characters of tools (Claude Code 2.1.358, a stand-in for the
   model's server, 26 Dec 2026). Not tried yet: the real model, on his plan, on his PC.
