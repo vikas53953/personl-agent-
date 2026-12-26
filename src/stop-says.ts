@@ -23,22 +23,30 @@ export function stopSays(halted: InboundMessage | undefined): string | undefined
   return words ? `Stopped: ${words}.` : STOP_SAYS_NO_TEXT;
 }
 
-/** Words that say a piece of work was ended, English and Hinglish. */
-const STOPPED_WORDS = /\b(stopped|dropped|killed|cancell?ed|scrapped|binned|ditched|called (it )?off|pulled the plug|rok (di?ya|di)|band (kar|kiya)|cancel (kar|kiya|ho)|hata (di?ya|di)|chhod (di?ya|di))\b|(रोक|बंद कर|कैंसल|हटा) ?(दिया|दी)?/i;
-/** Words that could turn it round, wherever they stand in the sentence: then the app's own line stays. */
-const TURNED_ROUND = /\b(unless|if|should|want me|nothing|none|except|but not|(?:stopped|cancell?ed|killed|dropped) only|only (?:stopped|cancell?ed|killed|dropped))\b|\?/i;
-/** "couldn't", "not stopped", "nahi": beside the word itself. */
-const NOT_SO = /\b(not|never|cannot|nahi|nahin|nhi|mat)\b|n['’]t\b|नहीं/i;
+/** Any word about the stop, English and Hinglish. */
+const STOP_TALK =
+  /\b(?:stop(?:ped|ping|s)?|halt(?:ed|ing)?|drop(?:ped|ping)?|kill(?:ed|ing)?|cancel(?:l?ed|l?ing)?|scrap(?:ped|ping)?|bin(?:ned|ning)|ditch(?:ed|ing)?|pull(?:ed|ing)|axed|call(?:ed|ing) (?:it )?off|(?:it|that|one|picture|infographic|image|drawing|graphic|csv|pdf|file)(?:['’]s| is) (?:off|gone|dead|out)|rok (?:di?ya|di|raha|rahi)|ruk ga(?:ya|yi)|band (?:kar|kiya|ho)|cancel (?:kar|kiya|ho)|hata (?:di?ya|di)|chhod (?:di?ya|di))\b|(?:रोक|बंद|कैंसल|हटा)/i;
+/** The work is not coming: "no picture will come", "nothing else is coming", "okay, no BGP picture then". */
+const NOT_COMING =
+  /\bno (?:more )?(?:[\w-]+ ){0,2}(?:picture|infographic|image|drawing|graphic|poster|chart|csv|pdf|file)s?\b|\b(?:won['’]t|will not|not|nothing(?: else| more)?(?: is| will be)?) (?:be )?(?:com(?:e|ing)|sent|send(?:ing)?|arriv(?:e|ing)|draw(?:n|ing)|land(?:ing)?)\b|\bnahi+n? (?:aa\w*|bhej\w*|ban\w*)/i;
+/** It says that the stop did not work, or only partly. */
+const DENIES =
+  /(?:\b(?:could|can|ca|did|was|is|has|have|does|do)(?:n['’]t|not| not)|\b(?:not|never|nahi+n?|unable to|failed to))\s+(?:(?:been|be|yet|actually|really|get|it|that|able to)\s+){0,3}(?:stop\w*|halt\w*|cancel\w*|kill\w*|drop\w*|rok\w*|ruk\w*)|\btoo late\b|\bnothing (?:was |is |got |to )?(?:stop\w*|cancel\w*|running)|\bbut not\b|\bexcept\b|\b(?:stopped|cancell?ed|killed|dropped) only\b|\bonly (?:stopped|cancell?ed|killed|dropped)\b|\b(?:already|just) (?:sent|went out|gone out|in the chat)\b|\bstop\w* (?:nahi+n?|mat)\b/i;
 
 /**
- * Do the reply's own words plainly say that the work was stopped? When in doubt no, and the app's line is shown as well.
- * A "not" counts only in the same part of the sentence: "I stopped it, so the bgp picture won't come" says it plainly
- * (real Telegram, 26 Dec, twice), "it's not stopped" does not.
+ * Does the reply tell of the stop in its own words? Only asked when the app knows that the stop is true, so any word about it is enough
+ * and the app's "Stopped: ..." line would say it twice (real Telegram, 26 Dec, three times). Not when the reply denies it, and not for a
+ * question or an "if": "want me to cancel it?", "tell me if you want it stopped".
  */
 export function saysStopped(text: string): boolean {
+  if (DENIES.test(text)) return false;
   return text
     .split(/\n|(?<=[.!?])\s+/)
-    .some((sentence) => !TURNED_ROUND.test(sentence) && sentence.split(/[,;:–—]|\s-\s|\b(?:so|and|aur|toh|to)\b/i).some((part) => STOPPED_WORDS.test(part) && !NOT_SO.test(part)));
+    .filter((sentence) => !/\?\s*$/.test(sentence) || /[.!,]/.test(sentence.slice(0, -1)))
+    .some((sentence) => {
+      const told = sentence.split(/\b(?:if|unless|should|want me)\b/i)[0]!;
+      return STOP_TALK.test(told) || NOT_COMING.test(told);
+    });
 }
 
 /** "BGP picture's still being drawn", "that one is still on its way", "wo abhi ban rahi hai". */
