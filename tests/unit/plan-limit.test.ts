@@ -32,7 +32,7 @@ const limitOf = (o: string, r: object = RESULT): PlanLimit['limit'] | undefined 
 };
 const told = (info: object): string => limitLine(limitOf(out(info))!, T0, TZ);
 
-beforeEach(() => void (process.env.AGENT_PLAN_LIMIT = '1'));
+beforeEach(() => void delete process.env.AGENT_PLAN_LIMIT);
 afterEach(() => void delete process.env.AGENT_PLAN_LIMIT);
 
 test('L1: the 5-hour limit is told with the time it ends, in IST', () => {
@@ -65,7 +65,7 @@ test('L4: only a refusal by the plan counts', () => {
 });
 
 test('L10: switched off, the error is the one of before', () => {
-  delete process.env.AGENT_PLAN_LIMIT;
+  process.env.AGENT_PLAN_LIMIT = '0';
   const e = runError(MESSAGE, RESULT, out(REFUSED), T0);
   assert.equal(e instanceof PlanLimit, false);
   assert.equal(e.message, MESSAGE);
@@ -80,7 +80,7 @@ test('the log gets the limit\'s name and its end, and no text of Claude Code\'s'
 
 test('Claude Code is not left waiting for hours until the limit ends', () => {
   assert.equal('CLAUDE_CODE_RETRY_WATCHDOG' in claudeEnv({ CLAUDE_CODE_RETRY_WATCHDOG: '1' }), false);
-  delete process.env.AGENT_PLAN_LIMIT;
+  process.env.AGENT_PLAN_LIMIT = '0';
   assert.equal(claudeEnv({ CLAUDE_CODE_RETRY_WATCHDOG: '1' }).CLAUDE_CODE_RETRY_WATCHDOG, '1', 'switched off: as before');
 });
 
@@ -158,7 +158,7 @@ test('L7: what was done before the limit hit is told, then the limit', async () 
 });
 
 test('L10: switched off, the chat gets the lines of before, after two tries', async () => {
-  delete process.env.AGENT_PLAN_LIMIT;
+  process.env.AGENT_PLAN_LIMIT = '0';
   const hands = new LimitedHands();
   const k = await paired(hands);
   await k.say('hi');

@@ -1,7 +1,7 @@
 import { shortWhen, formatWhen } from './time.js';
 
 /**
- * M13: the Claude plan's limit, read from what Claude Code prints (docs/feel/M13-plan-limit.md). Off unless AGENT_PLAN_LIMIT=1.
+ * M13: the Claude plan's limit, read from what Claude Code prints (docs/feel/M13-plan-limit.md). On; AGENT_PLAN_LIMIT=0 switches it off.
  *
  * `limitNews` follows classifyRateLimitEvent in NanoClaw (github.com/nanocoai/nanoclaw, 622e16e,
  * container/agent-runner/src/providers/claude.ts): the news also comes when all is well, only "rejected" is a block, and the
@@ -44,7 +44,7 @@ export class PlanLimit extends Error {
 }
 
 /** Read at each use: the settings file is read after the imports. */
-export const sayLimits = (): boolean => process.env.AGENT_PLAN_LIMIT?.trim() === '1';
+export const sayLimits = (): boolean => process.env.AGENT_PLAN_LIMIT?.trim() !== '0';
 
 const EVENT = '"rate_limit_event"';
 /** A weekly limit ends within seven days. Anything further off is not an end time. */

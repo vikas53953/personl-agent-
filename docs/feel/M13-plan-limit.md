@@ -28,7 +28,7 @@ A bot started from inside a Claude Code session can inherit that setting, so it 
 - L7 What was done before the limit hit (a reminder set) is still told, and then the limit line.
 - L8 An errand that the limit ends says so too, in place of "the helper that works the browser stopped".
 - L9 Same words with AGENT_SDK=0 and AGENT_SDK=1.
-- L10 Off (AGENT_PLAN_LIMIT not set to 1): every line as before.
+- L10 Switched off (AGENT_PLAN_LIMIT=0; on by default since the checker's read, 26 Dec): every line as before.
 
 ## Chats
 - 210: 5-hour limit, two messages, /reminders, the limit ends, one more message. No AI (L1, L5, L6).
