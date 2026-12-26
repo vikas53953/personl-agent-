@@ -1,9 +1,7 @@
-import { mkdtempSync } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startBrowser, type BrowserProc } from './browser-proc.js';
-import { removeDirLater } from './temp-sweep.js';
+import { removeDirLater, workDir } from './temp-sweep.js';
 
 /**
  * One browser kept running for pictures (18 Dec 2026, page v10 line G5: an infographic within 45 s).
@@ -84,7 +82,7 @@ export class WarmBrowser {
   }
 
   private async start(): Promise<void> {
-    this.dir = mkdtempSync(join(tmpdir(), 'agent-picture-'));
+    this.dir = workDir('agent-picture-');
     const child = startBrowser(this.bin, warmArgs(join(this.dir, 'profile')), { pipes: true });
     const text = new StringDecoder('utf8');
     this.buf = '';

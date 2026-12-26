@@ -38,7 +38,7 @@ import { imessageRoute } from './channels/imessage/backend.js';
 import { Friend } from './followups.js';
 import { Watchers } from './watchers.js';
 import { Receipts, forgetReceipts } from './receipts.js';
-import { sweepFolders, sweepTempOff } from './temp-sweep.js';
+import { folderNotes, sweepFolders, sweepTempOff } from './temp-sweep.js';
 import { PROFILE_PREFIX } from './errand/session.js';
 import { AgentBrain } from './agent/agent-brain.js';
 import { browserRenderer, findBrowser } from './picture.js';
@@ -191,6 +191,7 @@ async function main(): Promise<void> {
   if (apps) apps.timing = (line) => store.audit('job', `app process: ${line}`);
   void apps?.apps().catch(() => undefined);
   if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
+  folderNotes.note = (line) => store.audit('job', line);
   procNotes.note = (line) => store.audit('job', `process: ${line}`);
   // A bot that cannot move (its own work, or the PC holding it) shows him nothing and reads no answer. Said in the log, numbers only.
   let working = (): number => 0;
