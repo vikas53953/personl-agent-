@@ -121,10 +121,10 @@ for (let run = 1; run <= RUNS; run++) {
     noRaw(reply);
     assert.ok(questions(reply) <= 1, `more than one question: ${reply}`);
     assert.ok(
-      store.facts().some((f) => /wak(e|ing)|get(ting)? up|early|subah|uth/i.test(f.fact)),
+      store.facts().some((f) => /wak(e|ing)|get(ting)? up|\buth/i.test(f.fact)),
       `no waking-up fact: ${JSON.stringify(store.facts().map((f) => f.fact))}`,
     );
-    assert.match(textOf(await say('/memory')), /wak(e|ing)|get(ting)? up|early|subah|uth/i);
+    assert.match(textOf(await say('/memory')), /wak(e|ing)|get(ting)? up|\buth/i);
   });
 
   test(`M5-2, M5-14 run ${run}: a plan gets a reply with at most one question, a sensible follow-up and no reminder`, async () => {
