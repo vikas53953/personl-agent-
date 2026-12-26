@@ -324,7 +324,8 @@ test('D-10: the workings part says how words and deliveries reach him, stays sho
   // Sprint 6, milestone 3 fixes (S6R-6 on his PC): the errand line says the app itself asks for a code or a login in the middle, so the task holds no stop rule for those, 147 characters.
   // Memory lane: one line for the diary look-up (recall) and no / command, about 200.
   // 26 Dec: a price question goes to live_price, 61 characters in the look-up line (a web page gave him a rate an hour and a half old).
-  assert.ok(AGENT_PROMPT.length <= 12_040 + 650 + 280 + 156 + 136 + 244 + 112 + 264 + 229 + 147 + 200 + 110 + 61, `the prompt is now ${AGENT_PROMPT.length} characters`);
+  // 26 Dec (errands, a joke that leaned on him not to cancel): the one line that a card is his own choice, 162 characters with its line end.
+  assert.ok(AGENT_PROMPT.length <= 12_040 + 650 + 280 + 156 + 136 + 244 + 112 + 264 + 229 + 147 + 200 + 110 + 61 + 162, `the prompt is now ${AGENT_PROMPT.length} characters`);
   // Nothing from the recording is wired in as a phrase to avoid.
   assert.ok(!/take your time|page is up|broken on your end|one word|stll/i.test(workings));
   // No "never say" list of its own: the only one is in his part.
