@@ -450,7 +450,7 @@ export function onlySourced(readerText: string): string {
 
 /**
  * The links under a web answer: the page of every fact the answer uses, then pickSources' own order up to MAX_SOURCES. A fact is used when
- * the answer has one of its figures, or most of its longer words. A page is left out only when each fact it holds has another page shown,
+ * the answer has one of its figures, or most of its longer words; a site the answer names is linked as well. A page is left out only when each fact it holds has another page shown,
  * so a claim in the answer is never without its page. More than MAX_SOURCES are shown only when the answer's facts need them.
  */
 export function sourcesFor(answer: string, readerTexts: readonly string[]): string[] {
@@ -468,6 +468,17 @@ export function sourcesFor(answer: string, readerTexts: readonly string[]): stri
     const hit = figures.filter((a) => figuresOf(f.text).some((n) => sameFigure(a, n)));
     const keys = hit.length > 0 ? hit.map((a) => String(a.n)) : [f.text];
     needs.set(f.url, new Set([...(needs.get(f.url) ?? []), ...keys]));
+  }
+  // A site the answer names by name is linked too ("coingecko had btc around $49,300"), its best page.
+  const said = answer.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const nameOf = new Map<string, string[]>();
+  for (const it of readerTexts.flatMap(readerItems)) if (it.name) nameOf.set(it.url, [...(nameOf.get(it.url) ?? []), it.name]);
+  const hosts = new Set<string>();
+  for (const url of ranked) {
+    const host = hostOf(url);
+    if (hosts.has(host) || namedAt(said, [siteLabel(host), ...(nameOf.get(url) ?? [])]) < 0) continue;
+    hosts.add(host);
+    needs.set(url, new Set([...(needs.get(url) ?? []), `site ${host}`]));
   }
   const open = new Set([...needs.values()].flatMap((s) => [...s]));
   const must: string[] = [];

@@ -66,12 +66,19 @@ const OUR_VERB = /\bstill\s+being\s+(?:drawn|rendered)\b/i;
  * picture's still being drawn" keeps its first half). A line that asks him something or is about him stays, and so does a reply that
  * is nothing else.
  */
-export function withoutStillGoing(text: string): string {
+export function withoutStillGoing(text: string, /** Something else of this answer reached him already: nothing left means nothing is said. */ mayBeEmpty = false): string {
   const untrue = (part: string): boolean => STILL_GOING.test(part) && (OUR_WORK.test(part) || OUR_VERB.test(part)) && !/\?|\byou(?:['’]re)?\b/i.test(part);
+  // After a sentence that is cut, the ones that only go on about it go too ("It'll show up here on its own.").
+  let cut = false;
   const lines = text.split('\n').map((line) => {
-    if (!untrue(line) && !line.split(/(?<=[.!?])\s+/).some(untrue)) return line;
+    if (!cut && !untrue(line) && !line.split(/(?<=[.!?])\s+/).some(untrue)) return line;
     const sentences = line.split(/(?<=[.!?])\s+/).map((sentence) => {
-      if (!untrue(sentence)) return sentence;
+      if (!untrue(sentence)) {
+        if (cut && LANDS_LATER.test(sentence)) return '';
+        if (sentence.trim() !== '') cut = false;
+        return sentence;
+      }
+      cut = true;
       // Its parts, each with the comma, "and" or "but" that leads to it.
       const parts = sentence.split(/(?=,\s|\s(?:and|but|aur|lekin|par)\s)/i);
       const kept = parts.filter((part) => !STILL_GOING.test(part) && !LANDS_LATER.test(part));
@@ -80,7 +87,7 @@ export function withoutStillGoing(text: string): string {
     return sentences.filter(Boolean).join(' ') || undefined;
   });
   const kept = lines.filter((line) => line !== undefined).join('\n').trim();
-  return kept || text;
+  return kept || mayBeEmpty ? kept : text;
 }
 
 /** His newer line, not answered yet, reads like a stop: the answer going out before it must not say that the work is still coming. */
