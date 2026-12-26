@@ -9,9 +9,13 @@ is never proof here. Each check names its command and what real output proves it
 Take `pc-run.lock`, get the coordinator's go, run from the folder that holds `.env`:
 
     npm run build
-    node --disable-warning=ExperimentalWarning dist/tests/golden/play.js <out> --chats 19,60,61,62 --runs 3 --warm 45
+    node --disable-warning=ExperimentalWarning dist/tests/golden/play.js <out> --chats 19,60,61,62 --runs 1 --warm 45
     node dist/tests/golden/memory-run.js <out>/run1      (and run2, run3)
     node dist/tests/golden/run.js <out>/run1             (bars of chat 62 and the standing bars)
+
+Run order (his rule, 20 Dec 2026, to save his Claude usage): every check is run ONCE first. A check that fails is fixed
+before it is run again. Only a check that passed on its first run gets its two further runs (`--runs 2`, that chat
+only) toward the 3-run bar. No three runs are spent on a check that still fails.
 
 | # | Check | Passes when (all 3 runs) | Proof to keep |
 |---|---|---|---|

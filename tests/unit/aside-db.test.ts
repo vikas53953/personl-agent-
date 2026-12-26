@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { Store } from '../../src/store.js';
 import { ApartStops } from '../../src/aside-db.js';
 import { Scheduler } from '../../src/scheduler.js';
+import { aboutKey } from '../../src/reminder-taps.js';
 import { TelegramAdapter } from '../../src/channels/telegram.js';
 import { Approvals } from '../../src/actions/approvals.js';
 import { Executors, type ExecResult } from '../../src/actions/execute.js';
@@ -390,6 +391,35 @@ test('JIG-117 n (review 5, 7): held past the wait, a reminder goes out and says 
   assert.deepEqual(channel.sent.map((m) => m.text), ['Reminder: pay rent\n(My PC is slow to save right now. If it restarts, this may come once more.)']);
   await s.saved();
   s.close();
+});
+
+test('JIG-117 n2 (checker, 26 Dec): a reminder set with a photo, going out while the file is held, goes once, answers its photo and leaves no key', async (t) => {
+  const path = join(folder(t), 'x.sqlite');
+  const s = new Store(path, {});
+  s.setOwner('telegram', '5', T0);
+  const id = Number(s.addJob(T0, 'none', 'claim the thing from the photo', false));
+  s.setKv(aboutKey(id), '77');
+  await s.saved();
+  const release = hold(path);
+  const channel = new FakeChannel();
+  const sched = new Scheduler(s, channel, 'Asia/Kolkata', () => later(1));
+  const tick = sched.tick();
+  await sleep(1000);
+  assert.equal(channel.sent.length, 0, 'it waits for its mark');
+  await tick;
+  await sched.tick();
+  release();
+  assert.equal(await s.saved(), true);
+  await sched.tick();
+  assert.equal(channel.sent.length, 1);
+  assert.match(channel.sent[0]!.text, /^Reminder: claim the thing from the photo/);
+  assert.equal(channel.sent[0]!.replyTo, '77');
+  s.close();
+  const disk = new Store(path);
+  assert.equal(disk.getKv(aboutKey(id)), undefined);
+  assert.equal(disk.getKv(`going:${id}`), undefined);
+  assert.equal(disk.pendingJobs().length, 0);
+  disk.close();
 });
 
 test('JIG-117 o (review 8, 9): the tool and the bot removing the same login do not stop the bot, and a login the tool saved while the file was reopened is seen', async (t) => {
