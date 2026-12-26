@@ -446,6 +446,7 @@ test('A13 a question held for the brief is not lost when his brief is off: it is
   assert.doesNotMatch(await turn('hey', 'hey, kya scene?'), /CIO presentation/, 'the brief is on and will carry it');
   assert.equal(readWaited(s.store, s.now()).length, 1);
   s.store.setKv('brief_time', 'off');
+  s.store.setKv('evening_time', 'off');
   assert.match(await turn('18% of 2400?', '432'), /You kept this to ask him: "CIO presentation kaisi rahi\?"/);
   assert.equal(readWaited(s.store, s.now()).length, 1, 'not asked yet, so it stays');
   await turn('remind me to pay rent', 'which date?');
@@ -558,7 +559,7 @@ test('26 Dec: a held question is still his to drop: told in the chat, by /follow
   assert.equal(s.store.pendingFollowups().length, 1, 'the planned one stays');
 
   addWaited(s.store, 'so how did the CIO presentation go', s.now());
-  assert.match(friend.command([]), /2\. In your next morning brief: so how did the CIO presentation go/);
+  assert.match(friend.command([]), /2\. In your next brief: so how did the CIO presentation go/);
   assert.match(friend.command(['cancel', '2']), /^Cancelled: so how did/);
   assert.equal(readWaited(s.store, s.now()).length, 0);
 
@@ -584,4 +585,91 @@ test('26 Dec: /brief sent twice in a row is written once; the second answer says
   await s.app.enqueue(msg(OWNER, '/brief'));
   await s.app.idle();
   assert.equal(made, 2);
+});
+
+test('26 Dec: both briefs come by themselves, each once a day, and a question asked in the evening is not asked in the morning', async () => {
+  const s = await setup('2026-12-18T15:20:00Z'); // 8:50 pm IST
+  const friend = new Friend(s.store, TZ, s.now, s.brain);
+  friend.checkins = false;
+  s.store.setKv('brief_last', '2026-12-18');
+  s.store.addFollowup(new Date(s.now().getTime() - 60_000), 'so how did the CIO thing go', new Date(s.now().getTime() - 3_600_000));
+  s.store.addJob(new Date('2026-12-19T03:30:00Z'), 'none', 'call the bank', false);
+  const writer = new FakeBrain();
+  writer.delayMs = 1;
+  const notes: string[] = [];
+  const reply = writer.reply.bind(writer);
+  writer.reply = async (h, o) => (notes.push(o?.note ?? ''), reply(h, o));
+  for (const c of ['evening', 'morning']) writer.script.push(`<caption>${c}</caption><text>t</text><page><html><body>d</body></html></page>`);
+  const board = new Dashboard(s.store, writer, TZ, s.now, { picture: async () => new Uint8Array([9, 9]) });
+  const sched = new Scheduler(s.store, s.channel, TZ, s.now, undefined, undefined, { poll: true, dashboard: board }, friend);
+  const run = async (minutes: number) => {
+    for (let i = 0; i < minutes; i++) {
+      await sched.tick();
+      await sched.briefDone();
+      s.pass(60_000);
+    }
+  };
+  await run(9);
+  assert.equal(s.channel.photos.length, 0, 'not before 9 pm');
+  await run(60);
+  assert.deepEqual(s.channel.photos.map((p) => p.caption), ['evening']);
+  assert.match(notes[0]!, /held back for this brief[^\n]*\n- so how did the CIO thing go/);
+  await run(9 * 60 + 32); // to 7:31 am
+  await run(10);
+  assert.deepEqual(s.channel.photos.map((p) => p.caption), ['evening', 'morning']);
+  assert.doesNotMatch(notes[1]!, /so how did the CIO thing go/);
+  await run(12 * 60);
+  assert.equal(s.channel.photos.length, 2);
+  assert.equal(notes.length, 2);
+});
+
+test('26 Dec: the evening brief comes at an hour he picked after 10 pm; none is started two hours after its time or at midnight', async () => {
+  for (const [start, at, photos] of [['2026-12-18T17:25:00Z', '23:00', 1], ['2026-12-18T17:32:00Z', '21:00', 0], ['2026-12-18T18:35:00Z', '23:00', 0]] as const) {
+    const s = await setup(start); // 10:55 pm, 11:02 pm, 12:05 am
+    s.store.setKv('evening_time', at);
+    s.store.setKv('brief_time', 'off');
+    s.store.addJob(new Date('2026-12-19T03:30:00Z'), 'none', 'call the bank', false);
+    const writer = new FakeBrain();
+    writer.delayMs = 1;
+    writer.script.push('<caption>c</caption><text>t</text><page><html></html></page>');
+    const sched = new Scheduler(s.store, s.channel, TZ, s.now, undefined, undefined, { poll: true, dashboard: new Dashboard(s.store, writer, TZ, s.now, { picture: async () => new Uint8Array([9]) }) });
+    for (let i = 0; i < 10; i++) {
+      await sched.tick();
+      await sched.briefDone();
+      s.pass(60_000);
+    }
+    assert.equal(s.channel.photos.length, photos, `${start} for ${at}`);
+  }
+});
+
+test('26 Dec: he moves or switches off one brief in plain words or by command, and the other stays', async () => {
+  const s = await setup();
+  s.brain.confirm = 'YES';
+  s.brain.trap = 'YES';
+  let answer = '';
+  const ask = async (text: string, args: Record<string, unknown>) => {
+    s.hands.steps.push(async (call) => ((answer = await tryCall(call, 'set_brief', args)), 'ok'));
+    await s.app.enqueue(msg(OWNER, text));
+    await s.app.idle();
+    return [s.store.getKv('brief_time'), s.store.getKv('evening_time')];
+  };
+  assert.deepEqual(await ask('send the evening brief at 8:30 pm', { which: 'evening', time: '20:30' }), [undefined, '20:30']);
+  assert.match(answer, /Evening brief: 20:30\..*His morning brief was not touched: still at 07:30/s);
+  assert.deepEqual(await ask('evening one at 8 pm', { time: '20:00' }), [undefined, '20:00'], 'the hour names the brief');
+  assert.deepEqual(await ask('no evening brief please', { which: 'evening', time: 'off' }), [undefined, 'off']);
+  assert.deepEqual(await ask('morning brief at 8', { which: 'morning', time: '08:00' }), ['08:00', 'off']);
+  assert.match(answer, /His evening brief was not touched: off/);
+  assert.deepEqual(await ask('evening brief at 8:30', { which: 'evening', time: '08:30' }), ['08:00', 'off']);
+  assert.match(answer, /24-hour clock from 16:00 to 23:00/);
+  await s.app.enqueue(msg(OWNER, '/brief evening 21:15'));
+  await s.app.enqueue(msg(OWNER, '/brief off'));
+  await s.app.idle();
+  assert.deepEqual([s.store.getKv('brief_time'), s.store.getKv('evening_time')], ['off', '21:15']);
+  s.hands.steps.push(async () => 'ok');
+  await s.app.enqueue(msg(OWNER, 'hi'));
+  await s.app.idle();
+  assert.match(s.hands.notes.at(-1)!, /His morning brief: off\.\nHis evening brief: at 21:15\./);
+  assert.equal(saysBriefTime('done, 9:15 pm it is', 'Evening brief: 21:15.'), true);
+  assert.equal(saysBriefTime('raat 9 baje', 'Evening brief: 21:00.'), true);
+  assert.equal(saysBriefTime('done, 9 am', 'Evening brief: 21:00.'), false);
 });
