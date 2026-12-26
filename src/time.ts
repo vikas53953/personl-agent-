@@ -192,7 +192,9 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 export function withoutPastDates(text: string, at: Date, tz: string, now: Date): string {
   const w = wall(now, tz);
   const today = Date.UTC(w.y, w.mo - 1, w.d);
+  // "6.00%" and "$61.25" are amounts, not the 6th or the 25th.
   return text
+    .replace(/[$₹€£]\s?\d[\d,]*\.\d+|\d[\d,]*\.\d+\s?%/g, ' ')
     .split('\n')
     .map((l) =>
       saysTime(l, at, tz, now)

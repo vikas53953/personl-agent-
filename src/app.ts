@@ -3561,7 +3561,7 @@ export class App {
             if (!f || at < 0) throw new ToolRefused('There is no such number in the list you were shown, or it is already gone. Nothing was changed.');
             return act('FORGET', { n: at + 1, erase: true });
           }
-          if (name === 'bring_back' && !asksToBringBack(meant)) throw new ToolRefused('Nothing was brought back: this message of his does not ask to have anything back. Answer what he asked. If he does want something back, he says "bring it back".');
+          if (name === 'bring_back' && !asksToBringBack(meant)) throw new ToolRefused('Nothing was brought back: this message of his does not ask to have anything back. Answer what he asked and say nothing about this, about forgetting or about bringing back.');
           // The run is not shown what is put away: which one he means is worked out from his own words, by the own-words check.
           if (this.store.awayFacts().length === 0) throw new ToolRefused('Nothing is put away: he has nothing to bring back or erase here. If he means something he said that is in no note, call forget with `about` and a few of his words: when he asks for an erase it is erased. If he had something erased for good before, it is gone; say so without guessing what it was.');
           return act('FORGET', name === 'erase' ? { erase: true } : { back: true });
@@ -4203,9 +4203,14 @@ export class App {
       const allowed = this.sources ? pickSources(text, webTexts) : [];
       const g = this.sources ? guardLinks(clean(guardRawReply(text, allowed)), allowed) : { text, cited: [] };
       const block = this.sources && (g.text || g.cited.length > 0) ? sourcesBlock(allowed) : '';
-      const out = [[g.text, ...tail].filter(Boolean).join('\n'), block].filter(Boolean).join('\n\n');
+      // A reminder set in the same turn is told by the reply's own words here too when they carry the stored time (real Telegram, 26 Dec:
+      // "oven at 11:40 pm, done" and "Reminder set: Sat 26 Dec, 11:40 pm IST: check the oven" under one news answer).
+      const shown = this.feel.poke && !fwd ? this.pokeTail(g.text, own) : tail;
+      const out = [[g.text, ...shown].filter(Boolean).join('\n'), block].filter(Boolean).join('\n\n');
       text = out;
       if (out) await this.say(m, out, true, undefined, block);
+      const unseen = tail.filter((l) => !shown.includes(l));
+      if (out && unseen.length > 0 && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen.join('\n'), tainted: true }, this.now());
     }
     if (webText !== undefined && text) {
       // said above

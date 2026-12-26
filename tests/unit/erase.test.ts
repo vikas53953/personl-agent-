@@ -637,6 +637,8 @@ test('ERASE-O: his earlier orders about it are no copy left and name it no more;
     const k = await paired();
     await turn(k, 'remember that my car service is due on 14 march', [['remember', { fact: NOTED }]], `[[REMEMBER ${JSON.stringify({ fact: NOTED })}]]`, 'noted, 14 march');
     await turn(k, 'when is my car service due?', [], '', '14 march 2027');
+    // His order can stand further off than the talk itself (live, 26 Dec: 49 lines on).
+    if (!told) for (let i = 0; i < 45; i++) k.store.addMessage('telegram', { role: 'user', text: `filler number ${i}` }, T0);
     await turn(k, order, [['forget', { n: 1 }]], '[[FORGET {"n":1}]]', 'forgotten');
     await turn(k, 'bring back that car thing i told you to forget', [['bring_back', {}]], '[[FORGET {"away":1,"back":true}]]', "it's back");
     const [said] = await turn(k, 'erase it for good', [['erase', { n: 1, known: true }]], '[[FORGET {"n":1,"erase":true}]]', 'erased');
