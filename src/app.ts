@@ -8,7 +8,7 @@ import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubble
 import { Burst } from './burst.js';
 import { StatusLine, type StepOptions } from './status-line.js';
 import { STOP_SAYS_NO_TEXT, saysStopped, stopSays, withoutStillGoing } from './stop-says.js';
-import { guardLinks, guardRawReply, pickSources, readerLinks, sourcesBlock } from './links.js';
+import { MOST_SOURCES, guardLinks, guardRawReply, onlySourced, readerLinks, sourcesBlock, sourcesFor } from './links.js';
 import { unevenRow } from './csv-look.js';
 import { sentRow, sentSays, waitNote } from './job-notes.js';
 import { ReminderTaps } from './reminder-taps.js';
@@ -2146,7 +2146,9 @@ export class App {
       const began = Date.now();
       const r = await this.reader!.search(query, ctl.signal);
       this.store.audit('web', `search done in ${Date.now() - began} ms, ${r.text.length} chars back${r.trace ? ` (${r.trace})` : ''}`);
-      return r.text;
+      const text = onlySourced(r.text);
+      if (text !== r.text) this.store.audit('web', `${r.text.length - text.length} chars without a page of their own left out`);
+      return text;
     } catch (e) {
       if (epoch === this.epoch && !run?.aborted) this.store.audit('error', `web: ${errText(e)}`);
       return undefined;
@@ -4080,10 +4082,10 @@ export class App {
     const tailShown = tail.filter((l) => !LOOKED_UP.test(l));
     if (webText !== undefined) {
       // A web answer: the app, not the model, decides which links are shown (src/links.ts).
-      // From every search of the run, the sites the answer names first.
-      const allowed = this.sources ? pickSources(text, webTexts) : [];
+      // From every search of the run, the pages of the facts the answer uses.
+      const allowed = this.sources ? sourcesFor(text, webTexts) : [];
       const g = this.sources ? guardLinks(clean(guardRawReply(text, allowed)), allowed) : { text, cited: [] };
-      const block = this.sources && (g.text || g.cited.length > 0) ? sourcesBlock(allowed) : '';
+      const block = this.sources && (g.text || g.cited.length > 0) ? sourcesBlock(allowed, MOST_SOURCES) : '';
       // A reminder set in the same turn is told by the reply's own words here too when they carry the stored time (real Telegram, 26 Dec:
       // "oven at 11:40 pm, done" and "Reminder set: Sat 26 Dec, 11:40 pm IST: check the oven" under one news answer).
       const shown = this.feel.poke && !fwd ? this.pokeTail(g.text, own) : tail;

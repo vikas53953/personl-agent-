@@ -10,6 +10,8 @@ import { findDirectives } from './agent/directives.js';
 
 /** At most this many links under a web answer. */
 export const MAX_SOURCES = 3;
+/** A web answer whose claims stand on more pages than MAX_SOURCES shows that many more, up to this. */
+export const MOST_SOURCES = 5;
 const MAX_URL_CHARS = 300;
 
 const LINK_CHARS = String.raw`[^\s<>"'` + '`' + String.raw`\\]`;
@@ -299,8 +301,8 @@ export function plainLinksIn(text: string): string[] {
 }
 
 /** The "Sources:" block under a web answer, or nothing when the reader gave no usable link. */
-export function sourcesBlock(allowed: readonly string[]): string {
-  const shown = allowed.slice(0, MAX_SOURCES);
+export function sourcesBlock(allowed: readonly string[], most: number = MAX_SOURCES): string {
+  const shown = allowed.slice(0, most);
   return shown.length === 0 ? '' : `Sources:\n${shown.join('\n')}`;
 }
 
@@ -379,6 +381,93 @@ export function pickSources(answer: string, readerTexts: readonly string[]): str
   return [...firsts, ...seconds];
 }
 
+/** A fact line of the reader: what it says and the page it came from. */
+const FACT_LINE = /^(.*?)\|\s*as of\b[^|]*\|([^|]*)$/i;
+const TIMES: Record<string, number> = { k: 1e3, m: 1e6, mn: 1e6, million: 1e6, b: 1e9, bn: 1e9, billion: 1e9, t: 1e12, trillion: 1e12, lakh: 1e5, crore: 1e7, cr: 1e7 };
+const FIGURE = /(?<![\p{L}\p{N}.:])([$\u20b9\u20ac\u00a3]?)(\d[\d,]*(?:\.\d+)?)\s?(%|percent\b|per cent\b|(?:million|billion|trillion|lakh|crore|mn|bn|cr|[kmbt])\b)?(?![\p{N}:])/giu;
+
+/** The figures of a text that say something: money, shares, and numbers of three digits or more. Days, clock times and years do not. */
+function figuresOf(text: string): number[] {
+  const out: number[] = [];
+  for (const [, money, digits, unit = ''] of text.matchAll(FIGURE)) {
+    const n = Number(digits!.replace(/,/g, ''));
+    const year = !money && !unit && !digits!.includes(',') && n >= 1900 && n <= 2100;
+    if (!Number.isFinite(n) || year || !(money || unit || digits!.includes('.') || n >= 100)) continue;
+    out.push(n * (TIMES[unit.toLowerCase()] ?? 1));
+  }
+  return out;
+}
+
+/** "about $49k" is the page's 48,900: a spoken figure may be rounded by a hundredth. */
+const sameFigure = (a: number, b: number): boolean => Math.abs(a - b) <= Math.max(Math.abs(a), Math.abs(b)) * 0.01;
+const contentWords = (text: string): Set<string> => new Set(text.toLowerCase().split(/[^\p{L}]+/u).filter((w) => [...w].length >= 5).map((w) => w.replace(/(?:ing|ed|es|s)$/, '')));
+
+/** The reader's fact lines that have a page of their own, a link that may be shown. */
+function factsOf(readerText: string): { text: string; url: string }[] {
+  return readerText.split('\n').flatMap((line) => {
+    const m = FACT_LINE.exec(line.replace(/\r$/, ''));
+    const link = m ? trimEnd([...m[2]!.matchAll(SCHEME_URL)][0]?.[0] ?? '') : '';
+    return m && link && isPlainLink(link) ? [{ text: m[1]!, url: link }] : [];
+  });
+}
+
+/**
+ * The reader's result without what no page is named for. In real Telegram on 26 Dec an answer said "one says inflows drove the rally,
+ * another says december saw about $1.7b of net outflows", and none of the pages linked under it said so. Above "Facts:" a sentence goes
+ * when a figure in it stands in no fact line with a page, or when it says that sources disagree while the facts are from one page only.
+ * Everything else stays as written, and a result with no such fact line is left alone.
+ */
+export function onlySourced(readerText: string): string {
+  const facts = factsOf(readerText);
+  const lines = readerText.split('\n');
+  const from = lines.findIndex((l) => /^[\s*_#>-]*facts\b[\s*_]*:/i.test(l));
+  if (facts.length === 0 || from <= 0) return readerText;
+  const known = facts.flatMap((f) => figuresOf(f.text));
+  const pages = new Set(facts.map((f) => f.url)).size;
+  const holds = (sentence: string): boolean =>
+    figuresOf(sentence).every((n) => known.some((k) => sameFigure(n, k))) &&
+    (pages > 1 || !/\b(?:disagree\w*|differ|conflict\w*|(?:one|another) (?:source |site |page )?says)\b/i.test(sentence));
+  const top = lines
+    .slice(0, from)
+    .map((l) => l.split(/(?<=[.!?;])\s+/).filter(holds).join(' '))
+    .filter((l, i) => l !== '' || lines[i]!.trim() === '');
+  return [...top, ...lines.slice(from)].join('\n');
+}
+
+/**
+ * The links under a web answer: the page of every fact the answer uses, then pickSources' own order up to MAX_SOURCES. A fact is used when
+ * the answer has one of its figures, or most of its longer words. A page is left out only when each fact it holds has another page shown,
+ * so a claim in the answer is never without its page. More than MAX_SOURCES are shown only when the answer's facts need them.
+ */
+export function sourcesFor(answer: string, readerTexts: readonly string[]): string[] {
+  const ranked = pickSources(answer, readerTexts);
+  const figures = figuresOf(answer);
+  const words = contentWords(answer);
+  const facts = readerTexts.flatMap(factsOf).filter((f) => ranked.includes(f.url));
+  const uses = (f: { text: string }): boolean => {
+    const own = [...contentWords(f.text)];
+    return figuresOf(f.text).some((n) => figures.some((a) => sameFigure(a, n))) || (own.length >= 2 && own.filter((w) => words.has(w)).length * 2 > own.length);
+  };
+  // What a page is needed for: each figure of the answer it holds, and each fact without a figure that the answer tells.
+  const needs = new Map<string, Set<string>>();
+  for (const f of facts.filter(uses)) {
+    const hit = figures.filter((a) => figuresOf(f.text).some((n) => sameFigure(a, n)));
+    const keys = hit.length > 0 ? hit.map(String) : [f.text];
+    needs.set(f.url, new Set([...(needs.get(f.url) ?? []), ...keys]));
+  }
+  const open = new Set([...needs.values()].flatMap((s) => [...s]));
+  const must: string[] = [];
+  while (open.size > 0 && must.length < MOST_SOURCES) {
+    const gain = (u: string): number => [...(needs.get(u) ?? [])].filter((k) => open.has(k)).length;
+    const best = ranked.reduce((a, b) => (gain(b) > gain(a) ? b : a));
+    if (gain(best) === 0) break;
+    must.push(best);
+    for (const k of needs.get(best)!) open.delete(k);
+  }
+  const fill = ranked.filter((u) => !must.includes(u)).slice(0, Math.max(0, MAX_SOURCES - must.length));
+  return ranked.filter((u) => must.includes(u) || fill.includes(u));
+}
+
 /** One named link in a message: `offset` and `length` count UTF-16 units, as chat apps do. */
 export interface NamedLink {
   offset: number;
@@ -394,7 +483,7 @@ export interface NamedLink {
  */
 export function namedSources(text: string): { text: string; links: NamedLink[] } | undefined {
   const rows = text.split('\n');
-  if (rows[0] !== 'Sources:' || rows.length < 2 || rows.length > MAX_SOURCES + 1) return undefined;
+  if (rows[0] !== 'Sources:' || rows.length < 2 || rows.length > MOST_SOURCES + 1) return undefined;
   const urls = rows.slice(1);
   if (!urls.every(isPlainLink)) return undefined;
   let out = 'Sources: ';
