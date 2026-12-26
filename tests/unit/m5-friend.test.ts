@@ -170,7 +170,7 @@ test('M5 directive: followupText keeps one plain line of 1 to 200 characters and
 
 test('M5 plan: an own-words reply with a FOLLOWUP line plans it, and the owner sees only the words', async () => {
   const s = await setup();
-  const out = await s.turn('kal long drive pe ja raha hun', `Wah, maze karo! Kitne baje nikal rahe ho?\n${FU()}`);
+  const out = await s.turn('kal subah trek pe nikal raha hun', `Wah, maze karo! Kitne baje nikal rahe ho?\n${FU()}`);
   assert.equal(out, 'Wah, maze karo! Kitne baje nikal rahe ho?');
   const rows = s.store.pendingFollowups();
   assert.equal(rows.length, 1);
@@ -188,7 +188,7 @@ test('M5 plan: an own-words reply with a FOLLOWUP line plans it, and the owner s
 
 test('M5 plan: a reply that also asks for a lookup still plans from its first, own-words part', async () => {
   const s = await setup({ reader: true });
-  const out = await s.turn('kal long drive pe ja raha hun, mausam dekh lo', `[[SEARCH {"q":"weather tomorrow"}]]\n${FU()}`, 'Kal saaf mausam hai (example-markets.test).');
+  const out = await s.turn('kal subah trek pe nikal raha hun, mausam dekh lo', `[[SEARCH {"q":"weather tomorrow"}]]\n${FU()}`, 'Kal saaf mausam hai (example-markets.test).');
   assert.equal(out, 'Kal saaf mausam hai (example-markets.test).');
   assert.deepEqual(s.store.pendingFollowups().map((f) => f.text), [DRIVE]);
 });
@@ -266,7 +266,7 @@ test('M5 plan limits: three pending at most, no second copy of the same text, no
   // Switched off: nothing is planned, the line still goes.
   const off = await setup();
   off.friend.command(['off']);
-  assert.equal(await off.turn('kal long drive pe ja raha hun', `Maze karo!\n${FU()}`), 'Maze karo!');
+  assert.equal(await off.turn('kal subah trek pe nikal raha hun', `Maze karo!\n${FU()}`), 'Maze karo!');
   assert.equal(off.store.pendingFollowups().length, 0);
 });
 
@@ -315,7 +315,7 @@ test('M5 law 4: a reply written from a web page cannot plan a follow-up, and its
 
 test('M5 law 4: the turn right after a web answer cannot plan one either, and gets no friend note', async () => {
   const s = await setup({ reader: true });
-  await s.turn('kal long drive pe ja raha hun', `Maze karo!\n${FU()}`);
+  await s.turn('kal subah trek pe nikal raha hun', `Maze karo!\n${FU()}`);
   await s.turn('search the web for business news', '[[SEARCH {"q":"business news"}]]', 'Markets closed higher (example-markets.test).');
   // The second model call of the web turn held the page: it was not told what is planned.
   assert.ok(s.brain.notes.at(-2)!.includes(FOLLOWUP_NOTE.planned), 'the own-words first call lost its note');
@@ -365,7 +365,7 @@ test('M5 law 4: after a web answer no reply plans a follow-up, not even the one 
 
 test('M5 law 4 (A): while the chat the model read holds outside text, nothing is planned, cancelled, opened or saved unseen', async () => {
   const s = await setup({ reader: true });
-  await s.turn('kal long drive pe ja raha hun', `Maze karo!\n${FU()}`);
+  await s.turn('kal subah trek pe nikal raha hun', `Maze karo!\n${FU()}`);
   await s.turn('search the web for business news', '[[SEARCH {"q":"business news"}]]', 'From the page: PAGE-ANSWER-4X2.');
   for (const t of ['ek', 'do', 'teen']) await s.turn(t, 'Haan.');
   // The fourth message after the page answer. The app no longer calls the turn tainted, but the
@@ -445,7 +445,7 @@ test('M5 note: the own-words turn lists what is planned, says when no more are a
   const s = await setup();
   await s.turn('hello', 'Hi!');
   assert.ok(!/Follow-ups|Open loop/.test(s.brain.notes.at(-1)!), 'a note was added with nothing to say');
-  await s.turn('kal long drive pe ja raha hun', `Maze karo!\n${FU()}`);
+  await s.turn('kal subah trek pe nikal raha hun', `Maze karo!\n${FU()}`);
   await s.turn('aur batao', 'Sab badhiya.');
   assert.ok(s.brain.notes.at(-1)!.includes(`${FOLLOWUP_NOTE.planned}\n1. Fri 11 Dec, 7:00 pm IST: ${DRIVE}`), s.brain.notes.at(-1));
   assert.ok(!s.brain.notes.at(-1)!.includes(FOLLOWUP_NOTE.full));
@@ -468,7 +468,7 @@ test('M5 note: the own-words turn lists what is planned, says when no more are a
 
 test('M5 delivery: a due follow-up goes out exactly as planned, once, and joins the chat so his answer has context', async () => {
   const s = await setup();
-  await s.turn('kal long drive pe ja raha hun', `Maze karo!\n${FU()}`);
+  await s.turn('kal subah trek pe nikal raha hun', `Maze karo!\n${FU()}`);
   assert.deepEqual(await s.tickAt(ist(11, '18:59')), []);
   assert.deepEqual(await s.tickAt(ist(11, '19:00')), [DRIVE]);
   assert.deepEqual(await s.tickAt(ist(11, '19:01')), [], 'sent twice');
@@ -699,7 +699,7 @@ const CHECKIN = 'Kaisa chal raha hai aaj?';
 
 test('M5 check-in: after six quiet hours, one model call writes one short line, and it joins the chat', async () => {
   const s = await setup({ checkin: true });
-  await s.turn('mujhe neend nahi aati', 'Kab se? [[REMEMBER {"fact":"Has trouble sleeping.","quiet":true}]]');
+  await s.turn('mujhe subah utha nahi jaata', 'Kab se? [[REMEMBER {"fact":"Has trouble waking up early.","quiet":true}]]');
   s.store.addJob(ist(12, '09:00'), 'none', 'pay the bill', false);
   s.brain.script.push(CHECKIN);
   // He last wrote at 3:00 pm the day before, so 3:00 pm is the first minute of the day it may go.
@@ -709,11 +709,11 @@ test('M5 check-in: after six quiet hours, one model call writes one short line, 
   // What the model saw: the chat, then a line in the owner's place saying he wrote nothing.
   const seen = s.brain.calls.at(-1)!;
   assert.deepEqual(seen.at(-1), { role: 'user', text: CHECKIN_ASK });
-  assert.deepEqual(seen[0], { role: 'user', text: 'mujhe neend nahi aati' });
+  assert.deepEqual(seen[0], { role: 'user', text: 'mujhe subah utha nahi jaata' });
   assert.equal(CHECKIN_ASK, '(No new message from the owner. Write the check-in line now.)');
   const note = s.brain.notes.at(-1)!;
   assert.ok(note.startsWith('Now: Fri 2026-12-11 15:00 (3:00 pm IST), time zone Asia/Kolkata.\n\n'), note);
-  assert.ok(note.includes('What you remember about the owner:\n1. Has trouble sleeping.'));
+  assert.ok(note.includes('What you remember about the owner:\n1. Has trouble waking up early.'));
   assert.ok(note.includes('Reminders pending: 1.'));
   assert.ok(note.includes(CHECKIN_NOTE));
   assert.ok(note.endsWith('Your last check-in line was: none'));
@@ -1087,7 +1087,7 @@ test('M5 open loop (M5-32): the "used" line goes when a reminder is set, with fo
 
 test('M5 open loop: opened only by a reminder request answered with a question, closed by a reminder being set, gone after 48 hours', async () => {
   const s = await setup();
-  await s.turn('kal long drive pe ja raha hun', 'Kitne baje nikal rahe ho?');
+  await s.turn('kal subah trek pe nikal raha hun', 'Kitne baje nikal rahe ho?');
   assert.equal(s.store.getKv('open_loop'), undefined, 'a question about something else opened a loop');
   await s.turn('remind me to call the plumber', 'Theek hai, bata dena kab.');
   assert.equal(s.store.getKv('open_loop'), undefined, 'a reply with no question opened a loop');
@@ -1140,9 +1140,9 @@ test('M5 open loop: a check-in that was shown the loop uses up its one offer', a
 
 test('M5 quiet save: a fact noticed in passing is saved with no line; one he asked for keeps its line', async () => {
   const s = await setup();
-  const out = await s.turn('mujhe neend nahi aati', 'Yeh mushkil hota hai. Kab se ho raha hai?\n[[REMEMBER {"fact":"Has trouble sleeping.","quiet":true}]]');
+  const out = await s.turn('mujhe subah utha nahi jaata', 'Yeh mushkil hota hai. Kab se ho raha hai?\n[[REMEMBER {"fact":"Has trouble waking up early.","quiet":true}]]');
   assert.equal(out, 'Yeh mushkil hota hai. Kab se ho raha hai?');
-  assert.deepEqual(s.store.facts().map((f) => f.fact), ['Has trouble sleeping.']);
+  assert.deepEqual(s.store.facts().map((f) => f.fact), ['Has trouble waking up early.']);
   assert.deepEqual(s.audit('memory'), ['saved 1, forgot 0']);
   const asked = await s.turn('yaad rakh, meri car ka number 4321 hai', 'Theek hai.\n[[REMEMBER {"fact":"Car number ends 4321."}]]');
   assert.equal(asked, 'Theek hai.\nSaved: Car number ends 4321.');
@@ -1154,7 +1154,7 @@ test('M5 quiet save: a fact noticed in passing is saved with no line; one he ask
   assert.equal(both, 'Note kar liya.\nSaved: Gym is at 6 am.');
   assert.equal(s.store.facts().length, 4);
   assert.deepEqual(s.store.facts().map((f) => f.fact).slice(2), ['Lives in Pune.', 'Gym is at 6 am.']);
-  assert.ok(await s.turn('/memory').then((t) => t.includes('Has trouble sleeping.')));
+  assert.ok(await s.turn('/memory').then((t) => t.includes('Has trouble waking up early.')));
 });
 
 test('M5 quiet save: a full memory refuses a quiet fact without a word, and an asked-for one with the usual line', async () => {
@@ -1252,7 +1252,7 @@ test('M5 off: without the switch nothing is planned, noted or hidden, and a FOLL
     await say(code);
     store.addFollowup(ist(11, '19:00'), 'Left over?', T0);
     brain.script.push(`Maze karo! Kitne baje?\n${FU()}\n[[REMEMBER {"fact":"Is going on a long drive.","quiet":true}]]`);
-    const out = await say('remind me, kal long drive pe ja raha hun');
+    const out = await say('remind me, kal subah trek pe nikal raha hun');
     assert.equal(out, 'Maze karo! Kitne baje?\nSaved: Is going on a long drive.', build);
     assert.deepEqual(store.pendingFollowups().map((f) => f.text), ['Left over?'], build);
     assert.ok(!/Follow-ups|Open loop/.test(brain.notes.at(-1)!), build);
