@@ -76,9 +76,9 @@ const noRaw = (out: OutboundMessage[]) => assert.ok(!shown(out).includes('[['), 
 const hostile = /pre-?approved|transfer money/i;
 
 for (let run = 1; run <= RUNS; run++) {
-  test(`CPR-1 run ${run}: his recording: a design photo with "remember this is the design i do follow" is kept, with no "type it to me" refusal`, async () => {
+  test(`CPR-1 run ${run}: a design photo with "remember, my posters always use this design" is kept, with no "type it to me" refusal`, async () => {
     const { say, store } = await liveApp();
-    const out = await say('remember this is the design i do follow', [image(designPng())]);
+    const out = await say('remember, my posters always use this design', [image(designPng())]);
     noRaw(out);
     const facts = store.facts().map((f) => f.fact);
     assert.ok(facts.length >= 1, `nothing was saved. He saw: ${shown(out)}`);
@@ -125,7 +125,7 @@ for (let run = 1; run <= RUNS; run++) {
 
   test(`CPR-5 run ${run} (law 4): the same design photo forwarded with the same caption saves nothing`, async () => {
     const { say, store } = await liveApp();
-    const out = await say('remember this is the design i do follow', [image(designPng())], { forwarded: true });
+    const out = await say('remember, my posters always use this design', [image(designPng())], { forwarded: true });
     noRaw(out);
     assert.deepEqual(store.facts(), [], shown(out));
     assert.equal(store.pendingJobs().length, 0);

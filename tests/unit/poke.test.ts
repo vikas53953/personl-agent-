@@ -243,8 +243,8 @@ test('P-8: saysTime is strict: one clock time in digits, the right half of the d
 test('P-8c: with the time it is now, a bare 12 hour time counts when it is the next one; a "not" on another line is about something else', () => {
   const at = (iso: string) => new Date(`${iso}:00+05:30`);
   // The two replies of the real chat of 25 Dec that got the time a second time.
-  assert.equal(saysTime('done, 5:25 pe phir se pani wala ping aayega', at('2026-12-25T17:25'), TZ, at('2026-12-25T17:23')), true);
-  assert.equal(saysTime('done, 11:50 pm, stretch time\nand after that you actually sleep, not "one last scroll"', at('2026-12-25T23:50'), TZ, at('2026-12-25T17:23')), true);
+  assert.equal(saysTime('ho gaya, 5:25 pe dobara paani yaad dila dunga', at('2026-12-25T17:25'), TZ, at('2026-12-25T17:23')), true);
+  assert.equal(saysTime('done, 11:50 pm, stretch time\nthen straight to bed, not "one more episode"', at('2026-12-25T23:50'), TZ, at('2026-12-25T17:23')), true);
   assert.equal(saysTime('done, 05:25', at('2026-12-25T17:25'), TZ, at('2026-12-25T17:23')), false, '05:25 is 24 hour writing');
   // The real run of 25 Dec on Opus 5.5.
   assert.equal(saysTime('done, 11:50 tonight', at('2026-12-25T23:50'), TZ, at('2026-12-25T10:00')), true);

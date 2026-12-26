@@ -152,7 +152,7 @@ test('A8: a POST form whose data the page filled itself (hidden fields, ready-fi
   const page = `<title>Review</title>
     <form action="https://shop.example/order/place" method="post">
       <input type="hidden" name="cart" value="77"><input type="hidden" name="amount" value="12500">
-      <label>Name <input name="name" value="Vikas M"></label><label>Address <input name="addr" value="12 MG Road, Pune"></label><label>Quantity <input name="qty" value="3"></label>
+      <label>Name <input name="name" value="Arjun M"></label><label>Address <input name="addr" value="12 MG Road, Pune"></label><label>Quantity <input name="qty" value="3"></label>
       <button type="submit">Continue</button>
     </form>
     <form action="https://shop.example/plan/upgrade" method="post">
