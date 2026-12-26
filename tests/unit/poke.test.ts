@@ -178,7 +178,7 @@ test('P-5c: a refused save still tells him: the "not saved" line is never hidden
 test('P-6: an answer right under its own message is not quoted; one he has written past is', async () => {
   const { app, hands, out } = await paired();
   hands.delays.push(80, 1);
-  hands.steps.push(async () => 'page is up');
+  hands.steps.push(async () => 'the page is there');
   hands.steps.push(async () => 'all good');
   const first = say('make me a page on rag');
   const second = say('u there?');
@@ -187,7 +187,7 @@ test('P-6: an answer right under its own message is not quoted; one he has writt
   const b = app.enqueue(second);
   await Promise.all([a, b]);
   const quick = out().find((m) => m.text === 'all good')!;
-  const late = out().find((m) => m.text === 'page is up')!;
+  const late = out().find((m) => m.text === 'the page is there')!;
   assert.equal(quick.replyTo, undefined, 'his newest message: the answer sits right under it');
   assert.equal(late.replyTo, first.messageId, 'he wrote again since: the late answer says which message it is for');
 });
@@ -195,7 +195,7 @@ test('P-6: an answer right under its own message is not quoted; one he has writt
 test('P-6b: with the look before M11 the same quick answer is quoted', async () => {
   const { app, hands, out } = await paired({ ...FEEL_ON, burstMs: 0, bubbleMs: 0 });
   hands.delays.push(80, 1);
-  hands.steps.push(async () => 'page is up');
+  hands.steps.push(async () => 'the page is there');
   hands.steps.push(async () => 'all good');
   const a = app.enqueue(say('make me a page on rag'));
   await new Promise((r) => setTimeout(r, 15));
