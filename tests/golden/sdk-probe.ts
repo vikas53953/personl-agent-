@@ -96,6 +96,8 @@ await allGone(10_000);
 console.log(`${way} | every process gone ${Date.now() - closing} ms after closing`);
 
 if (standIn) {
+  // Both ways must give the same number: every request more is his plan's usage for nothing.
+  console.log(`${way} | requests to the model: ${asked.length} for 3 messages`);
   const names = new Set(asked.flatMap((a) => (a.tools ?? []).map((t) => t.name)));
   const strange = [...names].filter((n) => !n.startsWith('mcp__hands__'));
   console.log(`${way} | tools offered: ${names.size}, not Jigri's: ${strange.join(', ') || 'none'}`);

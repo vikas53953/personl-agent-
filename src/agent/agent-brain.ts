@@ -201,6 +201,8 @@ export class AgentBrain implements HandsRunner, Brain {
         settingSources: ['project'],
         extraArgs: { 'disable-slash-commands': null },
         persistSession: false,
+        // Without a name the SDK way asks the model for one, two more requests with his message in them on every message.
+        title: 'chat',
         permissionPrompts: 'none',
         maxTurns: MAX_STEPS,
         effort,
