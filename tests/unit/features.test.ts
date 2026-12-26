@@ -353,7 +353,7 @@ test('law: the web reader can only search and fetch, and never gets a shell, fil
   for (const banned of ['--dangerously-skip-permissions', '--mcp-config', '--add-dir']) assert.ok(!args.includes(banned));
 });
 
-// Owner's live test, 11 Dec 2026 00:09 IST: "remind me in 5 minutes to drink water" was held until 7 am.
+// Found in the first live use: a one-off reminder set for a few minutes later, at night, was held until 7 am.
 test('F3-6: a one-off reminder he sets for tonight arrives on time, even in quiet hours', async () => {
   const { app, channel, brain, scheduler, clock } = await paired();
   await app.enqueue(msg(OWNER, '/brief off'));
