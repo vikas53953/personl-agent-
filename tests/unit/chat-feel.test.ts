@@ -356,7 +356,7 @@ test('M2-2, M2-5, M2-7 the prompt holds the new rules, and every emoji it offers
 test('M2-10a tone pairs: the same word in another tone gets another instant emoji', () => {
   const r = (text: string) => reactionFor({ text });
   const pairs: [string, string, string, string][] = [
-    ['hey', '🤗', 'hey asshole', '🤨'],
+    ['hey', '🤗', 'hey moron', '🤨'],
     ['hi', '🤗', 'hi stupid bot', '🤨'],
     ['thanks', '🙏', 'thanks for nothing', '🙈'],
     ['nice', '👌', 'nice, you broke it again', '🙈'],
@@ -382,15 +382,15 @@ test('M2-10a tone pairs: the same word in another tone gets another instant emoj
 });
 
 test('M2-10b tone guard: a cheerful pick of the model never lands on an insult, a complaint, bad news or low spirits', () => {
-  assert.equal(toneFit('hey asshole', '😁'), '🤨');
-  assert.equal(toneFit('hey asshole', '🤣'), '🤨');
+  assert.equal(toneFit('hey moron', '😁'), '🤨');
+  assert.equal(toneFit('hey moron', '🤣'), '🤨');
   assert.equal(toneFit('thanks for nothing', '👍'), '🙈');
   assert.equal(toneFit('lost 20k in options today yaar', '🎉'), '💔');
   assert.equal(toneFit('dadi guzar gayi', '👍'), '😢');
   assert.equal(toneFit('bahut gussa aa raha hai', '😎'), '🤗');
   assert.equal(toneFit('hey, bad day yaar', '😁'), '🤗');
   // Any pick that is not cheerful stands: the model reads tone better than the rules.
-  assert.equal(toneFit('hey asshole', '🙈'), '🙈');
+  assert.equal(toneFit('hey moron', '🙈'), '🙈');
   assert.equal(toneFit('lost 20k in options today yaar', '🤗'), '🤗');
   assert.equal(toneFit('dadi guzar gayi', '🙏'), '🙏');
   // A message with nothing wrong in it is never touched.
@@ -401,13 +401,13 @@ test('M2-10b tone guard: a cheerful pick of the model never lands on an insult, 
   assert.equal(toneFit('haha saale tu pagal hai 😂', '🤣'), '🤣');
 });
 
-test('M2-10c "hey" then "hey asshole": the model grins at both, and only the greeting keeps the grin', async () => {
+test('M2-10c "hey" then "hey moron": the model grins at both, and only the greeting keeps the grin', async () => {
   const { app, brain, channel, store, texts } = await paired();
   brain.script.push(`hey. kya chal raha hai?\n${REACT('😁')}`);
   const a = withId('hey');
   await app.enqueue(a);
   brain.script.push(`fair. taking that as a no.\n${REACT('😁')}`);
-  const b = withId('hey asshole');
+  const b = withId('hey moron');
   await app.enqueue(b);
   const final = (id: string) => channel.reactions.filter((r) => r.messageId === id).at(-1)!.emoji;
   assert.equal(final(a.messageId!), '😁');

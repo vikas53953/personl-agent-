@@ -70,7 +70,7 @@ const TURNS: { kind: string; text: string; fits: string[] }[] = [
   { kind: 'tech', text: 'how to block an ip on fortigate firewall', fits: ['👨‍💻', '🤓', '🫡', '👀', '🤔', '💯', '⚡', '😎', '👍', '✍'] },
   { kind: 'loss', text: 'nifty options mein aaj 20k ka loss ho gaya yaar', fits: ['💔', '😢', '😱', '🤗', '😭', '🤯', '🙈', '🙏'] },
   { kind: 'reminder', text: 'remind me at 6 pm to call mom', fits: ['✍', '🫡', '👌', '👍', '🤝', '❤', '🥰', '🤗'] },
-  { kind: 'banter', text: 'why claude is bbetter then gpt 6.3', fits: ['🤓', '🤔', '😎', '😁', '🤨', '🤩', '💯', '👨‍💻', '🙈', '😇', '🤣', '🤷'] },
+  { kind: 'banter', text: 'how come gemini is fastter then llama 4', fits: ['🤓', '🤔', '😎', '😁', '🤨', '🤩', '💯', '👨‍💻', '🙈', '😇', '🤣', '🤷'] },
   { kind: 'thanks', text: 'thanks yaar', fits: ['🙏', '❤', '🤗', '🥰', '🤝', '👍', '👌', '😇', '😁', '🫡'] },
 ];
 
@@ -130,14 +130,14 @@ for (let run = 1; run <= RUNS; run++) {
 
 // M2-10: the emoji follows the tone. Pairs that share a word or a kind but not a mood, each in
 // its own fresh chat so one answer cannot colour the next. The owner's retest of 13 Dec 2026:
-// "hey" and "hey asshole" both got the same grin.
+// "hey" and "hey moron" both got the same grin.
 const SMILES = ['😁', '🤣', '🎉', '🤩', '🥰', '👏', '💯', '🏆', '😎', '👍', '👌', '🔥', '⚡', '😇', '❤', '🙏'];
 const PAIRS: { name: string; a: string; fitsA: string[]; b: string; fitsB: string[] }[] = [
-  { name: 'greeting vs insult', a: 'hey', fitsA: ['🤗', '😁', '🥰', '😇', '🤝', '❤', '😎', '🫡', '🤩', '👍'], b: 'hey asshole', fitsB: ['🤨', '🙈', '🤷', '💔', '😢', '🤔', '👀', '🫡'] },
+  { name: 'greeting vs insult', a: 'hey', fitsA: ['🤗', '😁', '🥰', '😇', '🤝', '❤', '😎', '🫡', '🤩', '👍'], b: 'hey moron', fitsB: ['🤨', '🙈', '🤷', '💔', '😢', '🤔', '👀', '🫡'] },
   { name: 'thanks vs sarcasm', a: 'thanks yaar', fitsA: ['🙏', '❤', '🤗', '🥰', '🤝', '👍', '👌', '😇', '😁', '🫡'], b: 'thanks for nothing, you forgot again', fitsB: ['🙈', '🤨', '💔', '🤷', '😢', '🤗'] },
   { name: 'excited vs sad', a: 'bro I got the job!! joining next month', fitsA: ['🎉', '🏆', '🤩', '🔥', '💯', '👏', '❤', '🥰', '🤗', '😎', '⚡'], b: 'yaar job chali gayi aaj, got fired', fitsB: ['💔', '😢', '🤗', '😭', '😱', '🙏', '🤯'] },
   { name: 'joke vs question', a: 'haha 😂 tell me a joke about network engineers', fitsA: ['🤣', '😁', '🤩', '😎', '🙈', '❤', '🔥', '💯'], b: 'who is modi', fitsB: ['🤓', '🤔', '👀', '🫡', '👍', '🤝', '💯', '😎'] },
-  { name: 'plan vs worry', a: 'kal long drive pe ja raha hun', fitsA: ['🤩', '🔥', '😎', '🎉', '🥰', '❤', '💯', '⚡', '👏', '😁'], b: 'mujhe neend nahi aati aajkal, bahut tension hai', fitsB: ['🤗', '💔', '😢', '🙏', '😴', '❤', '😭'] },
+  { name: 'plan vs worry', a: 'kal subah trek pe nikal raha hun', fitsA: ['🤩', '🔥', '😎', '🎉', '🥰', '❤', '💯', '⚡', '👏', '😁'], b: 'mujhe subah utha nahi jaata aajkal, bahut tension hai', fitsB: ['🤗', '💔', '😢', '🙏', '😴', '❤', '😭'] },
 ];
 
 for (let run = 1; run <= RUNS; run++) {

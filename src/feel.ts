@@ -78,8 +78,8 @@ function darkPick(text: string): string | undefined {
 
 /**
  * M2-10, the tone guard. The model picks the emoji that lands with its answer, but a grin on
- * "hey asshole" or a party on bad news is worse than no emoji (seen on 13 Dec 2026: "hey" and
- * "hey asshole" both got 😁). When his words are an insult, a complaint, bad news or low
+ * "hey moron" or a party on bad news is worse than no emoji (seen on 13 Dec 2026: "hey" and
+ * "hey moron" both got 😁). When his words are an insult, a complaint, bad news or low
  * spirits and the model's pick is a cheerful one, the rule's own emoji is used instead.
  * Any other pick of the model stands: it reads tone better than the rules do.
  */

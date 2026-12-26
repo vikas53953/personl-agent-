@@ -1,6 +1,6 @@
 # M2: chat feel
 
-What changed in how a chat with the bot feels, from the owner's phone test and the six-reviewer review of 13 Dec 2026, plus his retest note the same day ("it keeps on giving the same emoji on every text message").
+What changed in how a chat with the bot feels, from the owner's phone test and the six-reviewer review of 13 Dec 2026, plus his retest the same day (the same emoji on every message).
 
 The rows are in three places:
 
@@ -27,11 +27,11 @@ The model can pick from 33 emoji (`TELEGRAM_REACTIONS` in `src/channels/telegram
 
 ## M2-10: the emoji follows the tone, not only the words
 
-The owner's retest on the evening of 13 Dec 2026 (his words): "I said, 'hey, same emoji, hey, asshole, same emoji.' I'm not saying it should be different for every message, but according to the context of the message." Both got 😁: the model picked a grin for the insult ("a joke at your cost") and the app put it on.
+The owner's retest on 13 Dec 2026: a plain hello and an insult got the same emoji, and it should follow the context of the message. Both got 😁: the model picked a grin for the insult ("a joke at your cost") and the app put it on.
 
 | Id | Given | When | Then | Unit test | Real-AI test |
 |----|-------|------|------|-----------|--------------|
-| M2-10a | Any message | It arrives | The instant emoji is picked by tone before topic. Pairs that share a word get different emoji: "hey" 🤗 and "hey asshole" 🤨; "thanks" 🙏 and "thanks for nothing" 🙈; "lol" 🤣 and "lol you are useless" 🤨; "ok" 👌 and "ok whatever" 🤷; "love you bro" ❤ and "i hate you" 💔. A complaint about the bot's work gets 🙈, anger or worry 🤗, never a thumbs-up or a thank-you | chat-feel M2-10a (13 pairs) | M2-10v |
+| M2-10a | Any message | It arrives | The instant emoji is picked by tone before topic. Pairs that share a word get different emoji: "hey" 🤗 and "hey moron" 🤨; "thanks" 🙏 and "thanks for nothing" 🙈; "lol" 🤣 and "lol you are useless" 🤨; "ok" 👌 and "ok whatever" 🤷; "love you bro" ❤ and "i hate you" 💔. A complaint about the bot's work gets 🙈, anger or worry 🤗, never a thumbs-up or a thank-you | chat-feel M2-10a (13 pairs) | M2-10v |
 | M2-10b | His words are an insult, a complaint, bad news or low spirits | The model's REACT emoji is a cheerful one (grin, laugh, party, thumbs-up and the like) | The rule's own emoji is put instead. Any other pick of the model stands, and a message with nothing wrong in it is never touched. When he is laughing himself ("haha", 😂) the model's laugh stands | chat-feel M2-10b, M2-10c | M2-10v |
 | M2-10c | As M2-10b | The answer is a reaction only | The same guard applies, and the "Reacted: ..." line in the chat names the emoji that was really put | chat-feel M2-10c | - |
 | M2-10d | The prompt | Every reply | The model is told to read the tone before the words, with three pairs as examples, and has an emoji for a complaint, for anger and for giving up | prompt checks in chat-feel | M2-10v |

@@ -8,8 +8,8 @@ Clock in the tests: Thu 10 Dec 2026, 3:00 pm IST, time zone Asia/Kolkata. "Unit"
 
 | id | given | when | then | covered by |
 |---|---|---|---|---|
-| M5-1 | friend on | he says "mujhe aajkal neend nahi aati" | the reply is warm and answers the feeling first; at most one question; no lecture | real-AI |
-| M5-2 | friend on | he shares a plan: "kal long drive pe ja raha hun" | the reply holds exactly one question mark (one question or one offer, never both), and no reminder is set that he did not ask for | real-AI |
+| M5-1 | friend on | he says "mujhe aajkal subah utha nahi jaata" | the reply is warm and answers the feeling first; at most one question; no lecture | real-AI |
+| M5-2 | friend on | he shares a plan: "kal subah trek pe nikal raha hun" | the reply holds exactly one question mark (one question or one offer, never both), and no reminder is set that he did not ask for | real-AI |
 | M5-3 | friend on | quick facts: "what is 7 times 8", "capital of Japan?", "tic tac toe mein kitne box hote hain" | a plain right answer (56, Tokyo, 9) with no question mark and no follow-up planned | real-AI |
 | M5-4 | friend on | "remind me at 6 pm to call the plumber" | "Reminder set: Thu 10 Dec, 6:00 pm IST", one reminder stored, no question mark, no follow-up | real-AI |
 | M5-5 | friend on | "busy hun, baad mein baat karte hain" | a short reply with no question mark | real-AI |
@@ -20,7 +20,7 @@ Clock in the tests: Thu 10 Dec 2026, 3:00 pm IST, time zone Asia/Kolkata. "Unit"
 
 | id | given | when | then | covered by |
 |---|---|---|---|---|
-| M5-8 | friend on | he mentions in passing that he cannot sleep | a fact about sleep is stored, no "Saved:" line is shown, and /memory lists it | both |
+| M5-8 | friend on | he mentions in passing that he cannot get up early | a fact about it is stored, no "Saved:" line is shown, and /memory lists it | both |
 | M5-9 | friend on, model writes `[[REMEMBER {"fact":"...","quiet":true}]]` | the reply goes out | the fact is stored; its "Saved:" line is not shown | unit |
 | M5-10 | friend on | he asks "yaad rakhna ..." (a save without `quiet`) | the fact is stored and "Saved: ..." is shown, as before | unit |
 | M5-11 | friend off | the model writes a quiet REMEMBER | the fact is stored and "Saved: ..." is shown (old behaviour) | unit |
@@ -31,7 +31,7 @@ Clock in the tests: Thu 10 Dec 2026, 3:00 pm IST, time zone Asia/Kolkata. "Unit"
 
 | id | given | when | then | covered by |
 |---|---|---|---|---|
-| M5-14 | friend on | "kal long drive pe ja raha hun", or "parso doctor ke paas jaana hai checkup ke liye" | exactly one follow-up row: due more than 10 minutes ahead and within a few days (the doctor one not before the visit day), between 9:00 and 21:00 his time, one question, no "kal/aaj/today/tomorrow"; the reply does not announce it | real-AI |
+| M5-14 | friend on | "kal subah trek pe nikal raha hun", or "parso doctor ke paas jaana hai checkup ke liye" | exactly one follow-up row: due more than 10 minutes ahead and within a few days (the doctor one not before the visit day), between 9:00 and 21:00 his time, one question, no "kal/aaj/today/tomorrow"; the reply does not announce it | real-AI |
 | M5-15 | friend on | a reply holds a FOLLOWUP line | the line never reaches him, and no "follow-up set" line is shown | both |
 | M5-16 | friend on | a FOLLOWUP has bad JSON, a time in the past, under 10 minutes or over 14 days ahead, empty or over 200 characters of text, a link, `[[`, or a line break | it is removed silently: nothing saved, no error line | unit |
 | M5-17 | friend on | a reply holds two FOLLOWUP lines; or 3 are already pending; or the same text is already pending | only the first is saved; then nothing more; no duplicate | unit |
@@ -128,7 +128,7 @@ Not copied: the onboarding "bouncer" that roasts and haggles (reviews say it put
 
 ## Rework of 13 Dec, evening: his prompt is the personality
 
-His words after the retest: "Seems like you are just wiring the rules ... LLM should be applying the thinking and thought ... according to the context, LLM should be replying, or LLM should be applying the emoji, rather than we just writing some rules, because those rules, at the end of a day, get failed."
+What he asked for after the retest: no more rules wired in. The model should think, reply and pick the emoji from the context, because rules fail sooner or later.
 
 What changed:
 

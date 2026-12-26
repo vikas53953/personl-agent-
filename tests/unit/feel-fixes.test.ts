@@ -50,7 +50,7 @@ test('reaction: the emoji fits the message, in English, Hinglish and Punjabi', (
   assert.equal(r('thanks yaar'), '🙏');
   assert.equal(r('aaj Delhi ka mausam kaisa hai'), '👀');
   assert.equal(r("search the web for today's top business news"), '👀');
-  assert.equal(r('mujhe neend nahi aati, koi tips do'), '🤗');
+  assert.equal(r('kal se bukhar hai, koi tips do'), '🤗');
   assert.equal(r('give me three tips for a long drive'), '🤔');
   assert.equal(r('got promotion today'), '🎉');
   assert.equal(r('Wait 2 minutes. Do not reply.'), '🫡');
