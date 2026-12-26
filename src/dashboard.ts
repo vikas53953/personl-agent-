@@ -12,6 +12,7 @@ import { allDayLine, UNREAD_QUERY } from './google/brief.js';
 import { listMail, mailText, type Mail } from './google/gmail.js';
 import { eventsText, listEvents, type CalEvent } from './google/calendar.js';
 import { newsTopics, readWaited, type Waited } from './poll.js';
+import { dueToday } from './reminders.js';
 import { formatTime, formatWhen, localIso, wall } from './time.js';
 
 /**
@@ -80,7 +81,11 @@ export interface DueDay {
 interface Parts {
   chat: string[];
   reminders: string[];
+  /** How many of them come today. One for another day is told beside the rest, but is no reason for a brief. */
+  today: number;
   waited: Waited[];
+  /** Questions that come another time: named to the model only so that it does not ask them now as well. */
+  later: string[];
   days: string[];
   armed: string[];
   fired: string[];
@@ -130,15 +135,18 @@ export class Dashboard {
     }
   }
 
-  /** Undefined: there is nothing to tell him this morning, so nothing is sent. */
-  async compose(signal?: AbortSignal): Promise<Dash | undefined> {
+  /**
+   * Undefined: there is nothing to tell him this morning, so nothing is sent.
+   * `onDemand`: he sent /brief. The questions held for the morning stay there: asked here too, he would get them twice.
+   */
+  async compose(signal?: AbortSignal, onDemand = false): Promise<Dash | undefined> {
     const ctl = new AbortController();
     const onAbort = () => ctl.abort();
     signal?.addEventListener('abort', onAbort);
     this.running.add(ctl);
     try {
       const now = this.now();
-      const parts = await this.gather(now, ctl.signal);
+      const parts = await this.gather(now, ctl.signal, onDemand);
       if (isEmpty(parts)) {
         this.store.audit('job', 'brief: nothing to tell, none sent');
         return undefined;
@@ -149,7 +157,7 @@ export class Dashboard {
         return made;
       } catch (e) {
         this.store.audit('error', `brief: model not used (${e instanceof Error ? e.name : 'error'}), plain one sent`);
-        const text = this.plain(parts);
+        const text = onlyChat(parts) ? '' : this.plain(parts);
         // Nothing the app can say in its own words: silence, never an empty line.
         if (!text) return undefined;
         return { caption: text.slice(0, CAPTION_MAX), text, how: 'plain' };
@@ -160,7 +168,7 @@ export class Dashboard {
     }
   }
 
-  private async gather(now: Date, signal: AbortSignal): Promise<Parts> {
+  private async gather(now: Date, signal: AbortSignal, onDemand: boolean): Promise<Parts> {
     const since = this.since(now);
     const shown = this.opts.shown ?? ((s: string) => s);
     const traps = this.opts.traps;
@@ -173,7 +181,9 @@ export class Dashboard {
     } catch {
       this.store.audit('error', 'brief: his days could not be read, left out today');
     }
-    this.told = days;
+    if (!onDemand) this.told = days;
+    const jobs = this.store.pendingJobs();
+    const held = readWaited(this.store, now);
 
     const [news, google, weather] = await Promise.all([
       Promise.all(topics.map((t) => this.read(`${t} latest news today`, NEWS_CHARS, signal).then((text) => ({ topic: t, text })))),
@@ -187,8 +197,10 @@ export class Dashboard {
         .messagesSince(since, CHAT_MAX)
         .filter((m) => !(m.role === 'assistant' && m.text.startsWith(BRIEF_MARK)))
         .map((m) => `${formatTime(m.at, this.tz)} ${m.role === 'user' ? 'he' : 'you'}: ${m.tainted ? '(text from a web page, mail, photo, file or forward; not shown)' : m.text.replace(/\s+/g, ' ').slice(0, CHAT_LINE)}`),
-      reminders: this.store.pendingJobs().slice(0, 12).map((j) => `${formatWhen(j.dueAt, this.tz)}${j.repeat === 'none' ? '' : ` (${j.repeat})`}: ${j.outside ? '(a reminder set from a card)' : j.text}`),
-      waited: readWaited(this.store, now),
+      reminders: jobs.slice(0, 12).map((j) => `${formatWhen(j.dueAt, this.tz)}${j.repeat === 'none' ? '' : ` (${j.repeat})`}: ${j.outside ? '(a reminder set from a card)' : j.text}`),
+      today: dueToday(jobs, now, this.tz).length,
+      waited: onDemand ? [] : held,
+      later: [...(onDemand ? held.map((w) => `in his next morning brief: ${w.text}`) : []), ...this.store.pendingFollowups().map((f) => `after ${formatWhen(f.dueAt, this.tz)}: ${f.text}`)],
       days: days.map((d) => d.line.replace(/\s+/g, ' ').slice(0, 200)),
       armed: (traps?.armed() ?? []).map((t) => `${shown(t.symbol)} ${t.side === 'below' ? 'below' : t.side === 'above' ? 'above' : 'crossing'} ${showPrice(t.level)}${t.lastPrice !== undefined ? `, live price ${showPrice(t.lastPrice)}${t.lastAt ? ` read at ${formatTime(new Date(t.lastAt), this.tz)}` : ''}` : ''}${blindIds.has(t.id) ? ' (BLIND: no live price right now)' : ''}`),
       fired: (traps?.firedSince(since) ?? []).map((t) => `${shown(t.symbol)} ${t.side} ${showPrice(t.level)} fired ${formatWhen(new Date(t.firedAt ?? 0), this.tz)} at ${showPrice(t.firedPrice ?? 0)}`),
@@ -292,7 +304,8 @@ export class Dashboard {
     block('Price traps that FIRED since the last brief (he was told at that moment):', p.fired);
     block('Price traps still armed (the price beside each is the app\'s own live read, the same one that fires the trap: where a figure in the news below differs, the live read is the newer one, so never call it wrong on the strength of the news):', p.armed);
     block('His reminders that are still to come:', p.reminders);
-    block('Things you had planned to ask him and held back for this brief (ask them here, in your own words, at most two):', p.waited.map((w) => w.text));
+    block('Things you had planned to ask him and held back for this brief (ask each of them here once, in your own words; leave out one that the chat above shows he has already answered or called off):', p.waited.map((w) => w.text));
+    block('Questions kept for another time (they are asked then, so do not ask them or how it went in this brief; what is still to come today may be named):', p.later);
 
     const outside: string[] = [];
     if (p.events) outside.push(`<calendar>\n${escapeTags(eventsText(p.events, this.tz))}\n</calendar>`);
@@ -322,7 +335,7 @@ Build the brief from these parts, in this order, and LEAVE OUT every part that h
 6. News he follows: per topic the one or two things that matter today, with numbers where the results give them.
 7. Weather in one clause (only when it was read).
 
-${onlyChat(p) ? `The chat is all there is for this brief. When it holds nothing he would want brought back to him this morning (a hello, small talk, or him setting or changing this brief), there is no brief today: answer with the one word NOTHING. Never make a brief that says his day is empty.
+${onlyChat(p) ? `${p.reminders.length ? 'The chat and reminders for later days are' : 'The chat is'} all there is for this brief. When the chat holds nothing he would want brought back to him this morning (a hello, small talk, or him setting or changing this brief), there is no brief today: answer with the one word NOTHING. Never make a brief that says his day is empty.
 
 Otherwise answer` : 'Answer'} in exactly this shape and nothing outside it:
 <caption>Two short lines in your own voice, as you text him: the one or two things that matter most this morning. No "good morning" filler. Under 200 characters.</caption>
@@ -337,9 +350,9 @@ function isEmpty(p: Parts): boolean {
   return p.chat.length === 0 && onlyChat(p);
 }
 
-/** Nothing for the brief but, at most, what was said in the chat. */
+/** Nothing for the brief but, at most, what was said in the chat and reminders for later days (his word of 18 Dec: no brief with nothing in it). */
 function onlyChat(p: Parts): boolean {
-  return p.reminders.length === 0 && p.waited.length === 0 && p.days.length === 0 && p.armed.length === 0 && p.fired.length === 0 && p.news.length === 0 && !p.events?.length && !p.mails?.length && !p.weather;
+  return p.today === 0 && p.waited.length === 0 && p.days.length === 0 && p.armed.length === 0 && p.fired.length === 0 && p.news.length === 0 && !p.events?.length && !p.mails?.length && !p.weather;
 }
 
 /** Runs fn with a signal that aborts after ms, or when `outer` does, and gives up at that time even if fn ignores the signal. */

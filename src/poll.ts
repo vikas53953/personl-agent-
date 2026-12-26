@@ -39,6 +39,15 @@ export function clearWaited(store: Store, upTo: Date): void {
   store.setKv(KEY, JSON.stringify(left));
 }
 
+/** Held lines that are no longer to be asked: he has told how it went, had the matter forgotten, or switched follow-ups off. Says how many went. */
+export function dropWaited(store: Store, now: Date, gone: (w: Waited) => boolean): number {
+  const all = readWaited(store, now);
+  const left = all.filter((w) => !gone(w));
+  if (left.length === all.length) return 0;
+  store.setKv(KEY, JSON.stringify(left));
+  return all.length - left.length;
+}
+
 const PASSES = 3;
 const SMALL = new Set('the and you your did how was were are for that this with what when which has have had from now not but out get got its hai tha thi kya aur kaisi kaisa kaise raha rahi rahe gaya gayi'.split(' '));
 const words = (text: string): string[] => (text.toLowerCase().match(/[\p{L}\p{M}\p{N}]{3,}/gu) ?? []).filter((w) => !SMALL.has(w));

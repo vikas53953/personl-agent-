@@ -8,7 +8,7 @@ import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubble
 import { Burst } from './burst.js';
 import { StatusLine, type StepOptions } from './status-line.js';
 import { STOP_SAYS_NO_TEXT, looksLikeStop, saysStopped, stopSays, withoutStillGoing } from './stop-says.js';
-import { MOST_SOURCES, guardLinks, guardRawReply, onlySourced, readerLinks, sourcesBlock, sourcesFor } from './links.js';
+import { MOST_SOURCES, guardLinks, guardRawReply, onlySourced, readerLinks, sourcesBlock, sourcesFor, holdLinks } from './links.js';
 import { unevenRow } from './csv-look.js';
 import { sentRow, sentSays, waitNote } from './job-notes.js';
 import { aboutKey, ReminderTaps } from './reminder-taps.js';
@@ -122,6 +122,7 @@ export const TEXT = {
   wrongCode: 'That code is not right. Try again.',
   locked: 'Too many wrong codes. Pairing is locked for 15 minutes.',
   working: 'Still working on it.',
+  sameBrief: 'Same as just above, you asked twice.',
   brainRetry: "I'm having trouble reaching my brain, trying again.",
   brainDown: "I can't reach my brain right now. Please try again in a minute. Your reminders still work.",
   stopped: 'Stopped. Nothing is running now.',
@@ -462,13 +463,14 @@ const ERRAND_STOP_MS = 15_000;
 export const DRAFT_MIN_CHARS = 80;
 /** M11, live writing: at least this long between two updates of the preview. */
 export const DRAFT_EVERY_MS = 1000;
-/** M11, live writing: the words so far as he may see them: no control lines of the app, no block tags, no bold marks, no half-written tag at the end. */
+/** M11, live writing: the words so far as he may see them: no control lines of the app, no links, no block tags, no bold marks, no half-written tag at the end. */
 export function draftText(soFar: string): string {
-  return soFar
+  const words = soFar
     .replace(/\[\[[^\n]*/g, '') // a control line runs to the end of its line
     .replace(/\[$/, '')
     .replace(/<\/?block>/gi, '\n')
-    .replace(/<\/?[a-z]*$/i, '')
+    .replace(/<\/?[a-z]*$/i, '');
+  return holdLinks(words) // which links he may tap is decided on the finished answer
     .split('\n')
     .map(plain)
     .join('\n')
@@ -830,6 +832,8 @@ export class App {
   private readonly arrivedAt = new WeakMap<InboundMessage, number>();
   /** Bubbles: the replies going out in several messages now; /stop waits for them and cuts their pauses. */
   private bubblings = new Set<Promise<void>>();
+  /** Live writing: previews on their way to the chat app. /stop lets them land first, so its own message takes them away. */
+  private previewing = new Set<Promise<void>>();
   /** Counts the owner's messages as they arrive, so a reply going out in parts can tell that he wrote in between. */
   private ownerSeq = 0;
   /** Emoji picks still running, so /stop can end them. */
@@ -1110,7 +1114,7 @@ export class App {
       void this.appCards?.stopAll().catch(() => undefined);
       return this.approvals
         .stopAll()
-        .then(() => Promise.all([...this.bubblings]))
+        .then(() => Promise.all([...this.bubblings, ...(this.previewing.size > 0 ? [Promise.race([Promise.all(this.previewing), new Promise<void>((go) => setTimeout(go, 1500).unref())])] : [])]))
         // An errand says itself that it stopped and that nothing was sent. With nothing else halted, "Stopped. Nothing is
         // running now." under it would say the same thing again.
         .then(() => (errandStopped ? errandStopped.then(() => (errandOnly ? undefined : this.send(m, stopped))) : this.send(m, stopped)))
@@ -4051,21 +4055,38 @@ export class App {
     }
     if (this.earlyCheck && checkable) void askOwn();
 
-    // M11, live writing: a longer answer shows in the chat while it is written. Only words written from his own lines:
-    // never once text he did not type is in view, and never the app's control lines. It is a preview; the answer is sent as always.
+    // M11, live writing: a longer answer shows in the chat while it is written, also after news, a look-up, a photo or a file (Vikas, 26 Dec
+    // 2026: "if theirs shows it while it writes, ours should too"). It is a preview; the answer is checked and sent as always. So what those
+    // checks could still take out is not shown early: the app's control lines, every link, and words about other work that may just have been
+    // stopped. A message he forwarded is still answered without a preview, and so is an ask to erase, whose words are checked against what was erased.
     // One preview bubble per message of his. A block of text that a tool call follows was not the answer: the bubble then shows
     // "..." until the answer is written into it or sent. Telegram takes a preview away by itself after 30 seconds or when a message is sent.
     const draftId = (Date.now() % 2_000_000_000) + 1;
     let drafted = 0;
     let draftAt = 0;
     let shown = false;
+    /** For the log: how many previews the chat app took, how many it did not, and when the first one went out. */
+    const drafts = { sent: 0, not: 0, first: 0 };
+    const maySayStillGoing = others.length > 0 || shownErrand !== undefined;
     /** The preview calls, one after the other, so an older one cannot land on a newer one or on the answer. */
     let drafting: Promise<void> = Promise.resolve();
     const preview = (text: string): void => {
-      drafting = drafting.then(() => this.channel.draft!(m.senderId, draftId, text, m.channel)).catch(() => undefined);
+      drafting = drafting
+        .then(async () => {
+          // One that waited behind another is not sent any more once the run is over or he said stop.
+          if (stopped()) return;
+          const took = await this.channel.draft!(m.senderId, draftId, text, m.channel);
+          if (took === false) return void drafts.not++;
+          drafts.first ||= Date.now();
+          drafts.sent++;
+        })
+        .catch(() => void drafts.not++);
+      const now = drafting;
+      this.previewing.add(now);
+      void now.then(() => this.previewing.delete(now));
     };
     const onDraft =
-      this.feel.liveWriting && this.channel.draft && m.channel === 'telegram' && !fwd && media === undefined
+      this.feel.liveWriting && this.channel.draft && m.channel === 'telegram' && !fwd && !asksToEraseIt(meant)
         ? (soFar: string): void => {
             if (soFar === '') {
               // A new block begins: the count starts over, and words already shown give way.
@@ -4074,10 +4095,11 @@ export class App {
               shown = false;
               return;
             }
-            if (!open || stopped() || outside || fromUntrusted) return;
-            const text = draftText(soFar);
-            if (text.length < DRAFT_MIN_CHARS || text.length <= drafted || Date.now() - draftAt < DRAFT_EVERY_MS) return;
-            if (this.historyTainted()) return;
+            if (!open || stopped() || Date.now() - draftAt < DRAFT_EVERY_MS) return;
+            let text = draftText(soFar);
+            // Beside other work only whole sentences are shown, without those that call it still going on: it may be stopped while he reads.
+            if (maySayStillGoing) text = withoutStillGoing(text.slice(0, Math.max(text.lastIndexOf('\n'), ...['. ', '! ', '? '].map((end) => text.lastIndexOf(end) + 1), 0)), true);
+            if (text.length < DRAFT_MIN_CHARS || text.length <= drafted) return;
             drafted = text.length;
             draftAt = Date.now();
             shown = true;
@@ -4170,6 +4192,7 @@ export class App {
     open = false;
     // M11: a preview still on its way lands before the answer, never after it. Not waited for long.
     if (onText) await Promise.race([drafting, new Promise<void>((r) => setTimeout(r, 1500).unref())]);
+    if (drafts.sent + drafts.not > 0) this.store.audit('job', `live writing: ${drafts.sent} preview(s) shown, ${drafts.not} not taken${drafts.first ? `, the first ${Date.now() - drafts.first} ms before the answer was complete` : ''}`);
     // Its own-words check, if nothing asked for it, is ended now and not when the answer has gone out.
     job.check.abort();
     t.status?.settle();
@@ -4199,7 +4222,8 @@ export class App {
     if (own.set.length === 0 && own.lines.every((l) => /^Forgot: /.test(l) || l === TEXT.memoryRejected) && asksToEraseIt(meant) && saysErased(text) && !(this.now().getTime() - Date.parse(this.store.getKv(ERASED_KV) ?? '') < 10 * 60_000)) own.lines.push(TEXT.nothingErased);
     // Looked at now, as the words go out: his other work may have been stopped or sent while this answer was being written.
     // So also when he has asked for a stop in a line that is still being read (his PC, 26 Dec: "still cooking" 3 s after "stop the infographic").
-    const stopAsked = this.unanswered(m).some((x) => (this.arrivedAt.get(x) ?? 0) > job.bornAt && looksLikeStop(x.text ?? ''));
+    // Or in one that still waits a moment for more lines (his PC, 26 Dec, 1.1 s after his stop).
+    const stopAsked = this.unanswered(m).some((x) => (this.arrivedAt.get(x) ?? 0) > job.bornAt && looksLikeStop(x.text ?? '')) || (this.burst?.lines ?? []).some((x) => looksLikeStop(x.text));
     if (others.length > 0 && (stopAsked || (!others.some((j) => this.jobs.has(j)) && !(shownErrand && !shownErrand.e.over)))) {
       const now = withoutStillGoing(text, stopAsked && delivered > 0);
       if (now !== text) this.store.audit('job', `hands: ${text.length - now.length} chars about work that is over or being stopped were not sent`);
@@ -4730,8 +4754,13 @@ export class App {
         if (args[0] !== 'cancel' && this.feel.reminderButtons && this.taps && m.channel === 'telegram') return this.taps.sendList(m);
         return this.send(m, this.reminders(args));
       case '/brief': {
+        // Sent twice in a row: the second one waited in line while the first was being written, so the answer to it is already there.
+        if (!args[0] && (this.arrivedAt.get(m) ?? Infinity) < this.briefShownAt) return this.send(m, TEXT.sameBrief);
         const out = await this.brief(m, args, text, epoch);
-        return out === undefined ? undefined : this.send(m, out);
+        if (out === undefined) return;
+        await this.send(m, out);
+        if (!args[0]) this.briefShownAt = Date.now();
+        return;
       }
       case '/budget':
         return this.send(m, TEXT.noCap);
@@ -4828,8 +4857,11 @@ export class App {
     return `Forgot: ${tidyFact(fact.fact)}`;
   }
 
+  /** When the last answer to a bare /brief went out. */
+  private briefShownAt = -Infinity;
+
   /** Set by the program when traps are on: /brief then shows the dashboard brief. */
-  dashboard: { compose(signal?: AbortSignal): Promise<{ text: string } | undefined> } | undefined;
+  dashboard: { compose(signal?: AbortSignal, onDemand?: boolean): Promise<{ text: string } | undefined> } | undefined;
 
   /** Undefined when /stop came while it was being written: then nothing is sent. */
   private async brief(m: InboundMessage, args: string[], text: string, epoch: number): Promise<string | undefined> {
@@ -4842,7 +4874,7 @@ export class App {
         const ctl = this.fly();
         const slow = this.waitsQuietly(m) ? undefined : setTimeout(() => void this.send(m, TEXT.working).catch(() => undefined), this.slowMs);
         try {
-          const d = await this.dashboard.compose(ctl.signal);
+          const d = await this.dashboard.compose(ctl.signal, true);
           if (epoch !== this.epoch) return undefined;
           return d ? `${when} Here it is now:\n${d.text}` : `${when} Nothing to tell you right now.`;
         } finally {

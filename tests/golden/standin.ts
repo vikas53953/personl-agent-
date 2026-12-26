@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import type { Event } from './transcript.js';
+import { PREVIEW, type Event } from './transcript.js';
 
 // A Bot API recorder on this computer (127.0.0.1 only), for the golden-chat player (play.ts).
 // The WHOLE real bot (src/main.ts: router, Telegram adapter, app, brain with the real AI) talks to it in place of
@@ -324,7 +324,7 @@ export class Standin {
       case 'sendChatAction':
       case 'sendMessageDraft': {
         // Every "typing" sign is kept with its time (the chat app shows one for about 5 s), so the record says whether the sign stayed up while he waited.
-        this.events.push({ t: this.now(), who: 'agent', kind: 'typing', text: method === 'sendChatAction' ? 'typing' : 'writing preview' });
+        this.events.push({ t: this.now(), who: 'agent', kind: 'typing', text: method === 'sendChatAction' ? 'typing' : `${PREVIEW}${String(b.text ?? '')}` });
         return true;
       }
       case 'sendPhoto':
