@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tellsReminder } from '../../src/time.js';
+import { tellsDaily, tellsReminder } from '../../src/time.js';
 
 const tz = 'Asia/Kolkata';
 const now = new Date('2026-12-26T09:00:00Z'); // 2:30 pm
@@ -17,6 +17,10 @@ test('RT-1: a line that names the reminder and its right time is enough, whateve
     'done, 11:40 pm. that oven better survive till then\nrepo is at 6.00% as of 4 Dec',
     'pushed it to 11:40 pm\nrbi meets 5 feb at 10 am',
     '11:40 pm\nno rate change since 4 dec',
+    "oven at 11:40, done\nrepo's at 6.00% after a 50 bps hike at the december policy, around 4 dec per taxguru and angel one. couldn't confirm it on rbi's own site\nthat's 75 bps of hikes since october, so loans are going to cost more",
+    'oven at 11:40 pm, done\nit pushed above $50k on 25 dec',
+    'oven at 11:40 pm, done\nit was at $48.9k at 9:15 am',
+    "oven at 11:40 pm, done\nthis friday's a holiday, so markets are shut",
     '11:40 pm\nno big moves in btc on 24 dec either',
     'theek hai, 11:40 pm kar diya\nbtc $61k pe hai',
     "oven at 11:40 pm, set.\ncouldn't find a second source for the rate",
@@ -39,4 +43,11 @@ test('RT-2: wrong, denied or taken back: the app still says it', () => {
     'india play england at 11:40 pm',
     'btc was $61k as of 11:40 pm',
   ]) assert.ok(!tellsReminder(t, 'check the oven', at, tz, now), t);
+});
+
+test('RT-3: a daily reminder is told by its time and that it is daily', () => {
+  const five34 = new Date('2026-12-26T12:04:00Z');
+  const at531 = new Date('2026-12-26T12:01:00Z');
+  for (const t of ["I set it: you'll get a stretch reminder at 5:34 every day, and the first one is in 3 minutes.", 'done, 5:34 pm daily', 'roz 5:34 pm pe yaad dilaunga']) assert.ok(tellsDaily(t, five34, tz, at531), t);
+  for (const t of ['done, 5:34 pm', 'every day at 5:35 pm', 'every day it is, stretch on', 'done, 5:34 pm daily\nactually only weekdays']) assert.ok(!tellsDaily(t, five34, tz, at531), t);
 });
