@@ -216,7 +216,7 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     {
       name: 'watch',
       description:
-        'Keep checking something for him and text him only when it happens: a reply he is waiting for in his mail ("tell me when Sharma ji replies"), or something on the web ("tell me if the price drops below 50k"). The app runs your search words again as often as you set in every_hours, read only, tells him once when it happened and then stops; it also stops when the days run out. It is not live and not every minute, so never say so. The app confirms with its own "Watching" line under your reply: that line is the confirmation, so do not repeat its details.',
+        'Keep checking something for him and text him only when it happens: a reply he is waiting for in his mail ("tell me when Sharma ji replies"), or something on the web ("tell me if the price drops below 50k"). The app runs your search words again as often as you set in every_hours, read only, tells him once when it happened and then stops; it also stops when the days run out. It is not live and not every minute, so never say so. The app confirms with its own "Watching" line under your reply: that line is the confirmation, so write a word or two and nothing about its details.',
       inputSchema: {
         type: 'object',
         properties: {

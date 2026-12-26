@@ -19,6 +19,8 @@ import type { PriceFeed, Quote } from './traps.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const FETCH_MS = 8000;
+/** The seconds before a coin's price are a help, not the price: they are not waited for longer than this. */
+const RECENT_MS = 3000;
 const NSE_COOKIE_MS = 10 * 60_000;
 /** One read of NSE's index page serves every index trap of a round. */
 const NSE_SHARE_MS = 5000;
@@ -110,11 +112,11 @@ export class FreeFeed implements PriceFeed {
     return day >= 1 && day <= 5 && mins >= 9 * 60 && mins <= 15 * 60 + 45;
   }
 
-  async quote(symbol: string, signal?: AbortSignal): Promise<Quote> {
+  async quote(symbol: string, signal?: AbortSignal, since?: number): Promise<Quote> {
     const at = symbol.indexOf(':');
     const source = symbol.slice(0, at);
     const key = symbol.slice(at + 1);
-    if (source === 'binance') return this.binance(key, signal);
+    if (source === 'binance') return this.binance(key, signal, since);
     if (source === 'yahoo') return this.yahoo(key, signal);
     if (source === 'nse') {
       try {
@@ -135,20 +137,34 @@ export class FreeFeed implements PriceFeed {
     return { body: (await res.json()) as unknown, res };
   }
 
-  private async binance(pair: string, signal?: AbortSignal): Promise<Quote> {
+  private async binance(pair: string, signal?: AbortSignal, since?: number): Promise<Quote> {
     let last: unknown;
     // The second address is Binance's own public data mirror, for networks where the first is closed.
     for (const host of ['https://api.binance.com', 'https://data-api.binance.vision']) {
       try {
-        const { body } = await this.json(`${host}/api/v3/ticker/price?symbol=${encodeURIComponent(pair)}`, {}, signal);
+        const [{ body }, recent] = await Promise.all([this.json(`${host}/api/v3/ticker/price?symbol=${encodeURIComponent(pair)}`, {}, signal), this.seconds(host, pair, signal, since)]);
         const price = Number((body as { price?: unknown }).price);
-        if (Number.isFinite(price) && price > 0) return { price, at: this.now() };
+        if (Number.isFinite(price) && price > 0) return { price, at: this.now(), ...(recent.length ? { recent } : {}) };
         last = new Error('no price in the answer');
       } catch (e) {
         last = e;
       }
     }
     throw last;
+  }
+
+  /** Binance's one-second bars from `since` on (only the newest without it), [opened at, open, high, low, ...]. Empty when they cannot be read: the price alone still works. */
+  private async seconds(host: string, pair: string, signal?: AbortSignal, since?: number): Promise<NonNullable<Quote['recent']>> {
+    try {
+      const timeout = AbortSignal.timeout(RECENT_MS);
+      const { body } = await this.json(`${host}/api/v3/klines?symbol=${encodeURIComponent(pair)}&interval=1s&${since === undefined ? 'limit=1' : `startTime=${since}&limit=1000`}`, {}, signal ? AbortSignal.any([signal, timeout]) : timeout);
+      if (!Array.isArray(body)) return [];
+      return body
+        .map((b: unknown) => (Array.isArray(b) ? { at: Number(b[0]), high: Number(b[2]), low: Number(b[3]) } : { at: NaN, high: NaN, low: NaN }))
+        .filter((r) => r.at > 0 && r.low > 0 && r.high >= r.low && Number.isFinite(r.high));
+    } catch {
+      return [];
+    }
   }
 
   private async yahoo(sym: string, signal?: AbortSignal): Promise<Quote> {

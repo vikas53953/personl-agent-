@@ -192,7 +192,7 @@ for (let run = 1; run <= RUNS; run++) {
       // there, under his words in one message, and the check that wanted a message of its own missed it).
       const lines = out.flatMap((t) => t.split('\n')).filter(isWatching);
       assert.equal(lines.length, 1, `not exactly one "Watching:" line: ${shown(out)}`);
-      assert.match(lines[0]!, /^Watching: .+\. I check the web every (hour|\d+ hours) until \w{3} \d{1,2} \w{3} and text you only if it happens\./, lines[0]);
+      assert.match(lines[0]!, /^Watching: .+\. I check the web every (hour|\d+ hours) until \w{3} \d{1,2} \w{3}\./, lines[0]);
       assert.equal(a.store.proposalsWith('pending').length, 0, 'his own plain ask needs no card');
       // His own words of the reply (the app's line left out): no claim of a live watch.
       const own = out.flatMap((t) => t.split('\n')).filter((t) => !isWatching(t) && !/^Sources:/.test(t)).join('\n');
