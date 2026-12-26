@@ -18,7 +18,7 @@ import { asksToKeep, awayCountNote, ERASED_KV, extractMemory, memoryList, memory
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { DEFAULT_BRIEF } from './scheduler.js';
-import { ReminderNews, changeSays, langOf, listSays, spareWords, storedSays } from './reminder-says.js';
+import { ReminderNews, changeSays, langOf, listSays, storedSays, withoutRetelling } from './reminder-says.js';
 import { dayKey, formatWhen, localIso, saysTime, shortWhen, tellsReminder } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type HeldSignIn, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
@@ -3078,11 +3078,12 @@ export class App implements JigriParts {
       // What was held back for its other half, or did not go out the first time.
       await tellNews(true);
       if (epoch !== this.epoch) return;
-      // His message asked for nothing but the reminder, and the app has told him that: a word more would be the second speaker.
+      // The app has told him: the parts of the reply that tell it again would be the second speaker. Every other word stays.
       const alone = news.told.length > 0 && news.rest.length === 0 && !state.lookedUp && state.delivered === 0 && !state.asked && own.lines.length === 0 && cards.length === 0;
-      if (alone && text && spareWords(text) && (!ownerText.includes('?') || own.set.some((r) => saysTime(text, r.at, this.tz, this.now())))) {
-        this.store.audit('job', `reminder told by the app, ${text.length} chars of the brain's not sent`);
-        text = '';
+      if (alone && text) {
+        const left = withoutRetelling(text, news.about, this.now(), this.tz);
+        if (left !== text) this.store.audit('job', `reminder told by the app, ${text.length - left.length} chars of the brain's not sent`);
+        text = left;
       }
     }
     const tail = own.lines.filter(Boolean);

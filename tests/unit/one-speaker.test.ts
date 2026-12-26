@@ -7,7 +7,7 @@ import { ALIVE_ON, type Feel } from '../../src/feel.js';
 import { agentPrompt } from '../../src/agent/agent-prompt.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { asksForListInScript, asksForReminderList } from '../../src/reminders.js';
-import { changeSays, langOf, listSays, whenSays, type Lang } from '../../src/reminder-says.js';
+import { changeSays, langOf, listSays, whenSays, withoutRetelling, type Lang } from '../../src/reminder-says.js';
 import type { BrainOptions, BrainReply, ChatTurn, OutboundMessage } from '../../src/types.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
@@ -293,4 +293,38 @@ test('the prompt and the tools change with the way, and not at all without one',
     assert.deepEqual((tool(name, 'app').inputSchema as { required: string[] }).required.slice(-2), ['lang', 'rest']);
     assert.ok(!('rest' in (tool(name, 'brain').inputSchema as { properties: object }).properties));
   }
+});
+
+// The checker's two faults in fa01763 (26 Dec, 8:45 pm).
+test('app: only words that tell the reminder again are dropped, never an answer', () => {
+  const told = [{ at: ist('2026-12-26T21:00'), repeat: 'none' as const, text: 'stretch' }];
+  const left = (s: string): string => withoutRetelling(s, told, NOW, TZ);
+  for (const s of ['done', 'done, 9 pm', 'set for 9 pm', 'got it, stretch at 9:00 pm', "i'll ping you at 9 pm", "done, i'll give you a shout at 9 pm", 'ho gaya, 9 baje', 'हो गया, रात 9 बजे', 'ਹੋ ਗਿਆ', 'done, 9pm 👍', 'done, sat 26 dec 9 pm']) assert.equal(left(s), '', s);
+  for (const s of ['udp, tcp for big answers', 'both', 'yes', 'no', 'sunday', '26', 'the match starts at 9 pm', 'node.js 22', 'want it daily?']) assert.equal(left(s), s, s);
+  assert.equal(left('done, 9 pm. udp, tcp for big answers'), 'udp, tcp for big answers');
+  assert.equal(left('udp mostly, reminder set for 9 pm'), 'udp mostly');
+  assert.equal(left('done, sunday'), 'sunday');
+  assert.equal(left('set for 9 pm\nabout 1,428 metres'), 'about 1,428 metres');
+});
+
+test('app: an answer to a question without a question mark reaches him, also when the brain left "rest" empty', async () => {
+  const s = await setup({ reminderVoice: 'app' });
+  const out = await s.ask('remind me at 9 pm to stretch. also tcp or udp for dns', remind('2026-12-26T21:00', 'stretch'), async (call) => {
+    await call('set_reminder', { at: '2026-12-26T21:00', text: 'stretch', lang: 'english', rest: '' });
+    return 'done, 9 pm. udp, tcp for big answers';
+  });
+  assert.equal(out.length, 2, JSON.stringify(out));
+  assert.equal(out[1], 'udp, tcp for big answers');
+  assert.equal(count(out.join('\n'), /9 pm/g), 1);
+});
+
+test('a cancel is always told: one shared word is no move, and his own "cancel" is never told as a move', () => {
+  const old = { at: ist('2026-12-26T17:00'), repeat: 'none' as const, text: 'dentist appointment' };
+  const add = { at: ist('2026-12-26T21:00'), repeat: 'none' as const, text: 'call the dentist about the report' };
+  for (const his of ['', 'cancel the dentist appointment and remind me at 9 pm to call the dentist about the report'])
+    assert.match(changeSays([add], [old], NOW, TZ, 'en', 0, his), /^cancelled, dentist appointment at 5 pm\ncall the dentist about the report at 9 pm, done$/);
+  const short = { ...old, text: 'dentist' };
+  for (const his of ['cancel dentist, remind me at 9 pm to call the dentist about the report', 'dentist wala hata do aur 9 baje yaad dilana', 'डेंटिस्ट वाला हटा दो'])
+    assert.match(changeSays([add], [short], NOW, TZ, 'en', 0, his), /^cancelled, dentist at 5 pm\n/, his);
+  assert.match(changeSays([{ ...old, at: ist('2026-12-26T18:00') }], [old], NOW, TZ, 'en', 0, 'make the dentist one 6 pm'), /^moved, dentist appointment at 6 pm now$/);
 });

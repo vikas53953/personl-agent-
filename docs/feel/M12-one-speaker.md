@@ -17,7 +17,16 @@ Whatever Jigri tells about a reminder (set, moved, cancelled, listed) is right, 
 
 `AGENT_PLAIN_LIST=1`: a bare "show my reminders" is answered with the list, with no model call. Works with either way.
 
-One run per chat per way first. The checker picks the way that tells the right time once every time and sounds like Jigri; the other one is then taken out of the code.
+One run per chat per way first. What decides (the checker, 26 Dec):
+- a. A way is out for: a wrong time or day, a time told twice, a change not told (in `brain`: a time left out), the wrong language or script, or a lost answer.
+- b. Both clean: `app` wins, unless a fresh reader who does not know which is which finds it form-like in 2 or more of 8 chats.
+- c. The winner is played twice more on 180, 182, 200, 202, 205, 206 before it is the default. Then the other one leaves the code.
+- d. Neither clean: today's rule stays.
+
+The plain list (204) stands alone: right once, it can go live with either way.
+
+In `app`, only words that tell the reminder again are dropped from the brain's answer (`withoutRetelling`); a word the app does not know stays.
+A cancel and a new one are a move only when the texts are about the same thing and his words do not ask for one to go. Else both are told.
 
 ## Acceptance (each on real AI)
 - B1 A set reminder's stored time stands exactly once in what he is sent for that message, with the day when it is not today, and "every ..." when it repeats.
@@ -29,7 +38,7 @@ One run per chat per way first. The checker picks the way that tells the right t
 - B7 Unchanged: a reminder needs his own words (the own-words check); with other people's text in view and no clear yes from him it is a card. /stop, the chat the model reads (it keeps the app's full lines) and every chat with the switches off.
 - B8 A line that could not be sent is not lost: it comes under the answer.
 
-Chats: 180, 182, 183 (with AGENT_REMINDER_VOICE set) and 200 to 204. Unit rows: `tests/unit/one-speaker.test.ts`.
+Chats: 180, 182, 183 (with AGENT_REMINDER_VOICE set) and 200 to 206. Unit rows: `tests/unit/one-speaker.test.ts`.
 
 ## Beside published practice
 Read on 26 Dec 2026.

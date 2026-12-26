@@ -1,6 +1,6 @@
 import type { Repeat } from './store.js';
 import type { ReminderRequest } from './reminders.js';
-import { dayKey, formatWhen, wall } from './time.js';
+import { dayKey, formatWhen, saysTime, wall } from './time.js';
 
 /**
  * M12 (26 Dec 2026): what the app itself says about a reminder, in the language he writes in. Every line is made from what is
@@ -144,20 +144,24 @@ const wordsOf = (s = ''): Set<string> => new Set((s.toLowerCase().match(/[\p{L}\
 const sameThing = (a: Told, b: Told): boolean => {
   if (!a.text || !b.text) return false;
   if (a.text.toLowerCase() === b.text.toLowerCase()) return true;
-  const theirs = wordsOf(b.text);
-  return [...wordsOf(a.text)].some((w) => theirs.has(w));
+  // Every word of the shorter one, not one word: "dentist appointment" and "call the dentist about the report" are two things.
+  const [few, many] = [wordsOf(a.text), wordsOf(b.text)].sort((x, y) => x.size - y.size) as [Set<string>, Set<string>];
+  return few.size > 0 && [...few].every((w) => many.has(w));
 };
+/** His own words ask for one to go. Then he is told that it went, whatever was set beside it. */
+const asksToDrop = (his: string): boolean => /\b(?:cancel\w*|hata\w*|drop|delete|remove|scrap|radd)\b/i.test(his) || /हटा|कैंसल|कैंसिल|रद्द|ਹਟਾ|ਕੈਂਸਲ|ਰੱਦ/u.test(his);
 
 /**
  * One line for everything that one message of his changed: what was set, moved and cancelled, each once. A cancelled one and a new
- * one about the same thing are a move, told with the new time alone. `pick` chooses among the wordings.
+ * one about the same thing are a move, told with the new time alone, unless `his` words ask for one to go. `pick` chooses among the wordings.
  */
-export function changeSays(set: readonly Told[], gone: readonly Told[], now: Date, tz: string, lang: Lang, pick = 0): string {
+export function changeSays(set: readonly Told[], gone: readonly Told[], now: Date, tz: string, lang: Lang, pick = 0, his = ''): string {
   const left = [...gone];
   const moved: Told[] = [];
   const fresh: Told[] = [];
+  const apart = asksToDrop(his);
   for (const r of set) {
-    const at = left.findIndex((g) => sameThing(g, r));
+    const at = apart ? -1 : left.findIndex((g) => sameThing(g, r));
     if (at >= 0) left.splice(at, 1);
     (at >= 0 ? moved : fresh).push(r);
   }
@@ -191,15 +195,59 @@ export function listSays(jobs: readonly { dueAt: Date; repeat: Repeat; text: str
   return [HEAD[lang][jobs.length === 1 ? 0 : 1], ...jobs.map((j, i) => `${i + 1}. ${j.text}, ${whenSays({ at: j.dueAt, repeat: j.repeat, urgent: j.urgent }, now, tz, lang)}`)].join('\n');
 }
 
-/** Words of the brain that are left over when the app has told the change and his message asked for nothing else. */
-const SPARE_CHARS = 80;
-export const spareWords = (text: string): boolean => text.length <= SPARE_CHARS && !text.includes('\n') && !/[?？]\s*$/.test(text);
+/** Words that say "it is done" or "I will tell you then", in the languages he writes in. "yes" and "no" are not here: they can be an answer. */
+const DONE =
+  /^(?:done|set|ok|okay|sure|got|sorted|noted|moved|changed|updated|cancelled|canceled|gone|dropped|locked|remind|reminder|reminders|reminding|ping|nudge|buzz|gaya|gayi|diya|diyi|ditta|ditti|dunga|dungi|dilaunga|yaad|badal|hata|theek|thik|हो|गया|गई|दिया|दी|ठीक|सेट|याद|रिमाइंडर|बदल|हटा|दिलाऊंगा|दिलाऊँगा|दूंगा|दूँगा|ਹੋ|ਗਿਆ|ਦਿੱਤਾ|ਠੀਕ|ਸੈੱਟ|ਯਾਦ|ਰਿਮਾਈਂਡਰ|ਬਦਲ|ਹਟਾ)$/iu;
+/** Words that carry nothing by themselves beside those. Day names and numbers are not here: see `itsTime`. */
+const SMALL =
+  /^(?:i|ill|i'll|you|you'll|your|me|it|it's|its|that|then|the|a|an|at|for|to|on|by|will|is|are|was|have|from|now|and|all|it'll|am|pm|today|tonight|tomorrow|every|day|daily|ho|kar|hai|hain|aa|ko|ka|ki|ke|ab|hun|kal|aaj|ajj|raat|subah|shaam|savere|baje|vaje|roz|har|wala|wali|है|हैं|को|का|की|के|कर|अब|कल|आज|रात|सुबह|शाम|दोपहर|बजे|रोज़|हर|ਹੈ|ਨੂੰ|ਦਾ|ਦੀ|ਕਰ|ਹੁਣ|ਕੱਲ੍ਹ|ਅੱਜ|ਰਾਤ|ਸਵੇਰੇ|ਸ਼ਾਮ|ਵਜੇ|ਰੋਜ਼|ਹਰ|ਤੇ)$/iu;
+/** "i'll give you a shout at 9 pm": its own promise at the reminder's time, in whatever words. */
+const PROMISE = /^\W*(?:(?:and|so|ok|okay)\s+)?(?:i'll|i will|i'm going to|i'm gonna)\s/i;
+const wordsIn = (s: string): string[] => s.toLowerCase().replace(/\u2019/g, "'").match(/[\p{L}\p{M}\p{N}']+/gu) ?? [];
+
+/** Every word and number that says when this reminder is due. */
+function itsTime(r: Told, tz: string): string[] {
+  const { y, mo, d, h, mi, dow } = wall(r.at, tz);
+  const h12 = String(h % 12 || 12);
+  const half = h < 12 ? 'am' : 'pm';
+  const mm = String(mi).padStart(2, '0');
+  const day = DAYS.en[dow]!;
+  const names = r.repeat === 'weekdays' ? ['weekday', 'weekdays', 'monday', 'mon', 'friday', 'fri'] : [day, `${day}s`, day.slice(0, 3)];
+  return [h12, h12 + half, h12.padStart(2, '0'), String(h).padStart(2, '0'), mm, mm + half, String(d), String(y), ...names, ...(Object.keys(DAYS) as Lang[]).flatMap((l) => [DAYS[l][dow]!, MONTHS[l][mo - 1]!])];
+}
+
+/**
+ * Way "app": the brain's words without the parts that tell the reminder again. Only such parts go ("done", its time, "I'll ping you
+ * at 9 pm"); any other word can be the answer to the rest of his message and stays, asked with a question mark or not.
+ */
+export function withoutRetelling(text: string, told: readonly Told[], now: Date, tz: string): string {
+  const task = new Set(told.flatMap((r) => wordsIn(r.text ?? '')));
+  const when = new Set(told.flatMap((r) => itsTime(r, tz)));
+  const retells = (part: string): boolean => {
+    const words = wordsIn(part);
+    if (words.length === 0) return true;
+    if (/[?？]/.test(part)) return false;
+    // saysTime reads clocks in Latin letters only; the app's own way of writing it covers the other two.
+    const time = told.some((r) => saysTime(part, r.at, tz, now) || part.includes(clockSays(r.at, tz, 'hi')) || part.includes(clockSays(r.at, tz, 'pa')));
+    if (time && PROMISE.test(part.replace(/\u2019/g, "'"))) return true;
+    // A day name or a number without the reminder's clock time beside it can be an answer ("which day is tomorrow").
+    return (time || words.some((w) => DONE.test(w))) && words.every((w) => DONE.test(w) || SMALL.test(w) || task.has(w) || (time && when.has(w)));
+  };
+  // Whole sentences first, then what stands between commas and dashes. A dot or comma inside a number or a name ends nothing.
+  const sentences = text.match(/(?:[^.!?？।\n]|\.(?=\S))+[.!?？।\n\s]*|[.!?？।\n]\s*/gu) ?? [];
+  const pieces = sentences.flatMap((s) => (retells(s) ? [''] : (s.match(/(?:[^,;\u2013\u2014]|,(?=\d))+[,;\u2013\u2014\s]*|[,;\u2013\u2014]\s*/gu) ?? []).map((p) => (retells(p) ? '' : p))));
+  if (pieces.every(Boolean)) return text;
+  const kept = pieces.join('').replace(/^[\s.,;!।\u2013\u2014]+|[\s,;\u2013\u2014]+$/gu, '');
+  return wordsIn(kept).length > 0 ? kept : '';
+}
 
 /** What one run of the brain changed in his reminders and has not told him yet (way "app"). */
 export class ReminderNews {
   private set: (Told & { id: number; line: string })[] = [];
   private gone: (Told & { line: string })[] = [];
   private hint: unknown;
+  /** What the lines he has been told were about. */
+  readonly about: Told[] = [];
   /** What the brain said is left to answer beside the reminders. */
   rest: string[] = [];
   /** The lines he has been told. */
@@ -226,8 +274,9 @@ export class ReminderNews {
     const { set, gone } = this;
     this.set = [];
     this.gone = [];
-    const says = changeSays(set, gone, now, tz, langOf(his, this.hint), set[0]?.id ?? 0);
+    const says = changeSays(set, gone, now, tz, langOf(his, this.hint), set[0]?.id ?? 0, his);
     this.told.push(says);
+    this.about.push(...set, ...gone);
     return {
       says,
       lines: [...gone, ...set].map((x) => x.line),

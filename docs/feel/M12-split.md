@@ -73,6 +73,10 @@ One bar missed: not live, the old way stays, the miss is looked into.
 
 ## Read in other agents (as code; nothing was copied)
 
+- NanoClaw (622e16e, MIT), `container/agent-runner/src/providers/claude.ts` 60 to 90: limit news comes on healthy turns too; only
+  "rejected" is a stop, and it carries the time the limit ends. Here such news is passed over: only a `result` ends a turn. Saying when it ends comes after the SDK is live.
+  It allows every tool because it runs in a container. Not taken: Jigri runs on the PC itself, so only its own tools are open.
+- `startup()` is used for the process that waits. `prewarm()` is marked alpha in 0.3.358 and is not used.
 - OpenMausBot (afa85dd, Apache 2.0): also runs the installed Claude Code through the SDK with its own way of starting it, and
   leaves the 200 MB copy out. Taken as an idea: a start that is slow is not a failed one, so ours gets 180 s, not the SDK's 60 s.
 - NanoClaw (622e16e, MIT): keeps one process for a whole conversation and feeds it line by line. Ours takes a fresh process for
