@@ -10,6 +10,8 @@ import { ClaudeProc, STREAM_ARGS, resultOf, whyFailed, spareCounts, type Spawn, 
 import { escapeTags, mediaBlocks } from './claude-code-brain.js';
 import { agentPrompt, chatStyle } from './agent-prompt.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
+import type { OffChild } from './off-thread.js';
+import { sdkChild } from './sdk-child.js';
 import { HANDS_SERVER, allowedToolNames, handTools } from './hands-tools.js';
 import { EndWatch, stepOf, type Step, textOf } from './steps.js';
 import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
@@ -136,6 +138,8 @@ export class AgentBrain implements HandsRunner, Brain {
   poke = false;
   /** 18 Dec 2026: the reaction is the first line of the reply, not a tool. Set before the first message, like `poke`. */
   lead = false;
+  /** M12, the proof: AGENT_SDK=1 runs the brain through Anthropic's Agent SDK (sdk-child.ts). Off: `claude -p`, as before. */
+  sdk = process.env.AGENT_SDK?.trim() === '1';
   /** M12: who tells him about a reminder (src/feel.ts reminderVoice). Set before the first message, like `poke`. */
   reminderVoice: ReminderVoice | undefined;
   /** 24 Dec 2026: the chat style he picked (AGENT_STYLE=d). None: the prompt as the live bot had it that day. */
@@ -171,12 +175,40 @@ export class AgentBrain implements HandsRunner, Brain {
    */
   private spawn(effort: string, lane: number): Spawn {
     const token = randomBytes(24).toString('hex');
+    if (this.sdk) return { args: [], tag: token, open: (how) => this.openSdk(effort, lane, token, how) };
     const config = this.settings(lane, token);
     return {
       args: [...this.pre, ...this.argsWith(effort, config)],
       tag: token,
       ended: () => rmSync(config, { force: true }),
     };
+  }
+
+  /** M12, the proof: the same process with the same limits as argsWith(), through Anthropic's Agent SDK. */
+  private openSdk(effort: string, lane: number, token: string, how: { cwd: string; env: NodeJS.ProcessEnv; killWaitMs: number }): OffChild {
+    const tools = handTools([...TELEGRAM_REACTIONS], { jigri: this.jigri, poke: this.poke, lead: this.lead, reminderVoice: this.reminderVoice, without: this.without, apps: this.appsNow?.() ?? this.apps, skills: this.skills });
+    const host = (this.lanes[lane] ?? this.lanes[0]!).host;
+    return sdkChild({
+      ...how,
+      bin: this.bin,
+      serverName: HANDS_SERVER,
+      tools,
+      forward: (name, args) => host.callFrom(token, name, args),
+      options: {
+        // None of Claude Code's own tools: no shell, no files, no web fetch.
+        tools: [],
+        allowedTools: allowedToolNames(tools),
+        settingSources: ['project'],
+        extraArgs: { 'disable-slash-commands': null },
+        persistSession: false,
+        permissionPrompts: 'none',
+        maxTurns: MAX_STEPS,
+        effort,
+        systemPrompt: agentPrompt(this.poke, this.lead, this.style, this.without, this.leadDot, this.reminderVoice),
+        includePartialMessages: true,
+        ...(this.model ? { model: this.model } : {}),
+      },
+    });
   }
 
   /** Writes a settings file for one process: where its tool server is, which folder it shares with the app, and its token. */

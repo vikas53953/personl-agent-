@@ -48,7 +48,7 @@ interface Start {
 }
 
 type Up = { t: 'spawned'; pid: number | undefined; ms: number } | { t: 'out'; d: string } | { t: 'error'; m: string } | { t: 'close'; code?: number | null } | { t: 'killed'; ms: number };
-type Down = { t: 'in'; d: string } | { t: 'kill' };
+type Down = { t: 'in'; d: string } | { t: 'more'; d: string } | { t: 'kill' };
 
 function treeKill(pid: number): void {
   // On Windows the tool server Claude Code started is not ended with it, and it keeps the working folder in use: the whole tree is ended.
@@ -108,13 +108,19 @@ export function leave(waited = false): never {
   process.exit(0);
 }
 
+/** A started process whose input can also be written in parts (the Agent SDK talks with it all the time, sdk-child.ts). */
+export interface OffPipe extends OffChild {
+  /** Writes a part of its input and leaves it open. */
+  write(input: string): void;
+}
+
 /** Starts `bin` with `argv` on a thread of its own. Never throws: a failure comes through onEnd. */
-export function spawnOff(bin: string, argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; killWaitMs?: number }): OffChild {
+export function spawnOff(bin: string, argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; killWaitMs?: number }): OffPipe {
   let pid: number | undefined;
   let gone = false;
   let code: number | null = null;
   let worker: Worker | undefined;
-  const child: OffChild = {
+  const child: OffPipe = {
     get pid() {
       return pid;
     },
@@ -128,6 +134,9 @@ export function spawnOff(bin: string, argv: string[], opts: { cwd: string; env: 
     onEnd: undefined,
     onSpawned: undefined,
     onSlow: undefined,
+    write(input) {
+      if (!gone) worker?.postMessage({ t: 'more', d: input } satisfies Down);
+    },
     end(input) {
       if (!gone) worker?.postMessage({ t: 'in', d: input } satisfies Down);
     },
@@ -224,6 +233,10 @@ function runWorker(start: Start): void {
   });
   port.on('message', (m: Down) => {
     if (closed) return;
+    if (m.t === 'more') {
+      child.stdin!.write(m.d);
+      return;
+    }
     if (m.t === 'in') {
       child.stdin!.end(m.d);
       return;

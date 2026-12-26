@@ -95,6 +95,12 @@ export class HandsHost {
     removeDir(this.dir);
   }
 
+  /** A call from a process served inside this program (sdk-child.ts), with its token: the same rule as for one from the folder. */
+  async callFrom(token: string, name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean; image?: ToolAnswer['image'] }> {
+    if (!this.ours(token)) return { text: 'No message is being answered right now, so nothing was done.', isError: true };
+    return this.call(name, args);
+  }
+
   private list(): string[] {
     try {
       return readdirSync(this.dir);

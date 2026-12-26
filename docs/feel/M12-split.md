@@ -33,6 +33,25 @@ As good or better than `claude -p` on the same chats: time to the first word col
 stop_job, no shell and no file tools for the brain, his personal CLAUDE.md never read, every tool call through the same checks,
 his subscription and no API key. One line of these worse: it does not go live.
 
+How it is built: `src/agent/sdk-child.ts`, on with AGENT_SDK=1, off otherwise. The SDK is installed for the proof only:
+`npm i --no-save --omit=optional @anthropic-ai/claude-agent-sdk@0.3.358` (it then runs the Claude Code program already on the PC).
+
+First look, 26 Dec 2026, in the cloud, Claude Code 2.1.358 against a stand-in for the model's server (so nothing here says how
+Jigri answers): what reaches the model is the same both ways, word for word, but for the name of the caller, the session id and
+the working folder. So the answers cannot differ by the way chosen; what can differ is starting, stopping and breaking.
+
+| | `claude -p` | Agent SDK |
+| --- | --- | --- |
+| Processes for one brain | 2 (Claude Code and our tool helper) | 1 |
+| Tool calls travel by | files in a private temp folder | the pipe that is there already |
+| Cold, first word | 0.22 and 0.29 s | 0.33 and 0.34 s |
+| Ready process, first word | 0.07 s | 0.04 s |
+| Stopped while the model was thinking | at once | at once |
+| Shell or file tools offered to the model | none | none |
+| Text from a personal CLAUDE.md in the request | none | none |
+
+Still to measure on the PC with the real model: all of the bars above, under his virus scanner, signed in with his plan.
+
 ## Merging a branch that was started before the split
 
 The two moves were made by scripts, not by hand, so they can be made again: merge the branch into the last commit before the

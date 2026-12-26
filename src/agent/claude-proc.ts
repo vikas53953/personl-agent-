@@ -116,7 +116,7 @@ export function resultOf(stdout: string): ClaudeResult | undefined {
  * process (the hands brain gives each process a token of its own); the request that takes the
  * process is told it. `ended` is called once the process is gone.
  */
-export type Spawn = string[] | { args: string[]; tag: string; ended?: () => void };
+export type Spawn = string[] | { args: string[]; tag: string; ended?: () => void; /** M12: started this way in place of `bin` with `args` (sdk-child.ts). */ open?: (how: { cwd: string; env: NodeJS.ProcessEnv; killWaitMs: number }) => OffChild };
 
 /**
  * The environment every Claude Code process of the agent gets. Claude Code reads instruction
@@ -414,7 +414,8 @@ export class ClaudeProc {
     const t1 = Date.now();
     const [argv, tag, gone] = Array.isArray(how) ? [how, undefined, undefined] : [how.args, how.tag, how.ended];
     // No shell: arguments are passed as-is, so chat text can never become a command.
-    const child = spawnOff(this.bin, argv, { cwd: this.cwd, env: claudeEnv({ ...(this.baseEnv ? this.baseEnv() : process.env), ...this.extraEnv }), killWaitMs: KILL_WAIT_MS });
+    const where = { cwd: this.cwd, env: claudeEnv({ ...(this.baseEnv ? this.baseEnv() : process.env), ...this.extraEnv }), killWaitMs: KILL_WAIT_MS };
+    const child: OffChild = !Array.isArray(how) && how.open ? how.open(where) : spawnOff(this.bin, argv, where);
     child.onSlow = (what, ms) => this.slow(what === 'start' ? 'starting a process, off the bot\'s own thread,' : 'ending a process tree, off the bot\'s own thread,', ms);
     this.slow(`handing a process start over (its settings ${t1 - t0} ms)`, Date.now() - t0);
     const r: Running = { child, tag, stdout: '', startedAt: Date.now(), marked: false, hasResult: false, ended: undefined, onEnd: undefined, onLine: undefined, fed: 0 };
