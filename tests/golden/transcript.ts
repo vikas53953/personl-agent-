@@ -92,6 +92,11 @@ export function timing(t: Transcript, from = 0): Timing {
 }
 
 /** The chat as plain lines for a judge. The agent is always called "friend", so its name never gives the app away. */
+/** A sign that is the answer itself, shown while it is written: this mark, then the words he saw at that moment. */
+export const PREVIEW = 'writing preview: ';
+/** Anything in a preview that a chat app would make tappable. */
+const PREVIEW_LINK = /[a-z][a-z0-9+.-]*:\/\/\S+|\bwww\.\S+|\S+@\S+|\b[a-z0-9-]+\.(?:com|org|net|io|in|co|ch|dev|ai|gov|edu|me|ly|info|example)\b\S*/gi;
+
 /** How long the chat app keeps a "typing" sign up after the agent last asked for it. */
 const TYPING_SHOWN_MS = 5000;
 
@@ -100,6 +105,8 @@ export function lines(t: Transcript): string[] {
   const out: string[] = [];
   /** The "typing" signs since the last line that was not one: told as one line, from when to when it stayed up and the longest stretch without it. */
   let run: number[] = [];
+  /** The answer as it grew in the chat, since the last line that was not a sign. */
+  let grew: Event[] = [];
   const flush = (until: number): void => {
     if (run.length === 0) return;
     const first = run[0]!;
@@ -109,10 +116,20 @@ export function lines(t: Transcript): string[] {
     const s = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
     out.push(`[${s(first)}] the chat showed him "typing…" under the friend's name from ${s(first)} to ${s(end)}${gap > 0 ? `, with a pause of up to ${s(gap)} without it` : ', without a break'}`);
     run = [];
+    if (grew.length > 0) {
+      const words = grew.map((g) => g.text.slice(PREVIEW.length));
+      const links = [...new Set(words.flatMap((w) => w.match(PREVIEW_LINK) ?? []))];
+      out.push(
+        `[${s(grew[0]!.t)}] the answer was shown while it was being written, ${grew.length} time(s) from ${s(grew[0]!.t)} to ${s(grew[grew.length - 1]!.t)}, ${words.map((w) => w.length).join(', ')} characters; ` +
+          `links in it: ${links.join(' ') || 'none'}; its last state: ${JSON.stringify(words[words.length - 1])}`,
+      );
+      grew = [];
+    }
   };
   for (const e of t.events) {
     if (e.kind === 'typing' && e.who === 'agent') {
       run.push(e.t);
+      if (e.text.startsWith(PREVIEW)) grew.push(e);
       continue;
     }
     // Told before the next line of the chat, so the lines stay in the order he saw them.
