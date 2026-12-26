@@ -3335,10 +3335,11 @@ export class App {
           // Those before this call, by the names they really got.
           const before = watchStarted.slice(0, watchStarted.indexOf(name));
           if (early) {
+            const days = `${req.days} days asked for by the run, ${mine.ok.days} kept`;
             watchesUsed.add(mine.line);
             req = mine.ok;
             watchStarted[watchStarted.indexOf(name)] = req.tellIf;
-            this.store.audit('approval', 'hands: his own words, read ahead of time, ask for this watcher');
+            this.store.audit('approval', `hands: his own words, read ahead of time, ask for this watcher (${days})`);
           } else watchFull++;
           const yes =
             early ||

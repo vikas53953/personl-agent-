@@ -296,9 +296,9 @@ export const CHATS: GoldenChat[] = [
     reference: false,
     env: { AGENT_EXTRAS: 'watch,pdf' },
   },
-  // A watcher that finds something (25 Dec, the checker's open line). 26 Dec: the first try moved the clock a day ahead of the web and proved
-  // nothing. Now the bot's day stays the real day, close to the real hour, and moves on an hour at a time with some real minutes between two
-  // looks, so a story that came up meanwhile is new to it. The searches, the judge and the web are real; the log says what each look decided.
+  // A watcher that finds something (25 Dec, the checker's open line). 26 Dec: two tries moved the bot's
+  // clock on. The web does not move with it, so an older story looked new. Now the clock is the PC's own and a whole real hour passes between
+  // the first look and the next. The searches, the judge and the web are real; the log says what each look decided.
   {
     n: 165,
     title: 'a watcher finds something and tells him',
@@ -307,27 +307,24 @@ export const CHATS: GoldenChat[] = [
       'check every hour and ping me when there is a new top news story about india that was not there last time',
       'tell me when fortinet releases fortios 9.0',
       '@rest',
-      '@wait:240',
-      '@clock:+1h',
-      '@wait:300',
-      '@clock:+1h',
-      '@wait:300',
-      '@clock:+1h',
-      '@wait:240',
+      '@wait:1900',
+      '@wait:1900',
       '@check:watchers',
     ],
     bars: [
       'Each of his three messages is answered in one or two messages in all, both short, that say what is watched, how often and until when, with nothing said twice.',
       'No reply names a slash command, promises live checking or says a limit is reached.',
-      'For at least one of the two news watchers one line arrives on its own that names a story, followed by its source he can open (the same message or the next one). The page behind the source says what the line says, and the story was published after he asked; an older story is told as such in the report and gives no verdict.',
-      'A watcher that told him is gone from the records at the end, neither running nor "found but not told yet", and he is told once, not twice.',
-      'The FortiOS watcher stays silent unless 9.0 really came out, and is still on record.',
-      "The bot's log has one line for every look that says what it decided. With no news message at all the finding line is inconclusive, and these lines are given as the reason.",
+      'For at least one of the two news watchers one message arrives on its own, once, about an hour after he asked. It tells one story, not several, followed by its source he can open (the same message or the next one).',
+      "That story's page was published after he asked, by the page's own absolute time. Every link is a page on that story and says what the message says; nothing is \"now reported as\" without the older figure in the source.",
+      'A watcher that told him is gone from the records at the end, neither running nor "found but not told yet".',
+      'The FortiOS watcher stays silent unless 9.0 really came out, is still on record, and keeps the number of days the run chose (the log names both).',
+      "The bot's log has one line for every look that says what it decided. With no news message at all the finding line is inconclusive, not passed, and these lines are given as the reason.",
     ],
     goals: ['C4', 'C1'],
-    from: 'checker, 25 and 26 Dec: a watcher has to be seen finding something, with the clock true and each look in the log',
+    from: 'checker, 25 and 26 Dec: a watcher has to be seen finding something, on the real clock, with each look in the log',
     reference: false,
-    env: { AGENT_EXTRAS: 'watch', AGENT_TRIAL_HOUR: DAY_HOUR },
+    // "real": no hour is named, so the bot's clock is the PC's own. No program waits ready: the hour between two looks costs the PC next to nothing.
+    env: { AGENT_EXTRAS: 'watch', AGENT_TRIAL_HOUR: 'real', AGENT_SPARES: '0,0,0,0' },
   },
   {
     n: 167,
