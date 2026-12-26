@@ -112,6 +112,14 @@ export const QUIET_ARGS: readonly string[] = [
  */
 export const VIRTUAL_MS = 10_000;
 
+/**
+ * The page is painted in one piece. By itself the browser paints it in tiles, and now and then took the picture before the lowest
+ * row of them was done: about 1 in 5 drawings in the cloud on 26 Dec 2026, always from pixel row 2541, the row at which a
+ * picture was cut on the owner's PC. In one piece: 0 of 360. The largest picture is 4000 x 8000 pixels (PICTURE_MAX, twice).
+ * Not --run-all-compositor-stages-before-draw: it cured the strip too, but a drawing of a moving page hung now and then.
+ */
+export const ONE_PIECE = ['--max-untiled-layer-width=8192', '--max-untiled-layer-height=8192'];
+
 /** The arguments the browser is started with for a picture. */
 export function browserArgs(htmlPath: string, pngPath: string, profileDir: string, size: { width: number; height: number }): string[] {
   return [
@@ -119,6 +127,7 @@ export function browserArgs(htmlPath: string, pngPath: string, profileDir: strin
     `--window-size=${size.width},${size.height}`,
     '--force-device-scale-factor=2',
     `--virtual-time-budget=${VIRTUAL_MS}`,
+    ...ONE_PIECE,
     `--screenshot=${pngPath}`,
     pathToFileURL(htmlPath).href,
   ];
@@ -140,6 +149,14 @@ export const MOTION: Record<Motion, string> = {
 };
 
 /**
+ * A box of the page is never lower than what stands in it. A page of a fixed height whose box hides what runs over it
+ * cut itself off (26 Dec 2026: the lowest box of an infographic lost its lower edge), and no taller sheet shows that.
+ * It weighs nothing, so a least height of the page's own wins, and a box that has room is drawn as before. Only for boxes with
+ * parts of their own (two or more, or parts inside a part): a round badge with one letter or icon in it keeps its shape.
+ */
+export const ROOM = ':where(:has(> * + *, > :not(svg) > *):not(svg, svg *)){min-height:min-content}';
+
+/**
  * The policy that stands in front of everything the model wrote, in a picture and in a print: no script,
  * nothing loaded from anywhere; only the page's own inline styles, and images and fonts written into the page itself.
  */
@@ -156,7 +173,7 @@ export function wrapHtml(html: string, size: { width: number; height: number }, 
   // A fragment gets a plain page around it. A whole page is used as it is.
   const page = /<html[\s>]/i.test(html) ? html : `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0}</style></head><body>${html}</body></html>`;
   // The doctype first keeps the page in standards mode; the page's own doctype and <html>/<head> tags after it are taken as before.
-  const inner = `<!doctype html><style>${MOTION[motion]}</style>${page}`;
+  const inner = `<!doctype html><style>${MOTION[motion]}${ROOM}</style>${page}`;
   const escaped = inner.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   const box = `width:${size.width}px;height:${size.height}px`;
   return `<!doctype html><html><head><meta charset="utf-8">${POLICY}<style>html,body{margin:0;padding:0;${box};overflow:hidden;background:${UNPAINTED_CSS}}iframe{display:block;border:0;${box}}</style></head><body><iframe sandbox srcdoc="${escaped}"></iframe></body></html>`;
@@ -323,6 +340,9 @@ export function browserRenderer(bin: string | undefined = findBrowser(), warm?: 
     if (!bin) throw new NoBrowser();
     if (html.length > HTML_MAX) throw new Error('the page is too long to draw');
     const size = clampSize(width, height);
+    // Trial runs only: the page itself is kept in this folder, so that a picture that came out wrong can be explained.
+    const keep = process.env.AGENT_KEEP_PAGES?.trim();
+    if (keep) await writeFile(join(keep, `page-${Date.now()}-${size.width}x${size.height}.html`), html).catch(() => undefined);
     const kind = pageKind(html);
     const at = (s: { width: number; height: number }) => drawBest((motion) => drawOnce(bin, wrapHtml(html, s, motion), s, signal, warm, note), kind);
     if (size.height >= PICTURE_MAX.height) return await at(size);

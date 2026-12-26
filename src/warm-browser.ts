@@ -40,6 +40,8 @@ export function warmArgs(profileDir: string): string[] {
     '--remote-debugging-pipe',
     '--disable-gpu',
     '--hide-scrollbars',
+    '--max-untiled-layer-width=8192', // the page in one piece, as ONE_PIECE in src/picture.ts (which imports this file)
+    '--max-untiled-layer-height=8192',
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-extensions',
