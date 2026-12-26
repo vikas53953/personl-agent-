@@ -373,6 +373,13 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         if (sent > 0) await rest(tg, data);
         continue;
       }
+      const nowOf = /^@now:(.+)$/.exec(line);
+      if (nowOf) {
+        // The real price as the player reads it itself, to hold beside what he was told just before.
+        const q = await liveFeed.quote(nowOf[1]!).catch(() => undefined);
+        tg.state(q ? `REAL PRICE: ${nowOf[1]} reads ${q.price}, a price of ${q.at.toISOString()}.` : `REAL PRICE: ${nowOf[1]} could not be read.`);
+        continue;
+      }
       const live = /^@live:(.+):(\d+)$/.exec(line);
       if (live) {
         // The player reads the real price itself every 2 s and notes the moment each level is crossed, and 25 s later
