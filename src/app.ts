@@ -2403,7 +2403,11 @@ export class App {
     const ownerText = m.text.trim();
     const voice = m.text.startsWith(VOICE_PREFIX);
     // Words he typed himself in this message: not a tap, not a voice note, not a photo with no words.
-    const typed = !fwd && m.viaTap !== true && !voice && m.text.trim() !== '' && !(taken?.again);
+    // Also a line of his after a photo, when the app itself puts that photo in front of the model once more (run 41, chat 168:
+    // "actually make it 2 minutes from now" ended in a card). The own-words check never sees a photo, so law 4 holds as for a caption.
+    const typed = !fwd && m.viaTap !== true && !voice && m.text.trim() !== '';
+    /** The photo or file came with this very message, not once more from the one before. */
+    const fresh = media !== undefined && !taken?.again;
 
     // Law 4: text he did not type is in view.
     let outside = fwd || media !== undefined || (this.carryTaint && this.historyTainted());
@@ -2537,10 +2541,10 @@ export class App {
         const taught = this.skillsOn ? readSkills(this.store) : [];
         const skillsOwn = taught.length > 0 ? `\n\nHe taught you these himself earlier, in his own words. A line of his that asks for one of them by its name asks for exactly its steps, as if he had typed them now:\n${taught.map((k) => `- ${k.name}: ${k.steps}`).join('\n')}` : '';
         const changes =
-          m.viaTap || media || !this.earlyCheck
+          m.viaTap || fresh || !this.earlyCheck
             ? ''
             : `\n\n${OWN_CHANGES(shownJobs.slice(0, NOTE_MAX).map((j, i) => (j.outside ? `${i + 1}. (written from text that is not his, never write a line for this one), due ${formatWhen(j.dueAt, this.tz)}` : `${i + 1}. ${JSON.stringify(j.text)}, due ${formatWhen(j.dueAt, this.tz)}${j.repeat === 'none' ? '' : `, ${j.repeat}`}`)))}`;
-        const clean = await this.ask(m, epoch, `${media ? CAPTION_NOTE : HIDDEN_NOTE}${apart}${skillsOwn}${changes}`, true, undefined, hisLines, true, job.check.signal);
+        const clean = await this.ask(m, epoch, `${fresh ? CAPTION_NOTE : HIDDEN_NOTE}${apart}${skillsOwn}${changes}`, true, undefined, hisLines, true, job.check.signal);
         // A call that came back is in the log, used or not: it was made on his plan.
         if (clean && epoch === this.epoch) this.store.audit('model', `${clean.model} in=${clean.inputTokens} out=${clean.outputTokens}`);
         return clean;
@@ -2557,7 +2561,8 @@ export class App {
       const id = own.ids[0];
       const next = own.set[0];
       if (cancelled.length !== 1 || own.ids.length !== 1 || own.set.length !== 1 || !old?.about || !next || id === undefined || this.store.getKv(aboutKey(id))) return;
-      const words = (t: string): string[] => t.toLowerCase().match(/[\p{L}\p{M}\d]{4,}/gu) ?? [];
+      const small = /^(?:this|that|these|those|from|with|about|have|will|your|mine|than|then|when|also|wala|wali|photo|picture|thing|remind|reminder|yaad)$/;
+      const words = (t: string): string[] => (t.toLowerCase().match(/[\p{L}\p{M}\d]{4,}/gu) ?? []).filter((w) => !small.test(w));
       const was = new Set(words(old.text));
       if (this.store.getJob(id) && (old.text === next.text || words(next.text).some((w) => was.has(w)))) this.store.setKv(aboutKey(id), old.about);
     };
@@ -2599,7 +2604,7 @@ export class App {
         own.set.push(...r.set);
         own.ids.push(...r.ids);
         // Law 4 keeps what is inside a photo or file out of a reminder's words. So the reminder answers his message with it, and he sees which one is meant.
-        if (media && !taken?.again && m.messageId && m.channel === 'telegram') for (const id of r.ids) this.store.setKv(aboutKey(id), m.messageId);
+        if (fresh && m.messageId && m.channel === 'telegram') for (const id of r.ids) this.store.setKv(aboutKey(id), m.messageId);
         carryPhoto();
         return [...r.lines, ...r.also];
       })());
@@ -2621,7 +2626,7 @@ export class App {
           const plainOne = r !== undefined && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(this.now(), this.tz);
           if (kind === 'REMIND' && done.every((l) => l.startsWith('Reminder set')))
             return plainOne
-              ? `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry that time and nothing else about the day, the way a friend texts back ("done, 10am"). ${media && !taken?.again && m.channel === 'telegram' ? 'The reminder will come as a reply to this photo or file, so he sees what it is about. ' : ''}Nothing more is needed.`
+              ? `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry that time and nothing else about the day, the way a friend texts back ("done, 10am"). ${fresh && m.channel === 'telegram' ? 'The reminder will come as a reply to this photo or file, so he sees what it is about. ' : ''}Nothing more is needed.`
               : `Done. The app shows him this under your reply: ${this.pokeTail('', own).join(' | ')}. So a word or two from you is enough ("done"): no time and no day from you, and nothing after it.`;
           // Goal page v10, C1: a memory change shows no line of the app's, so the reply's own words carry it when he asked for it.
           // Something was saved or forgotten and another part was turned down (often the same change written twice): the model
@@ -2709,17 +2714,17 @@ export class App {
     /**
      * 25 Dec 2026: for a cancelled reminder and the brief's time or city. An earlier answer written from the web that is
      * still in the chat is no reason to refuse what he types now: the check after this reads his own typed lines alone,
-     * and only its plain yes changes anything. Text read in this very run, a photo, a file or a forward still refuses.
+     * and only its plain yes changes anything. Text read in this very run, a photo or file sent with this message, or a forward still refuses.
      */
     /** Looked at anew for each change: the run itself can bring such text into view. */
     const afterOutside = (): boolean => outside || history.some((h) => h.tainted);
     const hisWords = (command: string): void => {
-      const none = wordless() ?? (media !== undefined || lookedUp ? 'text he did not write came in with this message' : undefined);
+      const none = wordless() ?? (fresh || lookedUp ? 'text he did not write came in with this message' : undefined);
       if (none) throw new ToolRefused(`Nothing was changed: ${none}. If he himself asked for this in his last message, tell him in a few words to send ${command}, which always works. If he did not, say nothing about it.`);
     };
     /** Has the check beside the answer already read this very change in his own words? One of these lines, whole. */
     const readBeside = async (lines: string[]): Promise<boolean> => {
-      if (lines.length === 0 || !this.earlyCheck || !checkable || m.viaTap || media) return false;
+      if (lines.length === 0 || !this.earlyCheck || !checkable || m.viaTap || fresh) return false;
       wanted = true;
       const r = await askOwn();
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
