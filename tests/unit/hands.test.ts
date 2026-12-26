@@ -358,7 +358,7 @@ test('H-13: lines he sends while an answer is being made are each answered on th
   hands.delayMs = 30;
   hands.steps.push(async () => 'first answer');
   for (const n of [2, 3, 4]) hands.steps.push(async (_call, history) => `answer ${n} to: ${history.at(-1)!.text}`);
-  const first = app.enqueue(say('infographic i mean visual picture'));
+  const first = app.enqueue(say('infographic as in a proper picture'));
   await new Promise((r) => setTimeout(r, 10));
   const a = app.enqueue(say('no is not an anser'));
   const b = app.enqueue(say('dont say no to me'));
