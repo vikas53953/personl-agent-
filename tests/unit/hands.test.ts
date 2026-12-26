@@ -361,7 +361,8 @@ test('H-14: /stop ends the run; a tool call that arrives after it does nothing',
     return 'too late';
   });
   const turn = app.enqueue(say('make a poster'));
-  await new Promise((r) => setTimeout(r, 30));
+  // Until the run is at work, however busy the machine is.
+  while (!saved) await new Promise((r) => setTimeout(r, 2));
   await app.enqueue(say('/stop'));
   await turn;
   await app.idle();
