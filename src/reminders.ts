@@ -147,9 +147,9 @@ export const OUTSIDE_REMINDER = '(set from a card; its words came from text he d
 /**
  * Sprint 4, S4-P1: his pending reminders and his morning brief setting, as the brain is given them each run,
  * beside what it remembers about him. The numbers are the ones /reminders shows and cancel_reminder takes.
- * `briefAt` is "HH:MM" or "off"; `city` is the brief's weather city, if any.
+ * `briefAt` and `eveningAt` are "HH:MM" or "off"; `city` is the brief's weather city, if any.
  */
-export function settingsNote(jobs: Job[], tz: string, briefAt: string, city: string | undefined): string {
+export function settingsNote(jobs: Job[], tz: string, briefAt: string, city: string | undefined, eveningAt?: string): string {
   // Law 4: the words of a reminder set from a card for text he did not write are not his, so the brain is not shown them.
   jobs = jobs.map((j) => (j.outside ? { ...j, text: OUTSIDE_REMINDER } : j));
   const more = jobs.length - NOTE_MAX;
@@ -158,7 +158,9 @@ export function settingsNote(jobs: Job[], tz: string, briefAt: string, city: str
       ? 'His pending reminders: none.'
       : ['His pending reminders:', ...reminderLines(jobs.slice(0, NOTE_MAX), tz), ...(more > 0 ? [`and ${more} more, which he sees with /reminders.`] : [])].join('\n');
   const brief = briefAt === 'off' ? 'His morning brief: off.' : `His morning brief: at ${briefAt}, ${city ? `with the weather for ${city}` : 'no city set, so no weather'}.`;
-  return `${reminders}\n${brief}`;
+  // Left out where there is no evening brief (without the dashboard).
+  const evening = eveningAt === undefined ? '' : `\nHis evening brief: ${eveningAt === 'off' ? 'off' : `at ${eveningAt}`}.`;
+  return `${reminders}\n${brief}${evening}`;
 }
 
 const POLITE = '(?:\\s+(?:please|pls|plz|na|yaar|ji))?';

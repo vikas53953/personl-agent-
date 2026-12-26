@@ -210,8 +210,8 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     },
     {
       name: 'set_brief',
-      description: 'Change his morning brief when he asks: the time it comes ("HH:MM" from 07:00 to 11:59, or "off"), the city for its weather (or "off"). Give only what he wants changed. The app shows its own line under your reply.',
-      inputSchema: { type: 'object', properties: { time: str('"HH:MM" from 07:00 to 11:59, or "off".'), city: str('A city name, or "off".') } },
+      description: 'Change one of his two daily briefs when he asks: which one ("morning" or "evening"), the time it comes ("HH:MM" on the 24-hour clock, the morning one from 07:00 to 11:59, the evening one from 16:00 to 23:00, or "off"), the city for its weather (or "off"). Give only what he wants changed; the other brief stays as it is. For both, call it once for each. The app shows its own line under your reply.',
+      inputSchema: { type: 'object', properties: { which: { type: 'string', enum: ['morning', 'evening'], description: 'Which brief. Morning when left out.' }, time: str('"HH:MM" on the 24-hour clock, or "off".'), city: str('A city name, or "off".') } },
     },
     {
       name: 'watch',
@@ -266,12 +266,12 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     },
     {
       name: 'set_news',
-      description: 'He names what news he follows, or changes it ("follow bitcoin and Nifty", "drop the AI news"). The app works the new list out from his own words and the list in <context>; the answer tells you what it is now. His morning brief carries news on these.',
+      description: 'He names what news he follows, or changes it ("follow bitcoin and Nifty", "drop the AI news"). The app works the new list out from his own words and the list in <context>; the answer tells you what it is now. His briefs carry news on these.',
       inputSchema: { type: 'object', properties: {} },
     },
     {
       name: 'follow_up',
-      description: 'Keep one question to ask him afterwards. Use it in the same turn when he tells you of something that matters to him and is still to come (a presentation, an interview, a drive, a doctor visit, a decision he is stuck on), also when your reply asks him something about it now; or for something real he left open. The app asks it for you once that time has passed (in his next morning brief when that is how your own lines reach him). Or cancel a kept one by its number.',
+      description: 'Keep one question to ask him afterwards. Use it in the same turn when he tells you of something that matters to him and is still to come (a presentation, an interview, a drive, a doctor visit, a decision he is stuck on), also when your reply asks him something about it now; or for something real he left open. The app asks it for you once that time has passed (in his next brief, morning or evening, when that is how your own lines reach him). Or cancel a kept one by its number.',
       inputSchema: { type: 'object', properties: { at: str('Local time when the outcome is known, YYYY-MM-DDTHH:MM: the same day it happens, soon after it is over (two hours after a meeting, the evening of a drive), not the next morning'), text: str('The line you will send.'), cancel: { type: 'number', description: 'Number of a planned follow-up to cancel.' } } },
     },
     o.jigri

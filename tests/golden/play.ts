@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Watch } from './programs.js';
 import { Standin } from './standin.js';
 import { timing, type Transcript } from './transcript.js';
-import { BRIEF_MARK } from '../../src/dashboard.js';
+import { BRIEF_MARK, EVENING_MARK } from '../../src/dashboard.js';
 import { Store } from '../../src/store.js';
 import { checkOggOpus } from '../../src/voice/audio.js';
 import { FreeFeed } from '../../src/price-feed.js';
@@ -477,9 +477,9 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     const kv = (k: string): string => store.getKv(k) ?? '(nothing)';
     const skillsState = kv('skills') === '(nothing)' || kv('skills') === '[]' ? 'none' : kv('skills');
     const trapState = `Price traps in the bot's records now: ${kv('traps')}. Alerts written but not sent: ${kv('trap_alerts')}.`;
-    const briefState = `Brief: last sent on ${kv('brief_last')}, set for ${kv('brief_time')}. News he follows: ${kv('news_topics')}. Lines held for the brief: ${kv('poll_waited')}.`;
+    const briefState = `Brief: last sent on ${kv('brief_last')}, set for ${kv('brief_time')} (none: 07:30). Evening brief: last sent on ${kv('evening_last')}, set for ${kv('evening_time')} (none: 21:00). News he follows: ${kv('news_topics')}. Lines held for the brief: ${kv('poll_waited')}.`;
     // The words of the brief as the bot keeps them in its chat (its picture shows the same): read here, the picture stays where it was made.
-    const briefText = store.recentMessages(50).filter((t) => t.text.startsWith(BRIEF_MARK)).at(-1)?.text.slice(BRIEF_MARK.length).trim();
+    const briefText = store.recentMessages(50).filter((t) => t.text.startsWith(BRIEF_MARK) || t.text.startsWith(EVENING_MARK)).at(-1)?.text.trim();
     // What the bot wrote in its own log for this chat (kinds and counts, never his words): why a line got no answer is read here.
     const audit = store.auditRows().map((r) => `${r.at} ${r.kind} ${r.detail}`);
     // What it keeps about him, read back from its own records (the stored notes, not what it said about them).

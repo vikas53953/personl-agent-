@@ -5,7 +5,7 @@ import { Traps, type PriceFeed, type Quote } from '../../src/traps.js';
 import { TrapWatch } from '../../src/trap-watch.js';
 import { FreeFeed, nseTime, resolveSymbol, shownSymbol } from '../../src/price-feed.js';
 import { addWaited, clearWaited, newsTopics, readWaited, setNewsTopics, validTopic } from '../../src/poll.js';
-import { BRIEF_MARK, Dashboard } from '../../src/dashboard.js';
+import { BRIEF_MARK, Dashboard, EVENING_MARK } from '../../src/dashboard.js';
 
 const FreeFeedOpen = (symbol: string, iso: string): boolean => new FreeFeed().open(symbol, new Date(iso));
 import { readNews, readTrap, readTraps } from '../../src/app.js';
@@ -279,8 +279,30 @@ test('26 Dec: /brief on demand leaves the held questions for the morning', async
   addWaited(store, 'so how did the CIO thing go', T0);
   store.addMessage('telegram', { role: 'user', text: 'make me an infographic of BGP' }, new Date(T0.getTime() - 60_000));
   const brain = new ScriptBrain('<text>t</text>');
-  await new Dashboard(store, brain, TZ, now).compose(undefined, true);
+  await new Dashboard(store, brain, TZ, now).compose(undefined, { onDemand: true });
   assert.doesNotMatch(brain.notes[0]!, /held back for this brief/);
-  assert.match(brain.notes[0]!, /in his next morning brief: so how did the CIO thing go/);
+  assert.match(brain.notes[0]!, /in his next brief: so how did the CIO thing go/);
   assert.equal(readWaited(store, T0).length, 1);
+});
+
+test('26 Dec: the evening brief is from this morning on, holds tomorrow, and an empty tomorrow sends nothing', async () => {
+  const now = () => new Date('2026-12-18T15:24:00Z'); // 8:54 pm IST
+  const store = new Store(':memory:');
+  store.addJob(new Date('2026-12-22T04:00:00Z'), 'none', 'renew the passport', false);
+  const brain = new ScriptBrain('<caption>c</caption><text>t</text>');
+  const board = new Dashboard(store, brain, TZ, now);
+  assert.equal(await board.compose(undefined, { evening: true }), undefined, 'a reminder in four days is no reason');
+  assert.equal(brain.notes.length, 0);
+  store.addJob(new Date('2026-12-19T03:30:00Z'), 'none', 'call the bank', false); // tomorrow 9 am
+  store.addMessage('telegram', { role: 'assistant', text: `${BRIEF_MARK}\nthis morning's words`, tainted: true }, new Date('2026-12-18T02:00:00Z'));
+  store.addMessage('telegram', { role: 'assistant', text: `${EVENING_MARK}\nlast evening's words`, tainted: true }, new Date('2026-12-17T15:30:00Z'));
+  assert.ok(await board.compose(undefined, { evening: true }));
+  const note = brain.notes[0]!;
+  assert.match(note, /his evening brief/);
+  assert.match(note, /call the bank/);
+  assert.match(note, /2\. Still open: what is left from today/);
+  assert.match(note, /4\. Tomorrow: its reminders/);
+  assert.doesNotMatch(note, /his morning brief, which|Last night|this morning's words|last evening's words|text from a web page, mail/);
+  await board.compose();
+  assert.equal(brain.notes.length, 1, 'the morning form does not count a reminder for tomorrow');
 });
