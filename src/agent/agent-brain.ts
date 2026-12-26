@@ -1,5 +1,6 @@
 import type { Extra } from '../extras.js';
 import { withoutNotes } from '../feel.js';
+import { runError } from '../plan-limit.js';
 import { randomBytes } from 'node:crypto';
 import { rmSync, writeFileSync } from 'node:fs';
 import { removeDir, workDir } from '../temp-sweep.js';
@@ -253,7 +254,7 @@ export class AgentBrain implements HandsRunner, Brain {
     const parsed = resultOf(out);
     if (!parsed) throw new Error('claude -p returned something that is not JSON');
     const text = (parsed.result ?? '').trim();
-    if (parsed.is_error || !text) throw new Error(text ? `claude -p failed${whyFailed(parsed)}` : 'claude -p failed: empty reply'); // never carry model text into logs
+    if (parsed.is_error || !text) throw text ? runError(`claude -p failed${whyFailed(parsed)}`, parsed, out) : new Error('claude -p failed: empty reply'); // never carry model text into logs
     const r = this.asReply(parsed, text);
     if (!r.text) throw new Error('claude -p failed: nothing but a note');
     return r;
@@ -351,7 +352,7 @@ export class AgentBrain implements HandsRunner, Brain {
       const parsed = resultOf(out);
       if (!parsed) throw new Error('claude -p returned something that is not JSON');
       // A run that used its tools and wrote no closing words is a complete answer (a picture, a reaction).
-      if (parsed.is_error) throw new Error(`claude -p failed${whyFailed(parsed)}`); // never carry model text into logs
+      if (parsed.is_error) throw runError(`claude -p failed${whyFailed(parsed)}`, parsed, out); // never carry model text into logs
       const reply = this.asReply(parsed, (parsed.result ?? '').trim());
       // Words were written and all of them were a note: a failed try, so he gets a second one and not an empty answer.
       if (!reply.text && (parsed.result ?? '').trim()) throw new Error('claude -p failed: nothing but a note');

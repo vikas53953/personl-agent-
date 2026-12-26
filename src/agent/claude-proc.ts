@@ -1,4 +1,5 @@
 import { freemem } from 'node:os';
+import { sayLimits } from '../plan-limit.js';
 import { back } from '../temp-sweep.js';
 import { spawnOff, type OffChild } from './off-thread.js';
 
@@ -124,9 +125,13 @@ export type Spawn = string[] | { args: string[]; tag: string; ended?: () => void
  * folder; the working folder is in the temp folder, inside his user folder, so without this the
  * brain was given his private instructions for coding sessions (found on his PC, 16 Dec).
  * `--setting-sources project` does not stop that. This variable does.
+ * M13: a bot started from inside a Claude Code session can inherit CLAUDE_CODE_RETRY_WATCHDOG. With it a run refused by the
+ * plan's limit says nothing and waits for hours until the limit ends (seen 26 Dec 2026), so it is not passed on.
  */
 export function claudeEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return { ...base, CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1' };
+  const env: NodeJS.ProcessEnv = { ...base, CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1' };
+  if (sayLimits()) delete env.CLAUDE_CODE_RETRY_WATCHDOG;
+  return env;
 }
 
 interface Running {

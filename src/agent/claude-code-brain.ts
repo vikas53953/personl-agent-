@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
 import { ClaudeProc, STREAM_ARGS, resultOf, whyFailed } from './claude-proc.js';
 import { EndWatch } from './steps.js';
+import { runError } from '../plan-limit.js';
 import type { Attachment, Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 
@@ -59,7 +60,7 @@ export class ClaudeCodeBrain implements Brain {
     const parsed = resultOf(out);
     if (!parsed) throw new Error('claude -p returned something that is not JSON');
     const text = (parsed.result ?? '').trim();
-    if (parsed.is_error || !text) throw new Error(text ? `claude -p failed${whyFailed(parsed)}` : 'claude -p failed: empty reply'); // never carry model text into logs
+    if (parsed.is_error || !text) throw text ? runError(`claude -p failed${whyFailed(parsed)}`, parsed, out) : new Error('claude -p failed: empty reply'); // never carry model text into logs
     return {
       text,
       model: Object.keys(parsed.modelUsage ?? {})[0] ?? this.model ?? 'claude-code-default',
