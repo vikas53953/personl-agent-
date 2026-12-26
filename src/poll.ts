@@ -13,6 +13,25 @@ export interface Waited {
   passed?: number;
 }
 
+/**
+ * Vikas, 26 Dec 2026: an evening brief beside the morning one. Each has its own time and its own "off"; what both share
+ * (the news he follows, the city, the questions that wait) is told in whichever comes first. The time is the app's pick.
+ */
+export const EVENING_TIME = 'evening_time';
+export const DEFAULT_EVENING = '21:00';
+
+/** An evening brief's time, 24 hours: "16:00" to "23:00". Returns "HH:MM", or undefined. */
+export function validEveningTime(s: string): string | undefined {
+  const t = /^(\d{2}):(\d{2})$/.exec(s.trim());
+  const mins = Number(t?.[1]) * 60 + Number(t?.[2]);
+  return t && Number(t[2]) <= 59 && mins >= 16 * 60 && mins <= 23 * 60 ? t[0] : undefined;
+}
+
+/** True when no brief comes at all, so a question that waits is asked in the chat instead. */
+export function briefsOff(store: Store): boolean {
+  return store.getKv('brief_time') === 'off' && store.getKv(EVENING_TIME) === 'off';
+}
+
 const KEY = 'poll_waited';
 const MAX = 20;
 const KEEP_MS = 3 * 86_400_000;
