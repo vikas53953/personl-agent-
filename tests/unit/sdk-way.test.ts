@@ -5,6 +5,7 @@ import { HandsHost } from '../../src/agent/hands-host.js';
 import { AgentBrain } from '../../src/agent/agent-brain.js';
 import { ClaudeProc, STREAM_ARGS } from '../../src/agent/claude-proc.js';
 import { cliArgs, sdkOptions, type ClaudeOptions } from '../../src/agent/claude-options.js';
+import { unlessStopped, type MayUse } from '../../src/agent/sdk-child.js';
 import type { OffChild } from '../../src/agent/off-thread.js';
 import { tmpdir } from 'node:os';
 
@@ -83,4 +84,21 @@ test('SDK-4: both ways are made from the same limits, and no process gets tools 
   const o: ClaudeOptions = { tools: [], disallowedTools: ['mcp__*'], strictMcpConfig: true, settingSources: ['project'], permissionPrompts: 'none', maxTurns: 1, effort: 'low', systemPrompt: 'p', model: undefined };
   assert.deepEqual(cliArgs(o), ['-p', '--tools', '', '--disallowedTools', 'mcp__*', '--strict-mcp-config', '--setting-sources', 'project', '--disable-slash-commands', '--no-session-persistence', '--permission-prompts', 'none', '--max-turns', '1', '--effort', 'low', '--system-prompt', 'p', ...STREAM_ARGS]);
   assert.deepEqual(sdkOptions(o), { tools: [], disallowedTools: ['mcp__*'], strictMcpConfig: true, settingSources: ['project'], permissionPrompts: 'none', maxTurns: 1, effort: 'low', systemPrompt: 'p', extraArgs: { 'disable-slash-commands': null }, persistSession: false, title: 'chat' });
+});
+
+test('SDK-5: a yes that comes after his stop is a no, and after a stop the gate is not asked at all', async () => {
+  let stopped = false;
+  let asked = 0;
+  let answer = (_: MayUse): void => undefined;
+  const ask = unlessStopped(() => (asked++, new Promise((go) => (answer = go))), () => stopped);
+  const yes: MayUse = { behavior: 'allow', updatedInput: { title: 'tea' } };
+  const first = ask('mcp__app__create', {}, { toolUseID: '1' });
+  answer(yes);
+  assert.deepEqual(await first, yes);
+  const second = ask('mcp__app__create', {}, { toolUseID: '2' });
+  stopped = true;
+  answer(yes);
+  assert.equal((await second).behavior, 'deny');
+  assert.equal((await ask('mcp__app__create', {}, { toolUseID: '3' })).behavior, 'deny');
+  assert.equal(asked, 2);
 });

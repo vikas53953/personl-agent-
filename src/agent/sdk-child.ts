@@ -79,6 +79,16 @@ async function toolServer(o: NonNullable<SdkMore['server']>): Promise<object> {
   return { type: 'sdk', name: o.name, instance, timeout: o.callMs ?? TOOL_MS };
 }
 
+/** The question before a tool call. Looked at again after the answer: a stop while his card waited takes back a yes given in the same moment. */
+export function unlessStopped(mayUse: NonNullable<SdkMore['mayUse']>, stopping: () => boolean): (tool: string, input: Record<string, unknown>, at: { toolUseID: string }) => Promise<MayUse> {
+  const no: MayUse = { behavior: 'deny', message: 'He stopped this. Do nothing more.' };
+  return async (tool, input, at) => {
+    if (stopping()) return no;
+    const said = await mayUse(tool, input, at.toolUseID);
+    return stopping() ? no : said;
+  };
+}
+
 export function sdkChild(o: SdkStart): OffChild {
   let gone = false;
   let killed = false;
@@ -185,9 +195,7 @@ export function sdkChild(o: SdkStart): OffChild {
     const s = o.server;
     const forward: Forward = async (name, args) => (stopping ? { text: 'He stopped this. Do nothing more.', isError: true } : s!.forward(name, args));
     const mcpServers = s ? { [s.name]: await toolServer({ ...s, forward }) } : undefined;
-    const canUseTool = o.mayUse
-      ? async (tool: string, input: Record<string, unknown>, at: { toolUseID: string }): Promise<MayUse> => (stopping ? { behavior: 'deny', message: 'He stopped this. Do nothing more.' } : o.mayUse!(tool, input, at.toolUseID))
-      : undefined;
+    const canUseTool = o.mayUse ? unlessStopped(o.mayUse, () => stopping) : undefined;
     if (killed) throw new Error('stopped');
     waiting = await startup({ initializeTimeoutMs: START_MS, options: { ...o.options, ...(mcpServers ? { mcpServers } : {}), ...(canUseTool ? { canUseTool } : {}), pathToClaudeCodeExecutable: o.bin, cwd: o.cwd, env: o.env, abortController: ended, spawnClaudeCodeProcess } });
     if (killed) waiting.close();
