@@ -222,7 +222,7 @@ export const WATCH_ASK = '(No message from the owner. This is a check by the app
  * S5-W4: what the judge call is told. It gets the one sentence, the note of the last check and the new
  * text, each marked for what it is. No chat, no memory, nothing else of his.
  */
-export function judgeNote(w: Pick<Watcher, 'kind' | 'tellIf' | 'note'> & { outside?: boolean }, first: boolean, found: string, now: Date, tz: string): string {
+export function judgeNote(w: Pick<Watcher, 'kind' | 'tellIf' | 'note' | 'created'> & { outside?: boolean }, first: boolean, found: string, now: Date, tz: string): string {
   return [
     `Now: ${formatWhen(now, tz)}.`,
     'This is a check by the app, not a chat turn. Nobody reads your answer but the app, and you can do nothing here but answer: no tool, no reminder, no memory change, no message.',
@@ -236,9 +236,15 @@ export function judgeNote(w: Pick<Watcher, 'kind' | 'tellIf' | 'note'> & { outsi
     first
       ? 'This is the first check. It only takes stock, so that a later check can see a change: answer HAPPENED: no, and write the NOTE.'
       : 'Decide whether the thing he asked about has happened now. Go by what was found and, where he waits for a change, by the note of the last check.',
+    // 26 Dec 2026, real run: a story from before he asked was told as new, because the note had not named it.
+    ...(first || w.kind !== 'web'
+      ? []
+      : [
+          `He asked for this on ${formatWhen(w.created, tz)}. When he waits for something new to come out (a story, a release, an announcement), it has to be from after that: when what was found says it is older, it has not happened, also when the note does not name it. When no time is given anywhere, go by the note, and don't call it new in your line unless the note shows that it is. When he waits for a state (a price under a figure, a sale that is open), only the state now counts.`,
+        ]),
     'Answer in exactly this shape, with nothing before or after it:',
     'HAPPENED: yes or no',
-    `LINE: only when yes. One short line for him, at most ${WATCH_LIMITS.line} characters, in plain words: what happened, with the figure or the name that matters, and where it is from, named in words. No link, no mail address, no command.`,
+    `LINE: only when yes. One short line for him, at most ${WATCH_LIMITS.line} characters, in plain words: what happened, with the figure or the name that matters, and where it is from, named in words. One thing only: when several happened, the one that matters most. No link, no mail address, no command.`,
     `NOTE: the state now in at most ${WATCH_LIMITS.note} characters, with its date, for the next check to compare with ("54,999 on 16 Dec").`,
     found,
   ].join('\n');
@@ -667,7 +673,7 @@ export class Watchers {
       const line = alertLine(verdict.line, w.tellIf);
       if (line !== plain(verdict.line)) this.store.audit('job', `watcher (${w.kind}): the line written for him may not go out as it is, fixed words sent`);
       // The links shown are picked by the app from what the reader gave for this very check, never by the judge.
-      const alert: Alert = { line, sources: w.kind === 'web' ? pickSources(line, read.texts).slice(0, MAX_SOURCES) : [] };
+      const alert: Alert = { line, sources: w.kind === 'web' ? pickSources(line, read.texts, true).slice(0, MAX_SOURCES) : [] };
       if (this.store.changeWatcher(id, { ...worked, ...moved, status: 'alert', alert: JSON.stringify(alert), note: '' }, 'active')) {
         this.store.audit('job', `watcher (${w.kind}): it happened, one line to send`);
       }

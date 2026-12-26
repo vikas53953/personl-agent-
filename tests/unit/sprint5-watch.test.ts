@@ -429,6 +429,8 @@ test('W3-b2 (26 Dec, speed): the watcher is the one the early check wrote from h
   const L16 = 'WATCH {"kind":"web","look":["iphone 16 price india"],"tell_if":"iphone 16 drops below 50,000","every_hours":3}';
   assert.equal(pickWatch(L16, iphone(17), new Set()), undefined);
   assert.equal(pickWatch(L16, iphone(16), new Set())?.ok.tellIf, 'iphone 16 drops below 50,000');
+  assert.equal(pickWatch(L16, { ...iphone(16), days: 60 }, new Set())?.ok.days, 60, 'he said no number of days: the run chose');
+  assert.equal(pickWatch(L16.replace('}', ',"days":7}'), { ...iphone(16), days: 60 }, new Set())?.ok.days, 7, 'he did');
   assert.equal(pickWatch(`${L16}\nWATCH {"kind":"web","look":["amazon.in iphone 16"],"tell_if":"iphone 16 is back in stock"}`, iphone(16), new Set()), undefined);
 });
 

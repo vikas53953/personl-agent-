@@ -3213,6 +3213,7 @@ export class App {
           trapCheck ??= (async () => {
             // Asked at the start of the message already, as a rule. When that has no alert it is asked alone.
             const early = readTraps(await earlyLines());
+            if (early.length > 0) this.store.audit('approval', 'hands: his own words, read ahead of time, ask for a price alert');
             return early.length > 0 || stopped() ? early : readTraps(await askAlone(TRAP_CHECK));
           })();
           const asked = await trapCheck;
@@ -5004,7 +5005,9 @@ export function pickWatch(text: string, call: WatchRequest, used: Set<string>, h
     const shared = [...has].filter((w) => wants.has(w)).length + [...hasNumbers].filter((n) => wantsNumbers.has(n)).length;
     if ([...wants].some((w) => his.has(w) && !has.has(w))) continue;
     if (!within(hasNumbers, wantsNumbers) && !within(wantsNumbers, hasNumbers)) continue;
-    if (shared >= Math.max(1, Math.min(2, has.size + hasNumbers.size))) fits.push({ ok: r.ok, line, shared });
+    // How long is a number and no words of anyone: when his lines don't say, the run's own choice stays (a release can take months).
+    const days = (given as Record<string, unknown>).days == null ? call.days : r.ok.days;
+    if (shared >= Math.max(1, Math.min(2, has.size + hasNumbers.size))) fits.push({ ok: { ...r.ok, days }, line, shared });
   }
   fits.sort((x, y) => y.shared - x.shared);
   if (fits.length === 0 || (fits.length > 1 && fits[0]!.shared === fits[1]!.shared)) return undefined;
