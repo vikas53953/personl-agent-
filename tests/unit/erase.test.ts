@@ -626,3 +626,23 @@ test('ERASE-Q: his bare question about it is no copy left; one that says the mat
     assert.equal(k.channel.sent.some((m) => /much like it is still in/.test(m.text)) || /much like it/.test(said ?? ''), told, question);
   }
 });
+
+test('ERASE-O: his earlier orders about it are no copy left and name it no more; an order that tells something new is told (real Telegram, 26 Dec)', async () => {
+  const NOTED = 'Car service is due on 14 March 2027.';
+  for (const [order, told] of [
+    ['forget the car service thing', false],
+    ['forget the car thing, rohit takes it in april', true],
+  ] as const) {
+    const k = await paired();
+    await turn(k, 'remember that my car service is due on 14 march', [['remember', { fact: NOTED }]], `[[REMEMBER ${JSON.stringify({ fact: NOTED })}]]`, 'noted, 14 march');
+    await turn(k, 'when is my car service due?', [], '', '14 march 2027');
+    await turn(k, order, [['forget', { n: 1 }]], '[[FORGET {"n":1}]]', 'forgotten');
+    await turn(k, 'bring back that car thing i told you to forget', [['bring_back', {}]], '[[FORGET {"away":1,"back":true}]]', "it's back");
+    const [said] = await turn(k, 'erase it for good', [['erase', { n: 1, known: true }]], '[[FORGET {"n":1,"erase":true}]]', 'erased');
+    assert.equal(k.store.facts().length, 0);
+    assert.equal(/much like it/.test(said ?? ''), told, `${order}: ${said}`);
+    const left = everywhere(k.store).filter((r) => /^messages/.test(r) && /\bcar\b/.test(r));
+    assert.deepEqual(left.filter((r) => /bring back/.test(r)), []);
+    assert.equal(left.some((r) => /rohit/.test(r)), told);
+  }
+});

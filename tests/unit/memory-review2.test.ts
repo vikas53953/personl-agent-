@@ -343,3 +343,23 @@ test('R4: after "forget that" no answer to his question about it stays in the ch
   await tool(k, 'bring back that car thing', '[[FORGET {"away":1,"back":true}]]', 'bring_back', {}, "it's back");
   assert.ok(chat(k.store).some((x) => /14 march 2027/.test(x)), 'brought back, the answer is in the chat again');
 });
+
+test('R4b: a follow-up question that names nothing goes with the one before it, and lines sent in a row are one question', async () => {
+  const k = await paired();
+  await tool(k, 'remember that my car service is due on 14 march', '[[REMEMBER {"fact":"Car service is due on 14 March 2027."}]]', 'remember', { fact: 'Car service is due on 14 March 2027.' }, 'noted');
+  await plain(k, 'what do you know about my car service?', 'it is due');
+  await plain(k, 'when is it due?', '14 march 2027');
+  await plain(k, 'is that a saturday?', 'no, 14 march 2027 is a sunday');
+  await plain(k, 'when is the match in delhi?', '14 march, i think');
+  await plain(k, 'is it at night?', 'yes, 14 march at 7 pm');
+  k.store.addMessage('telegram', { role: 'user', text: 'when is my car service due?' }, D(1));
+  k.store.addMessage('telegram', { role: 'user', text: '15% of 800?' }, D(1));
+  k.store.addMessage('telegram', { role: 'assistant', text: '14 march 2027' }, D(1));
+  k.store.addMessage('telegram', { role: 'assistant', text: '120' }, D(1));
+  await tool(k, 'forget the car service thing', '[[FORGET {"n":1}]]', 'forget', { n: 1 }, 'forgotten');
+  const seen = chat(k.store);
+  assert.deepEqual(seen.filter((t) => /^assistant:.*(2027|sunday)/.test(t)), [], seen.join('\n'));
+  assert.ok(seen.some((t) => /14 march, i think/.test(t)) && seen.some((t) => /at 7 pm/.test(t)), 'the talk about the match stays');
+  await tool(k, 'bring back that car thing', '[[FORGET {"away":1,"back":true}]]', 'bring_back', {}, "it's back");
+  assert.ok(chat(k.store).some((t) => /is a sunday/.test(t)));
+});
