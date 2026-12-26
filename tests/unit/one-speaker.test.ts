@@ -303,6 +303,11 @@ test('app: only words that tell the reminder again are dropped, never an answer'
   for (const s of ['udp, tcp for big answers', 'both', 'yes', 'no', 'sunday', '26', 'the match starts at 9 pm', 'node.js 22', 'want it daily?']) assert.equal(left(s), s, s);
   assert.equal(left('done, 9 pm. udp, tcp for big answers'), 'udp, tcp for big answers');
   assert.equal(left('udp mostly, reminder set for 9 pm'), 'udp mostly');
+  assert.equal(left("i'll remind you at 9 pm, dns uses both"), 'dns uses both');
+  assert.equal(left("i'll ping you at 9 pm and dns uses both"), 'dns uses both');
+  assert.equal(left("i'll be honest, 9 pm is late for coffee"), "i'll be honest, 9 pm is late for coffee");
+  assert.equal(left("i'll say udp at 9 pm"), "i'll say udp at 9 pm");
+  assert.equal(left('udp and tcp'), 'udp and tcp');
   assert.equal(left('done, sunday'), 'sunday');
   assert.equal(left('set for 9 pm\nabout 1,428 metres'), 'about 1,428 metres');
 });

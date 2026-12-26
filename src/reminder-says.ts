@@ -201,8 +201,10 @@ const DONE =
 /** Words that carry nothing by themselves beside those. Day names and numbers are not here: see `itsTime`. */
 const SMALL =
   /^(?:i|ill|i'll|you|you'll|your|me|it|it's|its|that|then|the|a|an|at|for|to|on|by|will|is|are|was|have|from|now|and|all|it'll|am|pm|today|tonight|tomorrow|every|day|daily|ho|kar|hai|hain|aa|ko|ka|ki|ke|ab|hun|kal|aaj|ajj|raat|subah|shaam|savere|baje|vaje|roz|har|wala|wali|है|हैं|को|का|की|के|कर|अब|कल|आज|रात|सुबह|शाम|दोपहर|बजे|रोज़|हर|ਹੈ|ਨੂੰ|ਦਾ|ਦੀ|ਕਰ|ਹੁਣ|ਕੱਲ੍ਹ|ਅੱਜ|ਰਾਤ|ਸਵੇਰੇ|ਸ਼ਾਮ|ਵਜੇ|ਰੋਜ਼|ਹਰ|ਤੇ)$/iu;
-/** "i'll give you a shout at 9 pm": its own promise at the reminder's time, in whatever words. */
+/** "i'll give you a shout at 9 pm": its own promise at the reminder's time. */
 const PROMISE = /^\W*(?:(?:and|so|ok|okay)\s+)?(?:i'll|i will|i'm going to|i'm gonna)\s/i;
+/** Words that are part of such a promise. Any other word in it can be an answer ("i'll be honest, 9 pm is late for coffee"). */
+const PROMISED = /^(?:so|i'm|going|gonna|give|shout|holler|text|message|msg|tell|let|know|poke|bug|wake|hit|up|yell)$/i;
 const wordsIn = (s: string): string[] => s.toLowerCase().replace(/\u2019/g, "'").match(/[\p{L}\p{M}\p{N}']+/gu) ?? [];
 
 /** Every word and number that says when this reminder is due. */
@@ -229,15 +231,15 @@ export function withoutRetelling(text: string, told: readonly Told[], now: Date,
     if (/[?？]/.test(part)) return false;
     // saysTime reads clocks in Latin letters only; the app's own way of writing it covers the other two.
     const time = told.some((r) => saysTime(part, r.at, tz, now) || part.includes(clockSays(r.at, tz, 'hi')) || part.includes(clockSays(r.at, tz, 'pa')));
-    if (time && PROMISE.test(part.replace(/\u2019/g, "'"))) return true;
+    const promise = time && PROMISE.test(part.replace(/\u2019/g, "'"));
     // A day name or a number without the reminder's clock time beside it can be an answer ("which day is tomorrow").
-    return (time || words.some((w) => DONE.test(w))) && words.every((w) => DONE.test(w) || SMALL.test(w) || task.has(w) || (time && when.has(w)));
+    return (time || words.some((w) => DONE.test(w))) && words.every((w) => (promise && PROMISED.test(w)) || DONE.test(w) || SMALL.test(w) || task.has(w) || (time && when.has(w)));
   };
-  // Whole sentences first, then what stands between commas and dashes. A dot or comma inside a number or a name ends nothing.
+  // Whole sentences first, then what stands between commas, dashes and "and". A dot or comma inside a number or a name ends nothing.
   const sentences = text.match(/(?:[^.!?？।\n]|\.(?=\S))+[.!?？।\n\s]*|[.!?？।\n]\s*/gu) ?? [];
-  const pieces = sentences.flatMap((s) => (retells(s) ? [''] : (s.match(/(?:[^,;\u2013\u2014]|,(?=\d))+[,;\u2013\u2014\s]*|[,;\u2013\u2014]\s*/gu) ?? []).map((p) => (retells(p) ? '' : p))));
+  const pieces = sentences.flatMap((s) => (retells(s) ? [''] : (s.match(/(?:[^,;\u2013\u2014]|,(?=\d))+[,;\u2013\u2014\s]*|[,;\u2013\u2014]\s*/gu) ?? []).flatMap((p) => p.split(/(?<=\s)(?=(?:and|aur|te)\s)/i)).map((p) => (retells(p) ? '' : p))));
   if (pieces.every(Boolean)) return text;
-  const kept = pieces.join('').replace(/^[\s.,;!।\u2013\u2014]+|[\s,;\u2013\u2014]+$/gu, '');
+  const kept = pieces.join('').replace(/^[\s.,;!।\u2013\u2014]+(?:(?:and|aur|te)\s+)?|^(?:and|aur|te)\s+|[\s,;\u2013\u2014]+$/giu, '');
   return wordsIn(kept).length > 0 ? kept : '';
 }
 

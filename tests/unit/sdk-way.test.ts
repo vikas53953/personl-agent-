@@ -15,6 +15,7 @@ test('SDK-1: a tool call is carried out only for the process that serves the ope
     host.begin(async (name) => (done.push(name), 'ok'), mine);
     assert.deepEqual(await host.callFrom(mine, 'recall', {}), { text: 'ok', isError: false });
     assert.equal((await host.callFrom(old, 'set_reminder', {})).isError, true, 'a process of an earlier run');
+    assert.equal((await host.callFrom(mine, 'send_file', { content: 'x'.repeat(8_000_001) })).isError, true, 'too big, as from the folder');
     host.end();
     assert.equal((await host.callFrom(mine, 'recall', {})).isError, true, 'after the run');
     assert.deepEqual(done, ['recall']);
