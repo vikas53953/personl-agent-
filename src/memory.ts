@@ -329,7 +329,7 @@ export function asksToPutAway(ownerText: string | undefined): boolean {
 
 /** "do not erase it", "mat mitana", "delete mat karna": the word is there, and he asks for the opposite. */
 const LEAVE_IT =
-  /\b(don'?t|do\s+not|never|no\s+need\s+to|not|mat)\s+(you\s+|ever\s+)?(erase|delete|remove|wipe|clear|mita\w*|hata\w*)\b|\b(erase|delete|remove|mita\w*|hata\w*)\s+(mat|nahi+n?|na)\b/i;
+  /\b(don'?t|do\s+not|never|no\s+need\s+to|not|mat)\s+(you\s+|ever\s+)?(erase|delete|remove|wipe|clear|mita\w*|hata\w*)\b|\b(erase|delete|remove|mita\w*|hata\w*)\s+(mat|nahi+n?)\b/i;
 /** "don't forget that" as his whole message. With more in it ("dont forget, the wedding moved to 9 june") it can be a correction. */
 const DONT_FORGET = /^\s*(please\s+)?((don'?t|do\s+not|never)\s+(you\s+|ever\s+)?forget|mat\s+bh(oo|u)l\w*)(\s+(it|that|this))?[\s.!]*$/i;
 /** "is that saved?", "did you erase it?": he only asks how it stands. "is it possible to forget that?" is an ask. */
@@ -343,7 +343,7 @@ export function leavesItKept(ownerText: string | undefined): boolean {
   if (DONT_FORGET.test(ownerText ?? '')) return true;
   const parts = (ownerText ?? '').split(PARTS).filter((x) => x.trim() !== '');
   const kept = (x: string): boolean => LEAVE_IT.test(x) || HOW_IT_STANDS.test(x);
-  return parts.some(kept) && !parts.some((x) => !kept(x) && (ASKS_TO_FORGET.test(x.replace(NOT_AN_ASK, ' ')) || ERASES.test(x)));
+  return (parts.some((x) => LEAVE_IT.test(x)) || (parts.length > 0 && parts.every(kept))) && !parts.some((x) => !kept(x) && (ASKS_TO_FORGET.test(x.replace(NOT_AN_ASK, ' ')) || ERASES.test(x)));
 }
 
 const YES = /^\s*(yes|yeah|yep|yup|ya|ok|okay|sure|please|haan?|han|ji|do\s+it|kar\s+do|go\s+ahead|bilkul)([\s,]+(please|yes|haan?|ji|do\s+it|kar\s+do|do|bro|yaar|sure))*[\s.!]*$/i;
