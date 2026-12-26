@@ -290,7 +290,7 @@ export function tellsReminder(text: string, what: string, at: Date, tz: string, 
     return parts.every((o, j) => {
       if (j === i) return true;
       const clock = clockTimes(o).length > 0;
-      if (CORRECTS.test(o)) return !clock && !about(o) && !/\b(?:set|remind\w*|time|ping)\b/i.test(o);
+      if (CORRECTS.test(o)) return !clock && !namesDay(o) && !about(o) && !/\b(?:set|remind\w*|time|ping)\b/i.test(o);
       if (about(o) || GOES_ON.test(o)) return !namesDay(o) && (!clock || saysTime(o, at, tz, now));
       return true;
     });

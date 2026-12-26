@@ -23,6 +23,7 @@ test('RT-2: wrong, denied or taken back: the app still says it', () => {
     'oven at 11:40 pm, done\nactually make it 11:50 pm',
     "oven at 11:40 pm, done\nsorry, couldn't set the reminder",
     'oven at 11:40 pm, done\nthat is for 5 feb',
+    "oven at 11:40 pm, done\nwait, that's friday",
     'oven at 11:40 pm, done\nthe oven one goes at 10 am',
     'oven tomorrow at 11:40 pm, done',
     'the match starts at 11:40 pm',
