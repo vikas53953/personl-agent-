@@ -195,6 +195,17 @@ const ASK_WORDS = new Set('erase delete remove wipe forget rid clear forever per
 
 /** What is kept of his message when it named what he wanted erased. In brackets: a look-up in his own lines never finds it. */
 export const ERASE_ASKED = '[He asked you to erase something for good.]';
+/** What is kept of an earlier order of his to forget, bring back or erase the matter, once it is erased. */
+export const ORDER_KEPT = '[He asked you to forget or bring back something.]';
+const ORDER = /\b(?:forget|erase|delete|remove|wipe|bring|restore|undo|bhool|mita\w*|hata\w*|wapas)\b/i;
+const ORDER_WORDS = new Set('bring brought back restore undo asked ask wapas lao laao'.split(' ').map(stem));
+/** His line only orders the matter away or back ("bring back that car thing i told you to forget"): every word is the order's or the matter's, so nothing of his own is in it. */
+const onlyOrders = (text: string, m: Matter): boolean => {
+  if (!ORDER.test(text) || !m.all.some((x) => named1(text, x))) return false;
+  const matter = m.all.flatMap(words);
+  return words(text).every((w) => ASK_WORDS.has(w) || ORDER_WORDS.has(w) || matter.some((t) => same(w, t)));
+};
+
 /** The text holds any word of the matter. */
 export const names = (text: string, m: Matter): boolean => m.named.some((x) => share(text, x).n > 0);
 
@@ -224,6 +235,8 @@ export function eraseCopies(store: Store, m: Matter, spare?: number): void {
   for (const r of store.rowsWith(look)) {
     if (r.role === 'assistant' ? answer(r.text) || near1(r) : r.id !== spare && isCopy(r.text, m) && !kept.has(r.text.replace(/\s+/g, ' ').trim())) store.deleteRow(r.id);
   }
+  // His earlier orders about it say nothing more, but they name it: only that he ordered something is kept.
+  if (m.from !== undefined) for (const r of store.rowsWith([])) if (r.role === 'user' && r.id > m.from && r.id <= m.from + RECENT && r.id !== spare && onlyOrders(r.text, m)) store.rewriteRow(r.id, ORDER_KEPT);
   // A note that stays (one sentence, two matters) no longer carries the sentence with the erased one in it.
   for (const f of [...store.facts(), ...store.awayFacts()]) if (f.said !== undefined && (m.all.includes(f.said) || (!enough(f.fact, m.named[0] ?? '') && m.named.some((x) => words(x).length > 1 && holdsAll(f.said!, x))))) store.clearSaid(f.id);
   // A check-in planned in the days after it, on one word of it: it would ask him about what he had erased.
