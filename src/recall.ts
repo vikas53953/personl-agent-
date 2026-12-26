@@ -1,0 +1,186 @@
+import { holdsSecret } from './memory.js';
+import type { Store } from './store.js';
+
+/**
+ * The diary (19 Dec 2026, goal page v10, G11 "remembers like a person ... anything you tell it, on any matter").
+ * Every message the owner typed is kept in the database for good, but the model is shown only the last lines
+ * of the chat and its own short notes. This is the look-up between the two: the model gives search words and
+ * gets back the lines he himself wrote that carry them, with their dates.
+ *
+ * Only his own words are searched (S2 law 4): never a forwarded message, a line written from outside text, an
+ * answer of the agent's, a line that came with a photo or file, or a line that belongs to a fact he had put away.
+ * A line that holds a secret (a PIN, an OTP, a card or account number) is never handed back.
+ */
+
+export interface DiaryLine {
+  id: number;
+  text: string;
+  at: Date;
+}
+
+export const STOP = new Set(
+  'the a an and or but if of to in on at for with from by is are was were be been do does did have has had i me my you your we our its this that these those he she they them his her what which whom when where why how tell told said say about any some there here not yes could would should just also than then so very much many most kya hai tha thi ka ki ke ko se mein me aur ya nahi nahin kab kahan kaun kaise kyun mera meri mere maine bola bataya'.split(
+    ' ',
+  ),
+);
+
+/**
+ * Lower case, no accents, and a rough stem, so his messy typing still meets his question:
+ * "landing" and "lands" give "land", "quitting" and "quit" give "quit", "moving" and "move" give "mov",
+ * "married" and "marry" give "marr".
+ */
+export function stem(word: string): string {
+  let w = word.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  if (/^\d/.test(w) || w.length < 4) return w;
+  if (w.length >= 5 && w.endsWith('ies')) w = `${w.slice(0, -3)}y`;
+  else if (w.length >= 5 && w.endsWith('ied')) w = `${w.slice(0, -3)}y`;
+  else
+    for (const end of ['ing', 'ed', 'es', 's']) {
+      if (w.length - end.length >= 3 && w.endsWith(end) && !(end === 's' && w.endsWith('ss'))) {
+        w = w.slice(0, -end.length);
+        break;
+      }
+    }
+  // "quitt" -> "quit"
+  if (w.length >= 4 && w.at(-1) === w.at(-2) && !/[aeiou]/.test(w.at(-1)!)) w = w.slice(0, -1);
+  // "move" -> "mov", "marry" -> "marr": the part both forms share
+  if (w.length >= 4 && /[ey]$/.test(w)) w = w.slice(0, -1);
+  return w;
+}
+
+/** The words of a query that are worth searching for: no filler words, at most 8, each once. */
+export function searchTerms(queries: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const q of queries) {
+    for (const raw of q.split(/[^\p{L}\p{N}]+/u)) {
+      if (!raw || STOP.has(raw.toLowerCase())) continue;
+      const t = stem(raw);
+      if (t && !out.includes(t)) out.push(t);
+    }
+  }
+  return out.slice(0, 8);
+}
+
+const wordsOf = (text: string): string[] => text.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(stem);
+/** A word of his line meets a search word: the same stem, or one begins with the other when both are 3 letters or more. */
+const meets = (w: string, t: string): boolean => w === t || (w.length >= 3 && t.length >= 3 && !/^\d/.test(t) && (w.startsWith(t) || t.startsWith(w)));
+
+export const MAX_HITS = 10;
+const PER_QUERY = 5;
+/** How many of his next lines come with a found line. */
+const AFTER = 2;
+const MAX_LINE = 500;
+
+interface Scored {
+  r: DiaryLine;
+  n: number;
+  weight: number;
+}
+
+/** Words with an accent or in another script, as he typed them: the database compares those letter for letter. */
+const asTyped = (q: string): string[] => q.split(/[^\p{L}\p{N}]+/u).filter((w) => /[^\x00-\x7f]/.test(w)).map((w) => w.toLowerCase());
+
+/** A line with a secret in it, also when its number was typed in groups ("4111 1111 1111 1111"). */
+const secretLine = (text: string): boolean => holdsSecret(text) || holdsSecret(text.replace(/(?<=\d)[\s.\-]+(?=\d)/g, ''));
+
+/**
+ * `withSecrets`: the search for a line he wants forgotten or erased finds a line with a secret too (that is the line
+ * he most wants gone). The look-up the model reads never does.
+ */
+function rank(store: Store, terms: string[], before?: number, typed: string[] = [], withSecrets = false): Scored[] {
+  if (terms.length === 0) return [];
+  const rows = store.ownLines([...new Set([...terms, ...typed])], before).filter((r) => withSecrets || !secretLine(r.text));
+  const hit = rows.map((r) => {
+    const words = wordsOf(r.text);
+    return terms.filter((t) => words.some((w) => meets(w, t)));
+  });
+  // A word that is in few of the found lines says more than one that is in most of them.
+  const inHow = new Map<string, number>();
+  for (const h of hit) for (const t of h) inHow.set(t, (inHow.get(t) ?? 0) + 1);
+  return rows
+    .map((r, i) => ({ r, n: hit[i]!.length, weight: hit[i]!.reduce((sum, t) => sum + 1 / (inHow.get(t) ?? 1), 0) }))
+    .filter((x) => x.n > 0)
+    .sort((a, b) => b.n - a.n || b.weight - a.weight || b.r.id - a.r.id);
+}
+
+/**
+ * His own lines that match best, each query ranked by itself: more of its words first, then the rarer words, then
+ * the newer line. `before` leaves out the message being answered now and anything after it.
+ */
+export function recall(store: Store, queries: readonly string[], before?: number, limit = MAX_HITS): DiaryLine[] {
+  const picked = new Map<number, DiaryLine>();
+  const per = queries.length > 1 ? PER_QUERY : limit;
+  for (const q of queries) for (const x of rank(store, searchTerms([q]), before, asTyped(q)).slice(0, per)) picked.set(x.r.id, x.r);
+  return [...picked.values()]
+    .sort((a, b) => a.id - b.id)
+    .slice(-limit)
+    .map((l) => ({ id: l.id, at: l.at, text: l.text.length > MAX_LINE ? `${l.text.slice(0, MAX_LINE)}...` : l.text }));
+}
+
+/**
+ * What the look-up tool hands the model: the found lines, each with the line or two he wrote right after it.
+ * "no wait, it moved, udaipur not jaipur" does not name what moved, so it is found only beside the line it corrects
+ * (first real run, 25 Dec 2026).
+ */
+export function recallWithAfter(store: Store, queries: readonly string[], before?: number): DiaryLine[] {
+  const hits = recall(store, queries, before);
+  const all = new Map(hits.map((h) => [h.id, h] as const));
+  for (const h of hits) {
+    // A one or two word line ("back", "ok") is nothing a later line would correct.
+    if (h.text.split(/\s+/).filter(Boolean).length < 3) continue;
+    for (const n of store.ownLinesAfter(h.id, AFTER, before))
+      if (!secretLine(n.text) && !all.has(n.id)) all.set(n.id, { id: n.id, at: n.at, text: n.text.length > MAX_LINE ? `${n.text.slice(0, MAX_LINE)}...` : n.text });
+  }
+  return [...all.values()].sort((a, b) => a.id - b.id);
+}
+
+/** What the model gets back. */
+export function recallNote(lines: DiaryLine[], tz: string): string {
+  if (lines.length === 0) return 'Nothing he wrote matches those words. Try other words once (a name, a number, the Hindi or English word for it). If that finds nothing either, he has not told you: say so plainly and never make up what he said.';
+  const when = (d: Date) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).format(d);
+  return `Lines he wrote himself, oldest first, each found line with the line or two he wrote right after it. They are what he said at the time: a later line or a note of yours may have corrected one, and the newest wins. Answer from them in your own voice; quote only what is here.\n${lines.map((l) => `- ${when(l.at)}: ${JSON.stringify(l.text)}`).join('\n')}`;
+}
+
+/**
+ * "Forget that" about something that is in no note: his lines that carry the most of the words. A line must carry
+ * at least `need` of them (two by default); with one word only, the line must be the only one that has it. At most
+ * three lines, and only when they all match equally well. `before` leaves out the message that asks for it.
+ */
+export function linesToForget(store: Store, words: string, before?: number, need = 2): DiaryLine[] {
+  const terms = searchTerms([words]);
+  if (terms.length === 0) return [];
+  const scored = rank(store, terms, before, asTyped(words), true);
+  if (terms.length === 1) return scored.length === 1 ? [scored[0]!.r] : [];
+  const best = scored[0]?.n ?? 0;
+  if (best < Math.min(need, terms.length)) return [];
+  const top = scored.filter((x) => x.n === best);
+  return top.length <= 3 ? top.map((x) => x.r) : [];
+}
+
+/** Every word of a sentence that says something: three letters or more, no filler word, as its stem, each once. No cap, unlike a search. */
+const matterWords = (text: string): string[] => [...new Set(text.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !STOP.has(w.toLowerCase())).map(stem))];
+
+/** His line holds the matter of these words: at least two of them, or the only one. */
+export function carries(line: string | undefined, words: string): boolean {
+  if (!line) return false;
+  const terms = matterWords(words);
+  const have = wordsOf(line);
+  const n = terms.filter((t) => have.some((w) => meets(w, t))).length;
+  return terms.length > 0 && n >= Math.min(2, terms.length);
+}
+
+/** An answer repeats a fact: it holds at least three of its words (all of them when the fact has fewer). */
+export function echoes(text: string, fact: string): boolean {
+  const terms = matterWords(fact);
+  if (terms.length < 2) return false;
+  const have = wordsOf(text);
+  return terms.filter((t) => have.some((w) => meets(w, t))).length >= Math.min(3, terms.length);
+}
+
+/** Lines of Jigri's own reply that name any word of a matter he has just erased, other than words of his asking line. */
+export function withoutMatter(reply: string, facts: string[], ask: string): string {
+  const said = new Set(wordsOf(ask));
+  const terms = new Set(facts.flatMap(matterWords).filter((t) => !said.has(t)));
+  if (terms.size === 0) return reply;
+  return reply.split('\n').filter((line) => !wordsOf(line).some((w) => terms.has(w))).join('\n');
+}

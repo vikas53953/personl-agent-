@@ -33,7 +33,7 @@ const opt = (name: string, dflt: string): string => {
 };
 const HELP = `Plays golden chats on the whole real bot with the real AI and records what he would see, with times.
 
-usage: node dist/tests/golden/play.js <out folder> [--chats 1,2,8] [--runs 3] [--warm 45]
+usage: node dist/tests/golden/play.js <out folder> [--chats 1,2,8] [--runs 3] [--warm 45] [--apps stub]
        node dist/tests/golden/play.js --list
 
   <out folder>   transcripts go to <out folder>/run<k>/jigri-NN.json, the bot's own log to jigri-NN.log.txt,
@@ -41,6 +41,8 @@ usage: node dist/tests/golden/play.js <out folder> [--chats 1,2,8] [--runs 3] [-
   --chats        numbers from tests/golden/chats.ts (default: every chat this player can send)
   --runs         how many times each chat is played (default 1)
   --warm         seconds the fresh bot is left to start its model processes before his first line (default 45)
+  --apps stub    the bot has its app look-ups as the live one does, but no app is ever opened: each try goes to the bot's log
+                 by the app's name ("[app stub] look-up tried: Gmail") and is answered "Nothing was found"
   --list         prints the chats, which goal lines each checks and whether this player can send it
 
 Then: node dist/tests/golden/run.js <out folder>/run<k>   (blind judge and scorecard; real AI)
@@ -49,6 +51,10 @@ if (args.includes('--help') || args.includes('-h')) {
   console.log(HELP);
   process.exit(0);
 }
+/** "--apps stub": see apps-stub.ts. */
+const appsOpt = opt('apps', '');
+if (appsOpt && appsOpt !== 'stub') throw new Error('--apps takes only "stub"');
+const APP_STUB = appsOpt === 'stub' ? new URL('./apps-stub.js', import.meta.url).href : undefined;
 /** Photos and files he sends in a chat are kept in tests/golden/fixtures (made-up content only, nothing of his). */
 const FIXTURES = fileURLToPath(new URL('../../../tests/golden/fixtures/', import.meta.url));
 const MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf', csv: 'text/csv', txt: 'text/plain', yaml: 'application/yaml', yml: 'application/yaml', json: 'application/json', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
@@ -233,8 +239,8 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
   let errors = '';
   const boot = (): ChildProcess => {
     // His real apps are read only when a run asks for it (AGENT_APPS=look): the bot reads them with nothing set.
-    const b = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', ...(process.env.GOLDEN_NODE_ARGS?.trim().split(/\s+/).filter(Boolean) ?? []), main], {
-      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: relative(process.cwd(), data), AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, AGENT_TRIAL_CLOCK: clockFile, AGENT_APPS: process.env.AGENT_APPS?.trim() || '0', ...(c.env ?? {}) },
+    const b = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', ...(APP_STUB ? ['--import', APP_STUB] : []), ...(process.env.GOLDEN_NODE_ARGS?.trim().split(/\s+/).filter(Boolean) ?? []), main], {
+      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: relative(process.cwd(), data), AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, AGENT_TRIAL_CLOCK: clockFile, AGENT_APPS: process.env.AGENT_APPS?.trim() || '0', ...(c.env ?? {}), ...(APP_STUB ? { AGENT_APPS: 'look' } : {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     startedBots.push(b);
@@ -244,6 +250,9 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
       process.stderr.write(`  bot: ${d.toString()}`);
     });
     return b;
+  };
+  const stubbed = (said: string): void => {
+    if (APP_STUB && !said.includes('[app stub] on')) throw new Error('the app stub is not in the bot, so the chat was not played on');
   };
   let bot = boot();
   try {
@@ -259,6 +268,8 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
       if (Date.now() > until) throw new Error('the trial bot did not start');
       await sleep(200);
     }
+    // Without the stub's own word the bot would hold the real look-ups, and a made-up chat could search his real mail.
+    stubbed(printed);
     // Each pairing line is sent only once the bot has fetched and answered the one before: on a PC that stalls, the lines
     // otherwise land late, inside the chat that is being measured. A bot that does not pair in time is not played at all.
     const paired = async (what: string): Promise<void> => {
@@ -331,6 +342,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
           if (Date.now() > until) throw new Error('the trial bot did not start again');
           await sleep(200);
         }
+        stubbed(printed.slice(mark));
         await sleep(warmS * 1000);
         continue;
       }

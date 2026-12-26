@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { App, TEXT } from '../../src/app.js';
+import { aboutKey } from '../../src/reminder-taps.js';
 import { Store } from '../../src/store.js';
 import { FEEL_ON, type Feel } from '../../src/feel.js';
 import { GoogleAuth, REDIRECT } from '../../src/google/oauth.js';
@@ -220,6 +221,29 @@ test('P2-c: the number means the list the run was shown, even when a reminder wa
   });
   await app.enqueue(say('drop the gym one'));
   assert.deepEqual(store.pendingJobs(), []);
+});
+
+test('P2-d: a photo reminder moved by words still answers its photo, in either order of the two steps; another new reminder does not', async () => {
+  for (const [order, text, photo] of [['set first', 'claim the parking receipt', '77'], ['cancel first', 'claim it', '77'], ['set first', 'call the bank', undefined]] as const) {
+    const { app, hands, store, brain, gym, mom } = await paired();
+    const job = Number(store.addJob(at('2026-12-15T18:00'), 'none', 'claim the thing from the photo', false));
+    store.setKv(aboutKey(job), '77');
+    // Shown in order of time: gym 7 am, the photo one 6 pm, call mom 7 pm.
+    const set = { at: '2026-12-15T20:00', repeat: 'none', text };
+    brain.script.push(`[[REMIND ${JSON.stringify(set)}]]`);
+    hands.steps.push(async (call) => {
+      if (order === 'set first') await call('set_reminder', { at: set.at, text });
+      await call('cancel_reminder', { n: 2 });
+      if (order === 'cancel first') await call('set_reminder', { at: set.at, text });
+      return '8pm it is';
+    });
+    await app.enqueue(say('make it 8'));
+    await app.idle();
+    const made = store.pendingJobs().filter((j) => j.id !== gym && j.id !== mom);
+    assert.deepEqual(made.map((j) => j.text), [text], order);
+    assert.equal(store.getKv(aboutKey(made[0]!.id)), photo, `${order}: ${text}`);
+    assert.equal(store.getKv(aboutKey(job)), undefined);
+  }
 });
 
 test('P3-a: set_brief time, off, city and city off are stored as /brief stores them, with one app line under the reply', async () => {

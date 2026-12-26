@@ -1,6 +1,6 @@
 import type { Extra } from './extras.js';
 import type { Attachment, Brain, BrainReply, Channel, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, OutboundMessage, WebReader } from './types.js';
-import type { Store, Watcher } from './store.js';
+import type { Fact, Store, Watcher } from './store.js';
 import { Gate } from './gate.js';
 import { SEEN, TYPING_EVERY_MS, leadReaction, leadSettled, strayLead, askAgain, wordsOf, asksForWords, tuckEmoji, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
@@ -13,7 +13,7 @@ import { sentRow, sentSays, waitNote } from './job-notes.js';
 import { aboutKey, ReminderTaps } from './reminder-taps.js';
 import { Choices, SOMETHING_ELSE } from './choices.js';
 import { addAll, asksForReminderList, confirmation, extractReminders, listText, settingsNote, briefText, NOTE_MAX, sameDue, type ReminderRequest } from './reminders.js';
-import { asksToKeep, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS } from './memory.js';
+import { asksToKeep, awayCountNote, ERASED_KV, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS } from './memory.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { BRIEF_EMPTY, DEFAULT_BRIEF } from './scheduler.js';
@@ -52,14 +52,16 @@ import { statusText as stepWords } from './live-status.js';
 import { ToolRefused } from './agent/hands-host.js';
 import { TELEGRAM_REACTIONS } from './channels/telegram.js';
 import type { Renderer } from './picture.js';
-import { APP_BLOCKED, GATE_SKIPPED, pickApp, type AppInfo, type AppRunner } from './apps/app-runner.js';
+import { APP_BLOCKED, GATE_SKIPPED, appHint, pickApp, type AppInfo, type AppRunner } from './apps/app-runner.js';
 import { AppCards } from './apps/app-cards.js';
 import { appKey, actionWords, callCard, judge, parseTool } from './apps/policy.js';
 import { checkSkill, dropSkill, findSkill, readSkills, saveSkill, skillSaid, skillsList, skillsNote, type Skill } from './skills.js';
 import { readerClock } from './agent/reader.js';
 import { BlankPicture, BrowserSlow, NoBrowser, pageText } from './picture.js';
 import { BlankPdf, PDF_MAX, PdfCut, PdfNotA4, PdfTooBig, pdfFits, unlinked, type Printer } from './pdf.js';
-import { holdsSecret, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
+import { ERASE_ASKED, NO_WORDS, alsoGone, eraseCopies, holdsMost, isSourceOf, leftOf, matterOf, names, namesNothing, sameEntries, type Matter } from './erase.js';
+import { carries, echoes, linesToForget, recallNote, recallWithAfter, withoutMatter } from './recall.js';
+import { asksToBringBack, asksToEraseIt, asksToForget, asksToPutAway, erasesFor, meantBy, holdsSecret, saysErased, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
   OWN_VOICE_NOTE,
@@ -91,7 +93,25 @@ const CHECK_LATE_MS = 12_000;
 /** How long the welcome may take to write before the fixed one goes. */
 const WELCOME_MS = 60_000;
 
+/** How long an erase may take to reach the disk before he is told that it is not finished. */
+const SAVED_MS = 20_000;
+/** The app's own line when it still finds something like the matter after an erase. */
+const NOT_ALL_GONE = 'Maybe not all of it is gone.';
+/** A line of the app's that only the model reads: what a diary look-up found. */
+const LOOKED_UP_HEAD = 'Looked up in what he wrote before: ';
+const LOOKED_UP = /^Looked up in what he wrote before: /;
+/** The tools whose "done" is about something kept: a reminder, a note, an alert, the brief, a skill. */
+const KEEPS = /^(set_|cancel_|save_|stop_watch$|watch$|remember$|forget|bring_back$|erase$|follow_up$|work_note$)/;
+/** How long such an answer waits for the disk, counted from when the file began to be held. */
+const KEPT_MS = 20_000;
+const NOT_SAVED_NOTE = "(His PC is slow to save this: it is done, but not on disk yet. Tell him in a few words that it is noted, and to check it if the PC restarts in the next few minutes.)";
+
 export const TEXT = {
+  /** The PC does not let the bot save (src/aside-db.ts). */
+  notSaved: 'My PC is slow to save this. I have it, but if the PC or I restart in the next few minutes, check that it is still there.',
+  diskStuck: (since: string) => `Heads up: my PC has not let me save anything since ${since}. I'm still working, but if it restarts before this clears, I could forget what is new since then.`,
+  diskPlain: 'I had trouble keeping my records, so until my next restart I save the slower, older way. Nothing for you to do.',
+  diskBack: 'My PC is saving again. Nothing was lost.',
   askCode: 'Enter the 6-digit code shown on the computer where I run.',
   paired: 'Paired. Only you can talk to me now.',
   /** S4-W1: after the line above, when the brain cannot write its own welcome. */
@@ -107,7 +127,11 @@ export const TEXT = {
   /** The owner removed the daily spend cap on 13 Dec 2026; the old command still gets an answer. */
   noCap: 'There is no spend cap any more. I run on your Claude subscription and answer every message.',
   reminderRejected: 'I could not set that reminder. Please tell me the time again.',
-  memoryRejected: 'I could not update my memory for that. Send /memory to see what I have.',
+  eraseFailed: 'That is not erased: it could not be removed just now, so I still have it. Please ask me once more.',
+  eraseWhich: 'That is not erased yet: more than one of your lines could be meant, or none is close enough. Tell me which one in a few of its words.',
+  eraseUnsaved: 'The erase is not finished yet: it is not on the disk. Ask me again in a minute if it is gone.',
+  nothingErased: 'Nothing was erased just now. Tell me in a few words what should go for good.',
+  memoryRejected: 'I could not update my memory for part of that. Ask me what I know about you to check.',
   noAnswer: 'I looked it up but could not put an answer together. Please ask again.',
   lookupRejected: 'I could not work out what to look up. Please ask again in other words.',
   googleNotSetUp:
@@ -320,6 +344,8 @@ interface Speech {
  */
 interface Turn {
   m: InboundMessage;
+  /** The next line of this turn says something was kept, so it waits for the disk (onceKept). */
+  keeps?: boolean;
   /** Its place among his messages, in the order the line took them. Cards go by it: an older request never replaces a newer one's card. */
   seq: number;
   epoch: number;
@@ -695,6 +721,8 @@ export class App {
   readonly gate: Gate;
   readonly approvals: Approvals;
   private queue: Promise<void> = Promise.resolve();
+  /** Things erased for good by the message being answered; the stored copy of the reply to it names none of them. */
+  private erasedNow: Array<{ matter: Matter; ask: string; askId: number | undefined }> = [];
   private awaitingCode = new Set<string>();
   private tz: string;
   private slowMs: number;
@@ -873,6 +901,7 @@ export class App {
     }
     if (opts.logins) {
       this.logins = new LoginDesk({
+      kept: () => this.store.savedSoon(KEPT_MS),
         vault: opts.logins.vault,
         ...(opts.logins.page ? { page: opts.logins.page } : {}),
         send: (out) => this.channel.send(out),
@@ -1090,6 +1119,11 @@ export class App {
    */
   private typingNow(m: InboundMessage): void {
     if (/^\s*\//.test(m.text) || !this.gate.isPaired(m.channel) || !this.gate.isOwner(m.channel, m.senderId)) return;
+    // His own typed words point at one of his apps: its process starts now, while his message is read. Nothing is looked up by this.
+    if (!m.forwarded && this.apps?.prepare) {
+      const app = appHint(this.apps.known() ?? [], m.text);
+      if (app) this.apps.prepare(app);
+    }
     try {
       void this.channel.typing?.(m.senderId, m.channel).catch(() => undefined);
     } catch {
@@ -1355,6 +1389,7 @@ export class App {
     const kept = labels ? [labels, fwd ? body : m.text.trim()].filter(Boolean).join(' ') : body;
     // Hands: with HANDS_AT_ONCE runs in flight this message waits for one of them to end, before it is put in the chat.
     if (this.hands && !(await this.room(epoch))) return;
+    this.sweepErased();
     this.store.addMessage(m.channel, { role: 'user', text: kept, ...(fwd ? { tainted: true } : {}) }, m.at);
     this.of(m).rowIn = true;
     // Hands (M8): one agent run with real tools answers the message. Everything above (who may write, commands, sign-in codes, file checks) is unchanged.
@@ -1407,6 +1442,7 @@ export class App {
     const own = tainted
       ? { text: '', lines: /\[\[(REMIND|REMEMBER|FORGET)\b/.test(this.loud(reply.text)) ? [TEXT.taintedOff] : [], set: [], ids: [] }
       : this.applyOwnDirectives(reply.text, m.forwarded === true, m.text, m.viaTap !== true && !m.text.startsWith(VOICE_PREFIX));
+    if (own.lines.length > 0 || own.set.length > 0) this.of(m).keeps = true;
     const setByOwn = own.set;
     if (!query && !asked) {
       // M3: this reply saw his own words only, so a question in it may carry its answers as buttons (src/choices.ts).
@@ -1567,6 +1603,7 @@ export class App {
         if (lines) {
           this.store.audit('approval', 'photo or file turn: asked again without it, his own typed request is carried out directly');
           const own = this.applyOwnDirectives(lines, false, m.text, true);
+          this.of(m).keeps = true;
           // The first reply asked for a memory change and the second made none: he is told, as on the old path.
           const unkept = TAINT_DROPPED.test(wants) && !/\[\[(REMEMBER|FORGET)\b/.test(lines) ? [notKept] : [];
           const told = [...own.lines, ...unkept];
@@ -1697,6 +1734,20 @@ export class App {
     return { write, lines: found.length + (broken ? 1 : 0) > 1 ? [TEXT.oneAtATime] : [] };
   }
 
+  /**
+   * Once more over what he had erased, before his next message: an answer that was still being written beside the erase, or a
+   * question that went out with buttons, may have brought its words back into the chat.
+   */
+  private sweepErased(): void {
+    for (const e of this.erasedNow.splice(0)) {
+      try {
+        this.store.atOnce(() => eraseCopies(this.store, e.matter, e.askId));
+      } catch (err) {
+        this.store.audit('error', `erase, second look: ${errText(err)}`);
+      }
+    }
+  }
+
   /** Stores the reply in the chat and sends it. */
   private async say(
     m: InboundMessage,
@@ -1708,6 +1759,10 @@ export class App {
     /** M11: what the chat the model reads keeps for this reply, when it is more than what is sent (the app's full "Reminder set: ..." lines). */
     stored?: string,
   ): Promise<void> {
+    if (this.of(m).keeps) {
+      this.of(m).keeps = false;
+      if (this.store.unsaved) text = await this.onceKept(text);
+    }
     const t = this.of(m);
     const web = this.feel.bubbles === true && this.feel.webBubbles === true && webBlock !== undefined;
     // Bubbles: a chat reply written from his own words goes out line by line; the history keeps it as one reply.
@@ -1721,6 +1776,10 @@ export class App {
     t.speech?.said.push(text);
     const sent = text;
     if (stored !== undefined) text = stored;
+    // A reply that confirms an erase is kept without any line that names the erased thing (run 5, 25 Dec 2026: "your pune secret is gone with it" stayed stored).
+    if (this.erasedNow.length > 0) {
+      text = withoutMatter(text, this.erasedNow.flatMap((e) => e.matter.all), this.erasedNow[0]!.ask) || 'Erased it for good, as he asked.';
+    }
     // An answer that takes the place of a "Searching..." line has not reached him until that line is rewritten.
     t.answered = t.status?.showing !== true;
     this.store.addMessage(m.channel, { role: 'assistant', text, ...(tainted ? { tainted: true } : {}) }, this.now());
@@ -1830,7 +1889,9 @@ export class App {
     seen?: ChatTurn[],
     /** When his message was taken up: "in 2 minutes" counts from there. */
     askedAt?: Date,
-  ): { text: string; lines: string[]; set: ReminderRequest[]; ids: number[] } {
+    /** What his message asks for, when it is a bare "yes" to a question of Jigri's (src/memory.ts meantBy). */
+    meant: string | undefined = ownerText,
+  ): { text: string; lines: string[]; set: ReminderRequest[]; ids: number[]; also: string[] } {
     const now = this.now();
     // M5 law 4: with outside text anywhere in the chat the model read, or a forwarded message, nothing is planned or saved unseen.
     const outside = this.friend !== undefined && (forwarded || this.historyTainted());
@@ -1840,9 +1901,168 @@ export class App {
     const found = extractReminders(fu?.text ?? replyText, this.tz, now, askedAt);
     const ids = addAll(this.store, found.requests);
     const facts = this.store.facts();
-    const mem = extractMemory(found.text, facts);
-    for (const f of mem.forget) this.store.deleteFact(f.id);
-    const room = Math.max(0, MAX_FACTS - (facts.length - mem.forget.length));
+    const away = this.store.awayFacts();
+    const wasAway = new Set(away.map((f) => f.id));
+    const mem = extractMemory(found.text, facts, away);
+    // Back in use only when this very message of his asks for it, whatever the reply says (run 39, 25 Dec 2026: "is every copy
+    // gone?" brought an erased plan back).
+    if (mem.restore.length > 0 && !asksToBringBack(meant)) {
+      mem.restore.length = 0;
+      this.store.audit('memory', 'nothing brought back: his message did not ask for it');
+    }
+    const erases = erasesFor(meant);
+    // An erase cannot be taken back, so it needs his own ask in this very message too, whatever the reply says. Without it, what is
+    // in use is put away when he asks to have it forgotten (or replaced, when he corrects it), and nothing happens otherwise.
+    if (erases === 'none' && mem.erase.length + mem.wipe.length > 0) {
+      const away = asksToPutAway(ownerText);
+      const inUse = mem.erase.splice(0).filter((f) => !wasAway.has(f.id) && !mem.forget.includes(f));
+      if (away || mem.remember.length > 0) mem.forget.push(...inUse);
+      if (!away) mem.hide.splice(0, mem.hide.length, ...mem.hide.filter((w) => !mem.wipe.includes(w)));
+      this.store.audit('memory', `nothing erased: his message did not ask for it${away ? ', put away only' : ''}`);
+    }
+    // "Erase it for good" with the note only named as forgotten: his words decide.
+    if (erases === 'all' && mem.remember.length === 0) mem.erase.push(...mem.forget.splice(0).filter((f) => !mem.erase.includes(f)));
+    /** His own lines this step put away that he asked to have erased. */
+    const sentences: Fact[] = [];
+    /** The words they were named by. */
+    const by: string[] = [];
+    // His choice 4 (19 Dec 2026): "forget that" puts the fact away, so "bring that back" works; only "erase it for good" deletes.
+    // A correction replaces: the old fact is forgotten and the new one kept in the same reply, and his words do not ask to
+    // forget anything ("that's wrong, it's May"). Then the wrong value is not kept anywhere.
+    const replaces = mem.remember.length > 0 && !asksToForget(ownerText);
+    // His message that asks for it: the look-up for "which line" never finds it, and after a forget it leaves the diary too.
+    const askId = ownerText === undefined ? undefined : this.store.ownLineId(ownerText);
+    const withdraw = (factId: number): void => {
+      // Never when the same message gives something to keep: that line holds the new value.
+      if (askId !== undefined && mem.remember.length === 0) this.store.hideLine(factId, askId);
+    };
+    // The line of his a fact came from leaves the diary. The message kept beside the fact is that line when it holds
+    // the matter; when it does not ("yes remember that"), only that one message goes and the line is looked for by
+    // the fact's words as well. A fact with nothing beside it (a secret, a voice note, an older fact): by its words.
+    // A line already out under another fact (one message, two facts) is left there.
+    const hideFact = (f: { id: number; fact: string; said?: string }): void => {
+      const holds = carries(f.said, f.fact);
+      const n = this.store.hideLinesOf(f.id, f.said, !holds);
+      if (n > 0 && holds) return;
+      if (n === 0 && this.store.saidIsHidden(f.said)) return;
+      for (const l of linesToForget(this.store, f.fact, askId, 3)) this.store.hideLine(f.id, l.id);
+    };
+    // For an erase, which cannot be taken back: the message the note was made from, and with none kept, the one line of his that
+    // holds three or more of its words and most of them. Other lines on a like matter stay and are told to him.
+    const hideSource = (f: Fact): void => {
+      const holds = carries(f.said, f.fact);
+      if ((this.store.hideLinesOf(f.id, f.said, !holds) > 0 && holds) || this.store.saidIsHidden(f.said)) return;
+      const lines = linesToForget(this.store, f.fact, askId, 3);
+      if (lines.length === 1 && isSourceOf(lines[0]!.text, f.fact)) this.store.hideLine(f.id, lines[0]!.id);
+    };
+    // Answers of the agent's that repeated the fact leave the chat with it (first real run, 25 Dec 2026: after an erase
+    // three of its own replies still held the plan, and the next answer named it again). Only its own rows: a later
+    // line of his on a like matter is his, and stays.
+    const hideEchoes = (f: { id: number; fact: string }): void => {
+      for (const r of this.store.visibleRows()) if (r.role === 'assistant' && echoes(r.text, f.fact)) this.store.hideRow(f.id, r.id);
+      // A follow-up planned about it and an open loop that quotes it are shown to the model each turn: they go as well.
+      this.friend?.forgetMatter(f.fact);
+    };
+    for (const f of mem.forget) {
+      // Its line leaves the diary too, so a look-up cannot bring back what he withdrew or corrected. A fact with no line
+      // kept beside it (a voice note, an older fact): his lines that carry most of its words.
+      hideFact(f);
+      if (!replaces) hideEchoes(f);
+      if (replaces) this.store.deleteFact(f.id);
+      else {
+        this.store.putAwayFact(f.id, now);
+        withdraw(f.id);
+      }
+    }
+    // Something he said that is in no note ("forget that" right after saying it): his own lines for it are put away
+    // as one fact each, so the diary no longer finds them and "bring that back" still works.
+    let hidden = 0;
+    let unmatched = 0;
+    let which = false;
+    for (const words of mem.hide) {
+      let found = linesToForget(this.store, words, askId);
+      const wipe = erases === 'all' || (erases === 'some' && mem.wipe.includes(words));
+      if (wipe) {
+        // An erase cannot be taken back. An entry he has erased in this step that holds these words is the matter, and its
+        // message goes with it: nothing more is searched. Otherwise only the one line that holds most of them.
+        by.push(words);
+        if (mem.erase.some((f) => holdsMost([f.fact, f.said ?? '', ...this.store.linesOf(f.id).map((l) => l.text)].join(' '), words))) continue;
+        found = found.filter((l) => holdsMost(l.text, words));
+        if (new Set(found.map((l) => l.text)).size !== 1) {
+          which = true;
+          continue;
+        }
+      }
+      if (found.length === 0) unmatched++;
+      for (const l of found) {
+        const kept = saidFor(l.text);
+        const id = this.store.addAwayFact((kept ?? NO_WORDS).slice(0, 300), now, kept);
+        this.store.hideLine(id, l.id);
+        // His own sentence, put away as an entry of its own. When he asks for an erase it goes with the rest below: left as an
+        // entry it could be brought back (run 39).
+        if (wipe) {
+          sentences.push(this.store.awayFacts().find((f) => f.id === id)!);
+          continue;
+        }
+        hideEchoes({ id, fact: l.text });
+        withdraw(id);
+        hidden++;
+      }
+    }
+    // Erased for good: every entry and every copy of the matter, in one step that is on disk whole or not at all. Then the
+    // app reads the whole database for it once more. What he is told rests on that, not on the reply's words.
+    let erased = 0;
+    let still: string[] = [];
+    let failed = false;
+    let unchecked = false;
+    /** What else the erased messages said. For the model only: it is not kept in the chat. */
+    const also: string[] = [];
+    const named = [...mem.erase, ...sentences];
+    if (named.length > 0) {
+      const everything = [...this.store.facts(), ...this.store.awayFacts()];
+      const { gone, unsure } = sameEntries(named, everything, by, namesNothing(meant ?? ''));
+      let matter = matterOf(gone, (id) => this.store.linesOf(id));
+      try {
+        this.store.atOnce(() => {
+          // His messages first: what they say belongs to the matter too.
+          for (const f of gone) if (!wasAway.has(f.id) && !sentences.includes(f)) hideSource(f);
+          matter = matterOf(gone, (id) => this.store.linesOf(id));
+          for (const f of gone) {
+            this.store.eraseLinesOf(f.id);
+            this.store.deleteFact(f.id);
+          }
+          eraseCopies(this.store, matter, askId);
+          // His asking line stays, so the chat still shows that he asked (rerun, 25 Dec 2026: with it gone the model said it had
+          // erased on its own). When it names the matter ("erase the startup thing for good"), only that he asked is kept.
+          if (askId !== undefined && names(ownerText ?? '', matter)) this.store.rewriteRow(askId, ERASE_ASKED);
+          this.store.setKv(ERASED_KV, now.toISOString());
+        });
+        erased = Math.max(1, mem.erase.length);
+        this.erasedNow.push({ matter, ask: ownerText ?? '', askId });
+      } catch (e) {
+        failed = true;
+        this.store.audit('error', `erase: ${errText(e)}`);
+      }
+      if (!failed) {
+        try {
+          still = [...new Set([...leftOf(this.store, matter, askId, ownerText), ...(unsure.length > 0 ? ['a note about you'] : [])])];
+          const lost = alsoGone(gone, matter, this.store.facts(), by);
+          if (lost.length > 0) also.push(`Erased for good: his whole message, which also said ${JSON.stringify(lost.join(', '))}. That is in no note, so it is gone too: tell him so in a few words, he may want it kept.`);
+          const more = gone.filter((f) => !mem.erase.includes(f) && !sentences.includes(f) && f.fact !== f.said && f.said !== undefined && mem.erase.some((x) => x.said === f.said));
+          if (more.length > 0) also.push(`Erased for good: ${more.length + mem.erase.length} notes, not one, as his message had them together: ${JSON.stringify([...mem.erase, ...more].map((f) => tidyFact(f.fact)).join(' '))}. Tell him in one short line that all of them went and what kind each was ("the flat number and the rent"), without the values, names or places.`);
+        } catch (e) {
+          unchecked = true;
+          this.store.audit('error', `erase, the check: ${errText(e)}`);
+        }
+      }
+    }
+    const backRoom = Math.max(0, MAX_FACTS - (facts.length - mem.forget.length));
+    const back = mem.restore.slice(0, backRoom);
+    for (const f of back) {
+      this.store.restoreFact(f.id);
+      this.store.showLinesOf(f.id);
+    }
+    const room = Math.max(0, backRoom - back.length);
     // M5: a fact the model noticed in passing is saved without a line. One he asked for keeps its line.
     // A save he did not ask for in this message shows no "Saved:" line, marked quiet by the model or not (his retest, 13 Dec 2026).
     const q = this.friend ? quietSaves(mem, facts, !outside, ownerText === undefined || this.askedToKeep(ownerText, seen)) : undefined;
@@ -1856,11 +2076,29 @@ export class App {
     if (saved.length + mem.forget.length > 0) {
       this.store.audit('memory', `saved ${saved.length}, forgot ${mem.forget.length}`);
     }
+    if (hidden > 0) this.store.audit('memory', `put away ${hidden} line(s) of his on his ask`);
+    if (back.length + erased > 0) this.store.audit('memory', `brought back ${back.length}, erased ${erased}${erased > 0 ? `, copies left: ${unchecked ? 'not checked' : still.length === 0 ? 'none found' : still.join(', ')}` : ''}`);
     if (found.requests.length > 0) this.store.audit('job', `${found.requests.length} reminder(s) set`);
 
     const lines = [
       ...found.requests.map((r) => confirmation(r, this.tz)),
-      ...mem.forget.map((f) => `Forgot: ${tidyFact(f.fact)}`),
+      // In the live look these lines are not shown beside a reply (C1), but they stay in the chat the model reads. So what he
+      // had forgotten or erased is not named in them: the chat would hand it back.
+      ...mem.forget.map((f) => (this.feel.poke && !replaces ? 'Forgot: one thing, as you asked.' : `Forgot: ${tidyFact(f.fact)}`)),
+      ...Array.from({ length: hidden }, () => 'Forgot: what you said, as you asked.'),
+      ...Array.from({ length: unmatched }, () => 'Forgot: nothing. No line of yours matches those words.'),
+      ...back.map((f) => `Brought back: ${tidyFact(f.fact)}`),
+      ...(erased === 0
+        ? []
+        : unchecked
+          ? [`${NOT_ALL_GONE} What you named is erased, but I could not check for other copies of it. Ask me once more in a minute.`]
+        : still.length > 0
+          ? [`${NOT_ALL_GONE} What you named is erased, but something much like it is still in: ${still.join(', ')}. Tell me if that should go too.`]
+          : mem.erase.length === 0 || this.feel.poke
+            ? Array.from({ length: erased }, () => 'Erased for good: one thing, as you asked.')
+            : mem.erase.map((f) => `Erased for good: ${tidyFact(f.fact)}`)),
+      ...(failed ? [TEXT.eraseFailed] : []),
+      ...(which ? [TEXT.eraseWhich] : []),
       ...saved.filter((f) => !q?.hidden.includes(f)).map((f) => `Saved: ${f}`),
     ];
     // A directive too broken to parse is still left in the text; say so, never drop it silently.
@@ -1870,10 +2108,10 @@ export class App {
     const rest = withoutReact(mem.text);
     const left = [...(rest.match(DIRECTIVES) ?? []), ...(rest.replace(DIRECTIVES, '').match(UNCLOSED) ?? [])];
     if (found.rejected > 0 || left.some((d) => /^\[\[REMIND/.test(d))) lines.push(TEXT.reminderRejected);
-    if ((q?.rejected ?? mem.rejected) > 0 || remember.slice(room).some((f) => !q?.silent(f)) || left.some((d) => /^\[\[(REMEMBER|FORGET)/.test(d) && !q?.silent(d))) {
+    if ((q?.rejected ?? mem.rejected) > 0 || mem.restore.length > back.length || remember.slice(room).some((f) => !q?.silent(f)) || left.some((d) => /^\[\[(REMEMBER|FORGET)/.test(d) && !q?.silent(d))) {
       lines.push(TEXT.memoryRejected);
     }
-    return { text: clean(mem.text), lines, set: found.requests, ids };
+    return { text: clean(mem.text), lines, set: found.requests, ids, also };
   }
 
   /**
@@ -1969,6 +2207,7 @@ export class App {
 
   /** The owner pasted the address from the Google sign-in. Only the outcome is logged. */
   private async finishSignIn(m: InboundMessage, pasted: string, epoch: number): Promise<void> {
+    this.of(m).keeps = true;
     // S6-A1: two sign-ins can wait at once. The pasted address goes to the one whose state value it carries, never by order.
     const box = this.errandMail?.box;
     if (box?.pending()) {
@@ -2012,6 +2251,7 @@ export class App {
    * yet: then kept, unchecked, and not used until it is). Only the outcome is logged.
    */
   private async finishBoxSignIn(m: InboundMessage, pasted: string, epoch: number): Promise<void> {
+    this.of(m).keeps = true;
     const mail = this.errandMail!;
     const box = mail.box!;
     const before = mail.boxAddress();
@@ -2177,6 +2417,7 @@ export class App {
     const appsRead = new Set<string>();
     let appSpent = 0;
     let lookedUp = false;
+    let recalledBesideOutside = false;
     let webText: string | undefined;
     /** Every search result of this run, each on its own: the Sources block is picked from all of them. */
     const webTexts: string[] = [];
@@ -2220,6 +2461,9 @@ export class App {
     let hard = false;
     // The facts as the model was shown them: a number it gives means that list, whatever was dropped since.
     const shownFacts = this.store.facts();
+    const shownAway = this.store.awayFacts();
+    /** The diary look-up reads what he wrote before this message. */
+    const diaryBefore = this.store.lastMessageId();
     // The same for his reminders (S4-P2): cancel_reminder's number means the list this run was shown, whatever was set or cancelled since.
     const shownJobs = this.store.pendingJobs();
     // And for his watchers (S5-W7): stop_watch's number means this list. Beside a forwarded message, photo or file no list is shown, so there is none to pick from.
@@ -2235,6 +2479,14 @@ export class App {
     // The chat as of his message. Every try of this run, and its own-words check, read this and nothing newer:
     // a line he sends later, or an answer another run writes meanwhile, belongs to that other run.
     const history = this.store.recentMessages(HISTORY_TURNS);
+    // "yes" to "want it back?". Only words he typed or tapped as they are, never a forwarded text.
+    const before = fwd ? undefined : this.store.answerBefore();
+    const offered = meantBy(ownerText, before);
+    // What the yes is about: the matter that the answer with the question left the chat with. "Want it back?" asked later means
+    // what he put away last; an erase is never guessed that way.
+    const yesTo = offered === ownerText ? undefined : (before?.away ?? (asksToBringBack(offered) ? this.store.awayFacts().at(-1)?.id : undefined));
+    const saidYes = yesTo !== undefined && this.store.awayFacts().some((f) => f.id === yesTo);
+    const meant = saidYes ? offered : ownerText;
     const hisLines = this.hisLinesOnly();
     // The runs in flight when this one starts, in the order the model is shown them.
     const others = [...this.jobs].filter((j) => j !== job && !j.cancelled);
@@ -2245,19 +2497,27 @@ export class App {
     const checkable = !(fwd || (media !== undefined && !typed));
     /** The facts as the own-words check was shown them: a number it writes means that list, whatever a run beside this one dropped or kept since. */
     let checkFacts = shownFacts;
+    let checkAway = shownAway;
     /** A FORGET line of the check, with its number moved to where that same fact stands now. One that is gone gets a number the app turns down. */
     const sameFact = (d: Directive, raw: string): string => {
       if (d.name !== 'FORGET') return raw;
       let n: unknown;
       try {
-        n = (JSON.parse(d.json) as { n?: unknown }).n;
+        const o = JSON.parse(d.json) as { n?: unknown; away?: unknown };
+        if (typeof o.away === 'number' && Number.isInteger(o.away)) {
+          // A put-away fact: the same move, for the list of put-away facts.
+          const f = checkAway[o.away - 1];
+          const at = f ? this.store.awayFacts().findIndex((x) => x.id === f.id) : -1;
+          return `[[FORGET ${JSON.stringify({ ...o, away: at + 1 })}]]`;
+        }
+        n = o.n;
       } catch {
         return raw;
       }
       if (typeof n !== 'number' || !Number.isInteger(n)) return raw;
       const fact = checkFacts[n - 1];
       const now = fact ? this.store.facts().findIndex((f) => f.id === fact.id) : -1;
-      return `[[FORGET ${JSON.stringify({ n: now + 1 })}]]`;
+      return `[[FORGET ${JSON.stringify(/"erase"\s*:\s*true/.test(d.json) ? { n: now + 1, erase: true } : { n: now + 1 })}]]`;
     };
     /**
      * The model call of the own-words check, and nothing more: the text-only brain reads the chat as of his
@@ -2270,6 +2530,7 @@ export class App {
       (asking ??= (async () => {
         // The facts as the check is shown them now (ask() reads the same list in this same step).
         checkFacts = this.store.facts();
+        checkAway = this.store.awayFacts();
         // With other runs beside this one, his earlier lines can stand there with no answer yet: they are those runs' to carry out.
         const apart = job.peers.size > 0 ? `\n\n${APART_NOTE}` : '';
         // Skills: what he taught earlier is his own words too, so a short ask for one ("ping mom") asks for its steps.
@@ -2285,12 +2546,29 @@ export class App {
         return clean;
       })().catch(() => undefined));
 
+    /** The reminders this run cancelled, each with the photo or file message it answered, if any. */
+    const cancelled: { text: string; about: string | undefined }[] = [];
+    /**
+     * "make it 8" for a reminder set with a photo is a cancel and a new one: the new one answers the same photo. Only when this
+     * message cancelled one and set one, and the two share a word, so "drop that one, and remind me to call mom" carries nothing over.
+     */
+    const carryPhoto = (): void => {
+      const old = cancelled[0];
+      const id = own.ids[0];
+      const next = own.set[0];
+      if (cancelled.length !== 1 || own.ids.length !== 1 || own.set.length !== 1 || !old?.about || !next || id === undefined || this.store.getKv(aboutKey(id))) return;
+      const words = (t: string): string[] => t.toLowerCase().match(/[\p{L}\p{M}\d]{4,}/gu) ?? [];
+      const was = new Set(words(old.text));
+      if (this.store.getJob(id) && (old.text === next.text || words(next.text).some((w) => was.has(w)))) this.store.setKv(aboutKey(id), old.about);
+    };
+
     /** Law 4: what his own words alone ask for, carried out once. Undefined: nothing, so the caller falls back to a card or a no. */
     const ownWords = (): Promise<string[] | undefined> =>
       (checked ??= (async () => {
         if (!checkable) return undefined;
         // As on the caption path (M7): the check reads his own typed lines and nothing else; every answer of the agent's is hidden.
-        const clean = await askOwn();
+        // A bare "yes" says nothing to that check, which sees no answer of Jigri's.
+        const clean = saidYes ? { text: `[[FORGET ${JSON.stringify({ away: this.store.awayFacts().findIndex((f) => f.id === yesTo) + 1, ...(asksToBringBack(meant) ? { back: true } : { erase: true }) })}]]` } : await askOwn();
         if (!clean || stopped()) return undefined;
         const text = clean.text.slice(0, MAX_REPLY);
         if (!OWN_LINES.test(text)) return undefined;
@@ -2307,16 +2585,23 @@ export class App {
         const lines = findDirectives(text, ['REMIND', 'REMEMBER', 'FORGET'])
           .map((d) => ({ d, raw: text.slice(d.start, d.end) }))
           .filter((x) => !again(x.raw))
-          .map((x) => sameFact(x.d, x.raw))
+          .map((x) => (saidYes ? x.raw : sameFact(x.d, x.raw)))
           .join('\n');
         if (!lines) return [];
-        const r = this.applyOwnDirectives(lines, false, ownerText, typed, true, history, job.startedAt);
+        const r = this.applyOwnDirectives(lines, false, ownerText, typed, true, history, job.startedAt, meant);
+        // "It is erased" is true only once the erase is on the disk.
+        const isErase = (l: string): boolean => l.startsWith('Erased for good: ') || l.startsWith(NOT_ALL_GONE);
+        if (r.lines.some(isErase) && !(await this.store.saved(SAVED_MS))) {
+          this.store.audit('error', 'erase: not on disk in time');
+          r.lines = [...r.lines.filter((l) => !isErase(l)), TEXT.eraseUnsaved];
+        }
         own.lines.push(...r.lines);
         own.set.push(...r.set);
         own.ids.push(...r.ids);
         // Law 4 keeps what is inside a photo or file out of a reminder's words. So the reminder answers his message with it, and he sees which one is meant.
         if (media && !taken?.again && m.messageId && m.channel === 'telegram') for (const id of r.ids) this.store.setKv(aboutKey(id), m.messageId);
-        return r.lines;
+        carryPhoto();
+        return [...r.lines, ...r.also];
       })());
 
     const s = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -2338,9 +2623,16 @@ export class App {
             return plainOne
               ? `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry that time and nothing else about the day, the way a friend texts back ("done, 10am"). ${media && !taken?.again && m.channel === 'telegram' ? 'The reminder will come as a reply to this photo or file, so he sees what it is about. ' : ''}Nothing more is needed.`
               : `Done. The app shows him this under your reply: ${this.pokeTail('', own).join(' | ')}. So a word or two from you is enough ("done"): no time and no day from you, and nothing after it.`;
-          // 25 Dec: a note kept or dropped is told in the reply's own words; the app adds its line only when the reply has none.
-          if ((kind === 'REMEMBER' || kind === 'FORGET') && done.every((l) => MEMORY_LINE.test(l) && !holdsSecret(l)))
-            return `Done: ${done.join(' | ')}. Tell him so in a word or two of your own, the way a friend texts back ("noted", "got it", "gone"). Write no "Saved" or "Forgot" line, and no question or comment after it.`;
+          // Goal page v10, C1: a memory change shows no line of the app's, so the reply's own words carry it when he asked for it.
+          // Something was saved or forgotten and another part was turned down (often the same change written twice): the model
+          // is told what was done, not a doubt it would pass on to him.
+          if (done.some((l) => l === TEXT.eraseFailed || l === TEXT.eraseUnsaved || l === TEXT.eraseWhich || l.startsWith(NOT_ALL_GONE)))
+            return `${done.join(' | ')} The app shows him that line under your reply. So do not say that it is erased or gone, and do not repeat the line: a word or two is enough.`;
+          if ('erase' in json && done.length > 0 && done.every((l) => /^Forgot: /.test(l)))
+            return `What the app did: ${done.join(' | ')} It is put away, not erased, as he did not ask for that: he can have it back. Tell him in a few words that it is forgotten, and do not say that it is erased or gone for good.`;
+          const did = done.some((l) => MEMORY_LINE.test(l)) ? done.filter((l) => l !== TEXT.memoryRejected) : done;
+          if (kind !== 'REMIND' && did.every((l) => MEMORY_LINE.test(l) && !holdsSecret(l)))
+            return `What the app did: ${did.join(' | ')} He is shown nothing for this. If he asked you to keep, correct or forget it, tell him in a few words of your own, the way a friend would (for a correction, with the new value). If you only noticed it in passing, say nothing about it.`;
           return `Done. The app shows him this line under your reply, so do not repeat it: ${done.join(' | ')}. A word or two from you is enough, with no question or comment after it.`;
         }
         if (!outside) return done.length > 0 ? `Done. The app shows him this line under your reply, so do not repeat it: ${done.join(' | ')}` : 'Done, quietly or already. Say nothing about it.';
@@ -2361,9 +2653,15 @@ export class App {
 
     // As many lookups as the answer needs (his choice, 15 Dec). A web search also works beside a photo or file he sent himself;
     // never with a forwarded message in view, and his mail and calendar are not read beside a photo or file.
+    const noLeak = (what: string): void => {
+      if (recalledBesideOutside) throw new ToolRefused(`No ${what} after a look-up in what he told you while text he did not write is in this chat. Answer from what you have; he can ask for the ${what} in his next message.`);
+    };
     const lookupGate = (what: string, besideMedia = false): void => {
       if (fwd) throw new ToolRefused(`No ${what} while a forwarded message is in view. Answer from what is in front of you, and tell him he can ask again in a plain message.`);
       if (media !== undefined && !besideMedia) throw new ToolRefused(`No ${what} while a photo or a file is in view. Tell him he can ask again in a plain message.`);
+      // His own earlier lines were read in this run while text he did not write is in the chat: nothing goes out after that,
+      // or that text could have his lines put into a search.
+      noLeak(what);
       lookedUp = true;
     };
 
@@ -2531,7 +2829,10 @@ export class App {
       const at = Date.now();
       const safe = /^[a-z_]{1,40}$/.test(name) ? name : 'unknown';
       try {
-        return await call(name, a);
+        const said = await call(name, a);
+        // "Done" is answered once it is on disk (src/aside-db.ts). Only this step waits.
+        // An erase that is not on disk has said so already.
+        return !KEEPS.test(name) || said.includes(TEXT.eraseUnsaved) || (await this.store.savedSoon(KEPT_MS)) ? said : `${said} ${NOT_SAVED_NOTE}`;
       } finally {
         this.store.audit('job', `hands tool ${safe}: asked ${runAt ? at - runAt : -1} ms into the run, answered after ${Date.now() - at} ms`);
       }
@@ -2690,7 +2991,27 @@ export class App {
           stillTyping();
           return sentSays('file', job.startedAt, this.now(), !this.off.has('pdf'));
         }
+        case 'recall': {
+          // The diary (G11): his own earlier lines. Like his notes, not beside a forwarded message, a photo or a file.
+          if (fwd || media !== undefined) throw new ToolRefused('No look-up in what he told you while a forwarded message, a photo or a file is in view. Tell him he can ask again in a plain message.');
+          // Not after this run has read a web page or his mail: text he did not write must not be able to ask for his own lines.
+          if (lookedUp) throw new ToolRefused('No look-up in what he told you after a web or mail lookup in the same answer. Answer from what is in front of you; he can ask again in his next message.');
+          const queries = (Array.isArray(a.queries) ? a.queries : typeof a.q === 'string' ? [a.q] : []).map((q) => s(q, MAX_QUERY)).filter(Boolean).slice(0, 3);
+          if (queries.length === 0) throw new ToolRefused('No search words given.');
+          lineFor(name);
+          if (this.historyTainted()) recalledBesideOutside = true;
+          const found = recallWithAfter(this.store, queries, diaryBefore);
+          this.store.audit('memory', `diary look-up: ${found.length} line(s) found`);
+          // What was found stays in the chat the model reads (never shown to him), so its next answer still knows where this
+          // one came from (rerun of 25 Dec 2026: a right answer was taken back one message later as "made up").
+          // Only lines that say something: a stray "ok" or "back" that a weak match found is not worth keeping.
+          const worth = found.filter((l) => l.text.split(/\s+/).filter(Boolean).length >= 3);
+          if (worth.length > 0 && !own.lines.some((l) => LOOKED_UP.test(l)))
+            own.lines.push(`${LOOKED_UP_HEAD}${worth.slice(-4).map((l) => JSON.stringify(l.text.length > 160 ? `${l.text.slice(0, 160)}...` : l.text)).join(' | ')}`);
+          return recallNote(found, this.tz);
+        }
         case 'web_search': {
+          noLeak('lookup');
           if (!this.reader) throw new ToolRefused('Web lookup is not available now. Say so if he asked for it.');
           const queries = (Array.isArray(a.queries) ? a.queries : typeof a.q === 'string' ? [a.q] : []).map((q) => s(q, MAX_QUERY)).filter(Boolean).slice(0, 3);
           if (queries.length === 0) throw new ToolRefused('No search words given.');
@@ -2951,6 +3272,8 @@ export class App {
                 stillTyping();
                 if (said === 'approved' && live()) {
                   if (v.kind === 'look') read = true;
+                  else if (!(await this.store.saved(30_000))) return { allow: false, message: 'The app could not note his tap, so it was not done. Stop and say that he can ask again.' };
+                  if (!live()) return { allow: false, message: 'He stopped this. Do nothing more.' }; // during that wait
                   approved.push(actionWords(tool, picked.name));
                   this.store.audit('app', `${picked.label} ${tool}: approved by his tap`);
                   return { allow: true };
@@ -3091,10 +3414,26 @@ export class App {
         case 'remember':
           return act('REMEMBER', a.quiet === true ? { fact: a.fact, quiet: true } : { fact: a.fact });
         case 'forget': {
+          if (typeof a.about === 'string' && a.about.trim() && typeof a.n !== 'number') return act('FORGET', { lines: s(a.about, 200) });
           const fact = typeof a.n === 'number' ? shownFacts[a.n - 1] : undefined;
           const now = fact ? this.store.facts().findIndex((f) => f.id === fact.id) : -1;
           if (!fact || now < 0) throw new ToolRefused('There is no such number in the list you were shown, or it is already gone. Nothing was changed.');
           return act('FORGET', { n: now + 1 });
+        }
+        case 'bring_back':
+        case 'erase': {
+          if (name === 'erase' && !asksToEraseIt(meant) && !asksToPutAway(ownerText)) throw new ToolRefused('Nothing was erased: this message of his does not ask to have anything erased. Answer what he asked. If he wants something gone for good, he says "erase it for good".');
+          if (name === 'erase' && a.known === true) {
+            // A fact still in use, erased in one step.
+            const f = typeof a.n === 'number' ? shownFacts[a.n - 1] : undefined;
+            const at = f ? this.store.facts().findIndex((x) => x.id === f.id) : -1;
+            if (!f || at < 0) throw new ToolRefused('There is no such number in the list you were shown, or it is already gone. Nothing was changed.');
+            return act('FORGET', { n: at + 1, erase: true });
+          }
+          if (name === 'bring_back' && !asksToBringBack(meant)) throw new ToolRefused('Nothing was brought back: this message of his does not ask to have anything back. Answer what he asked. If he does want something back, he says "bring it back".');
+          // The run is not shown what is put away: which one he means is worked out from his own words, by the own-words check.
+          if (this.store.awayFacts().length === 0) throw new ToolRefused('Nothing is put away: he has nothing to bring back or erase here. If he means something he said that is in no note, call forget with `about` and a few of his words: when he asks for an erase it is erased. If he had something erased for good before, it is gone; say so without guessing what it was.');
+          return act('FORGET', name === 'erase' ? { erase: true } : { back: true });
         }
         case 'cancel_reminder': {
           const n = typeof a.n === 'number' && Number.isInteger(a.n) ? a.n : undefined;
@@ -3110,7 +3449,9 @@ export class App {
           // Words of a reminder that came from outside text are not put in front of the check either.
           await ownAsks(`cancel his reminder ${job.outside ? '' : `${JSON.stringify(job.text)} `}that is due ${formatWhen(job.dueAt, this.tz)}.`, cmd, true, job.outside ? [] : [`CANCEL ${n}`]);
           if (!this.store.getJob(job.id)) throw new ToolRefused('That reminder is already gone. Nothing was changed.');
+          cancelled.push({ text: job.text, about: this.store.getKv(aboutKey(job.id)) });
           this.dropReminder(job.id);
+          carryPhoto();
           acted = true;
           // The app's own line under the reply, and so in the chat the model reads, once (reminders() writes its own for /reminders).
           // The words of a reminder that came from outside text are not handed back to the brain, and the run counts as having read such text from here on.
@@ -3451,7 +3792,7 @@ export class App {
     // S6-V4: the sites with a saved login (names only, never a user name or a password), beside his own words only.
     const loginSites = this.logins ? this.logins.vault.sites() : [];
     const savedLogins = loginSites.length ? `\nSites with a saved login (errands use them by themselves; you never see a user name or password): ${loginSites.join(', ')}.` : '';
-    const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts(), this.tz)}\n\n${settingsNote(shownJobs, this.tz, this.store.getKv('brief_time') ?? DEFAULT_BRIEF, briefCity(this.store))}${watching}${savedLogins}`;
+    const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts().map((f) => (f.said && this.store.saidIsHidden(f.said) ? { ...f, said: undefined } : f)), this.tz)}${awayCountNote(this.store.awayFacts().length, this.store.getKv(ERASED_KV) !== undefined)}${saidYes ? ` His "${ownerText}" answers your question whether to ${asksToBringBack(meant) ? 'bring back what he had put away: call bring_back' : 'erase for good what he had put away: call erase with no number'}.` : ''}\n\n${settingsNote(shownJobs, this.tz, this.store.getKv('brief_time') ?? DEFAULT_BRIEF, briefCity(this.store))}${watching}${savedLogins}`;
     const trapLines =
       fwd || media || !this.traps
         ? ''
@@ -3677,7 +4018,11 @@ export class App {
     if (opened?.dropped) this.store.audit('job', `lead: ${opened.dropped.length} chars written before the reaction line were not sent`);
     let text = clean(withoutReact((opened ? opened.rest : reply.text).slice(0, MAX_REPLY))).trim();
     if (lead && !emojiAsked) text = tuckEmoji(text, !!reacted);
+    // He asked to have something erased, the reply says it is, and this turn erased nothing: the app says so itself.
+    if (own.set.length === 0 && own.lines.every((l) => /^Forgot: /.test(l) || l === TEXT.memoryRejected) && asksToEraseIt(meant) && saysErased(text) && !(this.now().getTime() - Date.parse(this.store.getKv(ERASED_KV) ?? '') < 10 * 60_000)) own.lines.push(TEXT.nothingErased);
     const tail = own.lines.filter(Boolean);
+    /** As shown to him: the look-up line is for the chat the model reads only. */
+    const tailShown = tail.filter((l) => !LOOKED_UP.test(l));
     if (webText !== undefined) {
       // A web answer: the app, not the model, decides which links are shown (src/links.ts).
       // From every search of the run, the sites the answer names first.
@@ -3710,7 +4055,7 @@ export class App {
     } else if (fromUntrusted) {
       // 25 Dec: under the Poke look a reminder set from his own caption is told by the reply's words when they carry the stored time,
       // as on a plain turn. The chat the model reads keeps the app's full lines.
-      const shown = this.feel.poke && !fwd ? this.pokeTail(text, own) : tail;
+      const shown = this.feel.poke && !fwd ? this.pokeTail(text, own) : tailShown;
       await this.say(m, [text, ...shown].filter(Boolean).join('\n'), true);
       const unseen = tail.filter((l) => !shown.includes(l));
       if (shown.length < tail.length && unseen.length > 0 && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen.join('\n'), tainted: true }, this.now());
@@ -3721,7 +4066,7 @@ export class App {
       const out = [text, ...shown].filter(Boolean).join('\n');
       await this.say(m, out, false, { set: [], ids: [], lines: shown, full: own.lines }, undefined, out === full ? undefined : unblock(full));
     } else {
-      await this.say(m, [text, ...tail].filter(Boolean).join('\n'), false, own);
+      await this.say(m, [text, ...tailShown].filter(Boolean).join('\n'), false, { ...own, lines: own.lines.filter((l) => !LOOKED_UP.test(l)) });
     }
     if (question && epoch === this.epoch) {
       if (buttons) {
@@ -3757,6 +4102,7 @@ export class App {
     const out: string[] = [];
     for (const line of own.lines.filter(Boolean)) {
       const r = byLine.get(line);
+      if (LOOKED_UP.test(line)) continue;
       if (!r) {
         // Goal page v10, C1 (18 Dec 2026): no "Saved:" or "Forgot:" line. His memory changes silently and the reply's own
         // words say so when he asked for it. Still shown: a line about a secret (never kept unseen), and any line when the
@@ -3765,6 +4111,8 @@ export class App {
         // 18 Dec (page v10, C1 and G8): a reminder cancelled on his ask is told in the reply's own few words, not by a form line under it.
         // The chat the model reads keeps the line. With no words in the reply the line is shown, so a cancel is never silent.
         if (line.startsWith('Cancelled: ') && text.trim() !== '') continue;
+        // The tool's answer told the model that part of a memory change did not go through; its own words say so. No form line (C1).
+        if (line === TEXT.memoryRejected && text.trim() !== '') continue;
         // 25 Dec (real run, C1): a brief time he asked for is confirmed once. When the reply's own words carry the new time,
         // the app's "Morning brief: 07:20." under it is a second confirm and is left out. A reply without the time keeps it.
         if (saysBriefTime(text, line)) continue;
@@ -3913,6 +4261,7 @@ export class App {
         if (!record && this.store.getKv(ERRAND_KEY) === kept) this.store.deleteKv(ERRAND_KEY);
         if (record) this.store.setKv(ERRAND_KEY, (kept = JSON.stringify(record)));
       },
+      saved: () => this.store.saved(60_000),
     };
     // An errand asked for while the one before still closes waits for its close (its browser is one at a time).
     const before = this.errandClosing;
@@ -4043,7 +4392,7 @@ export class App {
     /** Hands: ends the call when the run it was asked for is over. Nothing is said, logged or tried again then. */
     signal?: AbortSignal,
   ): Promise<BrainReply | undefined> {
-    const memory = withMemory ? `\n\n${memoryNote(this.store.facts(), this.tz)}` : '';
+    const memory = withMemory ? `\n\n${memoryNote(this.store.facts(), this.tz, this.store.awayFacts())}` : '';
     const voice = `${this.of(m).note ? `\n\n${this.of(m).note}` : ''}${this.of(m).speech?.wanted ? `\n\n${SAY_NOTE}` : ''}`;
     const note = `${timeNote(this.now(), this.tz)}${memory}\n\n${extra}${voice}`;
     let telling: Promise<void> | undefined;
@@ -4140,7 +4489,13 @@ export class App {
     });
   }
 
+  /** A line that says something was set, kept or forgotten goes out once that is on disk, or says that it is not yet. Only this turn waits. */
+  private async onceKept(text: string): Promise<string> {
+    return (await this.store.savedSoon(KEPT_MS)) ? text : `${text}\n${TEXT.notSaved}`;
+  }
+
   private async command(m: InboundMessage, text: string, epoch: number): Promise<void> {
+    this.of(m).keeps = true;
     const [first = '', ...args] = text.toLowerCase().split(/\s+/);
     const name = first.replace(/@\w+$/, ''); // Telegram adds the bot's name to a tapped command
     const known = ['/help', '/start', '/reminders', '/brief', '/budget', '/log', '/memory', '/connect', '/disconnect', '/pending', '/status', '/link', '/pair', '/here', '/voice', '/followups', '/watchers', '/logins', '/errandmail', ...(this.skillsOn ? ['/skills'] : [])];
@@ -4244,7 +4599,11 @@ export class App {
     const n = Number(args[1]);
     const fact = Number.isInteger(n) ? facts[n - 1] : undefined;
     if (!fact) return `There is no memory with that number.\n${memoryList(facts, this.tz)}`;
-    this.store.deleteFact(fact.id);
+    // As "forget that" in plain words: put away, not erased (his choice 4, 19 Dec 2026).
+    const holds = carries(fact.said, fact.fact);
+    const got = this.store.hideLinesOf(fact.id, fact.said, !holds);
+    if (!(got > 0 && holds) && !(got === 0 && this.store.saidIsHidden(fact.said))) for (const l of linesToForget(this.store, fact.fact, undefined, 3)) this.store.hideLine(fact.id, l.id);
+    this.store.putAwayFact(fact.id, this.now());
     this.store.audit('memory', 'saved 0, forgot 1');
     return `Forgot: ${tidyFact(fact.fact)}`;
   }
@@ -4372,6 +4731,7 @@ export class App {
       // He is the owner from this moment: what he sends while the line below is on its way must count as "he wrote".
       const at = { epoch: this.epoch, seq: this.ownerSeq };
       if (this.welcomeOn) this.armWelcome();
+      this.of(m).keeps = true;
       await this.send(m, TEXT.paired);
       if (this.welcomeOn) this.welcome(m, at);
       return;
@@ -4865,6 +5225,10 @@ export class App {
   }
 
   private async send(m: InboundMessage, text: string): Promise<void> {
+    if (this.of(m).keeps) {
+      this.of(m).keeps = false;
+      if (this.store.unsaved) text = await this.onceKept(text);
+    }
     // M2-9: the answer to a line that had to wait quotes that line.
     const t = this.of(m);
     const quote = t.quoting ? { replyTo: t.quoting } : {};

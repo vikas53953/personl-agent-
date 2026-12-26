@@ -141,7 +141,7 @@ test('P-5: a fact he asked to keep gets the app\'s own line only when the reply 
   hands.steps.push(async (call) => ((result = await call('remember', { fact: 'Favourite number is 47.' })), 'noted, 47'));
   await app.enqueue(say('remember my favourite number is 47'));
   assert.deepEqual(texts(), ['noted, 47']);
-  assert.match(result, /^Done: Saved: Favourite number is 47\..*word or two of your own/, 'the model is told to say it itself');
+  assert.match(result, /Saved: Favourite number is 47\..*few words of your own/, 'the model is told to say it itself');
   assert.equal(store.facts().length, 1);
   assert.ok(chat(store).some((t) => t.includes('Saved: Favourite number is 47.')), 'the chat the model reads keeps the full line');
 });
@@ -160,7 +160,8 @@ test('P-5b: a note he asks to drop is told in the reply\'s words; with no words 
   silent.brain.script.push('[[FORGET {"n":1}]]');
   silent.hands.steps.push(async (call) => (await call('forget', { n: 1 }), ''));
   await silent.app.enqueue(say('forget the car service thing'));
-  assert.deepEqual(silent.texts(), ['Forgot: Car service is due on 14 March.']);
+  // Memory lane: the line never repeats the thing he took back.
+  assert.deepEqual(silent.texts(), ['Forgot: one thing, as you asked.']);
 });
 
 test('P-5c: a refused save still tells him: the "not saved" line is never hidden', async () => {
@@ -693,7 +694,34 @@ test('P-37: a kept fact: the model is told a word or two is enough', async () =>
   let result = '';
   k.hands.steps.push(async (call) => ((result = await call('remember', { fact: 'Car service is due in March.' })), 'noted'));
   await k.app.enqueue(say('remember my car service is due in march'));
-  assert.match(result, /no question or comment after it/);
+  // Goal page v10, C1: no line of the app's is shown, so the model is told to say it in its own words.
+  assert.match(result, /He is shown nothing for this/);
+  assert.deepEqual(k.texts(), ['noted']);
+  assert.equal(k.store.facts().length, 1);
+});
+
+test('P-37b: a correction in plain words changes the fact and shows no "Forgot:" or "Saved:" line', async () => {
+  const k = await paired();
+  k.store.addFact('Passport expires in March 2027.', new Date('2026-12-14T00:00:00Z'));
+  k.brain.script.push('[[FORGET {"n":1}]]\n[[REMEMBER {"fact":"Passport expires in May 2027."}]]');
+  k.hands.steps.push(async (call) => (await call('forget', { n: 1 }), await call('remember', { fact: 'Passport expires in May 2027.' }), 'may 2027, fixed'));
+  await k.app.enqueue(say("that's wrong, it's may 2027"));
+  assert.deepEqual(k.texts(), ['may 2027, fixed']);
+  assert.deepEqual(k.store.facts().map((f) => f.fact), ['Passport expires in May 2027.']);
+});
+
+test('P-37c: a secret he asked to keep still shows its line, and a save with no words of the reply still shows its line', async () => {
+  const k = await paired();
+  k.brain.script.push('[[REMEMBER {"fact":"Locker PIN is 4471."}]]');
+  k.hands.steps.push(async (call) => (await call('remember', { fact: 'Locker PIN is 4471.' }), 'ok'));
+  await k.app.enqueue(say('remember my locker pin is 4471'));
+  assert.ok(k.texts().some((t) => /Saved: /.test(t)), JSON.stringify(k.texts()));
+
+  const e = await paired();
+  e.brain.script.push('[[REMEMBER {"fact":"Car service is due in March."}]]');
+  e.hands.steps.push(async (call) => (await call('remember', { fact: 'Car service is due in March.' }), ''));
+  await e.app.enqueue(say('remember my car service is due in march'));
+  assert.ok(e.texts().some((t) => /Saved: /.test(t)), JSON.stringify(e.texts()));
 });
 
 test('P-38: the right time with a day named beside it gets "today, ..." from the app, not a stray time', async () => {
@@ -706,6 +734,57 @@ test('P-39: words, a block, words, a block is one answer: never more than 3 mess
   assert.equal(out.length, 2, JSON.stringify(out));
   assert.equal(out[1], 'https://example.com/a');
   assert.ok(out[0]!.includes('para one') && out[0]!.includes('end line'));
+});
+
+// ---------- memory lane, 19 Dec 2026: diary look-up, put away, bring back, erase ----------
+
+test('P-40: recall gives the brain his own earlier line, with its date, and nothing of the agent\'s', async () => {
+  const k = await paired();
+  k.hands.steps.push(async () => 'geyser guy is robbing you');
+  await k.app.enqueue(say('the plumber quoted 4,500 for the geyser. feels like a lot?'));
+  let result = '';
+  k.hands.steps.push(async (call) => ((result = await call('recall', { queries: ['plumber quote geyser'] })), '4,500'));
+  await k.app.enqueue(say('what did the plumber quote?'));
+  assert.match(result, /4,500 for the geyser/);
+  assert.ok(!/robbing/.test(result), result);
+  assert.ok(!/what did the plumber quote/.test(result), 'the question being answered came back as a find');
+});
+
+test('P-41: "forget that" puts the fact away with no line shown; "bring that back" returns it; "erase it for good" deletes it', async () => {
+  const k = await paired();
+  k.store.addFact('Thinking of quitting to join a startup in Pune.', new Date('2026-12-14T00:00:00Z'));
+  k.brain.script.push('[[FORGET {"n":1}]]');
+  k.hands.steps.push(async (call) => (await call('forget', { n: 1 }), 'forgotten'));
+  await k.app.enqueue(say('forget that'));
+  assert.deepEqual(k.texts(), ['forgotten']);
+  assert.equal(k.store.facts().length, 0);
+  assert.equal(k.store.awayFacts().length, 1);
+
+  k.brain.script.push('[[FORGET {"away":1,"back":true}]]');
+  k.hands.steps.push(async (call) => (await call('bring_back', { n: 1 }), 'back'));
+  await k.app.enqueue(say('bring that back'));
+  assert.equal(k.store.facts().length, 1);
+  assert.equal(k.store.awayFacts().length, 0);
+  assert.ok(!k.texts().some((t) => /Brought back: /.test(t)), JSON.stringify(k.texts()));
+
+  k.brain.script.push('[[FORGET {"n":1,"erase":true}]]');
+  k.hands.steps.push(async (call) => (await call('erase', { n: 1, known: true }), 'gone for good'));
+  await k.app.enqueue(say('erase it for good'));
+  assert.equal(k.store.facts().length + k.store.awayFacts().length, 0);
+});
+
+test('P-42: "forget that" about a line that was never noted takes that line out of the diary', async () => {
+  const k = await paired();
+  k.hands.steps.push(async () => 'bold');
+  await k.app.enqueue(say('between us, i am thinking of quitting and joining a startup in pune'));
+  k.brain.script.push('[[FORGET {"lines":"quitting startup pune"}]]');
+  k.hands.steps.push(async (call) => (await call('forget', { about: 'quitting startup pune' }), 'never heard it'));
+  await k.app.enqueue(say('forget that'));
+  assert.equal(k.store.awayFacts().length, 1);
+  let result = '';
+  k.hands.steps.push(async (call) => ((result = await call('recall', { queries: ['quitting startup pune job plan'] })), 'no idea'));
+  await k.app.enqueue(say('what was i planning about my job?'));
+  assert.match(result, /Nothing he wrote matches/);
 });
 
 test('P-8c: the date on a receipt is not the day of the reminder; a day beside the time, tomorrow or a date to come still is', () => {

@@ -62,6 +62,10 @@ export const CARD = {
    */
   eventDone: (time: string, what?: string, link?: string) => `Added at ${time}${what ? `: ${what}` : ''}.${link ? ` ${link}` : ''}`,
   failed: 'Google did not accept it, so nothing was sent. Try again in a minute.',
+  /** The PC does not let the bot save (src/aside-db.ts). */
+  notSavedYet: 'Not done yet: my PC is not saving right now. I will do it when it can. Send /stop to drop it.',
+  savedTooLate: 'Not done: my PC could not save for too long. Ask me again if you still want it.',
+  notKeptYet: '(My PC is slow to save this. If it restarts in the next few minutes, check that it is still there.)',
   notConnected: 'Google is not connected, so nothing was sent. Send /connect google.',
   changed: 'This card changed after I showed it, so nothing was sent.',
   toastDone: 'Already done.',

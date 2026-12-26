@@ -114,6 +114,8 @@ export interface ErrandIO {
   audit(line: string): void;
   /** Keeps (or with undefined removes) the record that survives a restart. */
   save(record: ErrandRecord | undefined): void;
+  /** Resolves true once that record is on disk, false when not within a minute. Left out: it always is. */
+  saved?(): Promise<boolean>;
 }
 
 export interface ErrandParams extends ErrandRequest {
@@ -540,7 +542,10 @@ export class Errand {
     const p: PressFact = { words, host: pageHost, at: this.now(), state: 'pressing' };
     this.presses.push(p);
     this.o.io.save(this.record());
-    const r: PressResult = await s.pressApproved(ask.token);
+    // On disk before it is pressed: a stop in between must never leave a press nobody knows of.
+    const noted = (await this.o.io.saved?.()) ?? true;
+    const stopped = this.why !== undefined || this.closed; // he may have said stop during that wait
+    const r: PressResult = noted && !stopped ? await s.pressApproved(ask.token) : { ok: false, clicked: false, says: stopped ? 'It was stopped before the press, so nothing was pressed.' : 'The app could not note the press on the PC, so nothing was pressed.' };
     const clicked = r.clicked ?? r.ok;
     if (!clicked) {
       this.presses.splice(this.presses.indexOf(p), 1);
