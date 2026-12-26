@@ -390,20 +390,30 @@ const FACT_LINE = /^(.*?)\|\s*as of\b[^|]*\|([^|]*)$/i;
 const TIMES: Record<string, number> = { k: 1e3, m: 1e6, mn: 1e6, million: 1e6, b: 1e9, bn: 1e9, billion: 1e9, t: 1e12, trillion: 1e12, lakh: 1e5, crore: 1e7, cr: 1e7 };
 const FIGURE = /(?<![\p{L}\p{N}.:])([$\u20b9\u20ac\u00a3]?)(\d[\d,]*(?:\.\d+)?)\s?(%|percent\b|per cent\b|(?:million|billion|trillion|lakh|crore|mn|bn|cr|[kmbt])\b)?(?![\p{N}:])/giu;
 
+/** A figure and the size of its last written digit: "$1.7b" is 1.7e9 to the nearest 1e8. */
+interface Figure {
+  n: number;
+  step: number;
+}
+
 /** The figures of a text that say something: money, shares, and numbers of three digits or more. Days, clock times and years do not. */
-function figuresOf(text: string): number[] {
-  const out: number[] = [];
+function figuresOf(text: string): Figure[] {
+  const out: Figure[] = [];
   for (const [, money, digits, unit = ''] of text.matchAll(FIGURE)) {
     const n = Number(digits!.replace(/,/g, ''));
     const year = !money && !unit && !digits!.includes(',') && n >= 1900 && n <= 2100;
     if (!Number.isFinite(n) || year || !(money || unit || digits!.includes('.') || n >= 100)) continue;
-    out.push(n * (TIMES[unit.toLowerCase()] ?? 1));
+    const times = TIMES[unit.toLowerCase()] ?? 1;
+    out.push({ n: n * times, step: times / 10 ** (digits!.split('.')[1]?.length ?? 0) });
   }
   return out;
 }
 
-/** "about $49k" is the page's 48,900: a spoken figure may be rounded by a hundredth. */
-const sameFigure = (a: number, b: number): boolean => Math.abs(a - b) <= Math.max(Math.abs(a), Math.abs(b)) * 0.01;
+/** Is `told` the page's figure? Rounded to the digits it is told with (19.35% told as 19%, 48,900 as $49k), or a hundredth away at most. */
+const sameFigure = (told: Figure, page: Figure): boolean => {
+  const off = Math.abs(told.n - page.n);
+  return off <= Math.max(Math.abs(told.n), Math.abs(page.n)) * 0.01 || (told.step > page.step && off <= (told.step / 2) * 1.000001);
+};
 const contentWords = (text: string): Set<string> => new Set(text.toLowerCase().split(/[^\p{L}]+/u).filter((w) => [...w].length >= 5).map((w) => w.replace(/(?:ing|ed|es|s)$/, '')));
 
 /** The reader's fact lines that have a page of their own, a link that may be shown. */
@@ -456,7 +466,7 @@ export function sourcesFor(answer: string, readerTexts: readonly string[]): stri
   const needs = new Map<string, Set<string>>();
   for (const f of facts.filter(uses)) {
     const hit = figures.filter((a) => figuresOf(f.text).some((n) => sameFigure(a, n)));
-    const keys = hit.length > 0 ? hit.map(String) : [f.text];
+    const keys = hit.length > 0 ? hit.map((a) => String(a.n)) : [f.text];
     needs.set(f.url, new Set([...(needs.get(f.url) ?? []), ...keys]));
   }
   const open = new Set([...needs.values()].flatMap((s) => [...s]));

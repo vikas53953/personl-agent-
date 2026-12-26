@@ -58,3 +58,13 @@ test('SC-5: "sources disagree" needs two pages; a result without fact lines, and
   assert.equal(onlySourced('Nothing reliable found.'), 'Nothing reliable found.');
   assert.equal(onlySourced('The price is $48,900.\nSources: x'), 'The price is $48,900.\nSources: x');
 });
+
+test('SC-6: a page\'s figure rounded to the digits of the answer is the same figure; the next one is not', () => {
+  const fact = (f: string) => `Facts:\n- ${f} | as of 24 Dec 2026 | ${D}`;
+  for (const [page, told, same] of [['down 19.35%', 'down 19%', true], ['4.26%', '4%', true], ['3.46%', '3.5%', true], ['19.35%', '18%', false], ['19.35%', '20%', false], ['up 0.6%', '1.35%', false]] as const) {
+    assert.equal(onlySourced(`It is ${told}. Ok.\n${fact(page)}`).includes(told), same, `${page} ${told}`);
+  }
+  const r = RESULT.replace('Down 19% in a month', 'Down 19.35% in a month');
+  const links = sourcesFor("$48.9k on coinbase, down about 19% in a month. $281.7m came in on 24 dec, the month is minus $1.7b", [r]);
+  assert.deepEqual(new Set(links), new Set([A, C, D, E]));
+});
