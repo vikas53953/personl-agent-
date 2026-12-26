@@ -344,8 +344,8 @@ export class TelegramAdapter implements ChannelAdapter {
 
   /** M11: live writing (core.telegram.org/bots/api#sendmessagedraft, Bot API 9.5). Plain text, private chats only. */
   private noDraft = false;
-  async draft(to: string, draftId: number, text: string): Promise<void> {
-    if (this.noDraft || draftId === 0 || !text.trim() || !/^\d{1,15}$/.test(to)) return;
+  async draft(to: string, draftId: number, text: string): Promise<void | false> {
+    if (this.noDraft || draftId === 0 || !text.trim() || !/^\d{1,15}$/.test(to)) return false;
     try {
       await this.call('sendMessageDraft', { chat_id: Number(to), draft_id: draftId, text: text.slice(0, 4096) });
     } catch (e) {

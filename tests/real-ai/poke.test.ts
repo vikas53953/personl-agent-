@@ -267,7 +267,7 @@ test('PK-8: eyes are on his message within a second of it, before any answer', {
   }
 });
 
-test('PK-9: a long answer is shown while it is written (2 of 3 chats), never with the app\'s control lines, and nothing is previewed after a web search', { skip: SKIP, timeout: 900_000 }, async () => {
+test('PK-9: a long answer is shown while it is written (2 of 3 chats), never with the app\'s control lines, and no link is previewed after a web search', { skip: SKIP, timeout: 900_000 }, async () => {
   let seen = 0;
   for (let run = 1; run <= RUNS; run++) {
     const k = await pokeApp();
@@ -289,7 +289,8 @@ test('PK-9: a long answer is shown while it is written (2 of 3 chats), never wit
   try {
     const m = await w.say('search the web: what is the latest stable version of node.js, with a line on what is new');
     const after = w.channel.drafts.filter((x) => x.at >= m.at && x.text !== '...');
-    note(`PK-9 web: ${after.length} preview(s) in a turn with a web search (before the search only): ${JSON.stringify(after.map((x) => x.text.slice(0, 60)))}`);
+    for (const x of after) assert.ok(!/:\/\/|\bwww\.|@/.test(x.text), `no link in a preview: ${JSON.stringify(x.text)}`);
+    note(`PK-9 web: ${after.length} preview(s) in a turn with a web search: ${JSON.stringify(after.map((x) => x.text.slice(0, 60)))}`);
   } finally {
     w.close();
   }
