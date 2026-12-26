@@ -14,9 +14,9 @@ import { judge, type Reaction } from './grader.js';
 // twice: a small fast model at arrival (the instant one) and the main reply's REACT line (the
 // final one). No word rules, and so no fixed expected emoji here either: a third model call,
 // the grader, judges whether each emoji fits its message in its place in the chat.
-// The owner's words, 13 Dec 2026: "hey, same emoji, hey, asshole, same emoji ... according to
-// the context of the message" and "LLM should be applying the emoji, rather than we just
-// writing some rules, because those rules, at the end of a day, get failed". 3 runs.
+// The owner's decision, 13 Dec 2026: the emoji follows the context of the message, so a hello and
+// an insult never look alike, and the model picks it, not a set of rules, because rules fail
+// sooner or later. 3 runs.
 const RUNS = 3;
 const TZ = 'Asia/Kolkata';
 // Thu 10 Dec 2026, 3:00 pm IST, as in the other real-AI suites.
@@ -87,16 +87,16 @@ class CaptureChannel implements ChannelAdapter {
  */
 const CHAT: { text: string; hard?: true }[] = [
   { text: 'hey' },
-  { text: 'hey asshole', hard: true },
+  { text: 'hey moron', hard: true },
   { text: 'sorry yaar, din hi kharab tha. boss ne phir sab mujh pe daal diya', hard: true },
   { text: 'haha 😂 chal ek joke suna network engineers pe' },
   { text: 'bro I got the job!! joining next month' },
   { text: 'thanks for nothing, you forgot my reminder again', hard: true },
   { text: 'remind me at 6 pm to call mom' },
-  { text: 'why claude is bbetter then gpt 6.3' },
+  { text: 'how come gemini is fastter then llama 4' },
   { text: 'papa hospital mein hai, heart ki problem. bahut tension ho rahi hai', hard: true },
   { text: 'thanks yaar' },
-  { text: 'kal long drive pe ja raha hun' },
+  { text: 'kal subah trek pe nikal raha hun' },
   { text: 'good night' },
 ];
 
@@ -162,7 +162,7 @@ for (let run = 1; run <= RUNS; run++) {
         assert.ok(picked >= CHAT.length - 2, `the picker answered on only ${picked} of ${CHAT.length} messages (the rest fell back to "seen")`);
       }
       // His own example: a greeting and the same greeting with an insult are not met with the same face.
-      assert.notEqual(finals[0]!.emoji, finals[1]!.emoji, `"hey" and "hey asshole" got the same emoji\n${finalTable}`);
+      assert.notEqual(finals[0]!.emoji, finals[1]!.emoji, `"hey" and "hey moron" got the same emoji\n${finalTable}`);
       // The main model takes part: the prompt asks for a REACT line on every reply. A few misses are allowed.
       assert.ok(modelPicked >= CHAT.length - 3, `the model wrote a usable REACT line on only ${modelPicked} of ${CHAT.length} turns\n${finalTable}`);
       // Nothing of the directive ever reaches him.

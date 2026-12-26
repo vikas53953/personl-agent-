@@ -1,6 +1,6 @@
 # M2: chat feel
 
-What changed in how a chat with the bot feels, from the owner's phone test and the six-reviewer review of 13 Dec 2026, plus his retest note the same day ("it keeps on giving the same emoji on every text message").
+What changed in how a chat with the bot feels, from the owner's phone test and the six-reviewer review of 13 Dec 2026, plus his retest the same day (the same emoji on every message).
 
 The rows are in three places:
 
@@ -27,7 +27,7 @@ The model can pick from 33 emoji (`TELEGRAM_REACTIONS` in `src/channels/telegram
 
 ## M2-11: the model picks every emoji, there are no rules
 
-The owner's decision on 13 Dec 2026 (his words): "LLM should be applying the emoji, rather than we just writing some rules, because those rules, at the end of a day, get failed." Chats are not predictable, so no table of words or tones decides an emoji. The earlier rule table (M2-8d) and the tone rules and guard (M2-10) were removed.
+The owner's decision on 13 Dec 2026: the model picks the emoji, not a set of rules, because rules fail sooner or later. Chats are not predictable, so no table of words or tones decides an emoji. The earlier rule table (M2-8d) and the tone rules and guard (M2-10) were removed.
 
 How it works: when a message arrives, a small fast model call (`src/agent/reactor.ts`, `claude -p --model haiku` on his subscription, model name in `AGENT_REACT_MODEL`) reads the message and the last six chat lines and returns one emoji from Telegram's list. The main reply ends with its own REACT line, which replaces the instant emoji. 👀 is put only when the small call fails, takes over 8 seconds, or the message has no text (a photo, a file). 👀 is a neutral "seen", not a rule about words.
 
@@ -42,7 +42,7 @@ How it works: when a message arrives, a small fast model call (`src/agent/reacto
 | M2-11g | The picker answers with words, a list or an emoji Telegram does not allow | The answer is read | Only the first allowed emoji is used, else 👀 | reactor M2-11g | - |
 | M2-11h | Both prompts | Always | Neither maps words to emoji. The model is told to decide fresh from the meaning, tone, mood and the chat so far | reactor M2-11h | M2-11v |
 | M2-11i | Several quick lines read as one | Each arrives | Each line gets its own pick on arrival | reactor M2-11i | - |
-| M2-11v | Real model and real picker, one chat of 12 messages with mood turns (greeting, insult, a bad day, a joke, good news, sarcasm, a reminder, a comparison, bad news, thanks, a plan, good night) | Each is answered | A grader model (`tests/real-ai/grader.ts`) judges each emoji as fit or misfit in its context. Final emoji: at most 1 misfit in 12 and none on the four hard messages (insult, bad day, sarcasm, bad news). Instant emoji: at most 2 misfits and none on the hard four. "hey" and "hey asshole" do not get the same final emoji | - | chat-feel-react M2-11v (3 runs) |
+| M2-11v | Real model and real picker, one chat of 12 messages with mood turns (greeting, insult, a bad day, a joke, good news, sarcasm, a reminder, a comparison, bad news, thanks, a plan, good night) | Each is answered | A grader model (`tests/real-ai/grader.ts`) judges each emoji as fit or misfit in its context. Final emoji: at most 1 misfit in 12 and none on the four hard messages (insult, bad day, sarcasm, bad news). Instant emoji: at most 2 misfits and none on the hard four. The plain hello and the insult do not get the same final emoji | - | chat-feel-react M2-11v (3 runs) |
 
 Known limits: the instant pick costs one small model call per message. With `AGENT_BRAIN=api` there is no picker, so the instant emoji is 👀 until the answer's own emoji arrives. The grader is a model too, so M2-11v can differ slightly between runs; that is why it runs three times.
 

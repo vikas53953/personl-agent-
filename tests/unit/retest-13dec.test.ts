@@ -70,9 +70,9 @@ test('retest 1: the model is told that a cancelled or removed reminder is gone a
 
 test('retest 3: a save he did not ask for shows no "Saved:" line, marked quiet by the model or not', async () => {
   const s = await setup();
-  assert.equal(await s.turn('mujhe neend nahi aati', 'ugh, yeh sabse bekaar cheez hai yaar.\n[[REMEMBER {"fact":"Has trouble sleeping."}]]'), 'ugh, yeh sabse bekaar cheez hai yaar.');
+  assert.equal(await s.turn('mujhe subah utha nahi jaata', 'ugh, yeh sabse bekaar cheez hai yaar.\n[[REMEMBER {"fact":"Has trouble waking up early."}]]'), 'ugh, yeh sabse bekaar cheez hai yaar.');
   assert.equal(await s.turn('main Chandigarh mein rehta hun', 'Nice.\n[[REMEMBER {"fact":"Lives in Chandigarh.","quiet":true}]]'), 'Nice.');
-  assert.deepEqual(s.store.facts().map((f) => f.fact), ['Has trouble sleeping.', 'Lives in Chandigarh.']);
+  assert.deepEqual(s.store.facts().map((f) => f.fact), ['Has trouble waking up early.', 'Lives in Chandigarh.']);
   // Asked for: the line shows, in Hinglish and in English.
   assert.equal(await s.turn('yaad rakhna mera favourite number 47 hai', 'Pakka.\n[[REMEMBER {"fact":"Favourite number is 47."}]]'), 'Pakka.\nSaved: Favourite number is 47.');
   assert.equal(await s.turn('remember that my wife is Simran', 'Done.\n[[REMEMBER {"fact":"Wife is Simran."}]]'), 'Done.\nSaved: Wife is Simran.');
@@ -87,7 +87,7 @@ test('retest 3: asksToKeep reads his words, not the model\'s', () => {
   for (const yes of ['yaad rakhna meri beti ka birthday 12 April', 'Remember this: gate code changes monthly', "don't forget I hate coriander", 'note kar lo main shakahari hun', 'likh lo', 'bhoolna mat, kal chutti hai', 'save this']) {
     assert.ok(asksToKeep(yes), yes);
   }
-  for (const no of ['mujhe neend nahi aati', 'kal long drive pe ja raha hun', 'my favourite number is 47', 'hey', 'aaj bahut thak gaya']) {
+  for (const no of ['mujhe subah utha nahi jaata', 'kal subah trek pe nikal raha hun', 'my favourite number is 47', 'hey', 'aaj bahut thak gaya']) {
     assert.ok(!asksToKeep(no), no);
   }
 });
@@ -127,18 +127,18 @@ test('retest 6: /memory and the model\'s list never say "Owner\'s"; new facts ar
 });
 
 test('retest 4: his pick sits on its own line under the question, after a blank line, without "You chose:"', async () => {
-  assert.equal(chosenLine('Tonight 10 pm'), '\n✓ Tonight 10 pm');
+  assert.equal(chosenLine('Tonight 9:30 pm'), '\n✓ Tonight 9:30 pm');
   const s = await setup({ feel: { ...FEEL_ON, burstMs: 0 } });
   await s.app.start();
-  const q = 'when do you want the ping, tonight or tomorrow before the drive?';
-  await s.turn('remind me later to pay the electricity bill', `${q}\n[[CHOICES {"options":["Tonight 10 pm","Tomorrow 8 am"]}]]`);
+  const q = 'when do you want the ping, tonight, or tomorrow once you are up?';
+  await s.turn('remind me later to pay the electricity bill', `${q}\n[[CHOICES {"options":["Tonight 9:30 pm","Tomorrow 8 am"]}]]`);
   const asked = s.channel.sent.at(-1)!;
   const first = s.channel.buttonsOf(asked)[0]!;
   s.brain.script.push('Got it.\n[[REMIND {"at":"2026-12-13T22:00","repeat":"none","text":"pay the electricity bill","urgent":false}]]');
   await s.channel.press(first.data, OWNER, OWNER, String(s.channel.sent.length));
   await s.app.idle();
   const edit = s.channel.edits.find((e) => e.text.startsWith(q))!;
-  assert.equal(edit.text, `${q}\n\n✓ Tonight 10 pm`);
+  assert.equal(edit.text, `${q}\n\n✓ Tonight 9:30 pm`);
   assert.ok(!s.channel.edits.some((e) => /You chose/.test(e.text)));
 });
 
@@ -147,7 +147,7 @@ test('retest 5: /stop while the answer is already going out halts nothing, so it
   s.brain.script.push('Got it, I will ping you.\n[[REMIND {"at":"2026-12-13T22:00","repeat":"none","text":"pay the electricity bill","urgent":false}]]');
   const before = s.channel.sent.length;
   s.channel.sendMs = 80;
-  const a = s.app.enqueue(s.inbound('Tonight 10 pm'));
+  const a = s.app.enqueue(s.inbound('Tonight 9:30 pm'));
   // Wait until the reminder is set and its line has started going out.
   for (let i = 0; i < 100 && s.channel.started === before; i++) await sleep(5);
   assert.equal(s.store.pendingJobs().length, 1, 'this test needs the reminder set before /stop');
@@ -186,22 +186,22 @@ test('retest, late answers: an answer that lands under a newer message of his qu
   const before = s.channel.sent.length;
   await s.turn('hello', 'Hi!');
   assert.equal(s.channel.sent[before]!.replyTo, undefined);
-  // He sends /memory while "neend" is still being answered: that answer quotes "neend"; the list quotes nothing.
+  // He sends /memory while his line is still being answered: that answer quotes it; the list quotes nothing.
   s.brain.delayMs = 80;
   s.brain.script.push('ugh, bekaar cheez hai yaar.');
-  const neend = s.inbound('mujhe neend nahi aati');
-  const a = s.app.enqueue(neend);
+  const early = s.inbound('mujhe subah utha nahi jaata');
+  const a = s.app.enqueue(early);
   await sleep(20);
   const b = s.app.enqueue(s.inbound('/memory'));
   await Promise.all([a, b]);
   await s.app.idle();
   const answer = s.channel.sent.find((m) => m.text.startsWith('ugh'))!;
-  assert.equal(answer.replyTo, neend.messageId);
+  assert.equal(answer.replyTo, early.messageId);
   assert.equal(s.channel.sent.at(-1)!.replyTo, undefined);
   // Two lines, the second while the first runs: both answers quote their own line.
   s.brain.script.push('hey. kya chal raha hai?', 'fair.');
   const hey = s.inbound('hey');
-  const rude = s.inbound('hey asshole');
+  const rude = s.inbound('hey moron');
   const c = s.app.enqueue(hey);
   await sleep(20);
   const d = s.app.enqueue(rude);

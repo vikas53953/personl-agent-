@@ -87,7 +87,7 @@ test('M2-11b the picker is asked for the owner\'s typed message, with the recent
   // The next message is judged with what was just said in front of the picker.
   brain.script.push('fair.');
   reactor.next.push('🤨');
-  const b = withId('hey asshole');
+  const b = withId('hey moron');
   await app.enqueue(b);
   await settle();
   assert.deepEqual(channel.on(b.messageId!), ['🤨']);
@@ -197,7 +197,7 @@ test('M2-11i with burst reading on, every line of a burst is picked for on arriv
   const { app, channel, reactor, brain } = await paired({ feel: { burstMs: 40 } });
   reactor.next.push('🤗', '🤩');
   const a = withId('hii');
-  const b = withId('kal long drive pe ja raha hun');
+  const b = withId('kal subah trek pe nikal raha hun');
   const done = [app.enqueue(a), app.enqueue(b)];
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(brain.calls.length, 0);
