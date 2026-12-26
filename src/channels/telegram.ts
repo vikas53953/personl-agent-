@@ -489,7 +489,7 @@ export class TelegramAdapter implements ChannelAdapter {
           await sleep(60_000);
           continue;
         }
-        this.log(`telegram poll failed, retrying in 5 s: ${e instanceof Error ? e.message : String(e)}`);
+        this.log(`telegram poll failed at ${new Date().toISOString()}, retrying in 5 s: ${e instanceof Error ? e.message : String(e)}`);
         await sleep(5000);
       }
     }
