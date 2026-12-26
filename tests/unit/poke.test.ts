@@ -294,8 +294,8 @@ test('P-8e: the old time of a moved reminder, named beside the new one, does not
   const next = at('2026-12-26T10:03');
   const old = [at('2026-12-26T10:40')];
   const says = (t: string, gone = old) => saysTime(withoutOldTimes(t, next, gone, TZ), next, TZ, now);
-  for (const ok of ["moved it to 10:03. the 10:40 one's cancelled", 'done, 10:03 am\n10:40 is gone', '10:40 wala hata diya, ab 10:03']) assert.equal(says(ok), true, ok);
-  for (const no of ["10:03 is cancelled, 10:40 it is", 'moved it to 10:40', 'done, 10:04. 10:40 is gone', 'cancelled 10:40 and set 10:03', '10:03 or 10:15', 'not 10:03']) assert.equal(says(no), false, no);
+  for (const ok of ["moved it to 10:03. the 10:40 one's cancelled", 'done, 10:03 am\n10:40 is gone', '10:40 wala hata diya, ab 10:03', 'moved it from 10:40 to 10:03', '10:40 se 10:03 kar diya', 'ok, 10:03 instead of 10:40', 'was 10:40, now 10:03']) assert.equal(says(ok), true, ok);
+  for (const no of ["10:03 is cancelled, 10:40 it is", 'moved it to 10:40', 'done, 10:04. 10:40 is gone', 'cancelled 10:40 and set 10:03', 'moved it from 10:03 to 10:40', 'ok, 10:40 instead of 10:03', '10:03 se 10:40 kar diya', 'was 10:03, now 10:40', '10:03, 10:40', '10:03 or 10:15', 'not 10:03']) assert.equal(says(no), false, no);
   assert.equal(says("moved it to 10:03. the 10:40 one's cancelled", []), false, 'nothing was cancelled');
   assert.equal(says('done, 10:03. 10:40 pm is gone'), false, 'another half of the day than the cancelled one');
 });

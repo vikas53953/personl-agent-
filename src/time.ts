@@ -127,20 +127,31 @@ function withoutNow(text: string, at: Date, tz: string, now: Date): string {
 }
 const CALLED_OFF = /\b(?:cancel\w*|gone|dropped|removed|off|hata\w*|hat)\b/i;
 
+/** A time right after one of these, or right before "se", is the one a move comes from: "from 10:40 to 10:03", "10:40 se 10:03". */
+const OLD_BEFORE = /\b(?:from|instead of|was|pehle)\s+(?:the\s+)?$/i;
+const OLD_AFTER = /^\s*(?:se\b|ki jagah\b|->|→)/i;
+
 /**
  * The reply to a move names the old time too ("moved it to 10:03. the 10:40 one's cancelled"): `text` without the clock times of
- * the reminders cancelled in the same reply, so that the new one is not said a second time. Unchanged when the new time could be
- * the one called off ("10:03 is cancelled, 10:40 it is"): then the app's own line with the stored time is still shown.
+ * the reminders cancelled in the same reply, so that the new one is not said a second time. Only where the reply calls that time off
+ * or names it as the one the move comes from. Anything else stays, so a reply with the two times swapped still gets the app's own
+ * line with the stored time under it: a time said twice is a small blemish, a hidden wrong time is not.
  */
 export function withoutOldTimes(text: string, at: Date, gone: readonly Date[], tz: string): string {
   const a = wall(at, tz);
   const old = gone.map((g) => wall(g, tz)).filter((g) => g.h % 12 !== a.h % 12 || g.mi !== a.mi);
   if (old.length === 0) return text;
-  const out = text.replace(CLOCK, (all) => {
-    const [c] = clockTimes(all);
-    return c && old.some((g) => c.h % 12 === g.h % 12 && c.mi === g.mi && (c.half === undefined || (c.half === 'pm') === g.h >= 12)) ? '' : all;
+  const parts = text.split(/([.,](?!\d)|[;!\n])/).map((part) => {
+    const off = CALLED_OFF.test(part) && clockTimes(part).length === 1;
+    return part.replace(CLOCK, (all: string, ...rest: unknown[]) => {
+      const [c] = clockTimes(all);
+      if (!c || !old.some((g) => c.h % 12 === g.h % 12 && c.mi === g.mi && (c.half === undefined || (c.half === 'pm') === g.h >= 12))) return all;
+      const pos = rest.at(-2) as number;
+      return off || OLD_BEFORE.test(part.slice(0, pos)) || OLD_AFTER.test(part.slice(pos + all.length)) ? '' : all;
+    });
   });
-  return out.split(/[.,;!\n](?!\d)/).some((part) => clockTimes(part).length > 0 && CALLED_OFF.test(part)) ? text : out;
+  // The new time itself called off: nothing is taken out.
+  return parts.some((part) => clockTimes(part).length > 0 && CALLED_OFF.test(part)) ? text : parts.join('');
 }
 const NUMBER_NO = /\b(?:receipt|bill|invoice|order|ticket|booking|flight|train|seat|room|gate|token|account|ref|reference|phone|serial|slip|parking)\s+no\b\.?|\bno\.?\s*[#:]?\s*(?=\d{5,})/gi;
 /** Words that move the time beside them: "saade 5 baje" is 5:30, "5 baje se pehle" is before 5. */
