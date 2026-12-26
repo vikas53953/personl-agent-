@@ -52,7 +52,7 @@ export interface InboundFile {
    * What the chat app says it is. The app checks the bytes itself. 'voice' is a recorded voice
    * note, 'audio' an uploaded sound file (Sprint 3, V rows). 'other' is video, sticker and the like.
    */
-  kind: Attachment['kind'] | 'voice' | 'audio' | 'other';
+  kind: Attachment['kind'] | 'office' | 'voice' | 'audio' | 'other';
   mediaType?: string;
   name?: string;
   /** The size the chat app reports, when it does. Checked before download. */
@@ -82,6 +82,8 @@ export interface Tap {
 
 export interface Attachment {
   kind: 'image' | 'pdf' | 'text';
+  /** A Word, Excel or PowerPoint file whose words were taken out: `bytes` is that text. */
+  office?: 'Word' | 'Excel' | 'PowerPoint';
   mediaType: string;
   name?: string;
   bytes: Uint8Array;
