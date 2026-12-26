@@ -217,8 +217,7 @@ test('D-7 sentRow, sentSays: the delivery line holds what was sent, the time of 
   assert.ok(row.length < 160 && row.endsWith('..."]'), row);
   // The lines the prompt names as written by the app still start the same way.
   assert.ok(row.startsWith('[file sent') && sentRow('picture', '', long, T0, at, TZ).startsWith('[picture sent'));
-  assert.match(sentSays('file', T0, at), /^The file is in the chat now, 6 minutes after he asked\./);
-  assert.match(sentSays('file', T0, at), /need not be said again/);
+  assert.match(sentSays('file', T0, at), /^The file is in the chat now, 6 minutes after he asked\. He sees it with your caption: what is in it need not be said again\. At most one more line of about ten words from you, or nothing\.$/);
   assert.match(sentSays('picture', T0, at), /^The picture is in the chat now, 6 minutes after he asked\. He sees it with your caption: what it shows need not be said again\. At most one more line of about ten words from you, or nothing\.$/);
 });
 

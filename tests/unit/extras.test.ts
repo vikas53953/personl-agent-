@@ -6,7 +6,7 @@ import { ALL_EXTRAS, EXTRAS, extrasFrom, leftOut } from '../../src/extras.js';
 import { agentPrompt } from '../../src/agent/agent-prompt.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { choiceRows } from '../../src/choices.js';
-import { sentSays, waitNote } from '../../src/job-notes.js';
+import { waitNote } from '../../src/job-notes.js';
 
 // The chat-feel features of Sprints 4 and 5 are off unless AGENT_EXTRAS names them (24 Dec 2026): his locked chat
 // style was set on the build without them, and errands were to join that build without changing how it chats.
@@ -47,13 +47,11 @@ test('X-3: with every extra off the brain has no PDF and no watcher tool, the wo
   assert.deepEqual(handTools(['👍'], { without: EXTRAS.filter((e) => e !== 'watch') }).map((t) => t.name).filter((n) => !lean.some((t) => t.name === n)), ['watch', 'stop_watch']);
 });
 
-test('X-4: without "else" a question has the brain\'s buttons alone; without "pdf" and "thread" the notes a run gets are as before', () => {
+test('X-4: without "else" a question has the brain\'s buttons alone; without "thread" the note a run gets is as before', () => {
   assert.deepEqual(choiceRows('t', ['Yes', 'No'], false).flat().map((b) => b.label), ['Yes', 'No']);
   assert.deepEqual(choiceRows('t', ['Yes', 'No']).flat().map((b) => b.label), ['Yes', 'No', 'Something else']);
   const t0 = new Date(0);
   const t1 = new Date(60_000);
-  assert.ok(!sentSays('file', t0, t1, false).includes('a line or two at most'));
-  assert.ok(sentSays('file', t0, t1).includes('a line or two at most'));
   assert.ok(!waitNote([t0], t1, false).includes('corrected'));
   assert.ok(waitNote([t0], t1).includes('corrected'));
 });

@@ -2110,9 +2110,10 @@ export class App {
    *   no memory in front of the model then, so nothing private can be put into search words
    *   by text a stranger wrote.
    * - A picture or file goes to the owner only, and is drawn with the network off.
-   * - stop_job ends his other work only for a run that has nothing but his own words in view. With
-   *   a forwarded message, a photo or file, a lookup result, or an answer written from one still in
-   *   the chat, it stops nothing, and he is pointed to /stop, which is his own and always works.
+   * - stop_job ends his other work only on his own words. With a forwarded message, a photo or file, or a
+   *   lookup result of this run, it stops nothing, and he is pointed to /stop, which is his own and always
+   *   works. With an earlier answer written from such text still in the chat, his own typed lines alone are
+   *   checked, and only a plain yes ends the work.
    */
   private async handsTurn(m: InboundMessage, epoch: number, taken?: { media: Attachment[]; again: boolean }): Promise<void> {
     const t = this.of(m);
@@ -2614,7 +2615,7 @@ export class App {
           this.store.audit('send', `${m.channel} file ${content.length} chars`);
           this.store.addMessage(m.channel, { role: 'assistant', text: sentRow('file', plainName(fileName), job.what, job.startedAt, this.now(), this.tz), ...(fromUntrusted ? { tainted: true } : {}) }, this.now());
           stillTyping();
-          return sentSays('file', job.startedAt, this.now(), !this.off.has('pdf'));
+          return sentSays('file', job.startedAt, this.now());
         }
         case 'send_pdf': {
           // S5-L1: a page printed to an A4 PDF by the browser that draws the pictures, under the same lock, and sent as a file is.
@@ -2686,7 +2687,7 @@ export class App {
           const marked = fromUntrusted || outside || history.some((h) => h.tainted);
           this.store.addMessage(m.channel, { role: 'assistant', text: sentRow('file', plainName(fileName), job.what, job.startedAt, this.now(), this.tz, says), ...(marked ? { tainted: true } : {}) }, this.now());
           stillTyping();
-          return sentSays('file', job.startedAt, this.now(), !this.off.has('pdf'));
+          return sentSays('file', job.startedAt, this.now());
         }
         case 'web_search': {
           if (!this.reader) throw new ToolRefused('Web lookup is not available now. Say so if he asked for it.');
@@ -3058,16 +3059,28 @@ export class App {
           // Only his own words can end his work: never a forwarded message, never a photo or file with no words of his.
           // A tap on the app's own "Something else" button under some question is not him asking to end work.
           if (fwd || !ownerText || (m.viaTap === true && ownerText.toLowerCase() === SOMETHING_ELSE.toLowerCase())) throw new ToolRefused('Only his own words can stop your work. Nothing was stopped.');
-          // Law 4, in spirit: with text he did not write in view (a web page, mail or calendar result this run read, a photo or
-          // file, or an answer written from one still in the chat), the ask to end his work may be that text's and not his.
-          // The app cannot tell here, so it stops nothing. /stop is his own and always works.
-          if (outside) throw new ToolRefused(STOP_JOB_OUTSIDE);
+          // Law 4, in spirit: text this very run read (a web page, mail or calendar result), a photo or a file may be what asks
+          // to end his work, and the app cannot tell here, so it stops nothing. /stop is his own and always works.
+          if (media !== undefined || lookedUp) throw new ToolRefused(STOP_JOB_OUTSIDE);
           const n = typeof a.n === 'number' ? a.n : undefined;
           // By the numbers of the list this run was shown. Decided here, not by the model: only runs of the paired owner, and never this run itself.
           const picked = (n === undefined ? others : [others[n - 1]]).filter((j): j is Job => j !== undefined && j !== job);
-          const mine = picked.filter((j) => this.jobs.has(j) && !j.cancelled && j.flight !== undefined && this.gate.isPaired(j.m.channel) && this.gate.isOwner(j.m.channel, j.m.senderId));
+          const running = (): Job[] => picked.filter((j) => this.jobs.has(j) && !j.cancelled && j.flight !== undefined && this.gate.isPaired(j.m.channel) && this.gate.isOwner(j.m.channel, j.m.senderId));
           // S6-E8: the errand is the last number of the list it was shown, and goes with "all of it" too.
-          const errandToo = shownErrand !== undefined && (n === undefined || n === others.length + 1) && this.errand === shownErrand && !shownErrand.e.over;
+          const errandRuns = (): boolean => shownErrand !== undefined && (n === undefined || n === others.length + 1) && this.errand === shownErrand && !shownErrand.e.over;
+          // 26 Dec 2026, as for a cancelled reminder (25 Dec): an earlier answer written from the web that is still in the chat (his
+          // morning brief is one, for about 20 messages) is no reason to refuse a "stop that" he types now. The check reads his own
+          // typed lines alone and goes by the last one; only its plain yes ends the work. Asked only while there is work to end.
+          if (outside && (running().length > 0 || errandRuns())) {
+            const works = [...running().map((j) => j.what), ...(errandRuns() ? [shownErrand!.outside ? 'the errand on a website' : `the errand ${JSON.stringify(shownErrand!.e.what)}`] : [])];
+            if (!(await ownYes(`stop, cancel or replace this work of yours that is still going on: ${works.join('; and ')}. (He sees that work going on, so "stop that", "not needed" or "do X instead" can mean it. A last message that is about something else does not ask for it.)`, true))) {
+              this.store.audit('approval', 'hands: a stop was not found in his own words; nothing stopped');
+              throw new ToolRefused(STOP_JOB_OUTSIDE);
+            }
+          }
+          // Looked at after the check, which takes a few seconds: work that finished meanwhile is not called stopped.
+          const mine = running();
+          const errandToo = shownErrand !== undefined && errandRuns();
           if (mine.length === 0 && !errandToo) throw new ToolRefused(others.length === 0 && !shownErrand ? 'Nothing else is running now, so there is nothing to stop.' : 'That work is no longer running: it has finished or was stopped already. Nothing was stopped.');
           const told: string[] = [];
           if (errandToo) {
