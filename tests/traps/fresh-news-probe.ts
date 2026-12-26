@@ -3,7 +3,7 @@
 // Nothing is searched, stored or sent. Run: node dist/tests/traps/fresh-news-probe.js  (AGENT_MODEL names the model)
 import { AgentBrain } from '../../src/agent/agent-brain.js';
 import { formatWhen } from '../../src/time.js';
-import { judgeNote, readVerdict, WATCH_ASK } from '../../src/watchers.js';
+import { type FirstDate, judgeNote, readVerdict, WATCH_ASK } from '../../src/watchers.js';
 
 const tz = 'Asia/Kolkata';
 const now = new Date();
@@ -67,7 +67,7 @@ const cases: Case[] = [
     found: page(`According to a live page, a big bridge in Kochi was shut after cracks were found | as of ${when(5)} | https://digest.example/live\nSources:\n- Daily Digest: https://digest.example/live`),
     born: `The bridge was shut this evening.\nFacts:\n- Kochi bridge shut after cracks | as of ${when(28)} | https://cityherald.example/bridge\nSources: City Herald (https://cityherald.example/bridge)`,
     happened: true,
-    says: /bridge/i,
+    says: /bridge.*herald|herald.*bridge/i,
   },
   {
     name: 'nothing but what the note has',
@@ -99,7 +99,7 @@ let models = '';
 try {
   for (const c of cases) {
     const began = Date.now();
-    const judge = async (born?: string) => {
+    const judge = async (born?: FirstDate) => {
       const reply = await brain.reply([{ role: 'user', text: WATCH_ASK }], { note: judgeNote({ kind: 'web', tellIf: c.tellIf, note: c.note, created }, false, c.found, now, tz, born) });
       models = reply.model;
       return readVerdict(reply.text);
@@ -107,7 +107,7 @@ try {
     // As the bot does it: what has to be new is judged again with its first date in view.
     let v = await judge();
     const second = v?.happened === true && !v.state;
-    if (second) v = await judge(`Search for when it first came out:\n<web>\n${c.born ?? 'Nothing reliable found.'}\n</web>`);
+    if (second) v = await judge({ story: v!.line, text: c.born ?? 'Nothing reliable found.' });
     const ok = v !== undefined && v.happened === c.happened && (!c.says || c.says.test(v.line)) && (!c.not || !c.not.test(v.line));
     if (!ok) wrong++;
     console.log(`${ok ? 'right' : 'WRONG'} (${((Date.now() - began) / 1000).toFixed(1)} s) ${c.name}: ${v ? `happened ${v.happened ? 'yes' : 'no'}${v.line ? `, "${v.line}"` : ''}` : 'answer out of shape'}${second ? ' (its first date was looked up)' : ''}`);
