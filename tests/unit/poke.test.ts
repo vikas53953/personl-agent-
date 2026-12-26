@@ -12,7 +12,7 @@ import { MAX_BUBBLES_POKE, bubbles, plain } from '../../src/bubbles.js';
 import { textOf } from '../../src/agent/steps.js';
 import { namesDay, saysTime, shortWhen, withoutPastDates } from '../../src/time.js';
 import { Friend } from '../../src/followups.js';
-import { saysStopped, withoutStillGoing } from '../../src/stop-says.js';
+import { looksLikeStop, saysStopped, withoutStillGoing } from '../../src/stop-says.js';
 import { unevenRow } from '../../src/csv-look.js';
 import { TelegramAdapter } from '../../src/channels/telegram.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
@@ -1015,6 +1015,9 @@ test('P-68b: only words about work still going on are left out', () => {
   assert.equal(withoutStillGoing("my first csv had broken columns, the second one's the good one\nBGP picture's still being drawn"), "my first csv had broken columns, the second one's the good one");
   assert.equal(withoutStillGoing("csv's done, BGP picture's still being drawn"), "csv's done");
   assert.equal(withoutStillGoing("csv's done, BGP picture's still being drawn. enjoy"), "csv's done enjoy");
+  assert.equal(withoutStillGoing("there's your csv. the BGP one's still cooking, it'll land on its own"), "there's your csv.");
+  for (const t of ['stop the infographic', 'stop that, not needed', "don't need the picture", 'rok do']) assert.ok(looksLikeStop(t), t);
+  for (const t of ['also a csv of the 7 osi layers', 'ok thanks']) assert.ok(!looksLikeStop(t), t);
   assert.equal(withoutStillGoing("BGP picture's still coming but here's the csv"), "here's the csv");
   for (const t of ['ipv4 is still running most of the net\nhere you go', "the bug in OSPF is still going strong. here's the csv", 'talks are still going on in Geneva, says Reuters\nno deal yet', 'BGP is still running on it. here is the csv']) assert.equal(withoutStillGoing(t), t);
   for (const t of ['still working on the deck?', "you're still going with chai", 'still raining there', "it's still being drawn", 'a\n\nb']) assert.equal(withoutStillGoing(t), t);

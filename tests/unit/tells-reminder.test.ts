@@ -12,6 +12,11 @@ test('RT-1: a line that names the reminder and its right time is enough, whateve
     'oven at 11:40 pm, done\nrbi meets 5 feb at 10 am',
     'rbi cut to 6.00% on 5 dec\nI\'ll remind you at 11:40 pm',
     'done, 11:40 pm for the oven',
+    "11:40 pm it is\nbtc's basically flat, around $49k. CoinGlass has it up 0.6% in 24h, CoinCodex has it down 1.35% (as of 11:30 am IST)\nit couldn't get back above $50k after christmas, so i wouldn't call it up",
+    'moved to 11:40 pm\nbtc is at $61.25k, up since 9:15 am',
+    'done, 11:40 pm. that oven better survive till then\nrepo is at 6.00% as of 4 Dec',
+    'pushed it to 11:40 pm\nrbi meets 5 feb at 10 am',
+    'theek hai, 11:40 pm kar diya\nbtc $61k pe hai',
     "oven at 11:40 pm, set.\ncouldn't find a second source for the rate",
   ]) assert.ok(tellsReminder(t, 'check the oven', at, tz, now), t);
 });
@@ -27,5 +32,7 @@ test('RT-2: wrong, denied or taken back: the app still says it', () => {
     'oven at 11:40 pm, done\nthe oven one goes at 10 am',
     'oven tomorrow at 11:40 pm, done',
     'the match starts at 11:40 pm',
+    'india play england at 11:40 pm',
+    'btc was $61k as of 11:40 pm',
   ]) assert.ok(!tellsReminder(t, 'check the oven', at, tz, now), t);
 });

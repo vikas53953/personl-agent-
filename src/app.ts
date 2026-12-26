@@ -7,7 +7,7 @@ import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
 import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
 import { Burst } from './burst.js';
 import { StatusLine, type StepOptions } from './status-line.js';
-import { STOP_SAYS_NO_TEXT, saysStopped, stopSays, withoutStillGoing } from './stop-says.js';
+import { STOP_SAYS_NO_TEXT, looksLikeStop, saysStopped, stopSays, withoutStillGoing } from './stop-says.js';
 import { MOST_SOURCES, guardLinks, guardRawReply, onlySourced, readerLinks, sourcesBlock, sourcesFor } from './links.js';
 import { unevenRow } from './csv-look.js';
 import { sentRow, sentSays, waitNote } from './job-notes.js';
@@ -4072,9 +4072,11 @@ export class App {
     // He asked to have something erased, the reply says it is, and this turn erased nothing: the app says so itself.
     if (own.set.length === 0 && own.lines.every((l) => /^Forgot: /.test(l) || l === TEXT.memoryRejected) && asksToEraseIt(meant) && saysErased(text) && !(this.now().getTime() - Date.parse(this.store.getKv(ERASED_KV) ?? '') < 10 * 60_000)) own.lines.push(TEXT.nothingErased);
     // Looked at now, as the words go out: his other work may have been stopped or sent while this answer was being written.
-    if (others.length > 0 && !others.some((j) => this.jobs.has(j)) && !(shownErrand && !shownErrand.e.over)) {
+    // So also when he has asked for a stop in a line that is still being read (his PC, 26 Dec: "still cooking" 3 s after "stop the infographic").
+    const stopAsked = this.unanswered(m).some((x) => (this.arrivedAt.get(x) ?? 0) > job.bornAt && looksLikeStop(x.text ?? ''));
+    if (others.length > 0 && (stopAsked || (!others.some((j) => this.jobs.has(j)) && !(shownErrand && !shownErrand.e.over)))) {
       const now = withoutStillGoing(text);
-      if (now !== text) this.store.audit('job', `hands: ${text.length - now.length} chars about work that is over were not sent`);
+      if (now !== text) this.store.audit('job', `hands: ${text.length - now.length} chars about work that is over or being stopped were not sent`);
       text = now;
     }
     const tail = own.lines.filter(Boolean);
