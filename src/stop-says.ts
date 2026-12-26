@@ -25,15 +25,20 @@ export function stopSays(halted: InboundMessage | undefined): string | undefined
 
 /** Words that say a piece of work was ended, English and Hinglish. */
 const STOPPED_WORDS = /\b(stopped|dropped|killed|cancell?ed|scrapped|binned|ditched|called (it )?off|pulled the plug|rok (di?ya|di)|band (kar|kiya)|cancel (kar|kiya|ho)|hata (di?ya|di)|chhod (di?ya|di))\b|(रोक|बंद कर|कैंसल|हटा) ?(दिया|दी)?/i;
-/** Words that could turn it round ("couldn't", "not stopped", "nahi"): then the app's own line stays. */
-const TURNED_ROUND = /\b(not|never|cannot|nahi|nahin|nhi|mat|unless|if|should|want me)\b|n['’]t\b|\?|नहीं/i;
+/** Words that could turn it round, wherever they stand in the sentence: then the app's own line stays. */
+const TURNED_ROUND = /\b(unless|if|should|want me|nothing|none|except|but not|(?:stopped|cancell?ed|killed|dropped) only|only (?:stopped|cancell?ed|killed|dropped))\b|\?/i;
+/** "couldn't", "not stopped", "nahi": beside the word itself. */
+const NOT_SO = /\b(not|never|cannot|nahi|nahin|nhi|mat)\b|n['’]t\b|नहीं/i;
 
-/** "I stopped the BGP picture, so it won't be sent" says it twice over and turns nothing round (real Telegram, 26 Dec). */
-const NOT_COMING = /\b(?:it|that|the (?:picture|infographic|image|file|pdf|csv))(?:\s+(?:will not|is not|isn['’]t|won['’]t)|['’]s not)\s+(?:be (?:sent|coming|drawn|made)|come|coming|arrive|arriving|show up|land|go out|going out)\b/gi;
-
-/** Do the reply's own words plainly say that the work was stopped? When in doubt no, and the app's line is shown as well. */
+/**
+ * Do the reply's own words plainly say that the work was stopped? When in doubt no, and the app's line is shown as well.
+ * A "not" counts only in the same part of the sentence: "I stopped it, so the bgp picture won't come" says it plainly
+ * (real Telegram, 26 Dec, twice), "it's not stopped" does not.
+ */
 export function saysStopped(text: string): boolean {
-  return text.split(/\n|(?<=[.!?])\s+/).some((part) => STOPPED_WORDS.test(part) && !TURNED_ROUND.test(part.replace(NOT_COMING, ' ')));
+  return text
+    .split(/\n|(?<=[.!?])\s+/)
+    .some((sentence) => !TURNED_ROUND.test(sentence) && sentence.split(/[,;:–—]|\s-\s|\b(?:so|and|aur|toh|to)\b/i).some((part) => STOPPED_WORDS.test(part) && !NOT_SO.test(part)));
 }
 
 /** "BGP picture's still being drawn", "that one is still on its way", "wo abhi ban rahi hai". */

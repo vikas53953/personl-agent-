@@ -254,7 +254,7 @@ export function eraseCopies(store: Store, m: Matter, spare?: number): void {
     if (r.role === 'assistant' ? told.has(r.id) || (places(r.text).length > 1 || !inTalk(r.id) ? repeats(r.text) : answer(r.text) || near1(r)) : r.id !== spare && isCopy(r.text, m) && !kept.has(r.text.replace(/\s+/g, ' ').trim())) store.deleteRow(r.id);
   }
   // His earlier orders about it say nothing more, but they name it: only that he ordered something is kept.
-  if (m.from !== undefined) for (const r of store.rowsWith([])) if (r.role === 'user' && r.id > m.from && r.id <= m.from + RECENT && r.id !== spare && onlyOrders(r.text, m)) store.rewriteRow(r.id, ORDER_KEPT);
+  for (const r of store.rowsWith([])) if (r.role === 'user' && r.id !== spare && onlyOrders(r.text, m)) store.rewriteRow(r.id, ORDER_KEPT);
   // A note that stays (one sentence, two matters) no longer carries the sentence with the erased one in it.
   for (const f of [...store.facts(), ...store.awayFacts()]) if (f.said !== undefined && (m.all.includes(f.said) || (!enough(f.fact, m.named[0] ?? '') && m.named.some((x) => words(x).length > 1 && holdsAll(f.said!, x))))) store.clearSaid(f.id);
   // A check-in planned in the days after it, on one word of it: it would ask him about what he had erased.
