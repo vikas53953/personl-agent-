@@ -830,7 +830,7 @@ test('P-62: only words that plainly say it stopped count', () => {
 });
 
 /** A job whose picture is drawn at once and waits at `door`; his next line is answered by `side`. */
-async function lateStop(line: string, side: (call: ToolCall) => Promise<string>, o: { sideMs?: number; stopAfterSent?: boolean } = {}) {
+async function lateStop(line: string, side: (call: ToolCall) => Promise<string>, o: { sideMs?: number; slowSend?: number; stopAfterSent?: boolean } = {}) {
   const store = new Store(':memory:');
   const brain = new FakeBrain();
   brain.delayMs = 1;
@@ -840,6 +840,12 @@ async function lateStop(line: string, side: (call: ToolCall) => Promise<string>,
     sendPhoto: async () => (log.push('photo'), 'p'),
     remove: async (_to: string, id: string) => void log.push(`remove ${id}`),
   });
+  const send = channel.send.bind(channel);
+  channel.send = async (m) => {
+    if (o.slowSend && log.some((x) => x.startsWith('text 1:30'))) await new Promise((r) => setTimeout(r, o.slowSend));
+    log.push(`text ${m.text}`);
+    return send(m);
+  };
   const app = new App(store, brain, channel, () => T0, { timeZone: TZ, feel: LIVE, hands, friend: new Friend(store, TZ, () => T0), picture: async () => new Uint8Array(400).fill(7), liveStatus: { holdMs: 0, gapMs: 5 } });
   await app.start();
   const code = app.gate.newPairingCode();
@@ -888,6 +894,13 @@ test('P-64: a line that is no stop is answered first, then the picture goes out,
   const r = await lateStop('what time is it in Toronto', async () => '1:30 am there');
   assert.equal(r.log.filter((x) => x === 'photo').length, 1);
   assert.ok(r.texts.includes('1:30 am there'));
+});
+
+test('P-64b: the picture waits for the last bubble of that answer (his PC, 26 Dec: "the csv is still coming" stood under the csv)', async () => {
+  const r = await lateStop('what time is it in Toronto', async () => "1:30 am there, so don't call them now\n\nyour picture is still coming", { slowSend: 200 });
+  const said = r.log.filter((x) => /^text .*(?:1:30|still coming)/s.test(x));
+  assert.equal(said.length, 2, r.log.join(' / '));
+  assert.ok(r.log.indexOf('photo') > r.log.indexOf(said[1]!), r.log.join(' / '));
 });
 
 test('P-65: a stop that comes after the picture is out is never called a stop', async () => {

@@ -248,6 +248,20 @@ function otherWords(line: string, also: readonly RegExp[] = []): string[] {
   return left.split(/[^\p{L}\p{N}]+/u).filter((w) => w !== '');
 }
 
+/**
+ * Did he settle himself, in `said`, which half of the day the clock time of `at` is in ("11:55 pm", "raat 9 baje", "21:00")? Not when he
+ * wrote the same time for the other half as well.
+ */
+function saidHalf(said: string, at: Date, tz: string): boolean {
+  const w = wall(at, tz);
+  const same = clockTimes(said).filter((f) => f.h % 12 === w.h % 12 && f.mi === w.mi);
+  const plain = same.filter((f) => f.half !== undefined || f.h > 12);
+  if (plain.some((f) => (f.half === undefined ? f.h : (f.h % 12) + (f.half === 'pm' ? 12 : 0)) !== w.h)) return false;
+  return plain.length > 0 || (same.length > 0 && PART_AT_TIME.test(said) && !UNSETTLED.test(said) && PARTS.every(([word, fits]) => !word.test(said) || fits(w.h)));
+}
+/** A time without am or pm: "11:55", and "at 9" when nothing after it makes the number a count of something. */
+const BARE_TIME = /(?<![\d:.,/$\u20B9-])(?:([1-9]|1[0-2]):(\d{2})|(?<=\bat )([1-9]|1[0-2])(?=\s*(?:$|[,.;!?)\n]|(?:and|aur|for|on|to|today|tonight|tomorrow|every|starting|from|then)\b)))(?![\d:]|[.,]\d|\s*(?:am|pm|a\.m|p\.m)\b)/gim;
+
 /** "from 10 pm to 11:55 pm", "11:55 pm instead of 10": the time it was before is not a second time. */
 const OLD_TIME = /\b(?:from|instead of)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?(?=\s|$|[,.)])/gi;
 
@@ -257,11 +271,13 @@ const OLD_TIME = /\b(?:from|instead of)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?(?=\s|$
  *
  * 1. ONE sentence tells it when it alone has the right clock time, the right day if that is not today, the right repeat if it repeats,
  *    and names the thing, says it is set, or holds nothing else. With two reminders set (`others`) it must name the thing.
+ *    What he wrote himself (`said`) need not be said back: after his "at 11:55 pm" a bare "11:55 it is" is plain, and after his "every
+ *    monday at 8 am" so is "starts this monday at 8". The hour, and the day if it is not today, stay the reply's to tell.
  * 2. Then only another sentence about THIS reminder counts against it: one that names the thing with another time, day or repeat, or a
  *    bare correction or denial, with no word left beside time, day, small words and words of setting ("that's for friday", "actually
  *    11:55 pm", "couldn't set it"). Any other sentence belongs to something else, whatever times, days or figures it holds.
  */
-export function tellsReminder(text: string, r: TellWhat, tz: string, now: Date, others: readonly TellWhat[] = []): boolean {
+export function tellsReminder(text: string, r: TellWhat, tz: string, now: Date, others: readonly TellWhat[] = [], said = ''): boolean {
   const wordsOf = (t: string): string[] => t.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => [...w].length >= 3 && !/^(?:the|and|for|you|your|his|her|about|with|call|check|take|get|have|make|from|that|this)$/.test(w));
   const theirs = new Set(others.flatMap((o) => wordsOf(o.text)));
   const mine = wordsOf(r.text).filter((w) => !theirs.has(w));
@@ -269,16 +285,22 @@ export function tellsReminder(text: string, r: TellWhat, tz: string, now: Date, 
   const about = (t: string): boolean => wordsOf(t).some((w) => mine.some((m) => same(w, m)));
   const today = dayKey(r.at, tz) === dayKey(now, tz);
 
+  const w = wall(r.at, tz);
+  const half = saidHalf(said, r.at, tz);
+  const filled = (t: string): string =>
+    half ? t.replace(BARE_TIME, (all, h?: string, mi?: string, alone?: string) => (Number(h ?? alone) % 12 === w.h % 12 && Number(mi ?? 0) === w.mi ? `${all} ${w.h < 12 ? 'am' : 'pm'}` : all)) : t;
+  const series = (t: string): boolean => r.repeat !== 'none' && repeatIn(t) === 'none' && repeatIn(said) === r.repeat && /\b(?:starts?|starting|first)\b/i.test(t);
+
   const tells = (sentence: string): boolean => {
     // "no worries" denies nothing.
     const p = sentence.replace(/\bno (?:worries|problem|prob|stress|sweat|excuses|snooz\w*)\b/gi, ' ');
-    if (/\?\s*$/.test(p) || !saysTime(p, r.at, tz, now) || repeatIn(p) !== r.repeat) return false;
+    if (/\?\s*$/.test(p) || !saysTime(p, r.at, tz, now) || (repeatIn(p) !== r.repeat && !series(p))) return false;
     const day = r.repeat === 'daily' || r.repeat === 'weekdays' ? 'right' : dayIn(p, r.at, tz, now);
     if (day === 'wrong' || (day === 'none' && (!today || r.repeat === 'weekly'))) return false;
     if (about(p)) return true;
     if (others.length > 0) return false;
     if (/\b(?:done|set|remind\w*|ping|nudge|yaad|moved|pushed|shifted)\b/i.test(p)) return true;
-    return !/\b(?:as of|since|until|till|by|after|before)\b[^.]*\d/i.test(p) && otherWords(p).length <= 1 && !/\b(?:starts?|opens?|closes?|begins?|ends?|kick\w*)\b/i.test(p);
+    return !/\b(?:as of|since|until|till|by|after|before)\b[^.]*\d/i.test(p) && otherWords(p).length <= 1 && (series(p) || !/\b(?:starts?|opens?|closes?|begins?|ends?|kick\w*)\b/i.test(p));
   };
   const saysOtherwise = (o: string): boolean => {
     const clock = clockTimes(o).length > 0 && !saysTime(o, r.at, tz, now);
@@ -290,7 +312,7 @@ export function tellsReminder(text: string, r: TellWhat, tz: string, now: Date, 
     return wrong || (new RegExp(DENY.source, 'iu').test(o) && /\b(?:set|remind\w*|ping|work\w*|done)\b/i.test(o));
   };
 
-  const sentences = text.replace(OLD_TIME, ' ').split(/\n|(?<=[.!?])\s+/).filter((p) => p.trim() !== '');
+  const sentences = filled(text.replace(OLD_TIME, ' ')).split(/\n|(?<=[.!?])\s+/).filter((p) => p.trim() !== '');
   // "tea at 5:45 pm and dinner at 9 pm": a sentence with more than one time is read clause by clause.
   const parts = sentences.flatMap((p) => (clockTimes(p).length > 1 ? p.split(/[,;]\s+|\s+(?:and|aur|then|phir|&|\+)\s+/i).filter((c) => c.trim() !== '') : [p]));
   return parts.some((p, i) => tells(p) && !parts.some((o, j) => j !== i && saysOtherwise(o)));

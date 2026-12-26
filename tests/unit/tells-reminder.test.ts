@@ -132,3 +132,36 @@ test('RT-5: two at once, each by itself', () => {
   assert.deepEqual(both('both set, 2:40 pm and 9 pm'), [false, false]);
   assert.deepEqual(both('tea at 2:40 pm, dinner at 8 pm'), [true, false]);
 });
+
+// 26 Dec, PC play of c81ae6a (chats 180, 183): he had written am or pm himself, the reply gave the bare hour, and the time came twice.
+test('RT-6: what he wrote himself need not be said back', () => {
+  const early = new Date('2026-12-26T03:20:00Z'); // 8:50 am: 11:55 pm is more than 12 hours away
+  const oven = plan('check the oven', new Date('2026-12-26T18:25:00Z'));
+  const said = 'move the oven one to 11:55 pm, and is btc up today?';
+  const btc = "btc's basically flat, around $49k this morning (Coinbase), down about 1% in 24h";
+  for (const t of ['11:55 it is', `11:55 it is\n${btc}`, 'oven moved to 11:55', 'done, 11:55'] ) {
+    assert.equal(tellsReminder(t, oven, tz, early, [], said), true, t);
+    for (const s of ['', 'move the oven one to 11:55', 'move it to 11:55 pm, or 11:55 am?', 'move the oven one to 11:55 am']) assert.equal(tellsReminder(t, oven, tz, early, [], s), false, `${t} after "${s}"`);
+  }
+  for (const t of ['11:45 it is', '11:55 in the morning it is', '11:55 it is\nthat\'s for friday', '11:55 it is\nactually 11:30']) assert.equal(tellsReminder(t, oven, tz, early, [], said), false, t);
+
+  const tea = plan('make tea', new Date('2026-12-26T04:41:00Z'));
+  const dinner = plan('dinner', new Date('2026-12-26T15:30:00Z'));
+  const two = 'remind me in 10 minutes to make tea and at 9 pm about dinner';
+  assert.equal(tellsReminder('done, tea at 10:11 and dinner at 9', dinner, tz, early, [tea], two), true);
+  assert.equal(tellsReminder('done, tea at 10:11 and dinner at 9', tea, tz, early, [dinner], two), true);
+  assert.equal(tellsReminder('done, tea at 10:11 and dinner at 9 people', dinner, tz, early, [tea], two), false);
+  assert.equal(tellsReminder('done, tea at 10:11 and dinner at 8', dinner, tz, early, [tea], two), false);
+
+  const weekly = plan('review the firewall rules', new Date('2026-12-28T02:30:00Z'), 'weekly');
+  const every = 'every monday at 8 am remind me to review the firewall rules';
+  for (const t of ['done, starts this monday at 8', 'starting monday at 8', 'first one is monday at 8:00']) assert.equal(tellsReminder(t, weekly, tz, early, [], every), true, t);
+  assert.equal(tellsReminder('done, starts this monday at 8', weekly, tz, early, [], 'monday at 8 am remind me to review the firewall rules'), false);
+  for (const t of ['done, monday at 8', 'done, starts this tuesday at 8', 'done, starts at 8']) assert.equal(tellsReminder(t, weekly, tz, early, [], every), false, t);
+  const daily = plan('stretch', new Date('2026-12-26T15:30:00Z'), 'daily');
+  assert.equal(tellsReminder('done, starting tonight at 9', daily, tz, early, [], 'remind me every day at 9 pm to stretch'), true);
+  assert.equal(tellsReminder('done, starting tonight', daily, tz, early, [], 'remind me every day at 9 pm to stretch'), false);
+  const bank = plan('call the bank', new Date('2026-12-27T03:30:00Z'));
+  assert.equal(tellsReminder('done, 9 it is', bank, tz, early, [], 'remind me tomorrow at 9 am to call the bank'), false);
+  assert.equal(tellsReminder('done, tomorrow at 9', bank, tz, early, [], 'remind me tomorrow at 9 am to call the bank'), true);
+});
