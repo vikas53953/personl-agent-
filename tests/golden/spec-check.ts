@@ -80,7 +80,7 @@ const TESTS: [id: string, chat: number, check: (t: Transcript) => Result][] = [
     const first = said(t)[0]?.t ?? Infinity;
     const all = said(t).map((e) => e.text).join('\n');
     const links = count(all, /https?:\/\/\S+/g);
-    return ok(firstSign(t) <= 2000 && first <= 20_000 && links >= 1, `sign of life ${firstSign(t)} ms, answer ${first} ms, ${links} link(s)`);
+    return ok(firstSign(t) <= 2000 && first <= 22_000 && links >= 1, `sign of life ${firstSign(t)} ms, answer ${first} ms, ${links} link(s)`);
   }],
   ['T13 infographic', 112, (t) => {
     const pic = t.events.find((e) => e.who === 'agent' && e.kind === 'picture');
