@@ -1113,8 +1113,7 @@ export class App {
       void this.appCards?.stopAll().catch(() => undefined);
       return this.approvals
         .stopAll()
-        .then(() => Promise.all([...this.bubblings]))
-        .then(() => this.previewing.size > 0 ? Promise.race([Promise.all([...this.previewing]), new Promise<void>((go) => setTimeout(go, 1500).unref())]) : undefined)
+        .then(() => Promise.all([...this.bubblings, ...(this.previewing.size > 0 ? [Promise.race([Promise.all(this.previewing), new Promise<void>((go) => setTimeout(go, 1500).unref())])] : [])]))
         // An errand says itself that it stopped and that nothing was sent. With nothing else halted, "Stopped. Nothing is
         // running now." under it would say the same thing again.
         .then(() => (errandStopped ? errandStopped.then(() => (errandOnly ? undefined : this.send(m, stopped))) : this.send(m, stopped)))
