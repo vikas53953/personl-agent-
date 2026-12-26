@@ -122,6 +122,7 @@ export const TEXT = {
   wrongCode: 'That code is not right. Try again.',
   locked: 'Too many wrong codes. Pairing is locked for 15 minutes.',
   working: 'Still working on it.',
+  sameBrief: 'Same as just above, you asked twice.',
   brainRetry: "I'm having trouble reaching my brain, trying again.",
   brainDown: "I can't reach my brain right now. Please try again in a minute. Your reminders still work.",
   stopped: 'Stopped. Nothing is running now.',
@@ -4607,8 +4608,13 @@ export class App {
         if (args[0] !== 'cancel' && this.feel.reminderButtons && this.taps && m.channel === 'telegram') return this.taps.sendList(m);
         return this.send(m, this.reminders(args));
       case '/brief': {
+        // Sent twice in a row: the second one waited in line while the first was being written, so the answer to it is already there.
+        if (!args[0] && (this.arrivedAt.get(m) ?? Infinity) < this.briefShownAt) return this.send(m, TEXT.sameBrief);
         const out = await this.brief(m, args, text, epoch);
-        return out === undefined ? undefined : this.send(m, out);
+        if (out === undefined) return;
+        await this.send(m, out);
+        if (!args[0]) this.briefShownAt = Date.now();
+        return;
       }
       case '/budget':
         return this.send(m, TEXT.noCap);
@@ -4704,8 +4710,11 @@ export class App {
     return `Forgot: ${tidyFact(fact.fact)}`;
   }
 
+  /** When the last answer to a bare /brief went out. */
+  private briefShownAt = -Infinity;
+
   /** Set by the program when traps are on: /brief then shows the dashboard brief. */
-  dashboard: { compose(signal?: AbortSignal): Promise<{ text: string } | undefined> } | undefined;
+  dashboard: { compose(signal?: AbortSignal, onDemand?: boolean): Promise<{ text: string } | undefined> } | undefined;
 
   /** Undefined when /stop came while it was being written: then nothing is sent. */
   private async brief(m: InboundMessage, args: string[], text: string, epoch: number): Promise<string | undefined> {
@@ -4718,7 +4727,7 @@ export class App {
         const ctl = this.fly();
         const slow = this.waitsQuietly(m) ? undefined : setTimeout(() => void this.send(m, TEXT.working).catch(() => undefined), this.slowMs);
         try {
-          const d = await this.dashboard.compose(ctl.signal);
+          const d = await this.dashboard.compose(ctl.signal, true);
           if (epoch !== this.epoch) return undefined;
           return d ? `${when} Here it is now:\n${d.text}` : `${when} Nothing to tell you right now.`;
         } finally {

@@ -3,6 +3,7 @@ import type { Followup, Proposal, Store } from './store.js';
 import { clean, cut, findDirectives } from './agent/directives.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { memoryNote } from './memory.js';
+import { dropWaited, readWaited, type Waited } from './poll.js';
 import { carries } from './recall.js';
 import { dayKey, formatWhen, inQuietHours, localIso, parseLocal, wall, wallToUtc } from './time.js';
 import { NUDGE_ASK, NUDGE_KEY, NUDGE_NOTE, WELCOME_TEXT, inNudgeWindow, nudgeState, nudgeText, readNudge, type NudgeRow } from './welcome.js';
@@ -63,6 +64,7 @@ export const FOLLOWUP_TEXT = {
 /** What the model reads in <context> on an own-words turn. */
 export const FOLLOWUP_NOTE = {
   planned: 'Follow-ups you have planned (the app sends them; cancel one that is no longer needed with [[FOLLOWUP {"cancel":N}]]):',
+  held: 'its time has passed and it waits for his next morning brief; cancel it when he has told you how it went, or when you ask it now',
   full: 'That is the most allowed: write no FOLLOWUP line.',
   off: 'Follow-ups and check-ins: switched off by the owner. Write no FOLLOWUP line.',
   loop: (text: string) =>
@@ -276,8 +278,8 @@ export class Friend {
   private lastSent: Date | undefined;
   /** The open loop note() put in front of the model this turn. Its one offer is used up only when that reply goes out. */
   private loopShown: string | undefined;
-  /** The rows behind the numbers of the planned list note() showed this turn, for a cancel line. */
-  private listed: number[] | undefined;
+  /** What stands behind the numbers of the planned list note() showed this turn, for a cancel line: a planned row, or a line held for his brief. */
+  private listed: (number | Waited)[] | undefined;
 
   /**
    * Page v10, C4 (trap and poll): false when Jigri texts first only for a trap he set. Then no check-in
@@ -469,18 +471,22 @@ export class Friend {
     if (ahead < FOLLOWUP_LIMITS.minAheadMs || ahead > FOLLOWUP_LIMITS.maxAheadDays * 86_400_000) return false;
     const pending = this.store.pendingFollowups();
     if (pending.length >= FOLLOWUP_LIMITS.pending) return false;
-    if (pending.some((p) => p.text.toLowerCase() === text.toLowerCase())) return false;
+    if ([...pending, ...this.held()].some((p) => p.text.toLowerCase() === text.toLowerCase())) return false;
     this.store.addFollowup(due, text, now);
     this.store.audit('job', 'follow-up planned'); // never its text
     return true;
   }
 
   /** The model cancels a planned follow-up by its number in the list it was shown. A wrong number does nothing. */
-  private cancel(n: unknown, listed: number[] | undefined): void {
+  private cancel(n: unknown, listed: (number | Waited)[] | undefined): void {
     if (!this.enabled()) return;
     if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) return;
     const pending = this.store.pendingFollowups();
-    const id = listed ? listed[n - 1] : pending[n - 1]?.id;
+    const id = (listed ?? [...pending.map((f) => f.id), ...this.held()])[n - 1];
+    if (typeof id === 'object') {
+      if (this.unhold((w) => w.text === id.text && w.at === id.at)) this.store.audit('job', 'follow-up held for the brief cancelled by the model');
+      return;
+    }
     // A row that went out or was cancelled since the list was shown is not there to cancel.
     if (id === undefined || !pending.some((f) => f.id === id)) return;
     this.store.deleteFollowup(id);
@@ -501,8 +507,10 @@ export class Friend {
       if (!this.enabled()) return FOLLOWUP_NOTE.off;
       const lines: string[] = [];
       const pending = this.store.pendingFollowups();
-      this.listed = pending.map((f) => f.id);
-      if (pending.length > 0) lines.push(`${FOLLOWUP_NOTE.planned}\n${this.numbered(pending, true)}`);
+      // With his brief off the app puts a held line in front of the model itself (src/app.ts), so it is not listed here.
+      const held = this.store.getKv('brief_time') === 'off' ? [] : this.held();
+      this.listed = [...pending.map((f) => f.id), ...held];
+      if (this.listed.length > 0) lines.push(`${FOLLOWUP_NOTE.planned}\n${this.numbered(pending, held, true)}`);
       if (pending.length >= FOLLOWUP_LIMITS.pending) lines.push(FOLLOWUP_NOTE.full);
       lines.push(...this.downNote('followup'));
       const loop = this.openLoop();
@@ -530,6 +538,7 @@ export class Friend {
   forgetMatter(matter: string): void {
     try {
       for (const f of this.store.pendingFollowups()) if (carries(f.text, matter) || carries(matter, f.text)) this.store.setFollowupStatus(f.id, 'dropped', this.now());
+      this.unhold((w) => carries(w.text, matter) || carries(matter, w.text));
       const raw = this.store.getKv(KV.loop);
       if (raw !== undefined) {
         const text = (JSON.parse(raw) as { text?: unknown } | null)?.text;
@@ -603,16 +612,32 @@ export class Friend {
     return loop;
   }
 
-  private numbered(rows: Followup[], forModel = false): string {
-    return rows.map((f, i) => `${i + 1}. ${formatWhen(f.dueAt, this.tz)}: ${forModel ? escapeTags(f.text) : f.text}`).join('\n');
+  /** Lines whose time has passed and that wait for his morning brief (src/poll.ts). None when his own lines are sent as they come due. */
+  private held(): Waited[] {
+    return this.checkins ? [] : readWaited(this.store, this.now());
+  }
+
+  private unhold(gone: (w: Waited) => boolean): number {
+    return this.checkins ? 0 : dropWaited(this.store, this.now(), gone);
+  }
+
+  private numbered(rows: Followup[], held: Waited[], forModel = false): string {
+    const say = (s: string) => (forModel ? escapeTags(s) : s);
+    return [
+      ...rows.map((f) => `${formatWhen(f.dueAt, this.tz)}: ${say(f.text)}`),
+      ...held.map((w) => (forModel ? `${say(w.text)} (${FOLLOWUP_NOTE.held})` : `In your next morning brief: ${w.text}`)),
+    ]
+      .map((line, i) => `${i + 1}. ${line}`)
+      .join('\n');
   }
 
   private listText(pending: Followup[]): string {
     if (!this.enabled()) return FOLLOWUP_TEXT.isOff;
     // S5-F6: a gap his thumbs-down made longer than a day is shown, so he knows why it is quieter.
     const gaps = this.leftOpen ? gapLines(this.store) : [];
-    if (pending.length === 0) return [FOLLOWUP_TEXT.none, ...gaps].join('\n');
-    return [this.numbered(pending), ...gaps, FOLLOWUP_TEXT.listTail].join('\n');
+    const held = this.held();
+    if (pending.length + held.length === 0) return [FOLLOWUP_TEXT.none, ...gaps].join('\n');
+    return [this.numbered(pending, held), ...gaps, FOLLOWUP_TEXT.listTail].join('\n');
   }
 
   /** /followups, /followups off, /followups on, /followups cancel N. Never throws. */
@@ -635,6 +660,7 @@ export class Friend {
       this.store.setKv(KV.off, '1');
       // Everything planned goes, and so does what was sent, dropped or left open: off leaves no text of his behind.
       this.store.clearFollowups();
+      this.unhold(() => true);
       this.store.deleteKv(KV.loop);
       this.store.deleteKv(THREADS_KEY); // what he left open, with its words, goes too
       this.loopShown = undefined;
@@ -653,6 +679,8 @@ export class Friend {
     const pending = this.store.pendingFollowups();
     if (verb !== 'cancel') return this.listText(pending);
     const n = Number(args[1]);
+    const held = this.held()[n - 1 - pending.length];
+    if (held && this.unhold((w) => w.text === held.text && w.at === held.at)) return FOLLOWUP_TEXT.cancelled(held.text);
     const row = Number.isInteger(n) ? pending[n - 1] : undefined;
     if (!row) return `${FOLLOWUP_TEXT.noSuch}\n${this.listText(pending)}`;
     this.store.deleteFollowup(row.id);
@@ -682,13 +710,16 @@ export class Friend {
     const due = this.store.pendingFollowups().filter((f) => f.dueAt.getTime() <= t);
     if (due.length === 0) return;
     const on = this.enabled();
-    const night = inQuietHours(now, this.tz);
+    // A line that waits for his morning brief disturbs nobody: night, a chat going on, the half hour between two lines and
+    // the three a day are about lines that are sent. With them, a second question due in the evening missed the 7:30 brief.
+    const holds = !this.checkins;
+    const night = !holds && inQuietHours(now, this.tz);
     // S5-F4: a line about something he left open counts in the three a day.
-    const capped = this.store.followupsSentSince(this.dayStart(now)) + this.threadsSentToday(now) >= FOLLOWUP_LIMITS.sentPerDay;
+    const capped = !holds && this.store.followupsSentSince(this.dayStart(now)) + this.threadsSentToday(now) >= FOLLOWUP_LIMITS.sentPerDay;
     // S5-F5: after his thumbs-down on a follow-up, the next one waits out the gap; one due inside it is dropped.
     const thumbs = on && !night && this.heldByThumbs('followup', now);
     // One follow-up a tick at most, none over a chat that is going on, and none within half an hour of the last line sent on its own.
-    let open = on && !night && !this.live(now) && !this.sentWithin(now, GAP_MS);
+    let open = on && (holds || (!night && !this.live(now) && !this.sentWithin(now, GAP_MS)));
     for (const f of due) {
       if (this.delivered.has(f.id)) {
         // It went out on an earlier tick; only the store update is left.
@@ -717,7 +748,7 @@ export class Friend {
         continue;
       }
       if (!open) continue;
-      open = false;
+      open = holds;
       let id: string | undefined | void;
       try {
         id = await send(f.text); // exactly as planned, no prefix
@@ -726,8 +757,10 @@ export class Friend {
         continue;
       }
       this.delivered.add(f.id);
-      this.sentNow(now);
-      this.sentKind('followup', now, id);
+      if (!holds) {
+        this.sentNow(now);
+        this.sentKind('followup', now, id);
+      }
       this.store.setFollowupStatus(f.id, 'sent', now);
       this.delivered.delete(f.id);
     }

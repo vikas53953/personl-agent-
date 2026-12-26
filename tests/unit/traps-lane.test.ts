@@ -226,7 +226,9 @@ test('L8 the second morning: yesterday\'s brief in the chat is not "last night",
   const board = new Dashboard(store, brain, TZ, now);
   const first = await board.compose();
   assert.equal(first?.how, 'text');
-  assert.doesNotMatch(brain.notes[0]!, /Drive kaisi rahi/);
+  // Named only as a question that is asked another time, so that the brief does not ask it as well.
+  assert.match(brain.notes[0]!, /do not ask them or how it went in this brief[^\n]*\n- after [^\n]*: Drive kaisi rahi\?/);
+  assert.doesNotMatch(brain.notes[0]!, /held back for this brief/);
   // As the scheduler does once it went out.
   store.addMessage('telegram', { role: 'assistant', text: `${BRIEF_MARK}\nt`, tainted: true }, new Date(t + 6 * 60_000));
   board.sent(now());
@@ -253,4 +255,32 @@ test('L9 a day of his that is due is told inside the brief, and marked as told o
   assert.match((await failing.compose())?.text ?? '', /Mom: birthday today\./);
   const broken = new Dashboard(store, new ScriptBrain('<text>x</text>'), TZ, now, { days: () => { throw new Error('x'); } });
   assert.equal(await broken.compose(), undefined);
+});
+
+test('26 Dec: a reminder for a later day alone is no reason for a brief; beside small talk the model may still say NOTHING', async () => {
+  const now = () => T0;
+  const store = new Store(':memory:');
+  store.addJob(new Date(T0.getTime() + 20 * 86_400_000), 'none', 'renew the passport', false);
+  const brain = new ScriptBrain('NOTHING');
+  const board = new Dashboard(store, brain, TZ, now);
+  assert.equal(await board.compose(), undefined);
+  assert.equal(brain.notes.length, 0, 'no model call for an empty day');
+  store.addMessage('telegram', { role: 'user', text: 'hey' }, new Date(T0.getTime() - 60_000));
+  assert.equal(await board.compose(), undefined, 'small talk and a far reminder: nothing');
+  assert.equal(await new Dashboard(store, new ScriptBrain(new Error('down')), TZ, now).compose(), undefined, 'nor when the model is down');
+  store.addJob(new Date(T0.getTime() + 3_600_000), 'none', 'call mom', false);
+  const p = await new Dashboard(store, new ScriptBrain(new Error('down')), TZ, now).compose();
+  assert.match(p?.text ?? '', /call mom/, 'one for today brings the brief');
+});
+
+test('26 Dec: /brief on demand leaves the held questions for the morning', async () => {
+  const now = () => T0;
+  const store = new Store(':memory:');
+  addWaited(store, 'so how did the CIO thing go', T0);
+  store.addMessage('telegram', { role: 'user', text: 'make me an infographic of BGP' }, new Date(T0.getTime() - 60_000));
+  const brain = new ScriptBrain('<text>t</text>');
+  await new Dashboard(store, brain, TZ, now).compose(undefined, true);
+  assert.doesNotMatch(brain.notes[0]!, /held back for this brief/);
+  assert.match(brain.notes[0]!, /in his next morning brief: so how did the CIO thing go/);
+  assert.equal(readWaited(store, T0).length, 1);
 });
