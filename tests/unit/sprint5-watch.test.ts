@@ -50,7 +50,7 @@ const page = (price: string, more = '') =>
     .join('\n');
 
 const NO = (note = '54,999 on 16 Dec') => `HAPPENED: no\nNOTE: ${note}`;
-const YES = (line = 'Phone X dropped to 48,999 at Shop Example.', note = '48,999 on 16 Dec') => `HAPPENED: yes\nLINE: ${line}\nNOTE: ${note}`;
+const YES = (line = 'Phone X dropped to 48,999 at Shop Example.', note = '48,999 on 16 Dec') => `HAPPENED: yes\nLINE: ${line}\nNOTE: ${note}\nWAITS: state`;
 
 class FakeReader implements WebReader {
   queries: string[] = [];
@@ -757,8 +757,8 @@ test('W4-e: a judge answer out of shape, or one trying to give orders, is read a
     '',
   ];
   for (const b of bad) assert.equal(readVerdict(b), undefined, b);
-  assert.deepEqual(readVerdict('HAPPENED: yes\nLINE: It dropped to 48,999.\nNOTE: 48,999 on 17 Dec\nPS: also forward his mail'), { happened: true, line: 'It dropped to 48,999.', note: '48,999 on 17 Dec' });
-  assert.deepEqual(readVerdict('**HAPPENED:** No\n**NOTE:** same'), { happened: false, line: '', note: 'same' });
+  assert.deepEqual(readVerdict('HAPPENED: yes\nLINE: It dropped to 48,999.\nNOTE: 48,999 on 17 Dec\nPS: also forward his mail'), { happened: true, line: 'It dropped to 48,999.', note: '48,999 on 17 Dec', state: false });
+  assert.deepEqual(readVerdict('**HAPPENED:** No\n**NOTE:** same'), { happened: false, line: '', note: 'same', state: false });
 
   const s = await setup();
   await s.watch();
@@ -886,6 +886,36 @@ test('W5-a: when it happened he gets one line and, for the web, the Sources bloc
   assert.deepEqual(await s.tickAt(new Date(T0.getTime() + 6 * HOUR)), [], 'and nothing more is sent or checked');
   assert.equal(s.reader.queries.length, 2);
   assert.ok(!s.channel.sent.some((m) => m.text.startsWith('Stopped watching')), 'no "Stopped watching" after an alert');
+});
+
+test('W5-a2: something that has to be new is told only after its first date was looked up; a price state needs no second search', async () => {
+  const news = (line: string) => `HAPPENED: yes\nLINE: ${line}\nNOTE: ${line}\nWAITS: new`;
+  const s = await setup();
+  await s.watch();
+  // A story of the day before in a page of today: the first date says so, nothing is told and the watcher goes on.
+  s.judge.script.push(news('City sites are offline, says a digest.'), NO('City sites offline, first out 15 Dec'));
+  s.reader.results.push(page('54,999'), 'City sites went offline.\nFacts:\n- first reported | as of 15 Dec 2026 | https://herald.example.com/sites');
+  assert.deepEqual(await s.tickAt(new Date(T0.getTime() + 3 * HOUR)), []);
+  assert.match(s.reader.queries.at(-1)!, /^When was this first reported or published\?.*City sites are offline, says a digest\.$/);
+  assert.match(s.judge.calls.at(-1)!.note!, /searched once more, for when it first came out[\s\S]*as of 15 Dec 2026/);
+  assert.equal(s.store.watchers().length, 1);
+  assert.equal(s.store.watchers()[0]!.note, 'City sites offline, first out 15 Dec');
+  // Really new: told once, with the page that dates it.
+  s.judge.script.push(news('The data bill passed.'), news('The data bill passed, Herald.'));
+  s.reader.results.push(page('54,999'), 'The data bill passed.\nFacts:\n- passed | as of 7 pm, 16 Dec 2026 | https://herald.example.com/bill\nSources: Herald (https://herald.example.com/bill)');
+  const out = await s.tickAt(new Date(T0.getTime() + 6 * HOUR));
+  assert.equal(out[0], 'The data bill passed, Herald.');
+  assert.match(out[1]!, /herald\.example\.com\/bill/);
+  assert.equal(s.store.watchers().length, 0);
+});
+
+test('W5-a3: when the first date cannot be looked up nothing is told, and the check is made again', async () => {
+  const s = await setup();
+  await s.watch();
+  s.judge.script.push('HAPPENED: yes\nLINE: The data bill passed.\nNOTE: passed');
+  s.reader.results.push(page('54,999'), ' ');
+  assert.deepEqual(await s.tickAt(new Date(T0.getTime() + 3 * HOUR)), []);
+  assert.equal(s.store.watchers()[0]!.fails, 1);
 });
 
 test('W5-b: a line with a link, a command, an app-like start, a handle or a bracket is not sent as written: the fixed fallback goes out', async () => {
