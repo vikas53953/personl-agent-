@@ -8,7 +8,7 @@ import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../s
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import { Friend } from '../../src/followups.js';
-import { recall } from '../../src/recall.js';
+import { recall, answersHolding, valueWords } from '../../src/recall.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
 const OWNER = '1001';
@@ -324,4 +324,74 @@ test('R9 the stored copy of an erase reply names nothing of the erased thing', a
   const out = withoutMatter("it's erased for good this time, can't be brought back\nyour pune secret is gone with it", [fact], 'now erase it for good');
   assert.equal(out, "it's erased for good this time, can't be brought back");
   assert.equal(withoutMatter('done, erased', [fact], 'now erase it for good'), 'done, erased');
+});
+
+test('R4: after "forget that" no answer to his question about it stays in the chat, also a short one with only the value (real Telegram, 26 Dec)', async () => {
+  const k = await paired();
+  await tool(k, 'remember that my car service is due on 14 march', '[[REMEMBER {"fact":"Car service is due on 14 March 2027."}]]', 'remember', { fact: 'Car service is due on 14 March 2027.' }, 'noted, 14 march');
+  await plain(k, 'chai or coffee, pick one', 'chai');
+  await plain(k, 'when is my car service due?', '14 march 2027\nyou literally told me ten minutes ago');
+  await plain(k, 'when is the match?', '14 march, i think');
+  await k.app.enqueue(say('/memory'));
+  await tool(k, 'forget the car service thing', '[[FORGET {"n":1}]]', 'forget', { n: 1 }, "I've forgotten the car service date. You can ask me to bring it back.");
+  let seen: string[] = [];
+  k.hands.steps.push(async (_call, history) => ((seen = history.map((h) => h.text)), 'no idea'));
+  await k.app.enqueue(say('when is my car service due?'));
+  assert.deepEqual(seen.filter((t) => /2027|literally|noted, 14/.test(t)), [], seen.join('\n---\n'));
+  assert.ok(seen.includes('14 march, i think'), 'an answer to another question stays');
+  assert.ok(seen.includes('chai'));
+  await tool(k, 'bring back that car thing', '[[FORGET {"away":1,"back":true}]]', 'bring_back', {}, "it's back");
+  assert.ok(chat(k.store).some((x) => /14 march 2027/.test(x)), 'brought back, the answer is in the chat again');
+});
+
+test('R4b: a follow-up question that names nothing goes with the one before it, and lines sent in a row are one question', async () => {
+  const k = await paired();
+  await tool(k, 'remember that my car service is due on 14 march', '[[REMEMBER {"fact":"Car service is due on 14 March 2027."}]]', 'remember', { fact: 'Car service is due on 14 March 2027.' }, 'noted');
+  await plain(k, 'what do you know about my car service?', 'it is due');
+  await plain(k, 'when is it due?', '14 march 2027');
+  await plain(k, 'is that a saturday?', 'no, 14 march 2027 is a sunday');
+  await plain(k, 'when is the match in delhi?', '14 march, i think');
+  await plain(k, 'is it at night?', 'yes, 14 march at 7 pm');
+  k.store.addMessage('telegram', { role: 'user', text: 'when is my car service due?' }, D(1));
+  k.store.addMessage('telegram', { role: 'user', text: '15% of 800?' }, D(1));
+  k.store.addMessage('telegram', { role: 'assistant', text: '14 march 2027' }, D(1));
+  k.store.addMessage('telegram', { role: 'assistant', text: '120' }, D(1));
+  await tool(k, 'forget the car service thing', '[[FORGET {"n":1}]]', 'forget', { n: 1 }, 'forgotten');
+  const seen = chat(k.store);
+  assert.deepEqual(seen.filter((t) => /^assistant:.*(2027|sunday)/.test(t)), [], seen.join('\n'));
+  assert.ok(seen.some((t) => /14 march, i think/.test(t)) && seen.some((t) => /at 7 pm/.test(t)), 'the talk about the match stays');
+  await tool(k, 'bring back that car thing', '[[FORGET {"away":1,"back":true}]]', 'bring_back', {}, "it's back");
+  assert.ok(chat(k.store).some((t) => /is a sunday/.test(t)));
+});
+
+const about = (fact: string, talk: [string, ...string[]][], others: string[] = []): string[] => {
+  let id = 0;
+  const rows = talk.flatMap(([his, ...jigris]) => [{ id: ++id, role: 'user', text: his }, ...jigris.map((text) => ({ id: ++id, role: 'assistant', text }))]);
+  const out = new Set(answersHolding(rows, fact, others));
+  return rows.filter((r) => out.has(r.id)).map((r) => r.text);
+};
+test('R4c: which answers go with a note, and which stay (the checker, 26 Dec)', () => {
+  const WEDDING = "Sister's wedding is on 5 May in Jaipur.";
+  const CAR = 'Car service is due on 14 March 2027.';
+  assert.deepEqual(about(WEDDING, [["when is my sister's wedding?", '5 may'], ['chai or coffee?', 'chai']]), ['5 may']);
+  assert.deepEqual(about(WEDDING, [['when is the wedding?', 'fifth of may, a 5 may thing'], ['where is it?', 'jaipur']]), ['fifth of may, a 5 may thing', 'jaipur']);
+  assert.deepEqual(about(WEDDING, [["when is rohit's wedding in goa?", '5 june'], ['which market is open?', 'the fridge one, not on sunday']]), []);
+  assert.deepEqual(about('Thinking of leaving his job to join a friend\'s startup in Pune.', [['what did i say about my job?', 'that you may leave it for a startup']]), ['that you may leave it for a startup']);
+  assert.deepEqual(about('Salary is 40 lakh.', [['how much do i make?', '40 lakh'], ['what does a flat cost there?', '40 lakh for a small one']]), ['40 lakh']);
+  assert.deepEqual(about('Wife is Priya.', [['who am i married to?', 'Priya'], ['who is on call?', 'priya from the noc team, ask rohit']]), ['Priya']);
+  assert.deepEqual(about(CAR, [['when is the match in delhi?', '14 march, 7 pm'], ['what is on my list?', '1. pay rent, 1 march'], ['who fixes the card reader?', 'the service desk']]), []);
+  assert.deepEqual(about(CAR, [['remember that my car service is due on 14 march', 'noted, 14 march'], ['is it far off?', 'a bit over 2 months']]), ['noted, 14 march']);
+  // The same value of another note, and one from before he told this one, stay.
+  assert.deepEqual(about(CAR, [['my car service is due 14 march 2027', 'ok'], ['when does my passport expire?', 'march 2027']], ['Passport expires in March 2027.']), []);
+  assert.deepEqual(about(CAR, [['when does the contract end?', 'march 2027'], ['my car service is due 14 march 2027', 'ok']]), []);
+  for (const w of ['wedding', 'friend', 'marriage', 'money', 'market', 'deck', 'mark', 'fridge', 'junior', 'Sunita', 'may', 'sun', 'mar']) assert.deepEqual([...valueWords(`the ${w} thing`)], [], w);
+  assert.deepEqual([...valueWords('on 5 may, sun 14, 40 lakh, Sunday, december')].length, 8);
+});
+
+test('R4d: after "forget my salary" the bare value goes too, though his own first line is out of the chat already (the checker, 26 Dec)', async () => {
+  const k = await paired();
+  await tool(k, 'remember my salary is 40 lakh', '[[REMEMBER {"fact":"Salary is 40 lakh."}]]', 'remember', { fact: 'Salary is 40 lakh.' }, 'noted');
+  await plain(k, 'how much do i make?', '40 lakh');
+  await tool(k, 'forget my salary', '[[FORGET {"n":1}]]', 'forget', { n: 1 }, 'gone');
+  assert.deepEqual(chat(k.store).filter((t) => /40/.test(t)), []);
 });

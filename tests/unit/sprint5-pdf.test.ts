@@ -200,7 +200,7 @@ test('L1-a: send_pdf prints the page and sends it once, as a file that starts wi
 test('L1-a: with a stand-in for the browser: the page and the name go to the printer, the file goes out once, the chat keeps one "[file sent ...]" line', async () => {
   const s = await paired();
   const told = await one(s, { name: 'Jaipur plan.PDF', html: '<h1>Jaipur</h1>', caption: 'here you go https://evil.example.test/x' }, '');
-  assert.match(told, /^The file is in the chat now, a few seconds after he asked\. He has it with your caption/);
+  assert.match(told, /^The file is in the chat now, a few seconds after he asked\. He sees it with your caption/);
   assert.deepEqual(s.printed, [{ html: '<h1>Jaipur</h1>', title: 'Jaipur plan' }]);
   assert.equal(s.channel.files.length, 1);
   assert.equal(s.channel.files[0]!.name, 'Jaipur plan.pdf');

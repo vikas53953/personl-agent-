@@ -1,13 +1,59 @@
-import { readdirSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
 /** The working folders the agent makes in the temp folder. Each is made new at every start. */
 /** The errand's runner folder (agent-errand-*) too: on Windows it can stay busy at its removal (S6-E8). */
 const OURS = /^agent-(brain|hands|hands-calls|apps|reader|reactor|picture|grader|measure|spike|errand)-[A-Za-z0-9_]{4,12}$/;
 const DAY_MS = 24 * 60 * 60_000;
+
+/** Where the note goes when a folder of the running bot had to be made again. Set by main.ts. */
+export const folderNotes: { note?: (line: string) => void } = {};
+/** The working folders this process has open now. */
+const open = new Set<string>();
+const TOUCH_MS = 60 * 60_000;
+let touching: NodeJS.Timeout | undefined;
+
+/** Makes a working folder in the temp folder. It is marked as in use every hour until removeDir(), so no other bot's sweep takes it for an old one. */
+export function workDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  open.add(dir);
+  if (!touching) {
+    touching = setInterval(() => touchOpen(), TOUCH_MS);
+    touching.unref();
+  }
+  return dir;
+}
+
+/** Marks every open folder as used now, and makes a missing one again. */
+export function touchOpen(now: Date = new Date()): void {
+  for (const dir of open) {
+    back(dir);
+    try {
+      utimesSync(dir, now, now);
+    } catch {
+      // the next hour, or the next message, tries again
+    }
+  }
+}
+
+/**
+ * Makes an open working folder again when something else removed it. On 26 Dec 2026 the live bot's folder for tool calls was
+ * gone (a disk clean-up, most likely) and from then on no picture, file, reminder or search worked until a restart.
+ * True when it had to be made. Never throws.
+ */
+export function back(dir: string): boolean {
+  if (!open.has(dir)) return false;
+  try {
+    mkdirSync(dir, { mode: 0o700 });
+  } catch {
+    return false; // there, as it nearly always is
+  }
+  folderNotes.note?.(`temp: the folder ${basename(dir).replace(/-[^-]*$/, '')} of the running bot was gone and was made again`);
+  return true;
+}
 
 /**
  * Removes the agent's own temp folders left by earlier starts (a kill, a crash, or Windows
@@ -63,6 +109,7 @@ export function sweepTempOff(dir: string = tmpdir()): Promise<number> {
  * the background and waits. What is still left is taken by the sweep of a later start.
  */
 export function removeDir(path: string): void {
+  open.delete(path);
   try {
     rmSync(path, { recursive: true, force: true });
     return;
@@ -130,6 +177,7 @@ export async function sweepFolders(dir: string, prefix: string): Promise<void> {
  * On his PC removing one held the whole bot for up to 53 s while a picture was drawn (run 21, 21 Dec).
  */
 export function removeDirLater(path: string): void {
+  open.delete(path);
   rm(path, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }).catch(() => undefined);
 }
 

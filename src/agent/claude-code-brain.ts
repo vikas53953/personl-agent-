@@ -1,6 +1,4 @@
-import { mkdtempSync } from 'node:fs';
-import { removeDir } from '../temp-sweep.js';
-import { tmpdir } from 'node:os';
+import { removeDir, workDir } from '../temp-sweep.js';
 import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
 import { ClaudeProc, STREAM_ARGS, resultOf, whyFailed } from './claude-proc.js';
@@ -17,7 +15,7 @@ const TIMEOUT_MS = 90_000;
  * the login; this program never sees a credential.
  */
 export class ClaudeCodeBrain implements Brain {
-  private cwd = mkdtempSync(join(tmpdir(), 'agent-brain-'));
+  private cwd = workDir('agent-brain-');
 
   private proc: ClaudeProc;
   /** The answer is taken when the model's message ends, not at Claude Code's closing line about 2 s later. Set before the first process starts. */

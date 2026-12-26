@@ -217,7 +217,7 @@ test('C6-21 namedSources: anything that is not exactly the block goes out as wri
     `Sources:\nhttps://user@evil.example.com/a`,
     `Sources:\nhttps://xn--80ak6aa92e.com/`,
     `Sources:\n${WIRE} ${NSE}`,
-    `Sources:\n${WIRE}\n${NSE}\n${WIRE}\n${NSE}`,
+    `Sources:\n${WIRE}\n${NSE}\n${WIRE}\n${NSE}\n${WIRE}\n${NSE}`,
     'Sources:',
     `sources:\n${WIRE}`,
   ]) {

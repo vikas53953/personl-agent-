@@ -7,8 +7,9 @@ import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
 import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
 import { Burst } from './burst.js';
 import { StatusLine, type StepOptions } from './status-line.js';
-import { STOP_SAYS_NO_TEXT, stopSays } from './stop-says.js';
-import { guardLinks, guardRawReply, pickSources, readerLinks, sourcesBlock } from './links.js';
+import { STOP_SAYS_NO_TEXT, looksLikeStop, saysStopped, stopSays, withoutStillGoing } from './stop-says.js';
+import { MOST_SOURCES, guardLinks, guardRawReply, onlySourced, readerLinks, sourcesBlock, sourcesFor } from './links.js';
+import { unevenRow } from './csv-look.js';
 import { sentRow, sentSays, waitNote } from './job-notes.js';
 import { aboutKey, ReminderTaps } from './reminder-taps.js';
 import { Choices, SOMETHING_ELSE } from './choices.js';
@@ -17,7 +18,7 @@ import { asksToKeep, awayCountNote, ERASED_KV, extractMemory, memoryList, memory
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { BRIEF_EMPTY, DEFAULT_BRIEF } from './scheduler.js';
-import { dayKey, formatWhen, localIso, namesDay, saysTime, withoutOldTimes, shortWhen, wall, withoutPastDates } from './time.js';
+import { dayKey, formatWhen, localIso, saysTime, withoutOldTimes, shortWhen, tellsReminder, wall } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type HeldSignIn, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
 import { daysIn, eventsText, listEvents, parseDay, MAX_RANGE_DAYS, type Day } from './google/calendar.js';
@@ -60,7 +61,7 @@ import { readerClock } from './agent/reader.js';
 import { BlankPicture, BrowserSlow, NoBrowser, pageText } from './picture.js';
 import { BlankPdf, PDF_MAX, PdfCut, PdfNotA4, PdfTooBig, pdfFits, unlinked, type Printer } from './pdf.js';
 import { ERASE_ASKED, NO_WORDS, alsoGone, eraseCopies, holdsMost, isSourceOf, leftOf, matterOf, names, namesNothing, sameEntries, type Matter } from './erase.js';
-import { carries, echoes, linesToForget, recallNote, recallWithAfter, withoutMatter } from './recall.js';
+import { answersHolding, carries, linesToForget, recallNote, recallWithAfter, withoutMatter } from './recall.js';
 import { asksToBringBack, asksToEraseIt, asksToForget, asksToPutAway, erasesFor, meantBy, holdsSecret, saysErased, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
@@ -398,7 +399,17 @@ interface Job {
   done: string[];
   /** Ends the own-words check of this run if it is still being asked. Called when the run is over or stopped. */
   check: AbortController;
+  /** When it began, by the computer's own clock. */
+  bornAt: number;
+  /** What of its work has gone out to him, or is going out now, in plain words ("osi-layers.csv", "the picture"): a stop comes too late for that. */
+  sent: string[];
 }
+
+/** How long a finished picture or file waits for the answer to a line he wrote just before: it may be "stop that". */
+const NEWER_LINE_MS = 12_000;
+/** Hands: the app's line when he asked to stop work whose picture or file had gone out by then. */
+const ALREADY_SENT = 'Already sent: ';
+export const alreadySent = (what: readonly string[]): string => `${ALREADY_SENT}${what.join(', ')}. Nothing more comes.`;
 
 /** How much of his request another run is shown. */
 const JOB_SAYS_MAX = 300;
@@ -739,6 +750,12 @@ const SIGN_IN_TEXT: Record<SignIn, string> = {
   partial: TEXT.connectPartial,
 };
 
+/** Does his own message ask to connect this app by name? "connect my slack", "slack jod do". */
+function asksToConnect(words: string, label: string): boolean {
+  const plain = (t: string): string => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return /\b(?:connect|link|add|hook up|set up|sign (?:me )?in|log (?:me )?in|jod\w*)\b/i.test(words) && !/\b(?:don['\u2019]?t|do not|never|mat)\b/i.test(words) && ` ${plain(words)} `.includes(` ${plain(label)} `);
+}
+
 /**
  * Wires one message through the gate and the brain, and back out.
  * Messages are taken one at a time, in arrival order. With hands (M10) the answer itself is made
@@ -809,6 +826,8 @@ export class App {
   /** M2-9: his messages that arrived while another one was being worked on. */
   private waited = new Set<string>();
   private burst: Burst | undefined;
+  /** When each message of his took its place in line, by the computer's own clock (newerLineRead). */
+  private readonly arrivedAt = new WeakMap<InboundMessage, number>();
   /** Bubbles: the replies going out in several messages now; /stop waits for them and cuts their pauses. */
   private bubblings = new Set<Promise<void>>();
   /** Counts the owner's messages as they arrive, so a reply going out in parts can tell that he wrote in between. */
@@ -1122,6 +1141,7 @@ export class App {
   private line(m: InboundMessage): Promise<void> {
     const epoch = this.epoch;
     this.lined.add(m);
+    this.arrivedAt.set(m, Date.now());
     // He wrote this while the run that was sent the last photo or file still goes on (see takeMedia).
     if (this.mediaBusy()) this.besideMedia.add(m);
     let whole: Promise<void> | undefined;
@@ -1986,7 +2006,7 @@ export class App {
     // three of its own replies still held the plan, and the next answer named it again). Only its own rows: a later
     // line of his on a like matter is his, and stays.
     const hideEchoes = (f: { id: number; fact: string }): void => {
-      for (const r of this.store.visibleRows()) if (r.role === 'assistant' && echoes(r.text, f.fact)) this.store.hideRow(f.id, r.id);
+      for (const id of answersHolding(this.store.visibleRows().reverse(), f.fact, this.store.facts().filter((o) => o.id !== f.id).map((o) => o.fact), this.store.linesOf(f.id)[0]?.id)) this.store.hideRow(f.id, id);
       // A follow-up planned about it and an open loop that quotes it are shown to the model each turn: they go as well.
       this.friend?.forgetMatter(f.fact);
     };
@@ -2054,6 +2074,8 @@ export class App {
           // His messages first: what they say belongs to the matter too.
           for (const f of gone) if (!wasAway.has(f.id) && !sentences.includes(f)) hideSource(f);
           matter = matterOf(gone, (id) => this.store.linesOf(id));
+          // The answers to him about it, while his lines still stand beside them.
+          for (const x of matter.named) for (const id of answersHolding(this.store.rowsWith([]), x, this.store.facts().filter((o) => !gone.some((g) => g.id === o.id)).map((o) => o.fact), matter.from)) this.store.hideRow(gone[0]!.id, id);
           for (const f of gone) {
             this.store.eraseLinesOf(f.id);
             this.store.deleteFact(f.id);
@@ -2162,7 +2184,9 @@ export class App {
       const began = Date.now();
       const r = await this.reader!.search(query, ctl.signal);
       this.store.audit('web', `search done in ${Date.now() - began} ms, ${r.text.length} chars back${r.trace ? ` (${r.trace})` : ''}`);
-      return r.text;
+      const text = onlySourced(r.text);
+      if (text !== r.text) this.store.audit('web', `${r.text.length - text.length} chars without a page of their own left out`);
+      return text;
     } catch (e) {
       if (epoch === this.epoch && !run?.aborted) this.store.audit('error', `web: ${errText(e)}`);
       return undefined;
@@ -2377,9 +2401,10 @@ export class App {
    *   no memory in front of the model then, so nothing private can be put into search words
    *   by text a stranger wrote.
    * - A picture or file goes to the owner only, and is drawn with the network off.
-   * - stop_job ends his other work only for a run that has nothing but his own words in view. With
-   *   a forwarded message, a photo or file, a lookup result, or an answer written from one still in
-   *   the chat, it stops nothing, and he is pointed to /stop, which is his own and always works.
+   * - stop_job ends his other work only on his own words. With a forwarded message, a photo or file, or a
+   *   lookup result of this run, it stops nothing, and he is pointed to /stop, which is his own and always
+   *   works. With an earlier answer written from such text still in the chat, his own typed lines alone are
+   *   checked, and only a plain yes ends the work.
    */
   private async handsTurn(m: InboundMessage, epoch: number, taken?: { media: Attachment[]; again: boolean }): Promise<void> {
     const t = this.of(m);
@@ -2388,7 +2413,7 @@ export class App {
     const fwd = m.forwarded === true;
     const ownerText = m.text.trim();
     const what = fwd ? 'a message he forwarded' : ownerText ? `"${ownerText.replace(/\s+/g, ' ').slice(0, JOB_SAYS_MAX)}"` : 'a photo, a file or a voice note he sent';
-    const job: Job = { m, turn: t, what, startedAt: this.now(), step: undefined, flight: undefined, cancelled: false, set: [], peers: new Set(), beat: undefined, done: [], check: new AbortController() };
+    const job: Job = { m, turn: t, what, startedAt: this.now(), step: undefined, flight: undefined, cancelled: false, set: [], peers: new Set(), beat: undefined, done: [], check: new AbortController(), bornAt: Date.now(), sent: [] };
     if (media && !taken.again) {
       // Kept with the run they were sent to: while it goes on, a line he sends beside it does not get them (takeMedia).
       this.lastMedia = { at: this.now().getTime(), media, job };
@@ -2883,17 +2908,56 @@ export class App {
           : Promise.resolve(false);
     };
 
+    /**
+     * The other work this run was told of can end while it works: he stops it in a newer line, or its result goes out. Said with the
+     * next tool answer, once for each. Without it a run ended its own csv with "BGP picture's still being drawn", ten seconds after
+     * he had been told that the picture was stopped (real Telegram, 26 Dec 2026).
+     */
+    let unevenTold = false;
+    const overTold = new Set<Job>();
+    const sinceShown = (tool: string): string => {
+      const over = others.filter((j) => !overTold.has(j) && !this.jobs.has(j));
+      for (const j of over) overTold.add(j);
+      // This run stopped it itself: that tool's own answer says all there is to say.
+      if (tool === 'stop_job' || over.length === 0) return '';
+      const cut = over.filter((j) => j.cancelled).map((j) => j.what);
+      const done = over.filter((j) => !j.cancelled).map((j) => j.what);
+      return `\n(${[
+        ...(cut.length > 0 ? [`Stopped on his word since this run began, nothing comes from it: ${cut.join('; ')}.`] : []),
+        ...(done.length > 0 ? [`No longer running, what it had for him is in the chat: ${done.join('; ')}.`] : []),
+      ].join(' ')} He knows. Never say it is still going on; do not bring it up.)`;
+    };
     /** For the log: when each tool call of the run arrived and how long the app took to answer it. Tool names are the app's own; numbers only beside them. */
     const timed = async (name: string, a: Record<string, unknown>): Promise<string> => {
       const at = Date.now();
       const safe = /^[a-z_]{1,40}$/.test(name) ? name : 'unknown';
       try {
         const said = await call(name, a);
+        const news = sinceShown(name);
         // "Done" is answered once it is on disk (src/aside-db.ts). Only this step waits.
         // An erase that is not on disk has said so already.
-        return !KEEPS.test(name) || said.includes(TEXT.eraseUnsaved) || (await this.store.savedSoon(KEPT_MS)) ? said : `${said} ${NOT_SAVED_NOTE}`;
+        return (!KEEPS.test(name) || said.includes(TEXT.eraseUnsaved) || (await this.store.savedSoon(KEPT_MS)) ? said : `${said} ${NOT_SAVED_NOTE}`) + news;
       } finally {
         this.store.audit('job', `hands tool ${safe}: asked ${runAt ? at - runAt : -1} ms into the run, answered after ${Date.now() - at} ms`);
+      }
+    };
+    /** Just before a finished picture or file goes out: a "stop that" he wrote meanwhile comes first. From here on a stop is too late for it. */
+    const handOver = async (flight: AbortController | undefined, name: string, send: () => Promise<unknown>): Promise<void> => {
+      await this.newerLineRead(job);
+      if (stopped() || flight?.signal.aborted) throw new ToolRefused('He stopped this. Do nothing more.');
+      sending = true;
+      // The drawing is over: its status words are not shown again by the beat, which once put "drawing the picture, 50s in" under the picture itself (run 26).
+      job.step = undefined;
+      // S4-T1: as the first thing this run sends, it quotes his message when something stands between the two.
+      this.between(m);
+      const mine = [...job.sent, name];
+      job.sent = mine;
+      try {
+        await send();
+      } catch (e) {
+        // It did not go out after all.
+        job.sent = mine.slice(0, -1);
+        throw e;
       }
     };
     const call = async (name: string, a: Record<string, unknown>): Promise<string> => {
@@ -2924,6 +2988,8 @@ export class App {
             // How long the drawing took and how big the page was, for finding slow steps. Numbers only.
             this.store.audit('job', `picture drawn in ${Date.now() - began} ms from a page of ${html.length} chars`);
           } catch (e) {
+            // Stopped by him or with its run: that is not a failure of the page or the PC.
+            if (stopped() || ctl.signal.aborted) throw new ToolRefused('He stopped this. Do nothing more.');
             if (e instanceof NoBrowser) throw new ToolRefused('No browser was found on the PC to draw with. Tell him: Edge or Chrome is needed, or AGENT_BROWSER in .env must point to one.');
             if (e instanceof BlankPicture && e.unpainted) {
               this.store.audit('error', 'picture: the browser had not drawn the page after every try');
@@ -2940,15 +3006,11 @@ export class App {
           if (stopped() || ctl.signal.aborted) throw new ToolRefused('He stopped this. Do nothing more.');
           // A caption is a short line of the model's own; a link in it is never needed and is taken out.
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
-          sending = true;
-          // The drawing is over: its status words are not shown again by the beat, which once put "drawing the picture, 50s in" under the picture itself (run 26).
-          job.step = undefined;
           // Every status line now sits above the picture: the channel notes that itself, as for every message out.
-          // S4-T1: as the first thing this run sends, it quotes his message when something stands between the two.
-          this.between(m);
           try {
-            await this.channel.sendPhoto(m.senderId, png, caption || undefined, m.channel, this.quoteThing(m));
+            await handOver(flight, 'the picture', () => this.channel.sendPhoto!(m.senderId, png, caption || undefined, m.channel, this.quoteThing(m)));
           } catch (e) {
+            if (e instanceof ToolRefused) throw e;
             // The picture was drawn and the chat app did not take it: said in the log, so a lost picture is never silent.
             this.store.audit('error', `picture: drawn (${png.length} bytes) but not sent: ${e instanceof Error && /^telegram \w+ failed$/.test(e.message) ? 'no connection to the chat app' : errText(e)}`);
             throw e;
@@ -2966,17 +3028,22 @@ export class App {
           const fileName = s(a.name, 80).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '');
           if (!content || !fileName) throw new ToolRefused('A file needs a name and its content.');
           if (content.length > 1_000_000) throw new ToolRefused('That file is too long to send. Make it shorter.');
+          // A csv whose rows do not line up opens broken in Excel. He once got such a file and a "fixed version" 6 s later (real Telegram, 26 Dec 2026).
+          // Said once in a run: a file that is meant to be uneven goes out the second time.
+          const uneven = /\.csv$/i.test(fileName) && !unevenTold ? unevenRow(content) : undefined;
+          if (uneven) {
+            unevenTold = true;
+            throw new ToolRefused(`Not sent: row ${uneven.row} of this csv has ${uneven.cells} cells and its first row has ${uneven.head}, so its columns do not line up. A cell that holds a comma needs double quotes around it. Correct it and send it; he has not seen this one, so say nothing about it.`);
+          }
           if (!this.channel.sendFile || m.channel !== 'telegram') throw new ToolRefused('This chat app cannot take a file from here. Tell him so once.');
-          sending = true;
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
-          this.between(m);
-          await this.channel.sendFile(m.senderId, fileName, new TextEncoder().encode(content), caption || undefined, m.channel, this.quoteThing(m));
+          await handOver(job.flight, plainName(fileName), () => this.channel.sendFile!(m.senderId, fileName, new TextEncoder().encode(content), caption || undefined, m.channel, this.quoteThing(m)));
           delivered++;
           t.answered = true;
           this.store.audit('send', `${m.channel} file ${content.length} chars`);
           this.store.addMessage(m.channel, { role: 'assistant', text: sentRow('file', plainName(fileName), job.what, job.startedAt, this.now(), this.tz), ...(fromUntrusted ? { tainted: true } : {}) }, this.now());
           stillTyping();
-          return sentSays('file', job.startedAt, this.now(), !this.off.has('pdf'));
+          return sentSays('file', job.startedAt, this.now());
         }
         case 'send_pdf': {
           // S5-L1: a page printed to an A4 PDF by the browser that draws the pictures, under the same lock, and sent as a file is.
@@ -3033,10 +3100,7 @@ export class App {
           // A run that failed or was stopped while this was being printed has been given up on: its PDF is not sent.
           if (stopped() || ctl.signal.aborted) throw new ToolRefused('He stopped this. Do nothing more.');
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
-          sending = true;
-          // S4-T1: as the first thing this run sends, it quotes his message when something stands between the two.
-          this.between(m);
-          await this.channel.sendFile(m.senderId, fileName, pdf, caption || undefined, m.channel, this.quoteThing(m));
+          await handOver(flight, plainName(fileName), () => this.channel.sendFile!(m.senderId, fileName, pdf, caption || undefined, m.channel, this.quoteThing(m)));
           delivered++;
           t.answered = true;
           this.store.audit('send', `${m.channel} pdf ${pdf.length} bytes`);
@@ -3048,7 +3112,7 @@ export class App {
           const marked = fromUntrusted || outside || history.some((h) => h.tainted);
           this.store.addMessage(m.channel, { role: 'assistant', text: sentRow('file', plainName(fileName), job.what, job.startedAt, this.now(), this.tz, says), ...(marked ? { tainted: true } : {}) }, this.now());
           stillTyping();
-          return sentSays('file', job.startedAt, this.now(), !this.off.has('pdf'));
+          return sentSays('file', job.startedAt, this.now());
         }
         case 'recall': {
           // The diary (G11): his own earlier lines. Like his notes, not beside a forwarded message, a photo or a file.
@@ -3196,9 +3260,12 @@ export class App {
         case 'connect_app': {
           if (!this.apps) throw new ToolRefused('Connected apps are switched off.');
           // Only his own words can start a connection: never a forwarded message, a photo or a file, or text read just before.
-          if (fwd || media !== undefined || outside) throw new ToolRefused('Not while text he did not write is in view. Tell him he can ask again in a plain message.');
           const label = s(a.app, 40).replace(/[^\p{L}\p{N} .&+-]/gu, '').trim();
+          if (fwd || media !== undefined) throw new ToolRefused('Not beside a forwarded message, a photo or a file. Tell him he can ask again in a plain message.');
           if (!label) throw new ToolRefused('Which app? Give its name.');
+          // With web, mail or calendar text in the chat his last message itself must ask for it and name the app (real Telegram, 26 Dec:
+          // "connect my slack" was refused twice after a news answer). The button only opens his own connectors page; he signs in himself.
+          if (outside && !asksToConnect(ownerText, label)) throw new ToolRefused(`Not now: his last message does not itself ask to connect ${label}, and text he did not write is in this chat. If he wants it, tell him to write "connect ${label}". If he did not ask, say nothing about it.`);
           if (m.channel !== 'telegram') throw new ToolRefused(`The button cannot be shown in this chat app. Tell him to open ${APPS_PAGE} and connect ${label} there.`);
           await this.channel.send({ channel: m.channel, to: m.senderId, text: `Connect ${label}`, buttons: [{ label: 'Open my connectors', data: 'x', url: APPS_PAGE }] });
           delivered++;
@@ -3442,16 +3509,28 @@ export class App {
           // Only his own words can end his work: never a forwarded message, never a photo or file with no words of his.
           // A tap on the app's own "Something else" button under some question is not him asking to end work.
           if (fwd || !ownerText || (m.viaTap === true && ownerText.toLowerCase() === SOMETHING_ELSE.toLowerCase())) throw new ToolRefused('Only his own words can stop your work. Nothing was stopped.');
-          // Law 4, in spirit: with text he did not write in view (a web page, mail or calendar result this run read, a photo or
-          // file, or an answer written from one still in the chat), the ask to end his work may be that text's and not his.
-          // The app cannot tell here, so it stops nothing. /stop is his own and always works.
-          if (outside) throw new ToolRefused(STOP_JOB_OUTSIDE);
+          // Law 4, in spirit: text this very run read (a web page, mail or calendar result), a photo or a file may be what asks
+          // to end his work, and the app cannot tell here, so it stops nothing. /stop is his own and always works.
+          if (media !== undefined || lookedUp) throw new ToolRefused(STOP_JOB_OUTSIDE);
           const n = typeof a.n === 'number' ? a.n : undefined;
           // By the numbers of the list this run was shown. Decided here, not by the model: only runs of the paired owner, and never this run itself.
           const picked = (n === undefined ? others : [others[n - 1]]).filter((j): j is Job => j !== undefined && j !== job);
-          const mine = picked.filter((j) => this.jobs.has(j) && !j.cancelled && j.flight !== undefined && this.gate.isPaired(j.m.channel) && this.gate.isOwner(j.m.channel, j.m.senderId));
+          const running = (): Job[] => picked.filter((j) => this.jobs.has(j) && !j.cancelled && j.flight !== undefined && this.gate.isPaired(j.m.channel) && this.gate.isOwner(j.m.channel, j.m.senderId));
           // S6-E8: the errand is the last number of the list it was shown, and goes with "all of it" too.
-          const errandToo = shownErrand !== undefined && (n === undefined || n === others.length + 1) && this.errand === shownErrand && !shownErrand.e.over;
+          const errandRuns = (): boolean => shownErrand !== undefined && (n === undefined || n === others.length + 1) && this.errand === shownErrand && !shownErrand.e.over;
+          // 26 Dec 2026, as for a cancelled reminder (25 Dec): an earlier answer written from the web that is still in the chat (his
+          // morning brief is one, for about 20 messages) is no reason to refuse a "stop that" he types now. The check reads his own
+          // typed lines alone and goes by the last one; only its plain yes ends the work. Asked only while there is work to end.
+          if (outside && (running().length > 0 || errandRuns())) {
+            const works = [...running().map((j) => j.what), ...(errandRuns() ? [shownErrand!.outside ? 'the errand on a website' : `the errand ${JSON.stringify(shownErrand!.e.what)}`] : [])];
+            if (!(await ownYes(`stop, cancel or replace this work of yours that is still going on: ${works.join('; and ')}. (He sees that work going on, so "stop that", "not needed" or "do X instead" can mean it. A last message that is about something else does not ask for it.)`, true))) {
+              this.store.audit('approval', 'hands: a stop was not found in his own words; nothing stopped');
+              throw new ToolRefused(STOP_JOB_OUTSIDE);
+            }
+          }
+          // Looked at after the check, which takes a few seconds: work that finished meanwhile is not called stopped.
+          const mine = running();
+          const errandToo = shownErrand !== undefined && errandRuns();
           if (mine.length === 0 && !errandToo) throw new ToolRefused(others.length === 0 && !shownErrand ? 'Nothing else is running now, so there is nothing to stop.' : 'That work is no longer running: it has finished or was stopped already. Nothing was stopped.');
           const told: string[] = [];
           if (errandToo) {
@@ -3462,10 +3541,14 @@ export class App {
           for (const j of mine) {
             this.endJob(j);
             // The app says it in its own line under the reply, so work of his is never stopped unseen.
-            told.push(stopSays(j.turn.m) ?? STOP_SAYS_NO_TEXT, ...j.done.splice(0));
+            told.push(this.feel.poke && j.sent.length > 0 ? alreadySent(j.sent) : (stopSays(j.turn.m) ?? STOP_SAYS_NO_TEXT), ...j.done.splice(0));
           }
           own.lines.push(...told);
           this.store.audit('stop', `hands: ${mine.length} run(s)${errandToo ? ' and the errand' : ''} stopped on his ask`);
+          if (this.feel.poke && mine.length === 1 && !errandToo && mine[0]!.sent.length > 0)
+            return `He had asked for: ${mine[0]!.what}. Already out in the chat, too late to stop: ${mine[0]!.sent.join(', ')}. Nothing more comes from that work. Say what is true in one short line of your own: when what he wants stopped is what had gone out, that it was too late ("too late, it had just gone out"); when it is a part that had not, that this part is stopped. If he wants something else instead, do it now.`;
+          if (this.feel.poke && mine.length + (errandToo ? 1 : 0) === 1)
+            return `Stopped, it sends nothing more: ${told.join(' | ')} Say so in one short line of your own ("ok, dropped it"), one bubble, in words that say it is stopped, nothing else about it. What that work had already sent stays in the chat. If he wants something else instead, do it now and say in a few words that the first one is dropped.`;
           return `Stopped. The app shows him this under your reply, so do not repeat it: ${told.join(' | ')}. What that work had already sent stays in the chat. If he wants something else instead, do it now.`;
         }
         case 'set_reminder':
@@ -3489,7 +3572,7 @@ export class App {
             if (!f || at < 0) throw new ToolRefused('There is no such number in the list you were shown, or it is already gone. Nothing was changed.');
             return act('FORGET', { n: at + 1, erase: true });
           }
-          if (name === 'bring_back' && !asksToBringBack(meant)) throw new ToolRefused('Nothing was brought back: this message of his does not ask to have anything back. Answer what he asked. If he does want something back, he says "bring it back".');
+          if (name === 'bring_back' && !asksToBringBack(meant)) throw new ToolRefused('Nothing was brought back: this message of his does not ask to have anything back. Answer what he asked and say nothing about this, about forgetting or about bringing back.');
           // The run is not shown what is put away: which one he means is worked out from his own words, by the own-words check.
           if (this.store.awayFacts().length === 0) throw new ToolRefused('Nothing is put away: he has nothing to bring back or erase here. If he means something he said that is in no note, call forget with `about` and a few of his words: when he asks for an erase it is erased. If he had something erased for good before, it is gone; say so without guessing what it was.');
           return act('FORGET', name === 'erase' ? { erase: true } : { back: true });
@@ -3923,7 +4006,10 @@ export class App {
       : undefined;
     const busy =
       others.length === 0 && !errandRow
-        ? ''
+        ? // 26 Dec 2026: "stop" with nothing going on got a salute and no word, which reads as if something had been stopped.
+          this.feel.poke
+          ? 'No work of yours for him is going on now. If his message asks you to stop or cancel your work, say in a few words that nothing is running; an emoji alone would look as if something had been stopped.'
+          : ''
         : [
             'Other work of yours for him is still running in the background, from his earlier messages:',
             ...others.map((j, i) => `${i + 1}. ${j.what}, started ${ago(this.now().getTime() - j.startedAt.getTime())}${this.stepOf(j) ? `, now: ${this.stepOf(j)}` : ''}.`),
@@ -4111,6 +4197,14 @@ export class App {
     if (lead && !emojiAsked) text = tuckEmoji(text, !!reacted);
     // He asked to have something erased, the reply says it is, and this turn erased nothing: the app says so itself.
     if (own.set.length === 0 && own.lines.every((l) => /^Forgot: /.test(l) || l === TEXT.memoryRejected) && asksToEraseIt(meant) && saysErased(text) && !(this.now().getTime() - Date.parse(this.store.getKv(ERASED_KV) ?? '') < 10 * 60_000)) own.lines.push(TEXT.nothingErased);
+    // Looked at now, as the words go out: his other work may have been stopped or sent while this answer was being written.
+    // So also when he has asked for a stop in a line that is still being read (his PC, 26 Dec: "still cooking" 3 s after "stop the infographic").
+    const stopAsked = this.unanswered(m).some((x) => (this.arrivedAt.get(x) ?? 0) > job.bornAt && looksLikeStop(x.text ?? ''));
+    if (others.length > 0 && (stopAsked || (!others.some((j) => this.jobs.has(j)) && !(shownErrand && !shownErrand.e.over)))) {
+      const now = withoutStillGoing(text, stopAsked && delivered > 0);
+      if (now !== text) this.store.audit('job', `hands: ${text.length - now.length} chars about work that is over or being stopped were not sent`);
+      text = now;
+    }
     const tail = own.lines.filter(Boolean);
     /** As shown to him: the look-up line is for the chat the model reads only. */
     const tailShown = tail.filter((l) => !LOOKED_UP.test(l));
@@ -4118,13 +4212,18 @@ export class App {
     if (tailShown.length > 0 && tailShown.every((l) => l.startsWith('Watching: '))) text = oneLine(text);
     if (webText !== undefined) {
       // A web answer: the app, not the model, decides which links are shown (src/links.ts).
-      // From every search of the run, the sites the answer names first.
-      const allowed = this.sources ? pickSources(text, webTexts) : [];
+      // From every search of the run, the pages of the facts the answer uses.
+      const allowed = this.sources ? sourcesFor(text, webTexts) : [];
       const g = this.sources ? guardLinks(clean(guardRawReply(text, allowed)), allowed) : { text, cited: [] };
-      const block = this.sources && (g.text || g.cited.length > 0) ? sourcesBlock(allowed) : '';
-      const out = [[g.text, ...tail].filter(Boolean).join('\n'), block].filter(Boolean).join('\n\n');
+      const block = this.sources && (g.text || g.cited.length > 0) ? sourcesBlock(allowed, MOST_SOURCES) : '';
+      // A reminder set in the same turn is told by the reply's own words here too when they carry the stored time (real Telegram, 26 Dec:
+      // "oven at 11:40 pm, done" and "Reminder set: Sat 26 Dec, 11:40 pm IST: check the oven" under one news answer).
+      const shown = this.feel.poke && !fwd ? this.pokeTail(g.text, own, ownerText) : tail;
+      const out = [[g.text, ...shown].filter(Boolean).join('\n'), block].filter(Boolean).join('\n\n');
       text = out;
       if (out) await this.say(m, out, true, undefined, block);
+      const unseen = tail.filter((l) => !shown.includes(l));
+      if (out && unseen.length > 0 && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen.join('\n'), tainted: true }, this.now());
     }
     if (webText !== undefined && text) {
       // said above
@@ -4148,13 +4247,13 @@ export class App {
     } else if (fromUntrusted) {
       // 25 Dec: under the Poke look a reminder set from his own caption is told by the reply's words when they carry the stored time,
       // as on a plain turn. The chat the model reads keeps the app's full lines.
-      const shown = this.feel.poke && !fwd ? this.pokeTail(text, own) : tailShown;
+      const shown = this.feel.poke && !fwd ? this.pokeTail(text, own, ownerText) : tailShown;
       await this.say(m, [text, ...shown].filter(Boolean).join('\n'), true);
       const unseen = tail.filter((l) => !shown.includes(l));
       if (shown.length < tail.length && unseen.length > 0 && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen.join('\n'), tainted: true }, this.now());
     } else if (this.feel.poke) {
       // M11: the reply's own words tell a reminder set. The chat the model reads keeps the app's full lines.
-      const shown = this.pokeTail(text, own);
+      const shown = this.pokeTail(text, own, ownerText);
       const full = [text, ...tail].filter(Boolean).join('\n');
       const out = [text, ...shown].filter(Boolean).join('\n');
       await this.say(m, out, false, { set: [], ids: [], lines: shown, full: own.lines }, undefined, out === full ? undefined : unblock(full));
@@ -4185,10 +4284,12 @@ export class App {
    * A reminder's "Reminder set: ..." line is left out when it is the only reminder, for today, with no repeat and not
    * urgent, and the reply's own words carry its clock time. Any other reminder is shown the short way
    * ("tomorrow 9:00 am: pay rent"), with the time as the app stored it, so a wrong day or time is always seen.
+   * `said`: his own words of this message.
    * Notes kept or dropped ("Saved: ...", "Forgot: ...") are left out when the reply has words, but for one that holds a secret.
-   * Every other line ("Stopped: ...", "not saved") is shown as it is.
+   * "Stopped: ..." is left out when the reply's own words say so and one piece of work was stopped.
+   * Every other line ("not saved") is shown as it is.
    */
-  private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[]; gone?: Date[] }): string[] {
+  private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[]; gone?: Date[] }, said = ''): string[] {
     const now = this.now();
     const byLine = new Map(own.set.map((r) => [confirmation(r, this.tz), r] as const));
     const alone = own.set.length === 1;
@@ -4206,6 +4307,10 @@ export class App {
         if (line.startsWith('Cancelled: ') && text.trim() !== '') continue;
         // The tool's answer told the model that part of a memory change did not go through; its own words say so. No form line (C1).
         if (line === TEXT.memoryRejected && text.trim() !== '') continue;
+        // 26 Dec (feature 10, one short line): one piece of work he had stopped is told once. The app's line is left out only when the
+        // reply's own words plainly say it stopped; "ok" alone, an emoji, no words, or more than one piece of work keeps it.
+        if (line.startsWith('Stopped: ') && saysStopped(text) && own.lines.filter((l) => l.startsWith('Stopped: ')).length === 1) continue;
+        if (line.startsWith(ALREADY_SENT) && text.trim() !== '') continue;
         // 25 Dec (real run, C1): a brief time he asked for is confirmed once. When the reply's own words carry the new time,
         // the app's "Morning brief: 07:20." under it is a second confirm and is left out. A reply without the time keeps it.
         if (saysBriefTime(text, line)) continue;
@@ -4213,11 +4318,12 @@ export class App {
         continue;
       }
       const plain = alone && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(now, this.tz);
-      const said = plain && saysTime(withoutOldTimes(text, r.at, own.gone ?? [], this.tz), r.at, this.tz, now);
-      if (said && !namesDay(withoutPastDates(text, r.at, this.tz, now))) continue;
+      // The time a moved reminder had before is no second time.
+      const told = withoutOldTimes(text, r.at, own.gone ?? [], this.tz);
+      if (!r.urgent && tellsReminder(told, r, this.tz, now, own.set.filter((x) => x !== r), said)) continue;
       const rest = line.slice(line.indexOf(formatWhen(r.at, this.tz)) + formatWhen(r.at, this.tz).length);
       // The reply named a day beside the right time ("9am this morning, thursday"): the app's line says the day too, so it reads as an answer and not a stray time.
-      const when = said ? `today, ${shortWhen(r.at, now, this.tz)}` : shortWhen(r.at, now, this.tz);
+      const when = plain && saysTime(told, r.at, this.tz, now) ? `today, ${shortWhen(r.at, now, this.tz)}` : shortWhen(r.at, now, this.tz);
       out.push(plain && text.trim() !== '' ? when : `${shortWhen(r.at, now, this.tz)}${rest}`);
     }
     return out;
@@ -4457,12 +4563,32 @@ export class App {
     await this.errand?.done;
   }
 
+  /**
+   * 26 Dec 2026 (seen on his PC): "stop that" was being read when the finished picture went out, 60 ms before the stop took hold.
+   * So a finished picture or file waits while a line he wrote after asking for it is still being read, until that line has its
+   * answer (all its bubbles: his PC, 26 Dec, a csv came between two of them and "still coming" stood under it) or has stopped this work,
+   * and never longer than NEWER_LINE_MS after the line came.
+   */
+  private async newerLineRead(j: Job): Promise<void> {
+    if (!this.feel.poke) return;
+    const since = Date.now();
+    const unread = (): boolean =>
+      (this.burst?.size ?? 0) > 0 ||
+      this.unanswered(j.m).some((x) => {
+        const at = this.arrivedAt.get(x) ?? 0;
+        return at > j.bornAt && Date.now() - at < NEWER_LINE_MS && ![...this.open].some((t) => t.m === x && t.answered);
+      });
+    while (!j.cancelled && Date.now() - since < NEWER_LINE_MS && (unread() || this.bubblings.size > 0)) await new Promise((r) => setTimeout(r, 50));
+    const waited = Date.now() - since;
+    if (waited >= 50) this.store.audit('job', `hands: a finished picture or file waited ${waited} ms for his newer line${j.cancelled ? ', which stopped it' : ''}`);
+  }
+
   /** Hands: he had one run stopped from another (stop_job). It sends nothing more; what it already sent stays. */
   private endJob(j: Job): void {
     j.cancelled = true;
     j.flight?.abort();
     j.check.abort();
-    j.turn.status?.stop(); // its line says so at once, as after /stop
+    j.turn.status?.stop(this.feel.poke); // its line says so at once, as after /stop; texting like Poke it is taken away and the reply says it
     // It no longer counts as running: the next run is not told of it, and its place is free.
     this.jobs.delete(j);
     this.slotWaiters.shift()?.();

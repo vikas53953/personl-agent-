@@ -609,15 +609,20 @@ test('E8-a stop_job with the errand\'s number ends it; E8-b /stop ends the runne
     assert.ok(out.some((t) => t.includes('Stopped: the errand "Find the price of Phone X on shop.test".')), JSON.stringify(out));
     assert.equal(errandOpen(), false);
     assert.ok(k.texts().some((t) => t.startsWith('The errand stopped: you asked me to stop it.\nNothing was sent.')));
-    // With text he did not write in view (the errand's own lines are such text), stop_job stops nothing and /stop is named.
+    // With text he did not write in the chat (the errand's own lines are such text), his own typed lines are checked: without
+    // a plain yes stop_job stops nothing and /stop is named, with one it stops (real Telegram, 26 Dec 2026).
     k.fake.script([{ tool: 'open', args: { address: 'https://shop.test/' } }, { sleep: 30_000 }]);
     await k.ask('price?', { task: 'Find the price of Phone X on shop.test' });
     await until(() => k.fake.log().some((l) => l.tool === 'open'), 20_000);
+    k.brain.confirm = 'NO';
     k.hands.steps.push(async (call) => ((said = await tryCall(call, 'stop_job', { n: 1 })), 'ok'));
-    await k.say('stop the errand');
+    await k.say('how is it going?');
     assert.match(said, /^REFUSED: .*send \/stop/);
     assert.ok(errandOpen(), 'still running');
-    await k.say('/stop');
+    k.brain.confirm = 'YES';
+    k.hands.steps.push(async (call) => ((said = await tryCall(call, 'stop_job', { n: 1 })), 'ok'));
+    await k.say('stop the errand');
+    assert.match(said, /^Stopped\. .*Stopped: the errand/);
     await k.app.errandIdle();
     assert.equal(errandOpen(), false);
     // /stop with a card open.
