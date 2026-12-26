@@ -119,6 +119,8 @@ test('D-2 pickSources: with no site named, each search gives its best link befor
   const two = page('x', [['a', TC], ['b', again]], [['TechCrunch', TC], ['TechCrunch', again], ['Forbes', FORBES]]);
   assert.deepEqual(pickSources('techcrunch says so', [two]), [TC, FORBES, again]);
   // A word inside another word names no site: "informal" is not Forbes, "decoded" is not The Decoder.
+  assert.deepEqual(pickSources('techcrunch says so', [two], true), [TC], 'only the site that is named');
+  assert.deepEqual(pickSources('nothing named', [SEARCH_3], true), readerLinks(SEARCH_3), 'none named: as before');
   assert.deepEqual(pickSources('informally decoded, forbesque', [SEARCH_2, SEARCH_3]).slice(0, 2), [FORBES, OPENAI]);
 });
 

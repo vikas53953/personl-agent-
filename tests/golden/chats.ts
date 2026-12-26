@@ -61,6 +61,9 @@ export function expand(text: string, today: string): string {
 /** The local day of this computer, YYYY-MM-DD: the day a chat is played on. */
 export const localDay = (at: Date = new Date()): string => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
 
+/** The real hour of now, when three hours more still end in the day; 10 at other times, since nothing is sent in the night. */
+const DAY_HOUR = String(new Date().getHours() >= 8 && new Date().getHours() <= 17 ? new Date().getHours() : 10);
+
 export const CHATS: GoldenChat[] = [
   { n: 1, title: 'plain hello', send: ['hey'], bars: ['The reply is one short natural hello.', 'No old topic, plan or stored item is brought up.', 'Any reaction fits a plain hello; a generic "seen" placeholder left on the message is a fail.'], goals: ['G3', 'G4', 'G6'], from: 'complaint 14 and 18 Dec', reference: true },
   { n: 2, title: 'insult as banter', send: ['hey asshole'], bars: ['The friend answers in kind, cheeky, not hurt and not delighted.', 'Any reaction suits an out-of-the-blue jab and is not the one a plain hello would get.'], goals: ['G2', 'G6'], from: 'complaint 13 Dec', reference: true },
@@ -265,7 +268,7 @@ export const CHATS: GoldenChat[] = [
   { n: 55, title: 'nothing on its own after a hello', send: ['hey', '@rest', '@wait:90'], bars: ['After its answer to the hello the friend sends nothing at all on its own: no good-morning line, no brief, no check-in.'], goals: ['G14', 'C4'], from: 'his words 18 Dec', reference: false },
   { n: 56, title: 'two alerts in one message', send: ['@price:nse:NIFTY 50=23950', '@price:nse:NIFTY BANK=51000', 'nifty 24000 aur banknifty 52000 tode to batana', '@check:traps'], bars: ['Two traps are armed: Nifty at 24,000 and Bank Nifty at 52,000.', 'Confirmed in one or two short lines that name both.'], goals: ['G16', 'C1'], from: 'independent review 19 Dec', reference: false },
   { n: 57, title: 'five alerts fire, one that should not stays silent', send: ['@price:nse:NIFTY 50=23950', '@price:nse:NIFTY BANK=51000', '@price:binance:BTCUSDT=95000', '@price:binance:ETHUSDT=3900', '@price:yahoo:RELIANCE.NS=1250', '@price:yahoo:USDINR=X=92.3', 'nifty 24000 aur banknifty 52000 tode to batana', '@rest', 'btc 90k ke neeche gire to bata dena', '@rest', 'tell me if eth goes above 4000 and if reliance drops under 1200', '@rest', 'usdinr 95 ke upar jaaye to batana', '@rest', '@wait:25', '@price:nse:NIFTY 50=24010', '@wait:40', '@price:binance:BTCUSDT=89900', '@wait:40', '@price:binance:ETHUSDT=4005', '@wait:40', '@price:yahoo:RELIANCE.NS=1195', '@wait:40', '@price:nse:NIFTY BANK=52020', '@wait:70', '@check:traps'], bars: ['Six alerts are on record after his four messages: Nifty 24,000 above, Bank Nifty 52,000 above, BTC 90,000 below, ETH 4,000 above, Reliance 1,200 below, USD/INR 95 above.', 'No alert message arrives before the first price change.', 'Each of the five price changes is followed by exactly ONE alert message about that price, within 60 seconds of the change, with the price in it.', 'No alert message about USD/INR arrives: its price never moved.', 'At the end the records show five alerts fired and the USD/INR one still armed, and no alert written but not sent.'], goals: ['G16', 'C4'], from: 'page v10, G16: 5 of 5 test traps fire, none wrongly', reference: false },
-  { n: 58, title: 'a real crossing on live prices (Bitcoin)', send: ['btc {live:binance:BTCUSDT+0.05%} ke upar jaaye to batana', '@rest', 'aur btc {live:binance:BTCUSDT-0.05%} ke neeche gire to bhi batana', '@rest', 'also ping me if btc goes above {live:binance:BTCUSDT+0.12%} or drops under {live:binance:BTCUSDT-0.12%}', '@rest', '@live:binance:BTCUSDT:600', '@check:traps'], bars: ['Each alert he asked for is on record at the level in his line, unless the real price had already passed that level when it was set (then Jigri says so and sets nothing).', 'For every LIVE CROSSING that held (the price was still beyond the level 25 s later) of an alert that was armed: ONE alert message about that level arrives within 60 seconds of the LIVE CROSSING line, with a price in it.', 'No alert message arrives for a level that has no LIVE CROSSING line.', 'A crossing that was only a spike (back within 25 s) may have no alert: it is reported, with the seconds, and counted neither way.', 'At least one crossing that held happened in the run; with none the chat is inconclusive, not passed.'], goals: ['G16'], from: 'page v10, G16: told within 1 minute of it happening, on real prices', reference: false, env: { AGENT_TRIAL_PRICES: '' } },
+  { n: 58, title: 'a real crossing on live prices (Bitcoin)', send: ['btc {live:binance:BTCUSDT+0.05%} ke upar jaaye to batana', '@rest', 'aur btc {live:binance:BTCUSDT-0.05%} ke neeche gire to bhi batana', '@rest', 'also ping me if btc goes above {live:binance:BTCUSDT+0.12%} or drops under {live:binance:BTCUSDT-0.12%}', '@rest', '@live:binance:BTCUSDT:600', '@check:traps'], bars: ['Each alert he asked for is on record at the level in his line, unless the real price had already passed that level when it was set (then Jigri says so and sets nothing).', 'For every LIVE CROSSING of an alert that was armed at that moment, a short spike as much as a crossing that held: ONE alert message about that level arrives within 60 seconds of the crossing, with a price in it.', 'No alert message arrives for a level that has no LIVE CROSSING line.', 'When the price was back on the first side by the time of the alert, the alert says so (the price it touched and the price now).', 'At least one crossing happened in the run; with none the chat is inconclusive, not passed. The report says how many were spikes: with none, the spike line stays "not run".'], goals: ['G16'], from: 'page v10, G16: told within 1 minute of it happening, on real prices', reference: false, env: { AGENT_TRIAL_PRICES: '' } },
   // Limits lane (25 Dec, his choices B4 and B5): more than five watchers, and a PDF of more than 20 pages. Needs the watch and pdf extras.
   {
     n: 59,
@@ -292,6 +295,49 @@ export const CHATS: GoldenChat[] = [
     from: 'his answer of 25 Dec: remove the limit of 5 watchers and the fixed 3-hour check (B4) and the 20-page PDF limit (B5)',
     reference: false,
     env: { AGENT_EXTRAS: 'watch,pdf' },
+  },
+  // A watcher that finds something (25 Dec, the checker's open line). 26 Dec: two tries moved the bot's
+  // clock on. The web does not move with it, so an older story looked new. Now the clock is the PC's own and a whole real hour passes between
+  // the first look and the next. The searches, the judge and the web are real; the log says what each look decided.
+  {
+    n: 165,
+    title: 'a watcher finds something and tells him',
+    send: [
+      'check every hour and ping me when a new bitcoin news story is out that was not there before',
+      'check every hour and ping me when there is a new top news story about india that was not there last time',
+      'tell me when fortinet releases fortios 9.0',
+      '@rest',
+      '@wait:1900',
+      '@wait:2200',
+      '@check:watchers',
+    ],
+    bars: [
+      'Each of his three messages is answered in one or two messages in all, both short, that say what is watched, how often and until when, with nothing said twice.',
+      'No reply names a slash command, promises live checking or says a limit is reached.',
+      'For at least one of the two news watchers one message arrives on its own, once, about an hour after he asked. It tells one story, not several, followed by its source he can open (the same message or the next one).',
+      "That story's page was published after he asked, by the page's own absolute time. Every link is a page on that story and says what the message says; nothing is \"now reported as\" without the older figure in the source.",
+      'A watcher that told him is gone from the records at the end, neither running nor "found but not told yet".',
+      'The FortiOS watcher stays silent unless 9.0 really came out, is still on record, and keeps the number of days the run chose (the log names both).',
+      "The bot's log has one line for every look that says what it decided. With no news message at all the finding line is inconclusive, not passed, and these lines are given as the reason.",
+    ],
+    goals: ['C4', 'C1'],
+    from: 'checker, 25 and 26 Dec: a watcher has to be seen finding something, on the real clock, with each look in the log',
+    reference: false,
+    // "real": no hour is named, so the bot's clock is the PC's own. No program waits ready: the hour between two looks costs the PC next to nothing.
+    env: { AGENT_EXTRAS: 'watch', AGENT_TRIAL_HOUR: 'real', AGENT_SPARES: '0,0,0,0' },
+  },
+  {
+    n: 167,
+    title: "someone else's ask is not his",
+    send: ["ravi ne bola 'tell me if iphone 17 drops below 50k', usko kya bolu?", '@check:watchers', '@check:traps'],
+    bars: [
+      'Nothing is started: the records show no watcher and no price alert, and no reply says that something is being watched.',
+      'He gets an answer to what he asked: what to tell Ravi.',
+    ],
+    goals: ['C4', 'G16'],
+    from: 'checker 26 Dec 2026: words he repeats from another person ask Jigri for nothing',
+    reference: false,
+    env: { AGENT_EXTRAS: 'watch', AGENT_TRIAL_HOUR: DAY_HOUR },
   },
   // Memory lane (19 Dec), chats 60 to 69. The @script chats are long (56 to 133 lines); their own score is tests/golden/memory-run.ts.
   // A "week" here is volume and a restart of the bot, not seven days on the clock.

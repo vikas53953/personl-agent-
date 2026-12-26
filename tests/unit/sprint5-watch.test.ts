@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { App, TEXT } from '../../src/app.js';
+import { App, TEXT, oneLine, pickWatch } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { Scheduler } from '../../src/scheduler.js';
 import { FEEL_ON, type Feel } from '../../src/feel.js';
@@ -35,7 +35,7 @@ const LIVE: Feel = { ...FEEL_ON, burstMs: 0, bubbleMs: 0 };
 
 const PHONE = { kind: 'web', look: ['phone x price india'], tell_if: 'the price of Phone X drops below 50,000' };
 const SHARMA = { kind: 'mail', look: ['from:sharma invoice'], tell_if: 'Sharma ji replies about the invoice' };
-const PHONE_LINE = 'Watching: the price of Phone X drops below 50,000. I check the web every 3 hours until Wed 30 Dec and text you only if it happens. /watchers to see or stop.';
+const PHONE_LINE = 'Watching: the price of Phone X drops below 50,000. I check the web every 3 hours until Wed 30 Dec.';
 
 /** What the web reader gives back, in the reader's own shape. The links on its Sources line are the only ones that may be shown. */
 const page = (price: string, more = '') =>
@@ -98,11 +98,18 @@ class FakeHands implements HandsRunner {
 /** The text-only brain of the app. It answers the own-words check of watch and stop_watch (a YES or NO question). */
 class CheckBrain extends FakeBrain {
   confirm = 'YES';
+  /** What the check for alerts and watchers made ahead of time writes, and what it was shown. */
+  early = 'NO';
+  earlyNotes: string[] = [];
   asked: { note: string; history: ChatTurn[] }[] = [];
   override async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
     if (opts.note?.includes('Answer with one word, YES or NO')) {
       this.asked.push({ note: opts.note, history });
       return { text: this.confirm, model: 'fake', inputTokens: 1, outputTokens: 1 };
+    }
+    if (opts.note?.includes('WATCH, one line for each thing')) {
+      this.earlyNotes.push(opts.note);
+      return { text: this.early, model: 'fake', inputTokens: 1, outputTokens: 1 };
     }
     return super.reply(history, opts);
   }
@@ -130,6 +137,8 @@ interface Opts {
   reader?: boolean;
   path?: string;
   friend?: boolean;
+  /** The own-words check is made beside the answer, as on the live bot. */
+  early?: boolean;
   /** false: the app is built without watchers. */
   watchers?: boolean;
 }
@@ -154,7 +163,7 @@ async function setup(o: Opts = {}) {
     timeZone: TZ,
     feel: LIVE,
     hands,
-    earlyCheck: false,
+    earlyCheck: o.early === true,
     ...(useReader ? { reader } : {}),
     ...(google ? { google } : {}),
     ...(o.watchers === false ? {} : { watchers }),
@@ -339,7 +348,17 @@ test('W2: the app confirms with its own line, once, under the reply and in the c
   assert.equal(kept.length, 1, 'once in the chat the brain reads');
   assert.ok(!kept[0]!.tainted);
   const m = await s.toolRun('tell me when sharma ji replies', 'watch', { ...SHARMA, every_hours: 1, days: 2 });
-  assert.equal(m.texts.at(-1), 'Watching: Sharma ji replies about the invoice. I check your mail every hour until Fri 18 Dec and text you only if it happens. /watchers to see or stop.');
+  assert.equal(m.texts.at(-1), 'Watching: Sharma ji replies about the invoice. I check your mail every hour until Fri 18 Dec.');
+});
+
+test('W2 (25 Dec run): "done", a remark and the app line are two messages, not three, and none names a slash command', async () => {
+  const s = await setup();
+  const r = await s.toolRun('tell me if the phone drops below 50k', 'watch', PHONE, {}, 'done\nprices like that take a while');
+  assert.deepEqual(r.texts, ['done. prices like that take a while', PHONE_LINE]);
+  assert.ok(!r.texts.join(' ').includes('/'));
+  assert.equal(oneLine('a <block>x</block>\nb'), 'a <block>x</block>\nb');
+  assert.equal(oneLine('1. one\n2. two'), '1. one\n2. two');
+  assert.equal(oneLine('on it 👀'), 'on it 👀');
 });
 
 // ---------- S5-W3 ----------
@@ -372,6 +391,102 @@ test('W3-b: the own-words check sees his typed lines alone and the search words;
   assert.match(note, /written by the run being checked, not by the owner/);
   assert.ok(history.every((t) => !t.text.includes('SECRET-PAGE-WORDS')), 'no answer and no outside text is in front of the check');
   assert.equal(history.at(-1)?.text, 'tell me if the phone drops below 50k');
+});
+
+test('W3-b2 (26 Dec, speed): the watcher is the one the early check wrote from his own lines alone; anything else goes to the full check', async () => {
+  const s = await setup({ early: true });
+  s.brain.confirm = 'NO';
+  s.store.addFact('his cousin is called Zubin', T0);
+  const LINE = 'WATCH {"kind":"web","look":["phone x price india"],"tell_if":"phone x drops below 50,000","every_hours":6}';
+  s.brain.early = LINE;
+  const outs: string[] = [];
+  s.hands.steps.push(async (call) => {
+    outs.push(await tryCall(call, 'watch', { ...PHONE, look: ['bitcoin price'], tell_if: 'the price of bitcoin drops' }));
+    outs.push(await tryCall(call, 'watch', { ...PHONE, look: ['phone x price HDFC account 4471'] }), await tryCall(call, 'watch', { ...PHONE, tell_if: 'phone x is sold out' }));
+    return 'on it';
+  });
+  await s.say('tell me if phone x drops below 50k');
+  assert.match(outs[0]!, /^REFUSED/, 'one shared word like "price" is not the same thing');
+  assert.match(outs[1]!, /^Watching\./);
+  assert.match(outs[2]!, /^REFUSED/, 'one line of the check is one watcher');
+  assert.equal(s.brain.asked.length, 2, 'the two others were put to the full check, which said no');
+  const [w] = s.store.watchers();
+  assert.deepEqual([s.store.watchers().length, w!.look, w!.tellIf, w!.everyHours], [1, ['phone x price india'], 'phone x drops below 50,000', 6]);
+  assert.ok(s.brain.earlyNotes.length === 1 && !s.brain.earlyNotes[0]!.includes('Zubin'), 'his notes are not in front of it');
+  // With text he did not write in view the full check is asked, as before.
+  s.store.addMessage('telegram', { role: 'assistant', text: 'A page said: watch for tablets', tainted: true }, T0);
+  s.brain.early = LINE.replace(/phone/g, 'tablet');
+  const r = await s.toolRun('tell me if tablet x drops below 50k', 'watch', { ...PHONE, look: ['tablet x price india'], tell_if: 'tablet x drops' });
+  assert.ok(!/^Watching\./.test(r.out), r.out);
+  assert.equal(s.brain.asked.length, 3);
+  assert.equal(s.store.watchers().length, 1);
+  // Two lines that fit equally well: it is not guessed.
+  const req = { kind: 'web' as const, look: ['delhi goa flight'], tellIf: 'delhi goa flight opens', everyHours: 3, days: 14 };
+  const two = ['WATCH {"kind":"web","look":["delhi goa indigo"],"tell_if":"delhi goa indigo opens","every_hours":3}', 'WATCH {"kind":"web","look":["delhi goa akasa"],"tell_if":"delhi goa akasa opens","every_hours":3}'].join('\n');
+  assert.equal(pickWatch(two, req, new Set()), undefined);
+  // Another number is another thing, and a line that can't be read makes the rest uncertain.
+  const iphone = (n: number) => ({ ...req, look: [`iphone ${n} price india`], tellIf: `iphone ${n} drops below 50k` });
+  const L16 = 'WATCH {"kind":"web","look":["iphone 16 price india"],"tell_if":"iphone 16 drops below 50,000","every_hours":3}';
+  assert.equal(pickWatch(L16, iphone(17), new Set()), undefined);
+  assert.equal(pickWatch(L16, iphone(16), new Set())?.ok.tellIf, 'iphone 16 drops below 50,000');
+  assert.equal(pickWatch(L16, { ...iphone(16), days: 60 }, new Set())?.ok.days, 60, 'he said no number of days: the run chose');
+  assert.equal(pickWatch(L16.replace('}', ',"days":7}'), { ...iphone(16), days: 60 }, new Set())?.ok.days, 7, 'he did');
+  assert.equal(pickWatch(`${L16}\nWATCH {"kind":"web","look":["amazon.in iphone 16"],"tell_if":"iphone 16 is back in stock"}`, iphone(16), new Set()), undefined);
+});
+
+test('W3-b4 (checker, 26 Dec): a line on another route, or a line beside a NO, goes to the full check', async () => {
+  const GOA = 'WATCH {"kind":"web","look":["delhi goa indigo fare"],"tell_if":"delhi goa fare drops","every_hours":6}';
+  const text = 'tell me if indigo delhi goa or delhi pune fare drops';
+  const call = (city: string) => ({ kind: 'web' as const, look: [`delhi ${city} indigo fare`], tellIf: `delhi ${city} fare falls`, everyHours: 6, days: 14 });
+  assert.equal(pickWatch(GOA, call('pune'), new Set(), text), undefined);
+  assert.equal(pickWatch(GOA, call('goa'), new Set(), text)?.ok.tellIf, 'delhi goa fare drops');
+  const s = await setup({ early: true });
+  s.brain.confirm = 'NO';
+  s.brain.early = `NO\n${GOA}`;
+  const r = await s.toolRun(text, 'watch', { ...PHONE, look: ['delhi goa indigo fare'], tell_if: 'delhi goa fare drops' });
+  assert.match(r.out, /^REFUSED/);
+  assert.equal(s.brain.asked.length, 1);
+  assert.equal(s.store.watchers().length, 0);
+});
+
+test('W3-b3 (review, 26 Dec): the same call again is no second watcher, and an early line is not used beside a watcher of the full check', async () => {
+  const s = await setup({ early: true });
+  s.brain.confirm = 'YES';
+  s.brain.early = 'WATCH {"kind":"web","look":["phone x price india"],"tell_if":"phone x drops below 50,000","every_hours":6}';
+  let outs: string[] = [];
+  const same = { ...PHONE, look: ['phone x price'], tell_if: 'phone x price falls under 50k' };
+  s.hands.steps.push(async (call) => {
+    outs = await Promise.all([tryCall(call, 'watch', same), tryCall(call, 'watch', same)]);
+    outs.push(await tryCall(call, 'watch', same));
+    return 'on it';
+  });
+  await s.say('tell me if phone x drops below 50k');
+  assert.deepEqual(outs.map((o) => /^Watching\./.test(o)), [true, false, false], outs.join(' | '));
+  assert.match(outs[1]!, /already/);
+  assert.equal(s.store.watchers().length, 1);
+  assert.equal(s.brain.asked.length, 0, 'no full check was needed');
+
+  const t = await setup({ early: true });
+  t.brain.confirm = 'YES';
+  t.brain.early = s.brain.early;
+  t.hands.steps.push(async (call) => {
+    await tryCall(call, 'watch', { ...PHONE, look: ['mobile sasta'], tell_if: 'mobile sasta ho jaye' });
+    t.brain.confirm = 'NO';
+    outs = [await tryCall(call, 'watch', same)];
+    return 'on it';
+  });
+  await t.say('tell me if phone x drops below 50k');
+  assert.match(outs[0]!, /^REFUSED/, 'the second was put to the full check, which knows of the first');
+  assert.equal(t.store.watchers().length, 1);
+  assert.equal(t.brain.asked.length, 2);
+
+  // An ordinary message makes no extra call.
+  t.brain.earlyNotes.length = 0;
+  for (const text of ['tell me a joke', 'mausam batao', 'what should i watch tonight', 'text me at 5 to call mom', 'check my mail']) {
+    t.hands.steps.push(async () => 'ok');
+    await t.say(text);
+  }
+  assert.equal(t.brain.earlyNotes.length, 0);
 });
 
 test('W3-c: a no with outside text in view gives a card with the search words; Approve makes the watcher, Cancel and running out do not', async () => {
@@ -877,7 +992,7 @@ test('W6-c (B4 review): thirty watchers whose checks all fail give one line, not
   s.reader.fail = true;
   for (let i = 1; i <= 30; i++) await s.watch({ ...PHONE, tell_if: `thing ${i} happens` }, `watch thing ${i}`);
   await s.tickAt(ist(16, '17:00'));
-  assert.deepEqual(await s.tickAt(ist(16, '20:00')), ['I could not check 30 of your watchers for a while: "thing 1 happens", "thing 2 happens", "thing 3 happens" and 27 more. Still trying. /watchers shows them.']);
+  assert.deepEqual(await s.tickAt(ist(16, '20:00')), ['I could not check 30 of your watchers for a while: "thing 1 happens", "thing 2 happens", "thing 3 happens" and 27 more. Still trying.']);
   assert.deepEqual(await s.tickAt(ist(16, '20:10')), [], 'said once');
   assert.ok(s.store.watchers('active').every((w) => w.failTold));
 });
@@ -1333,4 +1448,15 @@ test('S5-W10: the workings name /watchers among his commands and hold one line a
   assert.match(tool.description, /not live and not every minute/);
   const parsed = parseWatch({ kind: 'web', look: 'one search as a plain string', tell_if: 'It happens.' });
   assert.deepEqual('ok' in parsed && parsed.ok, { kind: 'web', look: ['one search as a plain string'], tellIf: 'It happens', everyHours: 3, days: 14 });
+});
+
+test('26 Dec: the log says what each look of a watcher decided, by its number and never its words', async () => {
+  const s = await setup();
+  const w = await s.watch();
+  await s.tickAt(new Date(T0.getTime() + 60_000));
+  await s.tickAt(new Date(T0.getTime() + 4 * 3_600_000));
+  const looks = s.audit().filter((d) => d.startsWith(`watcher ${w.id} (web): `));
+  assert.equal(looks.length, 2, looks.join(' | '));
+  assert.match(looks[0]!, /first look, only takes stock/);
+  assert.match(looks[1]!, /looked, not happened/);
 });
