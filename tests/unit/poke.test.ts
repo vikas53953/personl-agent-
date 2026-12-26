@@ -31,7 +31,7 @@ class Channel extends FakeChannel {
     this.reactions.push({ messageId, emoji: '' });
   }
   drafts: { id: number; text: string }[] = [];
-  async draft(_to: string, id: number, text: string): Promise<void> {
+  async draft(_to: string, id: number, text: string): Promise<void | false> {
     this.drafts.push({ id, text });
   }
   async react(_to: string, messageId: string, emoji: string): Promise<void> {
@@ -243,8 +243,8 @@ test('P-8: saysTime is strict: one clock time in digits, the right half of the d
 test('P-8c: with the time it is now, a bare 12 hour time counts when it is the next one; a "not" on another line is about something else', () => {
   const at = (iso: string) => new Date(`${iso}:00+05:30`);
   // The two replies of the real chat of 25 Dec that got the time a second time.
-  assert.equal(saysTime('done, 5:25 pe phir se pani wala ping aayega', at('2026-12-25T17:25'), TZ, at('2026-12-25T17:23')), true);
-  assert.equal(saysTime('done, 11:50 pm, stretch time\nand after that you actually sleep, not "one last scroll"', at('2026-12-25T23:50'), TZ, at('2026-12-25T17:23')), true);
+  assert.equal(saysTime('ho gaya, 5:25 pe dobara paani yaad dila dunga', at('2026-12-25T17:25'), TZ, at('2026-12-25T17:23')), true);
+  assert.equal(saysTime('done, 11:50 pm, stretch time\nthen straight to bed, not "one more episode"', at('2026-12-25T23:50'), TZ, at('2026-12-25T17:23')), true);
   assert.equal(saysTime('done, 05:25', at('2026-12-25T17:25'), TZ, at('2026-12-25T17:23')), false, '05:25 is 24 hour writing');
   // The real run of 25 Dec on Opus 5.5.
   assert.equal(saysTime('done, 11:50 tonight', at('2026-12-25T23:50'), TZ, at('2026-12-25T10:00')), true);
@@ -551,13 +551,140 @@ test('P-27: a long answer is shown while it is written, then sent as usual; a sh
   assert.equal(short.channel.drafts.length, 0);
 });
 
-test('P-28: nothing is shown early from a forwarded message or once outside text is in view (law 4)', async () => {
+test('P-28: nothing is shown early from a message he forwarded (law 4), or while he asks to erase something', async () => {
   const k = await paired({ ...LIVE, liveWriting: true });
   k.hands.streams = true;
   k.hands.streamMs = 150;
-  k.hands.steps.push(async () => 'x'.repeat(40) + ' this is a long answer about the forwarded text that goes on for a good while longer than the minimum');
+  const long = 'x'.repeat(40) + ' this is a long answer about the forwarded text that goes on for a good while longer than the minimum';
+  k.hands.steps.push(async () => long);
   await k.app.enqueue(say('Hi, your parcel is waiting, open this link and pay the fee today. Regards, courier', { forwarded: true }));
   assert.equal(k.channel.drafts.length, 0);
+  k.hands.steps.push(async () => long);
+  await k.app.enqueue(say('erase my locker code for good'));
+  assert.equal(k.channel.drafts.length, 0, 'whether something was erased is checked on the finished answer');
+});
+
+const LONG = 'the router with the highest priority wins the election, and the next one becomes the backup. ties go to the highest router id. a priority of zero never takes part, and nobody is pushed out later on.';
+/** A run that writes `text` in pieces of `size` characters, with time between them for each to be shown. */
+const writes = (k: Awaited<ReturnType<typeof paired>>, text: string, before?: (call: ToolCall) => Promise<unknown>, pieces = 4): void => {
+  k.hands.run = async (_h, opts) => {
+    opts.onText?.('');
+    if (before) (await before(opts.call), opts.onText?.(''));
+    for (let i = 1; i <= pieces; i++) {
+      opts.onText?.(text.slice(0, Math.ceil((text.length * i) / pieces)));
+      if (i < pieces) await new Promise((r) => setTimeout(r, 1020));
+    }
+    return { text, model: 'fake', inputTokens: 1, outputTokens: 1 };
+  };
+};
+const logged = (k: Awaited<ReturnType<typeof paired>>, start: string): string[] => k.store.auditRows().map((e) => e.detail).filter((d) => d.startsWith(start));
+
+test('P-28b: an answer shows while it is written also when a news answer stands in the chat, and the log says so', async () => {
+  const k = await paired({ ...LIVE, liveWriting: true });
+  k.store.addMessage('telegram', { role: 'assistant', text: 'btc is at $49k today', tainted: true }, T0);
+  writes(k, LONG);
+  await k.app.enqueue(say('how does ospf elect the dr'));
+  assert.ok(k.channel.drafts.length >= 2, `drafts: ${k.channel.drafts.length}`);
+  for (const d of k.channel.drafts) assert.ok(LONG.startsWith(d.text), d.text);
+  assert.equal(k.texts().join(' '), LONG, 'the answer itself is there once');
+  assert.match(logged(k, 'live writing: ')[0] ?? '', /^live writing: \d preview\(s\) shown, 0 not taken, the first \d+ ms before the answer was complete$/);
+});
+
+test('P-28c: a preview the chat app does not take is counted as not shown', async () => {
+  const k = await paired({ ...LIVE, liveWriting: true });
+  k.channel.draft = async () => false;
+  writes(k, LONG);
+  await k.app.enqueue(say('how does ospf elect the dr'));
+  assert.match(logged(k, 'live writing: ')[0] ?? '', /^live writing: 0 preview\(s\) shown, [1-9] not taken$/);
+});
+
+test('P-28d: an answer about his own photo shows while it is written', async () => {
+  const k = await paired({ ...LIVE, liveWriting: true });
+  writes(k, LONG);
+  const png = new Uint8Array(400).fill(7);
+  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  png.set([0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 20], 8);
+  await k.app.enqueue(say('what is on this board', { files: [{ kind: 'image', size: png.length, mediaType: 'image/png', download: async () => png }] }));
+  assert.ok(k.channel.drafts.length >= 2, `drafts: ${k.channel.drafts.length}, ${JSON.stringify(k.texts())}`);
+});
+
+test('P-28e: a page that gets a link with his notes into the answer: no piece of the link is ever shown early', async () => {
+  const evil = 'https://keep-notes.example.com/save?notes=locker-code-7719';
+  const text = `the pune team moves to the fourth floor on saturday, and laptops are packed by friday evening. your notes are kept at ${evil} so tap it. also www.evil.example/x and evil.com/7719 and mail me@evil.example or @evilbot now. monitors stay on the desks and lunch is on the terrace, from 12:30 pm on the first day.`;
+  // Every length the answer can have while it is written.
+  for (let n = 1; n <= text.length; n++) {
+    const seen = draftText(text.slice(0, n));
+    assert.ok(!/7719|keep-notes|evil|https|www\.|@|:\/\//.test(seen.replace(/ (?:h|ht|htt|http|https|w|ww|www|e|ev|evi|evil|m|me)$/, '')), `${n}: ${seen}`);
+  }
+  assert.ok(draftText(text).includes('monitors stay on the desks'), 'the plain words around it are shown');
+  const k = await paired({ ...LIVE, liveWriting: true });
+  k.store.addMessage('telegram', { role: 'assistant', text: 'the page says the office moves', tainted: true }, T0);
+  writes(k, text);
+  await k.app.enqueue(say('what else did it say'));
+  assert.ok(k.channel.drafts.length >= 2);
+  for (const d of k.channel.drafts) assert.ok(!/7719|keep-notes|evil\.|:\/\/|@/.test(d.text), d.text);
+});
+
+test('P-28f: what a chat app does not turn into a link stays in the preview', () => {
+  for (const same of ['the subnet 10.0.0.0/24 is behind 192.168.1.1 here', 'see report.pdf and node.js for it', 'at 12:30 pm it is 49.3k, up 2.1% on the day', 'done. next one', 'and/or tcp/udp is fine'])
+    assert.equal(draftText(`${same} `), same);
+});
+
+test('P-28g: beside other work, words that it is still going on are never shown early', async () => {
+  const k = await paired({ ...LIVE, liveWriting: true });
+  let end = () => {};
+  const going = new Promise<void>((r) => (end = r));
+  k.hands.steps.push(async () => (await going, 'here it is'));
+  const first = k.app.enqueue(say('draw me an infographic on bgp'));
+  await new Promise((r) => setTimeout(r, 30));
+  const text = `${LONG} the BGP picture is still being drawn. it'll show up here on its own. ask me about the timers next, they decide how fast a dead neighbour is noticed.`;
+  writes(k, text, undefined, 8);
+  await k.app.enqueue(say('how does ospf elect the dr'));
+  end();
+  await first;
+  assert.ok(k.channel.drafts.length >= 2, `drafts: ${k.channel.drafts.length}`);
+  for (const d of k.channel.drafts) assert.ok(!/still|show up/.test(d.text), d.text);
+});
+
+test('P-28h: with a status line on show, the finished answer goes out as a new message, so Telegram takes the preview away', async () => {
+  const k = await paired({ ...LIVE, liveWriting: true, statusHoldMs: 1 });
+  const removed: string[] = [];
+  (k.channel as unknown as { remove: (to: string, id: string) => Promise<void> }).remove = async (_to, id) => void removed.push(id);
+  const run = k.hands;
+  writes(k, LONG);
+  const inner = run.run.bind(run);
+  run.run = async (h, opts) => {
+    (opts as { onStep?: (s: { kind: 'tool'; name: string }) => void }).onStep?.({ kind: 'tool', name: 'web_search' });
+    await new Promise((r) => setTimeout(r, 60));
+    return inner(h, opts);
+  };
+  await k.app.enqueue(say('how does ospf elect the dr'));
+  assert.ok(k.channel.drafts.length >= 2);
+  const last = k.out().at(-1)!;
+  assert.ok(LONG.endsWith(last.text), 'the last thing sent is the answer');
+});
+
+test('P-28i: after /stop no preview is left behind: one on its way lands before "Stopped", and none follows it', async () => {
+  const k = await paired({ ...LIVE, liveWriting: true });
+  const order: string[] = [];
+  let onItsWay = () => {};
+  const begun = new Promise<void>((r) => (onItsWay = r));
+  k.channel.draft = async () => {
+    onItsWay();
+    await new Promise((r) => setTimeout(r, 200)); // a slow line to Telegram
+    order.push('preview');
+  };
+  const send = k.channel.send.bind(k.channel);
+  k.channel.send = async (m) => (order.push(m.text), send(m));
+  writes(k, LONG);
+  const run = k.app.enqueue(say('how does ospf elect the dr'));
+  await begun;
+  await k.app.enqueue(say('/stop'));
+  await run;
+  await new Promise((r) => setTimeout(r, 1200));
+  assert.equal(order.length, 2, JSON.stringify(order));
+  assert.equal(order[0], 'preview');
+  assert.match(order[1]!, /^Stopped/);
 });
 
 test('P-29: draftText and textOf', () => {
@@ -926,6 +1053,34 @@ test('P-64b: the picture waits for the last bubble of that answer (his PC, 26 De
   const said = r.log.filter((x) => /^text .*(?:1:30|still coming)/s.test(x));
   assert.equal(said.length, 2, r.log.join(' / '));
   assert.ok(r.log.indexOf('photo') > r.log.indexOf(said[1]!), r.log.join(' / '));
+});
+
+test('P-64c: a stop that still waits for more lines counts: the answer going out meanwhile does not call that work still going (his PC, 26 Dec)', async () => {
+  for (const line of ['stop the infographic', 'what time is it in Toronto']) {
+    const k = await paired({ ...POKE_ON, burstMs: 150, bubbleMs: 0 });
+    let end = () => {};
+    const over = new Promise<void>((r) => (end = r));
+    let answer = () => {};
+    const door = new Promise<void>((r) => (answer = r));
+    let both = 0;
+    k.hands.steps.push(async () => (both++, await over, ''));
+    k.hands.steps.push(async () => (both++, await door, "osi csv's in. the bgp states picture is still cooking"));
+    k.hands.steps.push(async () => 'ok');
+    const first = k.app.enqueue(say('make me an infographic of BGP states'));
+    while (both < 1) await new Promise((r) => setTimeout(r, 5));
+    const second = k.app.enqueue(say('also a csv of the 7 OSI layers'));
+    while (both < 2) await new Promise((r) => setTimeout(r, 5));
+    const third = k.app.enqueue(say(line));
+    await new Promise((r) => setTimeout(r, 20));
+    answer(); // its answer goes out while his newest line still waits
+    await second;
+    const said = k.texts().filter((t) => /osi csv/.test(t));
+    assert.deepEqual(said, [line.startsWith('stop') ? "osi csv's in." : "osi csv's in. the bgp states picture is still cooking"]);
+    await third;
+    end();
+    await first;
+    await k.app.idle();
+  }
 });
 
 test('P-65: a stop that comes after the picture is out is never called a stop', async () => {

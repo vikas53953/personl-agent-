@@ -2,10 +2,10 @@
 
 ## Why
 
-The owner said the way Jigri sends chat messages "is not looking good". Seven drawn style options did not
-help ("almost same all are"). He then chose "Copy Poke and Instinct exactly": real Poke screens were put
-beside a frame of his 15 Dec recording with eight measured differences (R1 to R8), and a second sheet listed
-eight further things other agents do (X1 to X8). His typed decision: "pick all". His tap for the base:
+The owner did not like how Jigri's chat messages look. Seven drawn style options did not
+help: they looked alike to him. He then chose "Copy Poke and Instinct exactly": real Poke screens were put
+beside a frame of his own test with eight measured differences (R1 to R8), and a second sheet listed
+eight further things other agents do (X1 to X8). He picked all of them. His tap for the base:
 "On today's live Jigri first" (branch ziwrhv, 8a8de98), not on top of Sprints 4 to 6.
 
 Principle kept from 13 Dec: no rule per complaint. The look comes from (a) what the app sends around the
@@ -67,7 +67,7 @@ all are fixed.
 
 PK-1 reminder for later today. PK-2 daily reminder. PK-3 hello, two small tasks, thanks: judged for RECEIPT
 (a line that reads like a form), TAIL (a joke, comment or unneeded question after a done task), SPEECH (too
-long for what was asked). PK-4 lines from his 15 Dec recording: the older faults (`judgeFeel`) are not back,
+long for what was asked). PK-4 lines like those of his own test: the older faults (`judgeFeel`) are not back,
 and a real question still gets a real answer. PK-5 a forwarded message sets no reminder (law 4).
 Counts of bubbles and words are saved under `data/test-output/poke/counts.txt`.
 
@@ -100,8 +100,11 @@ Real-AI rows: PK-6 a kept fact comes up when it bears on his next line (2 of 3 c
   `sendMessageDraft` (Bot API 9.5, private chats), updated at most once a second. Words written before a tool call are not the answer: the
   preview then shows "..." until the answer is written into it. Telegram takes a preview away by itself
   after 30 seconds or when a message is sent; previews go out in order and the answer waits for the last one. It is a preview: the
-  answer is still sent the usual way when it is complete. Law 4: never for a forwarded message, a photo or
-  file, or once text he did not type is in view; the app's control lines and block tags are never shown.
+  answer is still sent the usual way when it is complete. Since 26 Dec 2026 (the owner's decision: it should do what the others
+  do here) also after news, a look-up, a photo or a file. Held back until the finished answer is checked: every link, site
+  name, mail address and @name (shown as "…"), the app's control lines and block tags, and words that other work is
+  still going on. No preview for a message he forwarded or an ask to erase. The log line "live writing: N preview(s) shown" tells
+  how often. Unit rows P-28 to P-28i; golden chats 194 to 196.
   If Telegram does not know the method (400 or 404), it is not tried again until the app restarts.
 - X6 fast messages read as one: already live since M2 (`burstMs` 2000: lines typed within 2 s of each other
   are one turn). A line sent while a job is running still gets its own answer (his choice of 15 Dec), which
