@@ -1016,6 +1016,10 @@ test('P-68b: only words about work still going on are left out', () => {
   assert.equal(withoutStillGoing("csv's done, BGP picture's still being drawn"), "csv's done");
   assert.equal(withoutStillGoing("csv's done, BGP picture's still being drawn. enjoy"), "csv's done enjoy");
   assert.equal(withoutStillGoing("there's your csv. the BGP one's still cooking, it'll land on its own"), "there's your csv.");
+  assert.equal(withoutStillGoing("there's your csv. BGP picture's still being drawn. It'll show up here on its own. enjoy"), "there's your csv. enjoy");
+  assert.equal(withoutStillGoing("BGP picture's still being drawn.\nIt'll show up here on its own.", true), '');
+  assert.equal(withoutStillGoing("BGP picture's still being drawn. It'll show up here on its own."), "BGP picture's still being drawn. It'll show up here on its own.");
+  assert.equal(withoutStillGoing("it'll come in handy\n\nenjoy"), "it'll come in handy\n\nenjoy");
   for (const t of ['stop the infographic', 'stop that, not needed', "don't need the picture", 'rok do']) assert.ok(looksLikeStop(t), t);
   for (const t of ['also a csv of the 7 osi layers', 'ok thanks']) assert.ok(!looksLikeStop(t), t);
   assert.equal(withoutStillGoing("BGP picture's still coming but here's the csv"), "here's the csv");

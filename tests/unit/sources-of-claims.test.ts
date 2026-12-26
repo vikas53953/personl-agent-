@@ -68,3 +68,11 @@ test('SC-6: a page\'s figure rounded to the digits of the answer is the same fig
   const links = sourcesFor("$48.9k on coinbase, down about 19% in a month. $281.7m came in on 24 dec, the month is minus $1.7b", [r]);
   assert.deepEqual(new Set(links), new Set([A, C, D, E]));
 });
+
+test('SC-7: a site the answer names is linked, also beside three pages its figures need', () => {
+  const G = 'https://www.coingecko.example/btc';
+  const r = `${RESULT.replace('Sources:', `- Bitcoin near $49,300 | as of 9:25 am IST, 26 Dec 2026 | ${G}\nSources:`)}, CoinGecko (${G})`;
+  const links = sourcesFor("coingecko had btc around $49,300, down 19% in a month. $281.7m came in on 24 dec, the month is minus $1.7b", [r]);
+  assert.ok(links.includes(G), links.join(' '));
+  assert.ok(links.length <= MOST_SOURCES);
+});

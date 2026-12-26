@@ -4084,7 +4084,7 @@ export class App {
     // So also when he has asked for a stop in a line that is still being read (his PC, 26 Dec: "still cooking" 3 s after "stop the infographic").
     const stopAsked = this.unanswered(m).some((x) => (this.arrivedAt.get(x) ?? 0) > job.bornAt && looksLikeStop(x.text ?? ''));
     if (others.length > 0 && (stopAsked || (!others.some((j) => this.jobs.has(j)) && !(shownErrand && !shownErrand.e.over)))) {
-      const now = withoutStillGoing(text);
+      const now = withoutStillGoing(text, stopAsked && delivered > 0);
       if (now !== text) this.store.audit('job', `hands: ${text.length - now.length} chars about work that is over or being stopped were not sent`);
       text = now;
     }
