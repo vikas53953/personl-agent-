@@ -723,6 +723,12 @@ const SIGN_IN_TEXT: Record<SignIn, string> = {
   partial: TEXT.connectPartial,
 };
 
+/** Does his own message ask to connect this app by name? "connect my slack", "slack jod do". */
+function asksToConnect(words: string, label: string): boolean {
+  const plain = (t: string): string => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return /\b(?:connect|link|add|hook up|set up|sign (?:me )?in|log (?:me )?in|jod\w*)\b/i.test(words) && !/\b(?:don['\u2019]?t|do not|never|mat)\b/i.test(words) && ` ${plain(words)} `.includes(` ${plain(label)} `);
+}
+
 /**
  * Wires one message through the gate and the brain, and back out.
  * Messages are taken one at a time, in arrival order. With hands (M10) the answer itself is made
@@ -3171,9 +3177,12 @@ export class App {
         case 'connect_app': {
           if (!this.apps) throw new ToolRefused('Connected apps are switched off.');
           // Only his own words can start a connection: never a forwarded message, a photo or a file, or text read just before.
-          if (fwd || media !== undefined || outside) throw new ToolRefused('Not while text he did not write is in view. Tell him he can ask again in a plain message.');
           const label = s(a.app, 40).replace(/[^\p{L}\p{N} .&+-]/gu, '').trim();
+          if (fwd || media !== undefined) throw new ToolRefused('Not beside a forwarded message, a photo or a file. Tell him he can ask again in a plain message.');
           if (!label) throw new ToolRefused('Which app? Give its name.');
+          // With web, mail or calendar text in the chat his last message itself must ask for it and name the app (real Telegram, 26 Dec:
+          // "connect my slack" was refused twice after a news answer). The button only opens his own connectors page; he signs in himself.
+          if (outside && !asksToConnect(ownerText, label)) throw new ToolRefused(`Not now: his last message does not itself ask to connect ${label}, and text he did not write is in this chat. If he wants it, tell him to write "connect ${label}". If he did not ask, say nothing about it.`);
           if (m.channel !== 'telegram') throw new ToolRefused(`The button cannot be shown in this chat app. Tell him to open ${APPS_PAGE} and connect ${label} there.`);
           await this.channel.send({ channel: m.channel, to: m.senderId, text: `Connect ${label}`, buttons: [{ label: 'Open my connectors', data: 'x', url: APPS_PAGE }] });
           delivered++;
