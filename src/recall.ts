@@ -247,13 +247,14 @@ const goesOn = (line: string): boolean => {
  * A question that names nothing of its own ("when is it due?", "is that a saturday?") goes on with the one before it, and lines he
  * sent in a row, with no answer between, are one question. An answer that is nothing but the value goes whatever he asked,
  * but for a question about one of his other notes (`others`).
+ * `since`: his line that the fact came from, when it is known; it may be out of `rows` already.
  */
-export function answersHolding(rows: readonly { id: number; role: string; text: string }[], fact: string, others: readonly string[] = []): number[] {
+export function answersHolding(rows: readonly { id: number; role: string; text: string }[], fact: string, others: readonly string[] = [], since?: number): number[] {
   const terms = [...new Set([...matterWords(fact), ...wordsOf(fact).filter((w) => /^\d/.test(w))])];
   const dates = valueWords(fact);
   const out: number[] = [];
   // Before he told it, an answer with the same value was about something else.
-  const from = rows.find((r) => r.role !== 'assistant' && asksOf(r.text, fact))?.id ?? 0;
+  const from = since ?? rows.find((r) => r.role !== 'assistant' && asksOf(r.text, fact))?.id ?? 0;
   let asked: string[] | undefined;
   let lines: string[] = [];
   let answers: { id: number; text: string }[] = [];

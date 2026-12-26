@@ -291,8 +291,8 @@ const ERASES = /\b(erase|delete|remove|wipe|get\s+rid\s+of|clear\s+(?:it|that|th
 const FORGETS = /\b(forget|bhool\w*|bhul\w*)\b|\u092d\u0942\u0932/i;
 /** "it", with no thing named after it. */
 const IT = /\b(it|that|this|them|everything)\b(?=\s*($|[,.!?;:]|for\b|from\b|too\b|also\b|now\b|please\b|and\b|completely\b|perm|as\s+well\b))|\b(isko|usko|ise|use|woh|yeh|inko|unko)\b|\u0909\u0938\u0947|\u0907\u0938\u0947/i;
-/** Things of the app's or of his that are erased in another way than a memory. */
-const OTHER_THING = /\b(reminders?|alarms?|alerts?|lists?|events?|meetings?|mails?|emails?|photos?|pictures?|pics?|images?|files?|pdfs?|brief|code|branch|repo|folder|app|calendar|todo|sheet|cart|watch\w*)\b|\bfrom\s+(?!(your\s+)?(memory|mind|head|notes?)\b|there\b|here\b|you\b)/i;
+/** Things of the app's or of his that are erased in another way than a memory. The code of a locker or a door is something he told, not the app's code. */
+const OTHER_THING = /\b(reminders?|alarms?|alerts?|lists?|events?|meetings?|mails?|emails?|photos?|pictures?|pics?|images?|files?|pdfs?|brief|(?<!\b(?:locker|lock|door|gate|access|entry|security|zip|pin|postal|building|flat|society|safe)\s)code|branch|repo|folder|app|calendar|todo|sheet|cart|watch\w*)\b|\bfrom\s+(?!(your\s+)?(memory|mind|head|notes?)\b|there\b|here\b|you\b)/i;
 const HOW = /\b(how|kaise|later|if\s+(i|you)|should\s+i|help\s+me|i\s+(will|need\s+to|want\s+to|have\s+to|wanna))\b|^\s*(so\s+|ok\s+|and\s+|but\s+|wait\s+)*(did|do\s+you|does|have|has|had|is|are|was|were|if|when|why|what\s+happen\w*|kya(?!\s+(tum|tu|aap)\b))\b/i;
 /** "do not erase it", "no need to delete it". */
 const NOT_ERASE = /\b(don'?t|do\s+not|never|no\s+need|not|without|won'?t|mat|nahi+n?)\b/i;
