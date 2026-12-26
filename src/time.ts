@@ -153,6 +153,8 @@ export function withoutOldTimes(text: string, at: Date, gone: readonly Date[], t
   // The new time itself called off: nothing is taken out.
   return parts.some((part) => clockTimes(part).length > 0 && CALLED_OFF.test(part)) ? text : parts.join('');
 }
+/** The time a correction leaves behind, right after the new one: ", not 9", " (not 9 pm)". */
+const NOT_THAT_ONE = /(?<=\d\s*(?:am|pm)?)(?:,\s*|\s+|\s*\()not\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?(?:\s*(?:am|pm)\b|(?![\d:%]|\s*(?:min|hour|day|week)))\)?/gi;
 const NUMBER_NO = /\b(?:receipt|bill|invoice|order|ticket|booking|flight|train|seat|room|gate|token|account|ref|reference|phone|serial|slip|parking)\s+no\b\.?|\bno\.?\s*[#:]?\s*(?=\d{5,})/gi;
 /** Words that move the time beside them: "saade 5 baje" is 5:30, "5 baje se pehle" is before 5. */
 const SHIFTED =
@@ -235,6 +237,12 @@ function clockTimes(text: string): { h: number; mi: number; half: 'am' | 'pm' | 
 export function saysTime(said: string, at: Date, tz: string, now?: Date): boolean {
   const text = now === undefined ? said : withoutNow(said, at, tz, now);
   if (SHIFTED.test(text)) return false;
+  // "I set it for 10 pm, not 9" says 10 pm: read without the time it corrects. Never when that is the time of the reminder itself.
+  const fixed = text.replace(NOT_THAT_ONE, (all, hour: string, min: string | undefined) => {
+    const a = wall(at, tz);
+    return Number(hour) % 12 === a.h % 12 && Number(min ?? 0) === a.mi ? all : '';
+  });
+  if (fixed !== text) return saysTime(fixed, at, tz, now);
   // "receipt no. 88213" is a number, not a "no".
   if (text.replace(NUMBER_NO, ' ').split('\n').some((line) => NOT.test(line) && (clockTimes(line).length > 0 || NOT_FIRST.test(line) || TAKES_BACK.test(line)))) return false;
   const w = wall(at, tz);
