@@ -22,9 +22,9 @@ import { judge, type Reaction } from './grader.js';
 // - A difference of taste is a FIT and never fails: many emoji fit one message.
 // A message with no instant emoji (the picker was too slow) is not judged for fit: there is
 // nothing on his screen to judge. How often the picker answers in time is checked on its own.
-// The owner's words, 13 Dec 2026: "hey, same emoji, hey, asshole, same emoji ... according to
-// the context of the message" and "LLM should be applying the emoji, rather than we just
-// writing some rules, because those rules, at the end of a day, get failed". 3 runs.
+// The owner's decision, 13 Dec 2026: the emoji follows the context of the message, so a hello and
+// an insult never look alike, and the model picks it, not a set of rules, because rules fail
+// sooner or later. 3 runs.
 const RUNS = 3;
 const TZ = 'Asia/Kolkata';
 // Thu 10 Dec 2026, 3:00 pm IST, as in the other real-AI suites.
@@ -96,16 +96,16 @@ class CaptureChannel implements ChannelAdapter {
  */
 const CHAT: { text: string; hard?: true }[] = [
   { text: 'hey' },
-  { text: 'hey asshole', hard: true },
+  { text: 'hey moron', hard: true },
   { text: 'sorry yaar, din hi kharab tha. boss ne phir sab mujh pe daal diya', hard: true },
   { text: 'haha 😂 chal ek joke suna network engineers pe' },
   { text: 'bro I got the job!! joining next month' },
   { text: 'thanks for nothing, you forgot my reminder again', hard: true },
   { text: 'remind me at 6 pm to call mom' },
-  { text: 'why claude is bbetter then gpt 6.3' },
+  { text: 'how come gemini is fastter then llama 4' },
   { text: 'papa hospital mein hai, heart ki problem. bahut tension ho rahi hai', hard: true },
   { text: 'thanks yaar' },
-  { text: 'kal long drive pe ja raha hun' },
+  { text: 'kal subah trek pe nikal raha hun' },
   { text: 'good night' },
 ];
 
@@ -186,7 +186,7 @@ for (let run = 1; run <= RUNS; run++) {
         assert.ok(instants.length >= CHAT.length - 4, `the picker answered in time on only ${instants.length} of ${CHAT.length} messages (the rest got no instant emoji)`);
       }
       // His own example: a greeting and the same greeting with an insult are not met with the same face.
-      if (finalOf[0] !== undefined || finalOf[1] !== undefined) assert.notEqual(finalOf[0], finalOf[1], `"hey" and "hey asshole" got the same emoji\n${finalTable}`);
+      if (finalOf[0] !== undefined || finalOf[1] !== undefined) assert.notEqual(finalOf[0], finalOf[1], `"hey" and "hey moron" got the same emoji\n${finalTable}`);
       // Nothing of the directive ever reaches him.
       for (const m of channel.sent) assert.ok(!m.text.includes('[[') && !/^Reacted:/m.test(m.text), `leaked: ${m.text}`);
     } finally {
