@@ -13,18 +13,19 @@ const maxWarmMs = (): number => ((n) => (Number.isFinite(n) && n >= 30_000 ? Mat
 /**
  * How many started processes wait ready, as "answer lanes, thinking-harder lanes, own-words checks, web readers".
  * AGENT_SPARES sets it, e.g. AGENT_SPARES=2,2,2,2 (what it was until 21 Dec, and still is off Windows).
- * On Windows the default is 2,0,1,1. Not more: measured on the owner's PC, his virus scanner works on every waiting Claude Code
+ * On Windows the default is 2,0,2,1. Not more: measured on the owner's PC, his virus scanner works on every waiting Claude Code
  * process the whole time it waits (8 waiting: 50 to 200% of a core and 25 to 270 MB of disk reading a second, without
  * end), and every program start and every answer is slow meanwhile; with 2 waiting it calmed down within a minute.
  * A kind with no waiting process pays for a start when it is needed.
  * Two answer lanes, not one, since 25 Dec: when he writes line after line, the one that waits was started only 2 to 6 seconds
  * ago and is still loading. Same chat, two builds: its first line came after 1.8 and 2.9 s with one waiting, 0.3 and 0.2 s with two.
+ * Two for the checks beside the answer since 26 Dec: a second check found none ready and paid 8 s for a start (chat 58).
  */
 export function spareCounts(raw: string | undefined = process.env.AGENT_SPARES, platform: string = process.platform): { lanes: number; deep: number; text: number; reader: number } {
   const parts = (raw ?? '').split(',').map((x) => x.trim());
   const n = parts.map(Number);
   const ok = n.length === 4 && parts.every((x) => /^\d$/.test(x)) && n.every((x) => x <= 4);
-  const [lanes, deep, text, reader] = ok ? (n as [number, number, number, number]) : platform === 'win32' ? [2, 0, 1, 1] : [2, 2, 2, 2];
+  const [lanes, deep, text, reader] = ok ? (n as [number, number, number, number]) : platform === 'win32' ? [2, 0, 2, 1] : [2, 2, 2, 2];
   return { lanes, deep, text, reader };
 }
 

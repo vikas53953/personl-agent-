@@ -1,4 +1,4 @@
-import { deploymentsIn, eventsIn, namesLast, namesNext } from '../real-ai/app-results.js';
+import { deploymentsIn, emptyAnswer, eventsIn, namesLast, namesNext, saysNone } from '../real-ai/app-results.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,7 +13,7 @@ import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../s
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import { handTools } from '../../src/agent/hands-tools.js';
-import { APP_BLOCKED, APP_NOT_LOADED, GATE_SKIPPED, ClaudeAppRunner, gateWatch, appsOfInit, pickApp, pluginsOfInit, type AppCall, type AppInfo, type AppRunOptions, type AppRunner, type GateAnswer } from '../../src/apps/app-runner.js';
+import { APP_BLOCKED, APP_NOT_LOADED, GATE_SKIPPED, ClaudeAppRunner, appHint, gateWatch, stepTimes, appsOfInit, pickApp, pluginsOfInit, type AppCall, type AppInfo, type AppRunOptions, type AppRunner, type GateAnswer } from '../../src/apps/app-runner.js';
 import { DENY, answerGate } from '../../src/apps/gate-mcp.js';
 import { actionWords, appKey, callCard, judge, looksOnly } from '../../src/apps/policy.js';
 import { APP_CARD } from '../../src/apps/app-cards.js';
@@ -860,4 +860,87 @@ test('AP-36: the Vercel check passes only the project of the newest deployment',
   assert.deepEqual(namesLast('It is shop.', list), { newest: false, others: 1 });
   assert.deepEqual(namesLast('shop-admin, then blog', list), { newest: true, others: 1 });
   assert.deepEqual(namesLast('no idea', list), { newest: false, others: 0 });
+});
+
+test('AP-39: a process started ahead serves its own app only, ends by itself, and is not started on a PC short of memory', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ap39-'));
+  const log = join(dir, 'log');
+  const script = join(dir, 'fake.cjs');
+  // Each start writes a line; a task asks the gate for one search and ends.
+  writeFileSync(
+    script,
+    `const fs=require('fs'),path=require('path');const a=process.argv;const cfg=JSON.parse(fs.readFileSync(a[a.indexOf('--mcp-config')+1],'utf8')).mcpServers.gate.env;fs.appendFileSync(${JSON.stringify(log)},process.pid+'\\n');
+let inp='';process.stdin.on('data',d=>inp+=d);process.stdin.on('end',async()=>{if(!inp)process.exit(0);console.log(JSON.stringify({type:'system',subtype:'init',model:'claude-opus-5-5',mcp_servers:[]}));
+console.log(JSON.stringify({type:'assistant',message:{content:[{type:'tool_use',id:'t1',name:'mcp__x__search',input:{}}]}}));const id='abcdef0123456789';fs.writeFileSync(path.join(cfg.GATE_DIR,id+'.tmp'),JSON.stringify({name:'approve',args:{tool_name:'mcp__x__search',input:{},tool_use_id:'t1'},token:cfg.GATE_TOKEN}));fs.renameSync(path.join(cfg.GATE_DIR,id+'.tmp'),path.join(cfg.GATE_DIR,id+'.req'));
+for(let i=0;i<300&&!fs.existsSync(path.join(cfg.GATE_DIR,id+'.res'));i++)await new Promise(r=>setTimeout(r,10));
+console.log(JSON.stringify({type:'result',is_error:false,result:String(process.pid)}));});`,
+  );
+  const pids = (): string[] => {
+    try {
+      return readFileSync(log, 'utf8').trim().split('\n');
+    } catch {
+      return [];
+    }
+  };
+  const up = (pid: string): boolean => {
+    try {
+      return process.kill(Number(pid), 0);
+    } catch {
+      return false;
+    }
+  };
+  let free = 8 * 1024 ** 3;
+  const runner = new ClaudeAppRunner(undefined, process.execPath, fileURLToPath(new URL('../../src/apps/gate-mcp.js', import.meta.url)), [script], undefined, undefined, () => free);
+  const notes: string[] = [];
+  runner.timing = (l) => notes.push(l);
+  const gate = async (): Promise<GateAnswer> => ({ allow: true });
+  try {
+    runner.prepare(GMAIL);
+    runner.prepare(GMAIL);
+    await until(() => pids().length === 1);
+    assert.equal(await runner.run(GMAIL, 'x', { gate }), pids()[0], 'the process started ahead did the task');
+    assert.equal(pids().length, 1, 'asked twice, started once, and none beside the answer');
+    assert.match(notes.join(' | '), /a ready process, .*the steps of the task, in ms: first line \d+ \(claude-opus-5-5\), call \d+, end \d+/);
+    runner.prepare(GMAIL);
+    await until(() => pids().length === 2);
+    assert.equal(await runner.run(DRIVE, 'x', { gate }), pids()[2], 'a task for another app gets its own process');
+    await until(() => !up(pids()[1]!));
+    runner.prepare(DRIVE, 300);
+    await until(() => pids().length === 4);
+    await until(() => !up(pids()[3]!));
+    free = 1024 ** 3;
+    runner.prepare(DRIVE);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(pids().length, 4, 'short of memory: none ahead of time');
+  } finally {
+    runner.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('AP-40: his own words point at one app or at none; the steps line holds no text of an app', () => {
+  const cal: AppInfo = { name: 'claude.ai Google Calendar', label: 'Google Calendar', state: 'connected' };
+  const all = [GMAIL, DRIVE, cal, CANVA];
+  assert.equal(appHint(all, 'what is the newest mail in my inbox?'), GMAIL);
+  assert.equal(appHint(all, 'which file in my google drive was changed last?'), DRIVE);
+  assert.equal(appHint(all, 'when is my next meeting'), cal);
+  assert.equal(appHint(all, 'open canva'), undefined, 'one that needs a sign-in is not started');
+  assert.equal(appHint(all, 'compare my mail with my drive'), undefined);
+  assert.equal(appHint(all, 'who is driving us home?'), undefined);
+  assert.equal(appHint(all, 'btc price?'), undefined);
+  const t = stepTimes();
+  t.line(JSON.stringify({ type: 'system', subtype: 'init', model: 'my secret' }), 5);
+  t.line(JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'secret' }] } }), 9);
+  assert.equal(t.said(), 'first line 5, answer of the app 9');
+});
+
+test('AP-41: the calendar check tells an empty calendar from an answer it could not read', () => {
+  assert.deepEqual(emptyAnswer(['{"timeZone":"Asia/Kolkata"}']), { empty: true, keys: ['timeZone'] });
+  assert.equal(emptyAnswer(['{}']).empty, true);
+  assert.equal(emptyAnswer([]).empty, false);
+  assert.equal(emptyAnswer(['Error: no access']).empty, false);
+  assert.equal(emptyAnswer(['{"error":"x"}']).empty, false);
+  assert.equal(emptyAnswer(['{"events":[{"summary":"a","start":{"date":"2026-12-27"}}]}']).empty, false);
+  assert.equal(saysNone('nothing with a start time coming up'), true);
+  assert.equal(saysNone('dentist, 4 pm'), false);
 });

@@ -6,7 +6,7 @@ import type { GoogleAuth } from './google/oauth.js';
 import { googleBrief, type GoogleBrief } from './google/brief.js';
 import type { Brief, BriefWriter } from './brief.js';
 import { deliveryChannel } from './channels/whatsapp/service.js';
-import { ONE_MESSAGE, dropFired, expireFired, expireUndo, firedButtons, newToken, noteFired, noteFiredMessage } from './reminder-taps.js';
+import { ONE_MESSAGE, aboutKey, dropFired, expireFired, expireUndo, firedButtons, newToken, noteFired, noteFiredMessage } from './reminder-taps.js';
 import type { Friend } from './followups.js';
 import type { Watchers } from './watchers.js';
 import type { Receipts } from './receipts.js';
@@ -18,6 +18,8 @@ import { addWaited, clearWaited } from './poll.js';
 const TICK_MS = 20_000;
 const SECOND_MS = 1_000;
 const ON_TIME_MS = TICK_MS + 5_000;
+/** A reminder waits this long at most for its mark to be on disk. A reminder that may come twice is better than one that comes much later. */
+const MARK_WAIT_MS = 10_000;
 const LATE_MS = 120_000;
 const BRIEF_LATEST_H = 12;
 export const DEFAULT_BRIEF = '07:30';
@@ -66,6 +68,8 @@ export class Scheduler {
   private dashFails = 0;
   /** Reminders that went out but whose store update failed, so they are not sent twice. */
   private sent = new Set<string>();
+  /** Reminders this run of the bot marked as on their way. */
+  private going = new Set<string>();
   /** Reminders whose send failed: the next try is the 20 s tick's, not the next second's. */
   private tried = new Set<string>();
   /** The pass over the due reminders going on now. */
@@ -194,13 +198,28 @@ export class Scheduler {
       // on time, even at night. Nothing is held for quiet hours any more.
       const lateBy = now.getTime() - job.dueAt.getTime();
       let text = `Reminder: ${job.text}`;
+      // On its way when the bot was stopped: the chat app may or may not have taken it. Sent, and said so.
+      const going = `going:${job.id}`;
+      const cut = !this.going.has(jobKey(job)) && this.store.getKv(going) === job.dueAt.toISOString();
       if (lateBy > LATE_MS) text = `Reminder (late, was due ${formatWhen(job.dueAt, this.tz)}): ${job.text}`;
+      if (cut) text = `Reminder (I restarted while sending it, so you may have it already): ${job.text}`;
       const sentKey = jobKey(job);
       if (!this.sent.has(sentKey)) {
         try {
-          await this.remind(owner, text, job, now);
+          this.going.add(sentKey);
+          this.store.setKv(going, job.dueAt.toISOString());
+          // On disk before it goes out, so that a stop in the middle never sends it a second time as if it were new.
+          const marked = await this.store.savedSoon(MARK_WAIT_MS);
+          // Cancelled or moved by him during that wait: it does not go out.
+          if (!this.store.dueJobs(now).some((j) => jobKey(j) === sentKey)) {
+            this.store.deleteKv(going);
+            this.going.delete(sentKey);
+            continue;
+          }
+          await this.remind(owner, marked ? text : `${text}\n(My PC is slow to save right now. If it restarts, this may come once more.)`, job, now);
         } catch (e) {
           // It stays pending and is tried again next tick. Other jobs still go out.
+          this.store.deleteKv(going);
           this.tried.add(sentKey);
           this.noteFailure(e);
           continue;
@@ -209,8 +228,12 @@ export class Scheduler {
       }
       // Left by a version that held repeating reminders at night. Harmless when there is none.
       this.store.deleteKv(`held:${job.id}`);
-      if (job.repeat === 'none') this.store.deleteJob(job.id);
-      else this.store.setJobDue(job.id, nextDue(job.dueAt, job.repeat, this.tz, now));
+      this.store.deleteKv(going);
+      this.going.delete(sentKey);
+      if (job.repeat === 'none') {
+        this.store.deleteJob(job.id);
+        this.store.deleteKv(aboutKey(job.id));
+      } else this.store.setJobDue(job.id, nextDue(job.dueAt, job.repeat, this.tz, now));
       this.sent.delete(sentKey);
       this.tried.delete(sentKey);
     }
@@ -222,17 +245,18 @@ export class Scheduler {
    * this, and a repeating one fires many times, so each firing gets its own name.
    */
   private async remind(owner: string, text: string, job: Job, now: Date): Promise<void> {
+    const about = this.store.getKv(aboutKey(job.id));
     // A text too long for one message goes out as before: buttons can only sit under one message.
     if (!this.opts.buttons || text.length > ONE_MESSAGE) {
-      await this.send(owner, text);
+      await this.send(owner, text, text, undefined, { about });
       return;
     }
     const token = newToken();
     // Written before it goes out, so a tap can never arrive ahead of its record.
-    noteFired(this.store, token, { text: job.text, shown: text, at: now.getTime(), urgent: job.urgent, ...(job.outside ? { outside: true } : {}), state: 'open' });
+    noteFired(this.store, token, { text: job.text, shown: text, at: now.getTime(), urgent: job.urgent, ...(job.outside ? { outside: true } : {}), ...(about ? { about } : {}), state: 'open' });
     let went: { channel: Channel; id: string | undefined; buttons: boolean };
     try {
-      went = await this.send(owner, text, text, firedButtons(token));
+      went = await this.send(owner, text, text, firedButtons(token), { about });
     } catch (e) {
       dropFired(this.store, token);
       throw e;
@@ -417,7 +441,7 @@ export class Scheduler {
    * `rows` are buttons for Telegram only: on any other channel the message goes out without them.
    * Returns where it went, the id of the message there, and whether it carried the buttons.
    * `how` (Sprint 5, a watcher's lines): `outside` keeps it in the chat marked as written from text he did not
-   * write (law 4), `sources` says the text is the app's own Sources block, `unkept` leaves it out of the chat.
+   * write (law 4), `sources` says the text is the app's own Sources block, `unkept` leaves it out of the chat, `about` is his Telegram message it answers.
    */
   private async send(
     owner: string,
@@ -425,7 +449,7 @@ export class Scheduler {
     kept = text,
     rows?: Button[][],
     /** How it is kept; `true` alone means written from outside text. */
-    mark: { outside?: boolean; sources?: boolean; unkept?: boolean } | boolean = {},
+    mark: { outside?: boolean; sources?: boolean; unkept?: boolean; about?: string } | boolean = {},
   ): Promise<{ channel: Channel; id: string | undefined; buttons: boolean }> {
     const how = typeof mark === 'boolean' ? { outside: mark } : mark;
     let channel = this.channel.channel;
@@ -445,7 +469,7 @@ export class Scheduler {
       }
     }
     const buttons = !sent && channel === 'telegram' && rows !== undefined;
-    if (!sent) id = await this.channel.send({ channel, to, text, ...(buttons ? { buttonRows: rows } : {}), ...(how.sources ? { sources: true } : {}) });
+    if (!sent) id = await this.channel.send({ channel, to, text, ...(buttons ? { buttonRows: rows } : {}), ...(how.about && channel === 'telegram' ? { replyTo: how.about } : {}), ...(how.sources ? { sources: true } : {}) });
     try {
       if (!how.unkept) this.store.addMessage(channel, { role: 'assistant', text: kept, ...(how.outside ? { tainted: true } : {}) }, this.now());
     } catch {

@@ -1,0 +1,114 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Store } from '../../src/store.js';
+import { linesToForget, recall, recallNote, searchTerms, stem } from '../../src/recall.js';
+import { extractMemory, memoryNote } from '../../src/memory.js';
+
+const at = (n: number) => new Date(Date.UTC(2026, 11, 1, 10, n));
+function diary(lines: (string | { text: string; tainted?: boolean; role?: 'user' | 'assistant' })[]): Store {
+  const store = new Store(':memory:');
+  lines.forEach((l, i) => {
+    const x = typeof l === 'string' ? { text: l } : l;
+    store.addMessage('telegram', { role: x.role ?? 'user', text: x.text, ...(x.tainted ? { tainted: true } : {}) }, at(i));
+  });
+  return store;
+}
+
+test('RC-1: search words lose the filler and are stemmed, so "landing" meets "lands"', () => {
+  assert.deepEqual(searchTerms(['when is the cousin landing?']), ['cousin', 'land']);
+  assert.deepEqual(['quitting', 'quit', 'moving', 'move', 'married', 'marry', 'glass'].map(stem), ['quit', 'quit', 'mov', 'mov', 'marr', 'marr', 'glas']);
+  assert.equal(stem('Lands'), 'land');
+  assert.equal(stem('24,180'.replace(',', '')), '24180');
+  assert.deepEqual(searchTerms(['kya tha', 'the of']), []);
+});
+
+test('RC-2: a passing remark far back in the chat is found by other words than his question used', () => {
+  const store = diary(['hey', 'the plumber quoted 4,500 for the geyser. feels like a lot?', ...Array.from({ length: 60 }, (_, i) => `filler ${i}`), 'what did the plumber quote?']);
+  const found = recall(store, ['plumber quote geyser'], store.lastMessageId());
+  assert.equal(found.length, 1);
+  assert.match(found[0]!.text, /4,500/);
+  assert.match(recallNote(found, 'Asia/Kolkata'), /1 Dec 2026.*4,500/);
+});
+
+test('RC-3: only his own typed lines: no answer of the agent, no forwarded or outside text, no command', () => {
+  const store = diary([
+    { text: 'the airtel guy said saturday', role: 'assistant' },
+    { text: 'forwarded: airtel offer, pay now', tainted: true },
+    '/memory airtel',
+    'the airtel guy is coming saturday between 10 and 12',
+  ]);
+  const found = recall(store, ['airtel']);
+  assert.deepEqual(found.map((f) => f.text), ['the airtel guy is coming saturday between 10 and 12']);
+});
+
+test('RC-4: the line with more of the words comes first in rank; at most 10 come back, shown oldest first', () => {
+  const store = diary([...Array.from({ length: 12 }, (_, i) => `umbrella note ${i}`), 'left my umbrella in the cab again. third one this year']);
+  const found = recall(store, ['umbrella cab lost']);
+  assert.equal(found.length, 10);
+  assert.ok(found.some((f) => /third one/.test(f.text)), 'the best line was cut');
+  assert.ok(found.every((f, i) => i === 0 || found[i - 1]!.id < f.id));
+});
+
+test('RC-5: nothing found says so, and tells the model not to make it up', () => {
+  assert.match(recallNote([], 'Asia/Kolkata'), /never make up/);
+  assert.deepEqual(recall(diary(['hello']), ['wedding date sister']), []);
+});
+
+test('RC-6: a put-away fact leaves the notes and the diary; bringing it back returns both; erasing deletes the lines', () => {
+  const store = diary(['i am thinking of quitting and joining a startup in pune', { text: 'bold. what does the startup do', role: 'assistant' }, 'ok', 'forget that']);
+  store.addFact('Thinking of quitting to join a startup in Pune.', at(1), 'i am thinking of quitting and joining a startup in pune');
+  const f = store.facts()[0]!;
+  assert.equal(store.hideLinesOf(f.id, f.said), 1);
+  store.putAwayFact(f.id, at(5));
+  assert.deepEqual(store.facts(), []);
+  assert.equal(store.awayFacts().length, 1);
+  assert.deepEqual(recall(store, ['quitting startup pune']), []);
+  assert.ok(!store.recentMessages(20).some((t) => /pune|startup/.test(t.text)), 'the put-away line is still in the chat the model is shown');
+  assert.match(memoryNote(store.facts(), 'Asia/Kolkata', store.awayFacts()), /A1\. Thinking of quitting/);
+
+  store.restoreFact(f.id);
+  store.showLinesOf(f.id);
+  assert.equal(store.facts().length, 1);
+  assert.equal(recall(store, ['quitting startup pune']).length, 1);
+
+  store.hideLinesOf(f.id, f.said);
+  store.putAwayFact(f.id, at(6));
+  assert.equal(store.eraseLinesOf(f.id), 2);
+  store.deleteFact(f.id);
+  assert.deepEqual(store.awayFacts(), []);
+  assert.deepEqual(recall(store, ['quitting startup pune']), []);
+});
+
+test('RC-7: the lines for a put-away fact are read: back, erase, and a muddled one is refused', () => {
+  const away = [{ id: 7, fact: 'A.', learnedAt: at(0) }, { id: 9, fact: 'B.', learnedAt: at(0) }];
+  const m = extractMemory('[[FORGET {"away":2,"back":true}]] [[FORGET {"away":1,"erase":true}]] [[FORGET {"away":1,"back":true,"erase":true}]] [[FORGET {"away":5,"back":true}]]', [], away);
+  assert.deepEqual(m.restore.map((f) => f.id), [9]);
+  assert.deepEqual(m.erase.map((f) => f.id), [7]);
+  assert.equal(m.rejected, 2);
+  assert.deepEqual(m.forget, []);
+});
+
+test('RC-8: an old database file gets the new columns and keeps its facts', () => {
+  const store = new Store(':memory:');
+  store.addFact('Lives in Pune.', at(0));
+  assert.equal(store.facts().length, 1);
+  assert.deepEqual(store.awayFacts(), []);
+  assert.equal(store.lastMessageId(), 0);
+});
+
+test('RC-9: "forget that" about something in no note: his line is found by his words, put away, and can come back', () => {
+  const store = diary(['hey', 'between us, i am thinking of quitting and joining a startup in pune', { text: 'bold move', role: 'assistant' }, 'i had pune misal today', 'forget that']);
+  const m = extractMemory('[[FORGET {"lines":"quitting startup pune"}]]', [], []);
+  assert.deepEqual(m.hide, ['quitting startup pune']);
+  const found = linesToForget(store, m.hide[0]!);
+  assert.deepEqual(found.map((l) => l.text), ['between us, i am thinking of quitting and joining a startup in pune']);
+  const id = store.addAwayFact(found[0]!.text, at(9), found[0]!.text);
+  store.hideLine(id, found[0]!.id);
+  assert.deepEqual(recall(store, ['quitting startup']), []);
+  assert.equal(recall(store, ['pune']).length, 1, 'the other line about Pune must stay');
+  assert.equal(store.awayFacts().length, 1);
+  store.restoreFact(id);
+  store.showLinesOf(id);
+  assert.equal(recall(store, ['quitting startup']).length, 1);
+  assert.deepEqual(linesToForget(store, 'the of'), []);
+});

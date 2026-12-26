@@ -3,6 +3,7 @@ import type { Followup, Proposal, Store } from './store.js';
 import { clean, cut, findDirectives } from './agent/directives.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { memoryNote } from './memory.js';
+import { carries } from './recall.js';
 import { dayKey, formatWhen, inQuietHours, localIso, parseLocal, wall, wallToUtc } from './time.js';
 import { NUDGE_ASK, NUDGE_KEY, NUDGE_NOTE, WELCOME_TEXT, inNudgeWindow, nudgeState, nudgeText, readNudge, type NudgeRow } from './welcome.js';
 import { THREADS_KEY, describeThread, leftWhen, readThreads, saveThreads, threadState, type Thread } from './open-threads.js';
@@ -519,6 +520,25 @@ export class Friend {
       return lines.join('\n');
     } catch {
       return '';
+    }
+  }
+
+  /**
+   * He had something forgotten or erased: a question planned about it, and an open loop that quotes it, go too.
+   * Both are shown to the model each turn, so they would hand the matter back (run 3, 25 Dec 2026: "quitting or switching?").
+   */
+  forgetMatter(matter: string): void {
+    try {
+      for (const f of this.store.pendingFollowups()) if (carries(f.text, matter) || carries(matter, f.text)) this.store.setFollowupStatus(f.id, 'dropped', this.now());
+      const raw = this.store.getKv(KV.loop);
+      if (raw !== undefined) {
+        const text = (JSON.parse(raw) as { text?: unknown } | null)?.text;
+        if (typeof text !== 'string' || carries(text, matter) || carries(matter, text)) this.store.deleteKv(KV.loop);
+      }
+      const checkin = this.store.getKv(KV.checkinText);
+      if (checkin !== undefined && carries(checkin, matter)) this.store.deleteKv(KV.checkinText);
+    } catch {
+      // nothing planned is worth failing his forget for
     }
   }
 

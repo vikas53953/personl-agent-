@@ -178,14 +178,30 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
       },
     },
     {
+      name: 'recall',
+      description:
+        'Look through everything he has ever typed to you. You are shown only the last lines of the chat and your short notes about him, but every line he wrote is kept. Call this whenever he asks about something he told you, did, read, heard or planned ("what did i say about...", "when is...", "who was it that...", "how much was...") and the answer is not in front of you, and before you would say "no idea" or "you never told me". Give the words he would have used then, not the words of his question: names, things, numbers, the Hindi or English word. Up to 3 searches in one call. It is fast.',
+      inputSchema: { type: 'object', properties: { queries: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 3, description: 'Search words, a few per query.' } }, required: ['queries'] },
+    },
+    {
       name: 'remember',
       description: 'Keep one lasting fact about him. quiet:true for something you noticed in passing (nothing is shown); leave it out when he asked you to remember it.',
       inputSchema: { type: 'object', properties: { fact: str('One short sentence.'), quiet: { type: 'boolean' } }, required: ['fact'] },
     },
     {
       name: 'forget',
-      description: 'Drop one thing you know about him, by its number in the list in <context>.',
-      inputSchema: { type: 'object', properties: { n: { type: 'number' } }, required: ['n'] },
+      description: 'He tells you to forget one thing you know about him: give its number in the list in <context>. It is put away: you no longer know it, and he can ask to have it back. For a correction ("that is wrong, it is May") call this for the old fact and remember for the new one in the same turn. When what he wants forgotten is in no note of yours (he just said it, or recall found it), give about instead of n: the words he used when he said it.',
+      inputSchema: { type: 'object', properties: { n: { type: 'number' }, about: { type: 'string', description: 'Only without n: a few of his own words from the line to forget.' } } },
+    },
+    {
+      name: 'bring_back',
+      description: 'He asks to have back something he earlier told you to forget ("bring that back", "woh wapas yaad rakh"). You are not shown what is put away; the app finds it from his own words and the answer tells you what came back.',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'erase',
+      description: 'He asks to have something erased for good ("erase it for good", "delete it permanently"). For something he had told you to forget: call with nothing, the app finds it from his own words. For a fact still in your list of what you know: its number with known:true. It cannot be brought back.',
+      inputSchema: { type: 'object', properties: { n: { type: 'number' }, known: { type: 'boolean', description: 'True when n is a number of the list of what you know.' } } },
     },
     {
       name: 'cancel_reminder',
