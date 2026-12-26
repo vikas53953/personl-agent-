@@ -122,6 +122,7 @@ export const TEXT = {
   wrongCode: 'That code is not right. Try again.',
   locked: 'Too many wrong codes. Pairing is locked for 15 minutes.',
   working: 'Still working on it.',
+  sameBrief: 'Same as just above, you asked twice.',
   brainRetry: "I'm having trouble reaching my brain, trying again.",
   brainDown: "I can't reach my brain right now. Please try again in a minute. Your reminders still work.",
   stopped: 'Stopped. Nothing is running now.',
@@ -4221,7 +4222,8 @@ export class App {
     if (own.set.length === 0 && own.lines.every((l) => /^Forgot: /.test(l) || l === TEXT.memoryRejected) && asksToEraseIt(meant) && saysErased(text) && !(this.now().getTime() - Date.parse(this.store.getKv(ERASED_KV) ?? '') < 10 * 60_000)) own.lines.push(TEXT.nothingErased);
     // Looked at now, as the words go out: his other work may have been stopped or sent while this answer was being written.
     // So also when he has asked for a stop in a line that is still being read (his PC, 26 Dec: "still cooking" 3 s after "stop the infographic").
-    const stopAsked = this.unanswered(m).some((x) => (this.arrivedAt.get(x) ?? 0) > job.bornAt && looksLikeStop(x.text ?? ''));
+    // Or in one that still waits a moment for more lines (his PC, 26 Dec, 1.1 s after his stop).
+    const stopAsked = this.unanswered(m).some((x) => (this.arrivedAt.get(x) ?? 0) > job.bornAt && looksLikeStop(x.text ?? '')) || (this.burst?.lines ?? []).some((x) => looksLikeStop(x.text));
     if (others.length > 0 && (stopAsked || (!others.some((j) => this.jobs.has(j)) && !(shownErrand && !shownErrand.e.over)))) {
       const now = withoutStillGoing(text, stopAsked && delivered > 0);
       if (now !== text) this.store.audit('job', `hands: ${text.length - now.length} chars about work that is over or being stopped were not sent`);
@@ -4752,8 +4754,13 @@ export class App {
         if (args[0] !== 'cancel' && this.feel.reminderButtons && this.taps && m.channel === 'telegram') return this.taps.sendList(m);
         return this.send(m, this.reminders(args));
       case '/brief': {
+        // Sent twice in a row: the second one waited in line while the first was being written, so the answer to it is already there.
+        if (!args[0] && (this.arrivedAt.get(m) ?? Infinity) < this.briefShownAt) return this.send(m, TEXT.sameBrief);
         const out = await this.brief(m, args, text, epoch);
-        return out === undefined ? undefined : this.send(m, out);
+        if (out === undefined) return;
+        await this.send(m, out);
+        if (!args[0]) this.briefShownAt = Date.now();
+        return;
       }
       case '/budget':
         return this.send(m, TEXT.noCap);
@@ -4850,8 +4857,11 @@ export class App {
     return `Forgot: ${tidyFact(fact.fact)}`;
   }
 
+  /** When the last answer to a bare /brief went out. */
+  private briefShownAt = -Infinity;
+
   /** Set by the program when traps are on: /brief then shows the dashboard brief. */
-  dashboard: { compose(signal?: AbortSignal): Promise<{ text: string } | undefined> } | undefined;
+  dashboard: { compose(signal?: AbortSignal, onDemand?: boolean): Promise<{ text: string } | undefined> } | undefined;
 
   /** Undefined when /stop came while it was being written: then nothing is sent. */
   private async brief(m: InboundMessage, args: string[], text: string, epoch: number): Promise<string | undefined> {
@@ -4864,7 +4874,7 @@ export class App {
         const ctl = this.fly();
         const slow = this.waitsQuietly(m) ? undefined : setTimeout(() => void this.send(m, TEXT.working).catch(() => undefined), this.slowMs);
         try {
-          const d = await this.dashboard.compose(ctl.signal);
+          const d = await this.dashboard.compose(ctl.signal, true);
           if (epoch !== this.epoch) return undefined;
           return d ? `${when} Here it is now:\n${d.text}` : `${when} Nothing to tell you right now.`;
         } finally {
