@@ -53,7 +53,9 @@ export function saysStopped(text: string): boolean {
 const STILL_GOING =
   /\bstill\s+(?:being\s+(?:drawn|made|built|written|rendered|put together|worked on)|drawing|making|building|writing|rendering|cooking|coming|going|running|working on (?:it|that|the|your)|on (?:it|its way|the way)|in progress|in the works)\b|\babhi(?: bhi)?\s+(?:ban|chal|aa)\s+rah[aei]\b/i;
 /** What a piece of work of ours is called. */
-const OUR_WORK = /\b(?:picture|infographic|image|drawing|graphic|poster|chart|csv|pdf|file|sheet|page|search|look-?up|that one|(?:that|the) other one)s?\b/i;
+const OUR_WORK = /\b(?:picture|infographic|image|drawing|graphic|poster|chart|csv|pdf|file|sheet|page|search|look-?up|that one|(?:that|the) [\w-]+ one)s?\b/i;
+/** What such a sentence goes on with: "the BGP one's still cooking, it'll land on its own". */
+const LANDS_LATER = /^[,\s]*(?:(?:and|so)\s+)?(?:it|that)['\u2019]?(?:ll| will)\s+(?:be\s+)?(?:land|come|follow|drop|show up|arrive|there|here|ready|done)\b/i;
 /** Verbs that only a piece of work can have: "still being drawn" is about a picture whatever it is called. */
 const OUR_VERB = /\bstill\s+being\s+(?:drawn|rendered)\b/i;
 
@@ -72,7 +74,7 @@ export function withoutStillGoing(text: string): string {
       if (!untrue(sentence)) return sentence;
       // Its parts, each with the comma, "and" or "but" that leads to it.
       const parts = sentence.split(/(?=,\s|\s(?:and|but|aur|lekin|par)\s)/i);
-      const kept = parts.filter((part) => !STILL_GOING.test(part));
+      const kept = parts.filter((part) => !STILL_GOING.test(part) && !LANDS_LATER.test(part));
       return kept.length === parts.length ? '' : kept.join('').replace(/^(?:,\s*|\s*(?:and|but|aur|lekin|par)\s+)+/i, '').trim();
     });
     return sentences.filter(Boolean).join(' ') || undefined;
@@ -80,3 +82,6 @@ export function withoutStillGoing(text: string): string {
   const kept = lines.filter((line) => line !== undefined).join('\n').trim();
   return kept || text;
 }
+
+/** His newer line, not answered yet, reads like a stop: the answer going out before it must not say that the work is still coming. */
+export const looksLikeStop = (line: string): boolean => /\b(?:stop|cancel|drop (?:it|that|the)|leave (?:it|that)|forget (?:it|that|the)|not needed|no need|don['\u2019]?t (?:need|want|make|draw|send)|rok\w*|band kar\w*|mat (?:bana|bhej)\w*|rehne do|chhod\w*)\b/i.test(line);

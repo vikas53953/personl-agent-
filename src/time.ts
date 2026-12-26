@@ -270,12 +270,21 @@ export function saysTime(said: string, at: Date, tz: string, now?: Date): boolea
 
 /** Opens a line that corrects or takes back what stands above it. */
 const CORRECTS = /^\W*(?:not|no|never|nahi+n?|wait|actually|sorry|oops|correction|scratch that|make (?:it|that)|couldn['’]t|can['’]t|cannot|didn['’]t|won['’]t|galat)\b/i;
+/** Words that may stand around a reminder's time without giving it to something else. */
+const AROUND_TIME =
+  /\b(?:done|set|setting|remind\w*|reminder|ping\w*|nudge\w*|yaad|alarm|buzz\w*|shout|call|moved|moving|shifted|pushed|changed|switched|bumped|updated|rescheduled|locked|booked|noted|sure|sorted|okay|cool|great|got|will|i['\u2019]?ll|you['\u2019]?ll|it['\u2019]?s|that['\u2019]?s|have|been|now|then|for|the|one|your|you|and|instead|tonight|today|aaj|raat|subah|shaam|baje|kar|diya|dunga|dungi|hai|theek|from|here|out|this|that|into|with|its|just|all)\b/giu;
+/** The line is the time and at most one word of its own: "11:55 pm it is", "moved to 11:55 pm", "done, 11:40 pm". "the match starts at 11:40 pm" is not. */
+function bareTime(line: string): boolean {
+  if (/\b(?:as of|since|until|till|by|after|before|starts?|opens?|closes?|begins?|ends?|kick\w*)\b[^.]*\d/i.test(line)) return false;
+  const left = line.replace(CLOCK, ' ').replace(AROUND_TIME, ' ').split(/[^\p{L}]+/u).filter((w) => w.length >= 3);
+  return left.length <= 1;
+}
 /** Opens a line that is still about the thing above it: "that's tomorrow", "it's for friday". */
 const GOES_ON = /^\W*(?:(?:and|so|but)\s+)?(?:it|that|this|which|woh|wo|ye|yeh)\b/i;
 
 /**
- * One line or sentence of the reply tells the reminder by itself: the right clock time (`saysTime`), no other day, and the thing it is
- * for, or that it is set. The other lines may be about anything, also with clock times and dates of their own ("btc is at $61.25k, up
+ * One line or sentence of the reply tells the reminder by itself: the right clock time (`saysTime`), no other day, and either the thing
+ * it is for or nothing else that the time could belong to (`bareTime`). The other lines may be about anything, also with clock times and dates of their own ("btc is at $61.25k, up
  * since 9:15 am", "rbi meets 5 feb at 10 am"; real Telegram, 26 Dec: the time told twice beside a news answer). They count against it
  * only when they take it back: a correction, another time for the same thing, or another day for "it".
  */
@@ -286,7 +295,7 @@ export function tellsReminder(text: string, what: string, at: Date, tz: string, 
   const parts = text.split(/\n|(?<=[.!?])\s+/).filter((p) => p.trim() !== '');
   const right = (p: string): boolean => saysTime(p, at, tz, now) && !namesDay(p);
   return parts.some((p, i) => {
-    if (!right(p) || !(about(p) || /\b(?:done|set|remind\w*|ping|nudge|yaad)\b/i.test(p))) return false;
+    if (!right(p) || !(about(p) || /\b(?:done|set|remind\w*|ping|nudge|yaad|moved|pushed|shifted)\b/i.test(p) || bareTime(p))) return false;
     return parts.every((o, j) => {
       if (j === i) return true;
       const clock = clockTimes(o).length > 0;
