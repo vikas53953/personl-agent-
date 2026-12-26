@@ -1,12 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from '../agent/find-claude.js';
 import { ClaudeProc, STREAM_ARGS, resultOf, whyFailed } from '../agent/claude-proc.js';
 import { HandsHost, type HostCall } from '../agent/hands-host.js';
-import { removeDir } from '../temp-sweep.js';
+import { removeDir, workDir } from '../temp-sweep.js';
 import { ERRAND_SERVER, errandTools } from './runner-tools.js';
 import { runnerInput, runnerPrompt } from './runner-prompt.js';
 
@@ -117,7 +116,7 @@ export class ErrandRunner implements RunnerLike {
   }
 
   async run(task: string, site: string | undefined, call: HostCall, signal: AbortSignal, timeoutMs: number, more: RunnerMore = {}): Promise<string> {
-    const cwd = mkdtempSync(join(tmpdir(), 'agent-errand-'));
+    const cwd = workDir('agent-errand-');
     const host = new HandsHost();
     const token = randomBytes(24).toString('hex');
     const config = join(cwd, 'errand.json');

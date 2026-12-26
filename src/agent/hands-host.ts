@@ -1,7 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { removeDir } from '../temp-sweep.js';
-import { tmpdir } from 'node:os';
+import { readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { back, removeDir, workDir } from '../temp-sweep.js';
 import { join } from 'node:path';
 
 /**
@@ -48,7 +47,7 @@ export function writeWhole(path: string, text: string): void {
 }
 
 export class HandsHost {
-  readonly dir = mkdtempSync(join(tmpdir(), 'agent-hands-calls-'));
+  readonly dir = workDir('agent-hands-calls-');
   private handler: HostCall | undefined;
   /** The token of the process serving the open turn. */
   private token: Buffer | undefined;
@@ -75,6 +74,7 @@ export class HandsHost {
    */
   begin(handler: HostCall, token: string | undefined): void {
     this.end();
+    back(this.dir);
     for (const f of this.list()) this.remove(f);
     this.handler = handler;
     this.token = token ? Buffer.from(token) : undefined;
@@ -99,6 +99,7 @@ export class HandsHost {
     try {
       return readdirSync(this.dir);
     } catch {
+      back(this.dir); // gone in the middle of a turn: the next call gets through again
       return [];
     }
   }

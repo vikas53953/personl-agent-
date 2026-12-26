@@ -10,8 +10,10 @@ import type { ToolCall } from '../../src/agent/hands-host.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { MAX_BUBBLES_POKE, bubbles, plain } from '../../src/bubbles.js';
 import { textOf } from '../../src/agent/steps.js';
-import { namesDay, saysTime, shortWhen, withoutPastDates } from '../../src/time.js';
+import { namesDay, saysTime, withoutOldTimes, shortWhen, tellsReminder } from '../../src/time.js';
 import { Friend } from '../../src/followups.js';
+import { looksLikeStop, saysStopped, withoutStillGoing } from '../../src/stop-says.js';
+import { unevenRow } from '../../src/csv-look.js';
 import { TelegramAdapter } from '../../src/channels/telegram.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
@@ -286,6 +288,18 @@ test('P-8d: the time it is now said in passing, and a "wait" that takes nothing 
   }
   // The reminder's own time, said this way, still counts.
   assert.equal(saysTime("done, it's 3:01am", three, TZ, now), true);
+});
+
+test('P-8e: the old time of a moved reminder, named beside the new one, does not bring the time a second time (26 Dec, chat 168)', () => {
+  const at = (iso: string) => new Date(`${iso}:00+05:30`);
+  const now = at('2026-12-26T10:01');
+  const next = at('2026-12-26T10:03');
+  const old = [at('2026-12-26T10:40')];
+  const says = (t: string, gone = old) => saysTime(withoutOldTimes(t, next, gone, TZ), next, TZ, now);
+  for (const ok of ["moved it to 10:03. the 10:40 one's cancelled", 'done, 10:03 am\n10:40 is gone', '10:40 wala hata diya, ab 10:03', 'moved it from 10:40 to 10:03', '10:40 se 10:03 kar diya', 'ok, 10:03 instead of 10:40', 'was 10:40, now 10:03']) assert.equal(says(ok), true, ok);
+  for (const no of ["10:03 is cancelled, 10:40 it is", 'moved it to 10:40', 'done, 10:04. 10:40 is gone', 'cancelled 10:40 and set 10:03', 'moved it from 10:03 to 10:40', 'ok, 10:40 instead of 10:03', '10:03 se 10:40 kar diya', 'was 10:03, now 10:40', '10:03, 10:40', '10:03 or 10:15', 'not 10:03']) assert.equal(says(no), false, no);
+  assert.equal(says("moved it to 10:03. the 10:40 one's cancelled", []), false, 'nothing was cancelled');
+  assert.equal(says('done, 10:03. 10:40 pm is gone'), false, 'another half of the day than the cancelled one');
 });
 
 test('P-8b: namesDay', () => {
@@ -724,8 +738,9 @@ test('P-37c: a secret he asked to keep still shows its line, and a save with no 
   assert.ok(e.texts().some((t) => /Saved: /.test(t)), JSON.stringify(e.texts()));
 });
 
-test('P-38: the right time with a day named beside it gets "today, ..." from the app, not a stray time', async () => {
-  assert.deepEqual((await today('done, 10am this morning, tuesday')).texts(), ['done, 10am this morning, tuesday', 'today, 10:00 am']);
+test('P-38: the right time beside a wrong day gets "today, ..." from the app, not a stray time; beside the right day (15 Dec 2026 is a Tuesday) nothing', async () => {
+  assert.deepEqual((await today('done, 10am this morning, wednesday')).texts(), ['done, 10am this morning, wednesday', 'today, 10:00 am']);
+  assert.deepEqual((await today('done, 10am this morning, tuesday')).texts(), ['done, 10am this morning, tuesday']);
 });
 
 test('P-39: words, a block, words, a block is one answer: never more than 3 messages', () => {
@@ -790,7 +805,306 @@ test('P-42: "forget that" about a line that was never noted takes that line out 
 test('P-8c: the date on a receipt is not the day of the reminder; a day beside the time, tomorrow or a date to come still is', () => {
   const now = new Date('2026-12-25T06:00:00Z');
   const at = new Date('2026-12-25T13:30:00Z'); // 7 pm IST
-  const names = (t: string): boolean => namesDay(withoutPastDates(t, at, 'Asia/Kolkata', now));
+  const names = (t: string): boolean => !tellsReminder(t, { text: 'pick up the car', at, repeat: 'none' }, 'Asia/Kolkata', now);
   assert.equal(names("done, 7pm\nthat's the parking receipt, ₹340 from 22 dec. keep the photo handy"), false);
   for (const yes of ['done, 7pm on 22 dec', "done, 7pm\nthat's for tomorrow", 'done, 7pm\nfor 28 dec', 'done, 7pm\nfor 14 march']) assert.equal(names(yes), true, yes);
+});
+
+/** `jobs` pieces of work are running; the next line stops all of them, and `answer` is what the reply says. */
+async function stopped(jobs: number, answer: string) {
+  const k = await paired();
+  let open = () => {};
+  const door = new Promise<void>((r) => (open = r));
+  const works = ['make an infographic of NAT vs PAT', 'make a csv of the OSI layers'].slice(0, jobs);
+  let result = '';
+  let started = 0;
+  for (const _ of works) k.hands.steps.push(async () => (started++, await door, 'here it is'));
+  k.hands.steps.push(async (call) => ((result = await call('stop_job', {})), answer));
+  const running: Promise<void>[] = [];
+  for (const [i, w] of works.entries()) {
+    running.push(k.app.enqueue(say(w)));
+    while (started <= i) await new Promise((r) => setTimeout(r, 2));
+  }
+  await k.app.enqueue(say('stop that, not needed'));
+  open();
+  await Promise.all(running);
+  await k.app.idle();
+  return { ...k, result, said: k.texts() };
+}
+
+test('P-60: one piece of work he had stopped is told once, by the reply\'s own words; the chat the model reads keeps the full line', async () => {
+  const r = await stopped(1, 'ok, dropped it');
+  assert.deepEqual(r.said, ['ok, dropped it']);
+  assert.match(r.result, /one short line/);
+  assert.ok(chat(r.store).some((t) => t.includes('Stopped: make an infographic of NAT vs PAT.')));
+});
+
+test('P-61: a stop is never silent: with no words in the reply, or two pieces of work stopped, the app\'s lines are shown', async () => {
+  assert.deepEqual((await stopped(1, '')).said, ['Stopped: make an infographic of NAT vs PAT.']);
+  assert.deepEqual((await stopped(1, 'ok')).said, ['ok', 'Stopped: make an infographic of NAT vs PAT.'], '"ok" alone does not say it stopped');
+  const two = (await stopped(2, 'ok, dropped both')).said.join('\n');
+  assert.match(two, /Stopped: make an infographic of NAT vs PAT\./);
+  assert.match(two, /Stopped: make a csv of the OSI layers\./);
+});
+
+test('P-62: only words that plainly say it stopped count', () => {
+  for (const t of ['ok, dropped it', '8 seconds and you already changed your mind? fine, I killed it', 'done, stopped', 'theek hai, rok diya', 'band kar diya', 'cancelled, no picture then', "I stopped the BGP picture, so it won't be sent.", "stopped, it's not coming", "I stopped it, so the bgp picture won't come.", 'I stopped the infographic. The OSI csv is still on its way.', 'I stopped the infographic, only the csv is coming']) assert.ok(saysStopped(t), t);
+  for (const t of ['ok', 'fine', '👍', '', 'got it', "couldn't stop it, it's not stopped", 'nahi roka', "not stopped yet, so it won't come today", 'nothing was stopped', 'I stopped the csv but not the picture', "it can't be stopped, so it will come", 'want me to have it cancelled?', 'udaipur it is, drawing that now']) assert.ok(!saysStopped(t), t);
+  for (const t of ['stopped it, nothing else is coming', 'stopped the BGP one, tell me if you want it later', 'stopping it now, no picture will come', 'okay, no BGP picture then', 'scrapping the picture', 'I pulled the bgp picture', "picture's off, csv's yours", 'stopped. want it later?']) assert.ok(saysStopped(t), t);
+  for (const t of ["couldn't stop it in time", 'too late, the picture is already sent', 'should I stop the picture?', 'tell me if you want it stopped', 'nothing was stopped, no picture was running', "the picture's still being drawn", 'here is your csv', "csv's out, enjoy"]) assert.ok(!saysStopped(t), t);
+});
+
+/** A job whose picture is drawn at once and waits at `door`; his next line is answered by `side`. */
+async function lateStop(line: string, side: (call: ToolCall) => Promise<string>, o: { sideMs?: number; slowSend?: number; stopAfterSent?: boolean } = {}) {
+  const store = new Store(':memory:');
+  const brain = new FakeBrain();
+  brain.delayMs = 1;
+  const hands = new FakeHands();
+  const log: string[] = [];
+  const channel = Object.assign(new Channel(), {
+    sendPhoto: async () => (log.push('photo'), 'p'),
+    remove: async (_to: string, id: string) => void log.push(`remove ${id}`),
+  });
+  const send = channel.send.bind(channel);
+  channel.send = async (m) => {
+    if (o.slowSend && log.some((x) => x.startsWith('text 1:30'))) await new Promise((r) => setTimeout(r, o.slowSend));
+    log.push(`text ${m.text}`);
+    return send(m);
+  };
+  const app = new App(store, brain, channel, () => T0, { timeZone: TZ, feel: LIVE, hands, friend: new Friend(store, TZ, () => T0), picture: async () => new Uint8Array(400).fill(7), liveStatus: { holdMs: 0, gapMs: 5 } });
+  await app.start();
+  const code = app.gate.newPairingCode();
+  await app.enqueue(msg(OWNER, '/start'));
+  await app.enqueue(msg(OWNER, code));
+  const from = channel.sent.length;
+  let open = () => {};
+  const door = new Promise<void>((r) => (open = r));
+  let end = () => {};
+  const over = new Promise<void>((r) => (end = r));
+  let up = false;
+  hands.steps.push(async (call) => {
+    up = true;
+    await door;
+    await call('send_picture', { html: '<b>x</b>', caption: 'NAT vs PAT' });
+    await over;
+    return 'there it is';
+  });
+  hands.steps.push(async (call) => (await new Promise((r) => setTimeout(r, o.sideMs ?? 120)), await side(call)));
+  const job = app.enqueue(say('make me an infographic of NAT vs PAT'));
+  while (!up) await new Promise((r) => setTimeout(r, 2));
+  if (o.stopAfterSent) {
+    open();
+    while (!log.includes('photo')) await new Promise((r) => setTimeout(r, 2));
+  }
+  const second = app.enqueue(say(line));
+  await new Promise((r) => setTimeout(r, 20));
+  open(); // the picture is finished while his line is being read
+  await second;
+  const atAnswer = log.includes('photo');
+  end();
+  await job;
+  await app.idle();
+  return { log, atAnswer, texts: channel.sent.slice(from).map((m) => m.text), edits: channel.edits?.map((e) => e.text) ?? [], audit: store.auditTail(80).map((x) => x.detail) };
+}
+
+test('P-63: a picture that is finished while "stop that" is being read does not go out, and he is told once', async () => {
+  const r = await lateStop('stop that, not needed', async (call) => (await call('stop_job', {}), 'ok, dropped it'));
+  assert.ok(!r.log.includes('photo'), r.log.join());
+  assert.deepEqual(r.texts.filter((t) => !/drawing|typing/i.test(t)), ['ok, dropped it']);
+  assert.ok(!r.edits.includes('Stopped.'), 'the status line does not say it a second time');
+  assert.ok(r.audit.some((a) => /waited \d+ ms for his newer line, which stopped it/.test(a)), r.audit.join('\n'));
+});
+
+test('P-64: a line that is no stop is answered first, then the picture goes out, once', async () => {
+  const r = await lateStop('what time is it in Toronto', async () => '1:30 am there');
+  assert.equal(r.log.filter((x) => x === 'photo').length, 1);
+  assert.ok(r.texts.includes('1:30 am there'));
+});
+
+test('P-64b: the picture waits for the last bubble of that answer (his PC, 26 Dec: "the csv is still coming" stood under the csv)', async () => {
+  const r = await lateStop('what time is it in Toronto', async () => "1:30 am there, so don't call them now\n\nyour picture is still coming", { slowSend: 200 });
+  const said = r.log.filter((x) => /^text .*(?:1:30|still coming)/s.test(x));
+  assert.equal(said.length, 2, r.log.join(' / '));
+  assert.ok(r.log.indexOf('photo') > r.log.indexOf(said[1]!), r.log.join(' / '));
+});
+
+test('P-65: a stop that comes after the picture is out is never called a stop', async () => {
+  let told = '';
+  const r = await lateStop('stop that, not needed', async (call) => ((told = await call('stop_job', {})), 'too late, it had just gone out'), { stopAfterSent: true });
+  assert.match(told, /Already out in the chat, too late to stop: the picture\./);
+  assert.equal(r.log.filter((x) => x === 'photo').length, 1);
+  assert.deepEqual(r.texts.filter((t) => /stop|late|dropped/i.test(t)), ['too late, it had just gone out']);
+  const quiet = await lateStop('stop that, not needed', async (call) => (await call('stop_job', {}), ''), { stopAfterSent: true });
+  assert.ok(quiet.texts.includes('Already sent: the picture. Nothing more comes.'), 'with no words of its own the app says it');
+});
+
+test('P-66: he asked for two things and stops the second: the first is named as sent, and it is not called too late; a send that failed does not count as sent', async () => {
+  for (const fails of [false, true]) {
+    const store = new Store(':memory:');
+    const brain = new FakeBrain();
+    brain.delayMs = 1;
+    const hands = new FakeHands();
+    const channel = Object.assign(new Channel(), {
+      sendFile: async () => {
+        if (fails) throw new Error('telegram sendDocument failed');
+        return 'f';
+      },
+    });
+    const app = new App(store, brain, channel, () => T0, { timeZone: TZ, feel: LIVE, hands, friend: new Friend(store, TZ, () => T0) });
+    await app.start();
+    const code = app.gate.newPairingCode();
+    await app.enqueue(msg(OWNER, '/start'));
+    await app.enqueue(msg(OWNER, code));
+    let open = () => {};
+    const door = new Promise<void>((r) => (open = r));
+    let out = false;
+    hands.steps.push(async (call) => {
+      await call('send_file', { name: 'osi-layers.csv', content: 'a,b' }).catch(() => undefined);
+      out = true;
+      await door;
+      return 'done';
+    });
+    let told = '';
+    hands.steps.push(async (call) => ((told = await call('stop_job', {})), fails ? 'ok, dropped it' : ''));
+    const job = app.enqueue(say('make a csv of the OSI layers and an infographic of BGP'));
+    while (!out) await new Promise((r) => setTimeout(r, 2));
+    await app.enqueue(say('stop the infographic'));
+    open();
+    await job;
+    await app.idle();
+    const texts = channel.sent.map((m) => m.text);
+    if (fails) assert.match(told, /^Stopped, it sends nothing more/);
+    else {
+      assert.match(told, /csv of the OSI layers and an infographic of BGP.*too late to stop: osi-layers\.csv\..*that this part is stopped/s);
+      assert.ok(texts.includes('Already sent: osi-layers.csv. Nothing more comes.'), texts.join('|'));
+    }
+  }
+});
+
+test('P-67: a drawing cut off by his stop is not logged as an error', async () => {
+  const store = new Store(':memory:');
+  const brain = new FakeBrain();
+  brain.delayMs = 1;
+  const hands = new FakeHands();
+  const channel = Object.assign(new Channel(), { sendPhoto: async () => 'p' });
+  let drawing = false;
+  const picture = (_html: string, _w?: number, _h?: number, signal?: AbortSignal): Promise<Uint8Array> =>
+    new Promise((_, no) => {
+      drawing = true;
+      signal?.addEventListener('abort', () => no(new Error('stopped')), { once: true });
+    });
+  const app = new App(store, brain, channel, () => T0, { timeZone: TZ, feel: LIVE, hands, friend: new Friend(store, TZ, () => T0), picture });
+  await app.start();
+  const code = app.gate.newPairingCode();
+  await app.enqueue(msg(OWNER, '/start'));
+  await app.enqueue(msg(OWNER, code));
+  let said = '';
+  hands.steps.push(async (call) => {
+    await call('send_picture', { html: '<b>x</b>' }).catch((e) => (said = String(e)));
+    return '';
+  });
+  hands.steps.push(async (call) => (await call('stop_job', {}), 'ok, dropped it'));
+  const job = app.enqueue(say('make me an infographic of NAT vs PAT'));
+  while (!drawing) await new Promise((r) => setTimeout(r, 2));
+  await app.enqueue(say('stop that, not needed'));
+  await job;
+  await app.idle();
+  assert.match(said, /He stopped this/);
+  assert.deepEqual(store.auditTail(80).map((x) => x.detail).filter((d) => d.startsWith('picture:')), []);
+});
+
+test('P-68: work he stops while another answer is being made is not called still going on in that answer', async () => {
+  const { app, hands, channel } = await paired();
+  const files: string[] = [];
+  Object.assign(channel, { sendFile: async (_to: string, name: string) => (files.push(name), 'f') });
+  let end = () => {};
+  const long = new Promise<void>((r) => (end = r));
+  let go = () => {};
+  const door = new Promise<void>((r) => (go = r));
+  let up = 0;
+  const told: string[] = [];
+  hands.steps.push(async () => (up++, await long, ''));
+  hands.steps.push(async (call) => {
+    up++;
+    await door;
+    told.push(await call('send_file', { name: 'a.csv', content: 'a,b\n1,2' }));
+    told.push(await call('send_file', { name: 'b.csv', content: 'a,b\n1,2' }));
+    return "there you go\nBGP picture's still being drawn";
+  });
+  hands.steps.push(async (call) => (await call('stop_job', { n: 1 }), 'ok, dropped it'));
+  const one = app.enqueue(say('make me an infographic of BGP states'));
+  while (up < 1) await new Promise((r) => setTimeout(r, 2));
+  const two = app.enqueue(say('also a csv of the 7 OSI layers'));
+  while (up < 2) await new Promise((r) => setTimeout(r, 2));
+  await app.enqueue(say('stop the infographic'));
+  go();
+  end();
+  await Promise.all([one, two]);
+  await app.idle();
+  assert.deepEqual(files, ['a.csv', 'b.csv']);
+  assert.match(told[0]!, /Stopped on his word since this run began, nothing comes from it: "make me an infographic of BGP states"/);
+  assert.doesNotMatch(told[1]!, /Stopped on his word/, 'said once');
+  assert.ok(channel.sent.some((m) => m.text === 'there you go'), 'the words that were no longer true are left out');
+  assert.ok(!channel.sent.some((m) => /still being drawn/.test(m.text)));
+});
+
+test('P-68b: only words about work still going on are left out', () => {
+  assert.equal(withoutStillGoing("here's the csv. BGP picture's still being drawn"), "here's the csv.");
+  assert.equal(withoutStillGoing('ye raha csv\nBGP picture abhi ban rahi hai'), 'ye raha csv');
+  assert.equal(withoutStillGoing("my first csv had broken columns, the second one's the good one\nBGP picture's still being drawn"), "my first csv had broken columns, the second one's the good one");
+  assert.equal(withoutStillGoing("csv's done, BGP picture's still being drawn"), "csv's done");
+  assert.equal(withoutStillGoing("csv's done, BGP picture's still being drawn. enjoy"), "csv's done enjoy");
+  assert.equal(withoutStillGoing("there's your csv. the BGP one's still cooking, it'll land on its own"), "there's your csv.");
+  assert.equal(withoutStillGoing("there's your csv. BGP picture's still being drawn. It'll show up here on its own. enjoy"), "there's your csv. enjoy");
+  assert.equal(withoutStillGoing("BGP picture's still being drawn.\nIt'll show up here on its own.", true), '');
+  assert.equal(withoutStillGoing("BGP picture's still being drawn. It'll show up here on its own."), "BGP picture's still being drawn. It'll show up here on its own.");
+  assert.equal(withoutStillGoing("it'll come in handy\n\nenjoy"), "it'll come in handy\n\nenjoy");
+  for (const t of ['stop the infographic', 'stop that, not needed', "don't need the picture", 'rok do']) assert.ok(looksLikeStop(t), t);
+  for (const t of ['also a csv of the 7 osi layers', 'ok thanks']) assert.ok(!looksLikeStop(t), t);
+  assert.equal(withoutStillGoing("BGP picture's still coming but here's the csv"), "here's the csv");
+  for (const t of ['ipv4 is still running most of the net\nhere you go', "the bug in OSPF is still going strong. here's the csv", 'talks are still going on in Geneva, says Reuters\nno deal yet', 'BGP is still running on it. here is the csv']) assert.equal(withoutStillGoing(t), t);
+  for (const t of ['still working on the deck?', "you're still going with chai", 'still raining there', "it's still being drawn", 'a\n\nb']) assert.equal(withoutStillGoing(t), t);
+});
+
+test('P-69: a csv whose rows do not line up is not sent; the corrected one is, and an uneven one that is meant goes out the second time', async () => {
+  for (const [first, second, sent] of [
+    ['Layer,What\n6,Encoding, encryption', 'Layer,What\n6,"Encoding, encryption"', ['Layer,What\n6,"Encoding, encryption"']],
+    ['a,b\n1,2,3', 'a,b\n1,2,3', ['a,b\n1,2,3']],
+    ['a,b\n1,2', undefined, ['a,b\n1,2']],
+  ] as const) {
+    const { app, hands, channel } = await paired();
+    const out: string[] = [];
+    Object.assign(channel, { sendFile: async (_to: string, _name: string, data: Uint8Array) => (out.push(new TextDecoder().decode(data)), 'f') });
+    let why = '';
+    hands.steps.push(async (call) => {
+      await call('send_file', { name: 'osi.csv', content: first }).catch((e) => (why = String(e)));
+      if (second) await call('send_file', { name: 'osi.csv', content: second });
+      return '';
+    });
+    await app.enqueue(say('make me a csv'));
+    await app.idle();
+    assert.deepEqual(out, [...sent]);
+    if (second) assert.match(why, /row 2 of this csv has 3 cells and its first row has 2/);
+  }
+  assert.equal(unevenRow('a,b\r\n"x ""y"", z",2\r\n\r\n"two\nlines",3\r\n'), undefined, 'quotes, line ends in a cell, empty lines');
+  assert.equal(unevenRow('Title only\na,b'), undefined);
+  assert.equal(unevenRow('a;b\n1;2,5'), undefined);
+  assert.deepEqual(unevenRow('a,b,c\n1,2,\n1,2'), { row: 3, cells: 2, head: 3 });
+});
+
+test('P-70: with no work going on, the run is told so, for a "stop" that has nothing to stop', async () => {
+  const { app, hands } = await paired();
+  const notes: string[] = [];
+  const run = hands.run.bind(hands);
+  hands.run = async (h, o) => (notes.push(o.note ?? ''), await run(h, o));
+  await app.enqueue(say('stop'));
+  await app.idle();
+  assert.match(notes[0]!, /No work of yours for him is going on now\./);
+});
+
+test('P-71: "10 pm, not 9" says 10 pm, so the time is not added under it', () => {
+  const at = new Date('2026-12-26T16:30:00Z');
+  const now = new Date('2026-12-26T07:09:31Z');
+  for (const t of ["I set it for 10 pm, not 9. I'll remind you to call the bank then.", '10 pm (not 9 pm)', '10 pm not 9 pm']) assert.ok(saysTime(t, at, TZ, now), t);
+  for (const t of ['9 pm, not 10', '9 pm, not 10 pm', 'not 10 pm', '11 pm, not 9', 'done, 10 pm. not 10']) assert.ok(!saysTime(t, at, TZ, now), t);
 });

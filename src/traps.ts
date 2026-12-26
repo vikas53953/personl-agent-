@@ -25,6 +25,11 @@ export const TRAP_LIMITS = {
   freshMs: 3 * 60_000,
   /** Reads failing for this long while armed and its market open: the trap is blind. */
   blindMs: 5 * 60_000,
+  /**
+   * With no look at the seconds for longer than this (the PC slept, or only the plain price came through), what was traded
+   * meanwhile is not looked up: it would be old news. Under the 1,000 seconds one read of the feed can hold.
+   */
+  lookBackMs: 15 * 60_000,
   /** Spent traps are kept this long, for the daily summary. */
   keepMs: 7 * 86_400_000,
 } as const;
@@ -47,6 +52,12 @@ export interface Trap {
   /** The last usable quote. */
   lastPrice?: number;
   lastAt?: number;
+  /** Up to which second the trades between two reads have been looked at, by the EXCHANGE's clock. Only for feeds that give them. */
+  seen?: number;
+  /** Where `seen` started: the exchange's second at which the alert was armed. For reading back in a test run. */
+  armedFrom?: number;
+  /** When `seen` was last moved, by the app's clock. */
+  seenAt?: number;
   /** When checking last worked, by the app's clock. */
   lastOkAt?: number;
   /** Since when every read has failed, by the app's clock. Unset while reads work. */
@@ -59,12 +70,14 @@ export interface Quote {
   price: number;
   /** When the exchange or feed says this price was true. */
   at: Date;
+  /** Where the feed has it: the highest and lowest trade of each second since `since` (only the newest second without it), oldest first, by the exchange's clock. */
+  recent?: { at: number; high: number; low: number }[];
 }
 
 export interface PriceFeed {
   name: string;
   /** Throws when the symbol is unknown or the feed cannot be read. */
-  quote(symbol: string, signal?: AbortSignal): Promise<Quote>;
+  quote(symbol: string, signal?: AbortSignal, since?: number): Promise<Quote>;
   /** False while this symbol's market is shut: it is then not asked for at all, and its trap is not called blind. */
   open?(symbol: string, at: Date): boolean;
 }
@@ -127,7 +140,7 @@ export class Traps {
     return this.armed().filter((x) => !this.feed || (x.failSince !== undefined && t - x.failSince > TRAP_LIMITS.blindMs));
   }
 
-  add(input: { symbol: string; level: number; side?: TrapSide; said: string; line: string }): AddResult {
+  add(input: { symbol: string; level: number; side?: TrapSide; said: string; line: string; seen?: number }): AddResult {
     const symbol = oneLine(input.symbol, TRAP_LIMITS.symbol);
     const said = oneLine(input.said, TRAP_LIMITS.said);
     const line = oneLine(input.line, TRAP_LIMITS.line);
@@ -141,6 +154,7 @@ export class Traps {
     this.store.setKv(SEQ, String(id));
     const trap: Trap = { id, symbol, level: input.level, said, line, created: this.now().getTime(), state: 'armed' };
     if (input.side) trap.side = input.side;
+    if (input.seen !== undefined) Object.assign(trap, { seen: input.seen, armedFrom: input.seen, seenAt: trap.created });
     all.push(trap);
     this.write(all);
     this.store.audit('job', `trap ${id} armed`);
@@ -180,10 +194,17 @@ export class Traps {
     const now = at.getTime();
     const symbols = [...new Set(before.map((t) => t.symbol))].filter((s) => feed.open?.(s, at) !== false);
     const quotes = new Map<string, Quote | undefined>();
+    const asked = new Set(before.map((t) => t.id));
+    const mark = (t: Trap): number | undefined => {
+      const gone = now - (t.seenAt ?? t.created);
+      // Below zero: the PC's clock was set back, so how long ago it was is not known.
+      return gone >= 0 && gone <= TRAP_LIMITS.lookBackMs ? t.seen : undefined;
+    };
     await Promise.all(
       symbols.map(async (symbol) => {
         try {
-          const q = await feed.quote(symbol, signal);
+          const marks = before.filter((t) => t.symbol === symbol).flatMap((t) => mark(t) ?? []);
+          const q = await feed.quote(symbol, signal, marks.length ? Math.min(...marks) : undefined);
           quotes.set(symbol, Number.isFinite(q.price) && q.price > 0 ? q : undefined);
         } catch {
           quotes.set(symbol, undefined);
@@ -194,7 +215,8 @@ export class Traps {
     const all = this.read();
     const alerts: TrapAlert[] = [];
     for (const t of all) {
-      if (t.state !== 'armed') continue;
+      // One set while this round was reading: the price in hand may be from before he asked. The next round has it.
+      if (t.state !== 'armed' || !asked.has(t.id)) continue;
       if (!quotes.has(t.symbol)) {
         // Market shut: nothing was asked, so nothing failed.
         delete t.failSince;
@@ -206,6 +228,13 @@ export class Traps {
         continue;
       }
       delete t.failSince;
+      // The mark only moves on what was really looked at: after a read without the seconds, the next one goes back to it.
+      const from = mark(t);
+      const newest = q.recent?.at(-1)?.at;
+      if (newest !== undefined) {
+        t.seen = from === undefined ? newest : Math.max(from, newest);
+        t.seenAt = now;
+      }
       t.lastOkAt = now;
       if (!t.side) {
         // "Breaks 24,000": the way is the one the price has to travel from where it stands now.
@@ -215,14 +244,21 @@ export class Traps {
         t.lastAt = q.at.getTime();
         continue;
       }
+      // What was traded between this read and the last one of this trap counts too: a spike that is over again before the next
+      // read did cross his level (25 Dec, real Bitcoin run: 49,583 against a level of 49,574 was missed). Never from before the
+      // mark, which starts at the read made when he asked, so nothing that happened before can fire it.
+      const between = from === undefined ? [] : (q.recent ?? []).filter((r) => r.at >= from);
+      const far = t.side === 'above' ? Math.max(q.price, ...between.map((r) => r.high)) : Math.min(q.price, ...between.map((r) => r.low));
       t.lastPrice = q.price;
       t.lastAt = q.at.getTime();
-      const hit = t.side === 'above' ? q.price >= t.level : q.price <= t.level;
-      if (!hit) continue;
+      const beyond = (p: number) => (t.side === 'above' ? p >= t.level : p <= t.level);
+      if (!beyond(far)) continue;
+      const still = beyond(q.price);
       t.state = 'fired';
       t.firedAt = now;
-      t.firedPrice = q.price;
-      alerts.push({ trap: { ...t }, text: `${t.line}\n${this.shown(t.symbol)} ${showPrice(q.price)}` });
+      t.firedPrice = still ? q.price : far;
+      // Over again by now: he is told both, so the alert does not read as if the price were still there.
+      alerts.push({ trap: { ...t }, text: `${t.line}\n${this.shown(t.symbol)} ${still ? showPrice(q.price) : `${showPrice(far)} (now ${showPrice(q.price)})`}` });
       this.store.audit('job', `trap ${t.id} fired`);
     }
     this.write(all.filter((t) => t.state === 'armed' || now - (t.firedAt ?? now) <= TRAP_LIMITS.keepMs));

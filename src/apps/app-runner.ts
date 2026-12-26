@@ -1,13 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { freemem, homedir, tmpdir } from 'node:os';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { freemem, homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from '../agent/find-claude.js';
 import { ClaudeProc, STREAM_ARGS, resultOf, type Spawn } from '../agent/claude-proc.js';
 import { HandsHost } from '../agent/hands-host.js';
 import { runnerEnv } from '../errand/runner.js';
-import { removeDir } from '../temp-sweep.js';
+import { removeDir, workDir } from '../temp-sweep.js';
 import { DENY, GATE_SERVER, GATE_TOOL_NAME } from './gate-mcp.js';
 import { appKey, appLabel } from './policy.js';
 
@@ -351,7 +351,7 @@ export function hisSetup(env: NodeJS.ProcessEnv = process.env): { servers: strin
  * slash commands, none of Claude Code's own tools. One process per task, and no saved session.
  */
 export class ClaudeAppRunner implements AppRunner {
-  private cwd = mkdtempSync(join(tmpdir(), 'agent-apps-'));
+  private cwd = workDir('agent-apps-');
   /** What was loaded beside his connectors at any earlier look, also before this start of the bot. Names only. */
   private extras = { servers: new Set<string>(), plugins: new Set<string>() };
   private host = new HandsHost();
