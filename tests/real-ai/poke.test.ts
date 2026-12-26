@@ -174,10 +174,10 @@ for (let run = 1; run <= RUNS; run++) {
     }
   });
 
-  test(`PK-4.${run}: lines from his 15 Dec recording: the voice is still his Sharp Friend (judge: none of the older faults), and a real question still gets a real answer`, { skip: SKIP, timeout: 600_000 }, async () => {
+  test(`PK-4.${run}: lines of the kind he sends: the voice is still his Sharp Friend (judge: none of the older faults), and a real question still gets a real answer`, { skip: SKIP, timeout: 600_000 }, async () => {
     const k = await pokeApp();
     try {
-      await k.say('hey dude');
+      await k.say('yo buddy');
       await k.say('dumb');
       const q = await k.say('how does a vpn actually hide my ip');
       const answer = k.texts(q.at).join(' ');
