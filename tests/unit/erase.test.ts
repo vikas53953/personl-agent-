@@ -157,7 +157,8 @@ test('ERASE-6: an erase that fails on disk changes nothing, and the app says tha
   const k = await paired();
   await upToErase(k);
   const before = traces(k).filter((r) => r.startsWith('memory')).length;
-  k.store.deleteRow = () => {
+  // The last step of it, so that everything before it has to be taken back.
+  k.store.eraseSideTexts = () => {
     throw new Error('disk full');
   };
   await turn(k, 'now erase it for good', [['erase', { n: 1, known: true }]], ERASE, 'done, erased');
@@ -667,4 +668,18 @@ test('ERASE-P: old and long answers that only share words with the matter stay, 
   for (const t of [...STAY, LONG.replace('Here', 'Again, here')]) assert.ok(rows.includes(JSON.stringify(t).slice(1, -1)), `erased: ${t.slice(0, 60)}`);
   assert.doesNotMatch(rows, /noted, 14 march|"14 march 2027"/);
   assert.doesNotMatch(said ?? '', /much like it/);
+});
+
+test('ERASE-R: in the talk, an answer that shares only the date with it stays at an erase; one on its own words goes (the checker, 26 Dec)', async () => {
+  const k = await paired();
+  await turn(k, 'remember that my car service is due on 14 march', [['remember', { fact: 'Car service is due on 14 March 2027.' }]], '[[REMEMBER {"fact":"Car service is due on 14 March 2027."}]]', 'noted, 14 march');
+  await turn(k, 'when is the match in delhi?', [], '', '14 march, 7 pm');
+  await turn(k, 'what is on my list?', [], '', '1. pay rent, 1 march');
+  await turn(k, 'chai?', [], '', 'yes, and book that car in');
+  await turn(k, 'when is my car service due?', [], '', '14 march 2027');
+  await turn(k, 'erase the car service thing for good', [['erase', { n: 1, known: true }]], '[[FORGET {"n":1,"erase":true}]]', 'erased');
+  const rows = everywhere(k.store).filter((r) => r.startsWith('messages')).join('\n');
+  assert.match(rows, /14 march, 7 pm/);
+  assert.match(rows, /1\. pay rent, 1 march/);
+  assert.doesNotMatch(rows, /noted, 14 march|"14 march 2027"|book that car/);
 });

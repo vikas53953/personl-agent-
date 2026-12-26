@@ -8,7 +8,7 @@ import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../s
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import { Friend } from '../../src/followups.js';
-import { recall } from '../../src/recall.js';
+import { recall, answersHolding, valueWords } from '../../src/recall.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
 const OWNER = '1001';
@@ -362,4 +362,28 @@ test('R4b: a follow-up question that names nothing goes with the one before it, 
   assert.ok(seen.some((t) => /14 march, i think/.test(t)) && seen.some((t) => /at 7 pm/.test(t)), 'the talk about the match stays');
   await tool(k, 'bring back that car thing', '[[FORGET {"away":1,"back":true}]]', 'bring_back', {}, "it's back");
   assert.ok(chat(k.store).some((t) => /is a sunday/.test(t)));
+});
+
+const about = (fact: string, talk: [string, ...string[]][], others: string[] = []): string[] => {
+  let id = 0;
+  const rows = talk.flatMap(([his, ...jigris]) => [{ id: ++id, role: 'user', text: his }, ...jigris.map((text) => ({ id: ++id, role: 'assistant', text }))]);
+  const out = new Set(answersHolding(rows, fact, others));
+  return rows.filter((r) => out.has(r.id)).map((r) => r.text);
+};
+test('R4c: which answers go with a note, and which stay (the checker, 26 Dec)', () => {
+  const WEDDING = "Sister's wedding is on 5 May in Jaipur.";
+  const CAR = 'Car service is due on 14 March 2027.';
+  assert.deepEqual(about(WEDDING, [["when is my sister's wedding?", '5 may'], ['chai or coffee?', 'chai']]), ['5 may']);
+  assert.deepEqual(about(WEDDING, [['when is the wedding?', 'fifth of may, a 5 may thing'], ['where is it?', 'jaipur']]), ['fifth of may, a 5 may thing', 'jaipur']);
+  assert.deepEqual(about(WEDDING, [["when is rohit's wedding in goa?", '5 june'], ['which market is open?', 'the fridge one, not on sunday']]), []);
+  assert.deepEqual(about('Thinking of leaving his job to join a friend\'s startup in Pune.', [['what did i say about my job?', 'that you may leave it for a startup']]), ['that you may leave it for a startup']);
+  assert.deepEqual(about('Salary is 40 lakh.', [['how much do i make?', '40 lakh'], ['what does a flat cost there?', '40 lakh for a small one']]), ['40 lakh']);
+  assert.deepEqual(about('Wife is Priya.', [['who am i married to?', 'Priya'], ['who is on call?', 'priya from the noc team, ask rohit']]), ['Priya']);
+  assert.deepEqual(about(CAR, [['when is the match in delhi?', '14 march, 7 pm'], ['what is on my list?', '1. pay rent, 1 march'], ['who fixes the card reader?', 'the service desk']]), []);
+  assert.deepEqual(about(CAR, [['remember that my car service is due on 14 march', 'noted, 14 march'], ['is it far off?', 'a bit over 2 months']]), ['noted, 14 march']);
+  // The same value of another note, and one from before he told this one, stay.
+  assert.deepEqual(about(CAR, [['my car service is due 14 march 2027', 'ok'], ['when does my passport expire?', 'march 2027']], ['Passport expires in March 2027.']), []);
+  assert.deepEqual(about(CAR, [['when does the contract end?', 'march 2027'], ['my car service is due 14 march 2027', 'ok']]), []);
+  for (const w of ['wedding', 'friend', 'marriage', 'money', 'market', 'deck', 'mark', 'fridge', 'junior', 'Sunita', 'may', 'sun', 'mar']) assert.deepEqual([...valueWords(`the ${w} thing`)], [], w);
+  assert.deepEqual([...valueWords('on 5 may, sun 14, 40 lakh, Sunday, december')].length, 8);
 });
