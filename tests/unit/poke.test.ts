@@ -10,7 +10,7 @@ import type { ToolCall } from '../../src/agent/hands-host.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { MAX_BUBBLES_POKE, bubbles, plain } from '../../src/bubbles.js';
 import { textOf } from '../../src/agent/steps.js';
-import { namesDay, saysTime, shortWhen, withoutPastDates } from '../../src/time.js';
+import { namesDay, saysTime, shortWhen, tellsReminder } from '../../src/time.js';
 import { Friend } from '../../src/followups.js';
 import { looksLikeStop, saysStopped, withoutStillGoing } from '../../src/stop-says.js';
 import { unevenRow } from '../../src/csv-look.js';
@@ -713,8 +713,9 @@ test('P-37c: a secret he asked to keep still shows its line, and a save with no 
   assert.ok(e.texts().some((t) => /Saved: /.test(t)), JSON.stringify(e.texts()));
 });
 
-test('P-38: the right time with a day named beside it gets "today, ..." from the app, not a stray time', async () => {
-  assert.deepEqual((await today('done, 10am this morning, tuesday')).texts(), ['done, 10am this morning, tuesday', 'today, 10:00 am']);
+test('P-38: the right time beside a wrong day gets "today, ..." from the app, not a stray time; beside the right day (15 Dec 2026 is a Tuesday) nothing', async () => {
+  assert.deepEqual((await today('done, 10am this morning, wednesday')).texts(), ['done, 10am this morning, wednesday', 'today, 10:00 am']);
+  assert.deepEqual((await today('done, 10am this morning, tuesday')).texts(), ['done, 10am this morning, tuesday']);
 });
 
 test('P-39: words, a block, words, a block is one answer: never more than 3 messages', () => {
@@ -779,7 +780,7 @@ test('P-42: "forget that" about a line that was never noted takes that line out 
 test('P-8c: the date on a receipt is not the day of the reminder; a day beside the time, tomorrow or a date to come still is', () => {
   const now = new Date('2026-12-25T06:00:00Z');
   const at = new Date('2026-12-25T13:30:00Z'); // 7 pm IST
-  const names = (t: string): boolean => namesDay(withoutPastDates(t, at, 'Asia/Kolkata', now));
+  const names = (t: string): boolean => !tellsReminder(t, { text: 'pick up the car', at, repeat: 'none' }, 'Asia/Kolkata', now);
   assert.equal(names("done, 7pm\nthat's the parking receipt, ₹340 from 22 dec. keep the photo handy"), false);
   for (const yes of ['done, 7pm on 22 dec', "done, 7pm\nthat's for tomorrow", 'done, 7pm\nfor 28 dec', 'done, 7pm\nfor 14 march']) assert.equal(names(yes), true, yes);
 });

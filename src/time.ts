@@ -104,7 +104,7 @@ export function shortWhen(at: Date, now: Date, tz: string): string {
 }
 
 /** M11: clock times written in digits: "12:04", "10am", "10 am", "10 baje", "22:00". */
-const CLOCK = /(?<![\d:.,/-])(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm|a\.m\.|p\.m\.)(?![a-z])|\s*(baje|vaje|o'?clock)(?![a-z]))?(?![\d:])/gi;
+const CLOCK = /(?<![\d:.,/-])(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm|a\.m\.|p\.m\.)(?![a-z])|\s*(baje|vaje|o'?clock)(?![a-z]))?(?!\d|:\d)/gi;
 const NOT = /\b(?:not|no|never|nahi|nahin|nai|cannot|can't|couldn't|won't|didn't)\b/i;
 /** Another line that takes the time back: it opens with a "no", or has one beside a number or a word of correction. */
 const NOT_FIRST = /^\W*(?:not|no|never|nahi|nahin|nai|cannot|can't|couldn't|won't|didn't)\b/i;
@@ -138,34 +138,7 @@ export function namesDay(text: string): boolean {
   return OTHER_DAY.test(text);
 }
 
-const NEAR_DAY = /\b(\d{1,2})(?:st|nd|rd|th)? (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/gi;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-
-/**
- * `text` without the dates that are the day of a thing and not of the reminder: a date of the last 60 days, in a line that does
- * not say the time ("done, 7pm" / "that's the parking receipt from 22 dec"). A reminder is never set for a day gone by.
- */
-export function withoutPastDates(text: string, at: Date, tz: string, now: Date): string {
-  const w = wall(now, tz);
-  const today = Date.UTC(w.y, w.mo - 1, w.d);
-  // "6.00%" and "$61.25" are amounts, not the 6th or the 25th.
-  return text
-    .replace(/[$₹€£]\s?\d[\d,]*\.\d+|\d[\d,]*\.\d+\s?%/g, ' ')
-    .split('\n')
-    .map((l) =>
-      saysTime(l, at, tz, now)
-        ? l
-        : l.replace(NEAR_DAY, (all, d: string, mon: string) => {
-            const m = MONTHS.indexOf(mon.toLowerCase());
-            const gone = [w.y, w.y - 1].some((y) => {
-              const days = (today - Date.UTC(y, m, Number(d))) / 86_400_000;
-              return days > 0 && days <= 60;
-            });
-            return gone ? '' : all;
-          }),
-    )
-    .join('\n');
-}
 
 /** The clock times written in digits in `text`. A bare number is not a time: it needs minutes, am/pm or "baje". */
 function clockTimes(text: string): { h: number; mi: number; half: 'am' | 'pm' | undefined; zero: boolean }[] {
@@ -223,59 +196,102 @@ export function saysTime(text: string, at: Date, tz: string, now?: Date): boolea
   return (f.h % 12) + (f.half === 'pm' ? 12 : 0) === w.h;
 }
 
-/** Opens a line that corrects or takes back what stands above it. */
-const CORRECTS = /^\W*(?:not|no|never|nahi+n?|wait|actually|sorry|oops|correction|scratch that|make (?:it|that)|couldn['’]t|can['’]t|cannot|didn['’]t|won['’]t|galat)\b/i;
-/** Words that may stand around a reminder's time without giving it to something else. */
-const AROUND_TIME =
-  /\b(?:done|set|setting|remind\w*|reminder|ping\w*|nudge\w*|yaad|alarm|buzz\w*|shout|call|moved|moving|shifted|pushed|changed|switched|bumped|updated|rescheduled|locked|booked|noted|sure|sorted|okay|cool|great|got|will|i['\u2019]?ll|you['\u2019]?ll|it['\u2019]?s|that['\u2019]?s|have|been|now|then|for|the|one|your|you|and|instead|tonight|today|aaj|raat|subah|shaam|baje|kar|diya|dunga|dungi|hai|theek|from|here|out|this|that|into|with|its|just|all)\b/giu;
-/** The line is the time and at most one word of its own: "11:55 pm it is", "moved to 11:55 pm", "done, 11:40 pm". "the match starts at 11:40 pm" is not. */
-function bareTime(line: string): boolean {
-  if (/\b(?:as of|since|until|till|by|after|before|starts?|opens?|closes?|begins?|ends?|kick\w*)\b[^.]*\d/i.test(line)) return false;
-  const left = line.replace(CLOCK, ' ').replace(AROUND_TIME, ' ').split(/[^\p{L}]+/u).filter((w) => w.length >= 3);
-  return left.length <= 1;
+/** What a reply has to tell of a reminder that was set. */
+export interface TellWhat {
+  text: string;
+  at: Date;
+  repeat: 'none' | 'daily' | 'weekdays' | 'weekly';
 }
-/** The line gives a price, a share or a rate: it is about the news beside the reminder. */
-const aboutFigures = (line: string): boolean => /[$\u20b9\u20ac\u00a3]\s?\d|\d\s?(?:%|percent\b|bps\b|k\b|bn\b|crore\b|lakh\b)/i.test(line);
 
-/** "wait, that's friday", "no, friday": a day and hardly a word more. "no rate change since 4 dec" is news and takes nothing back. */
-function dayTakenBack(line: string): boolean {
-  if (!namesDay(line) || /\b(?:since|as of|until|till)\b/i.test(line) || aboutFigures(line)) return false;
-  const left = line.replace(AROUND_TIME, ' ').split(/[^\p{L}]+/u).filter((w) => w.length >= 3 && !namesDay(w) && !/^(?:not|never|nahi+n?|wait|actually|sorry|oops|correction|scratch|make|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)$/i.test(w));
-  return left.length <= 1;
+const DAILY = /\b(?:every ?day|daily|each day|roz(?:ana)?|har (?:din|roz)|every (?:morning|evening|night|afternoon))\b/i;
+const WEEKDAYS = /\b(?:(?:every |each |on |all )?week ?days?|mon(?:day)?\s*(?:to|-|\u2013|through|till)\s*fri(?:day)?)\b/i;
+const DAY_NAME = '(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?';
+const WEEKLY = new RegExp(`\\b(?:every (?:single )?week|weekly|each week|har hafte|(?:every|each|har) ${DAY_NAME}|(?:mon|tues|wednes|thurs|fri|satur|sun)days)\\b`, 'i');
+const repeatIn = (text: string): TellWhat['repeat'] => (WEEKDAYS.test(text) ? 'weekdays' : DAILY.test(text) ? 'daily' : WEEKLY.test(text) ? 'weekly' : 'none');
+
+const WEEK = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const MONTH = 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec';
+const DATED = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${MONTH})[a-z]*\\b|\\b(${MONTH})[a-z]*\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?!\\s*(?::|am|pm))`, 'gi');
+const NEXT_DAY = /\b(?:tomorrow|tmrw|tmr|next day|agle din|kal)\b/gi;
+const NAMED_DAY = new RegExp(`\\b${DAY_NAME}s?\\b`, 'gi');
+
+/** Does `text` name the day of `at`? 'none' when it names no day, 'wrong' when any day it names is another one or can't be read. */
+function dayIn(text: string, at: Date, tz: string, now: Date): 'none' | 'right' | 'wrong' {
+  const a = wall(at, tz);
+  const weekday = WEEK[new Date(Date.UTC(a.y, a.mo - 1, a.d)).getUTCDay()]!;
+  let named = false;
+  let wrong = false;
+  const is = (ok: boolean): string => {
+    named = true;
+    wrong ||= !ok;
+    return ' ';
+  };
+  const rest = text
+    .replace(DATED, (_all, d1?: string, m1?: string, m2?: string, d2?: string) => is(Number(d1 ?? d2) === a.d && MONTHS.indexOf((m1 ?? m2)!.toLowerCase()) + 1 === a.mo))
+    .replace(NEXT_DAY, () => is(dayKey(at, tz) === dayKey(new Date(now.getTime() + 24 * 3600_000), tz)))
+    .replace(NAMED_DAY, (d: string) => is(d.toLowerCase().startsWith(weekday)));
+  if (wrong || namesDay(rest)) return 'wrong';
+  return named ? 'right' : 'none';
 }
-/** Opens a line that is still about the thing above it: "that's tomorrow", "it's for friday". */
-const GOES_ON = /^\W*(?:(?:and|so|but)\s+)?(?:it|that|this|which|woh|wo|ye|yeh)\b/i;
+
+/** Words that may stand around a reminder's time without giving it to something else: small words, and what is said of setting one. */
+const AROUND_TIME =
+  /\b(?:done|set|setting|remind\w*|ping\w*|nudge\w*|yaad|alarm|buzz\w*|shout|fires?|comes?|goes|moved?|moving|shift(?:ed)?|push(?:ed)?|chang(?:e|ed)|switch(?:ed)?|bump(?:ed)?|updated?|rescheduled|locked|booked|noted|sure|sorted|ok|okay|cool|great|got|will|would|i|you|he|it|we|ll|s|m|re|ve|d|have|has|been|be|is|are|now|then|though|too|so|but|for|the|a|an|at|on|to|of|one|your|me|my|and|or|instead|today|tonight|from|here|out|this|that|into|in|with|its|just|all|only|at|first|next|starting|every|each|single|day|days|daily|week|weeks|weekly|weekdays?|morning|evening|night|noon|afternoon|time|exactly|sharp|aaj|kal|roz|har|din|raat|subah|shaam|sham|baje|kar|ke|ka|ko|ki|pe|par|diya|di|dunga|dungi|hai|hu|hoon|theek|bas)\b/giu;
+/** What a bare correction or a denial opens with or holds. */
+const DENY = /\b(?:not|no|never|nahi+n?|can(?:no|['\u2019])?t|couldn['\u2019]?t|didn['\u2019]?t|won['\u2019]?t|wasn['\u2019]?t|isn['\u2019]?t|failed)\b/giu;
+const CORRECTING = /\b(?:did|do|does|go|goes|gone|went|through|work(?:ed|ing)?|able|yet|wait(?!\s+(?:for|till|until))|actually|sorry|oops|correction|scratch|make|meant|mean|galat|wrong|rather|hmm+|ah|oh|no|yes|yeah|haan)\b/giu;
+
+/** The words of `line` that belong to something else than a reminder's time and day. */
+function otherWords(line: string, also: readonly RegExp[] = []): string[] {
+  let left = line.replace(DATED, ' ').replace(CLOCK, ' ').replace(NEXT_DAY, ' ').replace(NAMED_DAY, ' ');
+  for (const words of [...also, AROUND_TIME]) left = left.replace(words, ' ');
+  return left.split(/[^\p{L}\p{N}]+/u).filter((w) => w !== '');
+}
+
+/** "from 10 pm to 11:55 pm", "11:55 pm instead of 10": the time it was before is not a second time. */
+const OLD_TIME = /\b(?:from|instead of)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?(?=\s|$|[,.)])/gi;
 
 /**
- * One line or sentence of the reply tells the reminder by itself: the right clock time (`saysTime`), no other day, and either the thing
- * it is for or nothing else that the time could belong to (`bareTime`). The other lines may be about anything, also with clock times and dates of their own ("btc is at $61.25k, up
- * since 9:15 am", "rbi meets 5 feb at 10 am"; real Telegram, 26 Dec: the time told twice beside a news answer). They count against it
- * only when they take it back: a correction, another time for the same thing, or another day for "it".
+ * Does the reply itself tell the reminder `r`? Then the app's own line with the time stays away. The checker's rule of 26 Dec, 6 pm: it
+ * replaces a rule that asked whether the lines beside it look like news, and news has no end of wordings.
+ *
+ * 1. ONE sentence tells it when it alone has the right clock time, the right day if that is not today, the right repeat if it repeats,
+ *    and names the thing, says it is set, or holds nothing else. With two reminders set (`others`) it must name the thing.
+ * 2. Then only another sentence about THIS reminder counts against it: one that names the thing with another time, day or repeat, or a
+ *    bare correction or denial, with no word left beside time, day, small words and words of setting ("that's for friday", "actually
+ *    11:55 pm", "couldn't set it"). Any other sentence belongs to something else, whatever times, days or figures it holds.
  */
-export function tellsReminder(text: string, what: string, at: Date, tz: string, now: Date): boolean {
-  const wordsOf = (t: string): string[] => t.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !/^(?:the|and|for|you|your|his|her|about|with|call|check|take|get)$/.test(w));
-  const mine = wordsOf(what);
-  const about = (t: string): boolean => wordsOf(t).some((w) => mine.includes(w));
-  const parts = text.split(/\n|(?<=[.!?])\s+/).filter((p) => p.trim() !== '');
-  const right = (p: string): boolean => saysTime(p, at, tz, now) && !namesDay(p);
-  return parts.some((p, i) => {
-    if (!right(p) || !(about(p) || /\b(?:done|set|remind\w*|ping|nudge|yaad|moved|pushed|shifted)\b/i.test(p) || bareTime(p))) return false;
-    return parts.every((o, j) => {
-      if (j === i) return true;
-      const clock = clockTimes(o).length > 0;
-      if (CORRECTS.test(o)) return !clock && !dayTakenBack(o) && !about(o) && !/\b(?:set|remind\w*|time|ping)\b/i.test(o);
-      if (about(o)) return !namesDay(o) && (!clock || saysTime(o, at, tz, now));
-      // "that's 75 bps of hikes since october" goes on about the news, "that's for friday" about the reminder.
-      if (GOES_ON.test(o)) return !dayTakenBack(o) && (!clock || saysTime(o, at, tz, now) || aboutFigures(o));
-      return true;
-    });
-  });
-}
+export function tellsReminder(text: string, r: TellWhat, tz: string, now: Date, others: readonly TellWhat[] = []): boolean {
+  const wordsOf = (t: string): string[] => t.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => [...w].length >= 3 && !/^(?:the|and|for|you|your|his|her|about|with|call|check|take|get|have|make|from|that|this)$/.test(w));
+  const theirs = new Set(others.flatMap((o) => wordsOf(o.text)));
+  const mine = wordsOf(r.text).filter((w) => !theirs.has(w));
+  const same = (a: string, b: string): boolean => a === b || (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)));
+  const about = (t: string): boolean => wordsOf(t).some((w) => mine.some((m) => same(w, m)));
+  const today = dayKey(r.at, tz) === dayKey(now, tz);
 
-const DAILY = /\b(?:every ?day|daily|each day|day after day|roz(?:ana)?|har (?:din|roz)|every (?:morning|evening|night|afternoon))\b/i;
+  const tells = (sentence: string): boolean => {
+    // "no worries" denies nothing.
+    const p = sentence.replace(/\bno (?:worries|problem|prob|stress|sweat|excuses|snooz\w*)\b/gi, ' ');
+    if (/\?\s*$/.test(p) || !saysTime(p, r.at, tz, now) || repeatIn(p) !== r.repeat) return false;
+    const day = r.repeat === 'daily' || r.repeat === 'weekdays' ? 'right' : dayIn(p, r.at, tz, now);
+    if (day === 'wrong' || (day === 'none' && (!today || r.repeat === 'weekly'))) return false;
+    if (about(p)) return true;
+    if (others.length > 0) return false;
+    if (/\b(?:done|set|remind\w*|ping|nudge|yaad|moved|pushed|shifted)\b/i.test(p)) return true;
+    return !/\b(?:as of|since|until|till|by|after|before)\b[^.]*\d/i.test(p) && otherWords(p).length <= 1 && !/\b(?:starts?|opens?|closes?|begins?|ends?|kick\w*)\b/i.test(p);
+  };
+  const saysOtherwise = (o: string): boolean => {
+    const clock = clockTimes(o).length > 0 && !saysTime(o, r.at, tz, now);
+    const repeats = repeatIn(o);
+    const day = r.repeat === 'none' || r.repeat === 'weekly' ? dayIn(o, r.at, tz, now) === 'wrong' : false;
+    const wrong = clock || day || (repeats !== 'none' && repeats !== r.repeat);
+    if (about(o)) return wrong;
+    if (otherWords(o, [DENY, CORRECTING]).length > 0) return false;
+    return wrong || (new RegExp(DENY.source, 'iu').test(o) && /\b(?:set|remind\w*|ping|work\w*|done)\b/i.test(o));
+  };
 
-/** One sentence of the reply says the right clock time and that it comes every day; no other line corrects it or gives it another time. */
-export function tellsDaily(text: string, at: Date, tz: string, now: Date): boolean {
-  const parts = text.split(/\n|(?<=[.!?])\s+/).filter((p) => p.trim() !== '');
-  return parts.some((p, i) => DAILY.test(p) && saysTime(p, at, tz, now) && parts.every((o, j) => j === i || (!CORRECTS.test(o) && (clockTimes(o).length === 0 || saysTime(o, at, tz, now) || aboutFigures(o)))));
+  const sentences = text.replace(OLD_TIME, ' ').split(/\n|(?<=[.!?])\s+/).filter((p) => p.trim() !== '');
+  // "tea at 5:45 pm and dinner at 9 pm": a sentence with more than one time is read clause by clause.
+  const parts = sentences.flatMap((p) => (clockTimes(p).length > 1 ? p.split(/[,;]\s+|\s+(?:and|aur|then|phir|&|\+)\s+/i).filter((c) => c.trim() !== '') : [p]));
+  return parts.some((p, i) => tells(p) && !parts.some((o, j) => j !== i && saysOtherwise(o)));
 }
