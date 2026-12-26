@@ -623,7 +623,9 @@ test('KEEP-1: a message that only asks about a note, or asks to leave it, puts n
 });
 
 test('KEEP-2: every real ask to forget is still carried out, also one in words the app does not know', async () => {
-  for (const t of ['forget that', 'forget it but do not erase it', 'is that saved? forget it', "don't keep that, delete it", 'is it possible to forget that?', 'can you forget that', 'if possible forget what i said', 'please drop that from your memory', 'woh baat bhool ja', 'pretend i never told you', 'scratch that', "don't remember that", 'forget it, do not remind me', 'did i say pune? forget that'])
+  for (const t of ['forget that', 'forget it but do not erase it', 'is that saved? forget it', "don't keep that, delete it", 'is it possible to forget that?', 'can you forget that', 'if possible forget what i said', 'please drop that from your memory', 'woh baat bhool ja', 'pretend i never told you', 'scratch that', "don't remember that", 'forget it, do not remind me', 'did i say pune? forget that',
+    // The checker, 26 Dec: a question and then an ask in other words; "na" here is "please do".
+    'is that saved? scratch that', 'is it stored? i dont want that', 'is that still saved? it should not be', 'did you forget it yet? do it now', 'hata na yaar', 'mita na bhai', 'delete na', 'hata do na'])
     {
       const k = await paired();
       noted(k, 'Sister lives in Pune.', 'my sister lives in pune');
