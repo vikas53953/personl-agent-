@@ -1,0 +1,30 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { tellsReminder } from '../../src/time.js';
+
+const tz = 'Asia/Kolkata';
+const now = new Date('2026-12-26T09:00:00Z'); // 2:30 pm
+const at = new Date('2026-12-26T18:10:00Z'); // 11:40 pm
+
+test('RT-1: a line that names the reminder and its right time is enough, whatever the other lines are about', () => {
+  for (const t of [
+    "oven at 11:40 pm, done\nbtc is at $61.25k, up since 9:15 am",
+    'oven at 11:40 pm, done\nrbi meets 5 feb at 10 am',
+    'rbi cut to 6.00% on 5 dec\nI\'ll remind you at 11:40 pm',
+    'done, 11:40 pm for the oven',
+    "oven at 11:40 pm, set.\ncouldn't find a second source for the rate",
+  ]) assert.ok(tellsReminder(t, 'check the oven', at, tz, now), t);
+});
+
+test('RT-2: wrong, denied or taken back: the app still says it', () => {
+  for (const t of [
+    'oven at 11:30 pm, done',
+    'btc is at $61.25k, up since 9:15 am',
+    'oven at 11:40 pm, done\nactually make it 11:50 pm',
+    "oven at 11:40 pm, done\nsorry, couldn't set the reminder",
+    'oven at 11:40 pm, done\nthat is for 5 feb',
+    'oven at 11:40 pm, done\nthe oven one goes at 10 am',
+    'oven tomorrow at 11:40 pm, done',
+    'the match starts at 11:40 pm',
+  ]) assert.ok(!tellsReminder(t, 'check the oven', at, tz, now), t);
+});

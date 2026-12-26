@@ -18,7 +18,7 @@ import { asksToKeep, awayCountNote, ERASED_KV, extractMemory, memoryList, memory
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { BRIEF_EMPTY, DEFAULT_BRIEF } from './scheduler.js';
-import { dayKey, formatWhen, localIso, namesDay, saysTime, shortWhen, wall, withoutPastDates } from './time.js';
+import { dayKey, formatWhen, localIso, namesDay, saysTime, shortWhen, tellsReminder, wall, withoutPastDates } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type HeldSignIn, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
 import { daysIn, eventsText, listEvents, parseDay, MAX_RANGE_DAYS, type Day } from './google/calendar.js';
@@ -4186,6 +4186,7 @@ export class App {
       }
       const plain = alone && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(now, this.tz);
       if (plain && saysTime(text, r.at, this.tz, now) && !namesDay(withoutPastDates(text, r.at, this.tz, now))) continue;
+      if (plain && tellsReminder(text, r.text, r.at, this.tz, now)) continue;
       const rest = line.slice(line.indexOf(formatWhen(r.at, this.tz)) + formatWhen(r.at, this.tz).length);
       // The reply named a day beside the right time ("9am this morning, thursday"): the app's line says the day too, so it reads as an answer and not a stray time.
       const when = plain && saysTime(text, r.at, this.tz, now) ? `today, ${shortWhen(r.at, now, this.tz)}` : shortWhen(r.at, now, this.tz);

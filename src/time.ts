@@ -222,3 +222,32 @@ export function saysTime(text: string, at: Date, tz: string, now?: Date): boolea
   if (f.h < 1 || f.h > 12) return false;
   return (f.h % 12) + (f.half === 'pm' ? 12 : 0) === w.h;
 }
+
+/** Opens a line that corrects or takes back what stands above it. */
+const CORRECTS = /^\W*(?:not|no|never|nahi+n?|wait|actually|sorry|oops|correction|scratch that|make (?:it|that)|couldn['’]t|can['’]t|cannot|didn['’]t|won['’]t|galat)\b/i;
+/** Opens a line that is still about the thing above it: "that's tomorrow", "it's for friday". */
+const GOES_ON = /^\W*(?:(?:and|so|but)\s+)?(?:it|that|this|which|woh|wo|ye|yeh)\b/i;
+
+/**
+ * One line or sentence of the reply tells the reminder by itself: the right clock time (`saysTime`), no other day, and the thing it is
+ * for, or that it is set. The other lines may be about anything, also with clock times and dates of their own ("btc is at $61.25k, up
+ * since 9:15 am", "rbi meets 5 feb at 10 am"; real Telegram, 26 Dec: the time told twice beside a news answer). They count against it
+ * only when they take it back: a correction, another time for the same thing, or another day for "it".
+ */
+export function tellsReminder(text: string, what: string, at: Date, tz: string, now: Date): boolean {
+  const wordsOf = (t: string): string[] => t.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !/^(?:the|and|for|you|your|his|her|about|with|call|check|take|get)$/.test(w));
+  const mine = wordsOf(what);
+  const about = (t: string): boolean => wordsOf(t).some((w) => mine.includes(w));
+  const parts = text.split(/\n|(?<=[.!?])\s+/).filter((p) => p.trim() !== '');
+  const right = (p: string): boolean => saysTime(p, at, tz, now) && !namesDay(p);
+  return parts.some((p, i) => {
+    if (!right(p) || !(about(p) || /\b(?:done|set|remind\w*|ping|nudge|yaad)\b/i.test(p))) return false;
+    return parts.every((o, j) => {
+      if (j === i) return true;
+      const clock = clockTimes(o).length > 0;
+      if (CORRECTS.test(o)) return !clock && !about(o) && !/\b(?:set|remind\w*|time|ping)\b/i.test(o);
+      if (about(o) || GOES_ON.test(o)) return !namesDay(o) && (!clock || saysTime(o, at, tz, now));
+      return true;
+    });
+  });
+}
