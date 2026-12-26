@@ -664,6 +664,29 @@ test('P-28h: with a status line on show, the finished answer goes out as a new m
   assert.ok(LONG.endsWith(last.text), 'the last thing sent is the answer');
 });
 
+test('P-28i: after /stop no preview is left behind: one on its way lands before "Stopped", and none follows it', async () => {
+  const k = await paired({ ...LIVE, liveWriting: true });
+  const order: string[] = [];
+  let onItsWay = () => {};
+  const begun = new Promise<void>((r) => (onItsWay = r));
+  k.channel.draft = async () => {
+    onItsWay();
+    await new Promise((r) => setTimeout(r, 200)); // a slow line to Telegram
+    order.push('preview');
+  };
+  const send = k.channel.send.bind(k.channel);
+  k.channel.send = async (m) => (order.push(m.text), send(m));
+  writes(k, LONG);
+  const run = k.app.enqueue(say('how does ospf elect the dr'));
+  await begun;
+  await k.app.enqueue(say('/stop'));
+  await run;
+  await new Promise((r) => setTimeout(r, 1200));
+  assert.equal(order.length, 2, JSON.stringify(order));
+  assert.equal(order[0], 'preview');
+  assert.match(order[1]!, /^Stopped/);
+});
+
 test('P-29: draftText and textOf', () => {
   assert.equal(draftText('hello\n[[REACT {"emoji":"👍"}]]\nthere'), 'hello\n\nthere');
   assert.equal(draftText('a [[REMEMBER {"fact":"x ]] y"}]] tail'), 'a');

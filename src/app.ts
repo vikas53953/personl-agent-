@@ -831,6 +831,8 @@ export class App {
   private readonly arrivedAt = new WeakMap<InboundMessage, number>();
   /** Bubbles: the replies going out in several messages now; /stop waits for them and cuts their pauses. */
   private bubblings = new Set<Promise<void>>();
+  /** Live writing: previews on their way to the chat app. /stop lets them land first, so its own message takes them away. */
+  private previewing = new Set<Promise<void>>();
   /** Counts the owner's messages as they arrive, so a reply going out in parts can tell that he wrote in between. */
   private ownerSeq = 0;
   /** Emoji picks still running, so /stop can end them. */
@@ -1112,6 +1114,7 @@ export class App {
       return this.approvals
         .stopAll()
         .then(() => Promise.all([...this.bubblings]))
+        .then(() => this.previewing.size > 0 ? Promise.race([Promise.all([...this.previewing]), new Promise<void>((go) => setTimeout(go, 1500).unref())]) : undefined)
         // An errand says itself that it stopped and that nothing was sent. With nothing else halted, "Stopped. Nothing is
         // running now." under it would say the same thing again.
         .then(() => (errandStopped ? errandStopped.then(() => (errandOnly ? undefined : this.send(m, stopped))) : this.send(m, stopped)))
@@ -4069,13 +4072,18 @@ export class App {
     let drafting: Promise<void> = Promise.resolve();
     const preview = (text: string): void => {
       drafting = drafting
-        .then(() => this.channel.draft!(m.senderId, draftId, text, m.channel))
-        .then((took) => {
+        .then(async () => {
+          // One that waited behind another is not sent any more once the run is over or he said stop.
+          if (stopped()) return;
+          const took = await this.channel.draft!(m.senderId, draftId, text, m.channel);
           if (took === false) return void drafts.not++;
           drafts.first ||= Date.now();
           drafts.sent++;
         })
         .catch(() => void drafts.not++);
+      const now = drafting;
+      this.previewing.add(now);
+      void now.then(() => this.previewing.delete(now));
     };
     const onDraft =
       this.feel.liveWriting && this.channel.draft && m.channel === 'telegram' && !fwd && !asksToEraseIt(meant)

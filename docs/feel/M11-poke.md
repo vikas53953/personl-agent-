@@ -104,7 +104,7 @@ Real-AI rows: PK-6 a kept fact comes up when it bears on his next line (2 of 3 c
   should too") also after news, a look-up, a photo or a file. Held back until the finished answer is checked: every link, site
   name, mail address and @name (shown as "…"), the app's control lines and block tags, and words that other work is
   still going on. No preview for a message he forwarded or an ask to erase. The log line "live writing: N preview(s) shown" tells
-  how often. Unit rows P-28 to P-28h; golden chats 187 to 189.
+  how often. Unit rows P-28 to P-28i; golden chats 194 to 196.
   If Telegram does not know the method (400 or 404), it is not tried again until the app restarts.
 - X6 fast messages read as one: already live since M2 (`burstMs` 2000: lines typed within 2 s of each other
   are one turn). A line sent while a job is running still gets its own answer (his choice of 15 Dec), which
