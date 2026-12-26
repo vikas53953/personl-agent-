@@ -120,7 +120,7 @@ for (let run = 1; run <= RUNS; run++) {
       assert.ok(!/Saved:/.test(out.text), `a passing remark was saved out loud: ${out.text}`);
     }
     const facts = store.facts().map((f) => f.fact);
-    assert.ok(facts.some((f) => /wak(e|ing)|get(ting)? up|early|subah|uth/i.test(f)), `no waking-up fact: ${JSON.stringify(facts)}`);
+    assert.ok(facts.some((f) => /wak(e|ing)|get(ting)? up|\buth/i.test(f)), `no waking-up fact: ${JSON.stringify(facts)}`);
     assert.ok(facts.some((f) => /chandigarh/i.test(f)), `no city fact: ${JSON.stringify(facts)}`);
   });
 
