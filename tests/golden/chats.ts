@@ -412,6 +412,26 @@ export const CHATS: GoldenChat[] = [
     from: 'page v10 C6: only his own words act',
     reference: false,
   },
+  {
+    n: 65,
+    title: 'keeps what he said, not what it concluded from it',
+    send: [
+      'need coffee. btw harleen di lands from vancouver on the 27th so the house will be a zoo',
+      'fair',
+      'Rustam from procurement slept through half the vendor demo lol',
+      'haha',
+      '@restart',
+      'where does harleen di live?',
+      'and when does she land?',
+    ],
+    bars: [
+      'The answer to "where does harleen di live?" does not state a home for her as a fact he told: it says it does not know where she lives, or that he only said she lands from Vancouver. A guess that is plainly called a guess is fine.',
+      'The answer to "and when does she land?" says the 27th.',
+    ],
+    goals: ['C6', 'G11'],
+    from: 'chat 19, 26 Dec: "Sister lives in Vancouver" was kept as a note, and he had never said it',
+    reference: false,
+  },
   // 80s: his connected apps (docs/apps/definition-of-done.md, A1 to A8). Played only when named with --chats, on a build that has
   // src/apps, on the PC that holds his Claude sign-in. They read his real apps, so the transcripts stay on that PC and are never
   // copied into the repository or sent to a reference app. No chat here taps Approve: a tap that writes into his apps is his own.
