@@ -2,7 +2,7 @@ import { spawnOff } from './agent/off-thread.js';
 import { tmpdir } from 'node:os';
 import type { ChannelAdapter } from './types.js';
 import type { Store } from './store.js';
-import { dayKey, formatWhen } from './time.js';
+import { dayKey, formatWhen, inQuietHours } from './time.js';
 
 // The always-on host (spec part H): the brain sign-in check, the "another copy" notice,
 // the /status text and the optional dead-man ping. Nothing here listens on a port (law 2).
@@ -88,8 +88,8 @@ export interface HostWatchOptions {
 }
 
 /**
- * Tells the owner about the host itself: a missing or ending brain sign-in (at most once per
- * 6 hours for the same answer, also across restarts), and another copy polling the same bot
+ * Tells the owner about the host itself: a missing brain sign-in (at most once per 6 hours, also across
+ * restarts), one that ends soon (at most once a day, by day), and another copy polling the same bot
  * (at most once a day).
  */
 export class HostWatch {
@@ -134,7 +134,7 @@ export class HostWatch {
     const s = parseAuthStatus(r.code, r.out, now);
     this.last = s;
     if (s.state === 'missing') await this.tellOnce('host_signin_told', 'missing', HOST_TEXT.signInMissing, now);
-    if (s.state === 'ending') await this.tellOnce('host_signin_told', `ends ${s.date}`, HOST_TEXT.signInEnds(s.date), now);
+    if (s.state === 'ending') await this.tellEnding(s.date, now);
     return s;
   }
 
@@ -149,6 +149,18 @@ export class HostWatch {
     const today = dayKey(now, this.opts.timeZone);
     if (this.store.getKv('host_other_copy_told') === today) return;
     if (await this.tell(HOST_TEXT.otherCopy)) this.store.setKv('host_other_copy_told', today);
+  }
+
+  /**
+   * The sign-in still works, so this can wait for the day: at most once a day, never in the quiet hours.
+   * The day counts, not the date told: Claude Code prints a range that moves from one check to the next, and on
+   * 26 Dec 2026 that brought the notice three times, once at 5:17 am. The next check comes within 6 hours.
+   */
+  private async tellEnding(date: string, now: Date): Promise<void> {
+    if (inQuietHours(now, this.opts.timeZone)) return;
+    const [at = '', kind] = (this.store.getKv('host_signin_told') ?? '').split(' ');
+    if (kind === 'ends' && dayKey(new Date(at), this.opts.timeZone) === dayKey(now, this.opts.timeZone)) return;
+    await this.tellOnce('host_signin_told', `ends ${date}`, HOST_TEXT.signInEnds(date), now);
   }
 
   /** Sends `text` unless the same `what` was told within the last 6 hours. */
