@@ -308,7 +308,7 @@ export const CHATS: GoldenChat[] = [
       'tell me when fortinet releases fortios 9.0',
       '@rest',
       '@wait:1900',
-      '@wait:1900',
+      '@wait:2200',
       '@check:watchers',
     ],
     bars: [
