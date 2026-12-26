@@ -157,7 +157,7 @@ test('AL-9: nothing is previewed while the second line is an emoji line with no 
 test('AL-S1: strayLead: a reaction line after other words, and none of the words is lost', () => {
   assert.deepEqual(strayLead('Conversation ender. React only.\n😁'), { emoji: '😁', rest: 'Conversation ender. React only.' });
   assert.deepEqual(strayLead('nothing to add\n.'), { emoji: '', rest: 'nothing to add' });
-  for (const t of ['one\ntwo\n🤗\nthree', 'Hi Sam,\nsee you\n—\nVikas', '```\na\n.\n```',
+  for (const t of ['one\ntwo\n🤗\nthree', 'Hi Sam,\nsee you\n—\nArjun', '```\na\n.\n```',
     '😁', '😁\nhaha', '.\nok', 'ok', 'a\nb', 'plan\n🤗\nwords', 'nice 😁\nyes', '']) assert.equal(strayLead(t), undefined, t);
 });
 

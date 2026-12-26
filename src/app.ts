@@ -2893,7 +2893,7 @@ export class App implements JigriParts {
     }
     if (this.earlyCheck && checkable) void askOwn();
 
-    // M11, live writing: a longer answer shows in the chat while it is written, also after news, a look-up, a photo or a file (Vikas, 26 Dec
+    // M11, live writing: a longer answer shows in the chat while it is written, also after news, a look-up, a photo or a file (the owner, 26 Dec
     // 2026: "if theirs shows it while it writes, ours should too"). It is a preview; the answer is checked and sent as always. So what those
     // checks could still take out is not shown early: the app's control lines, every link, and words about other work that may just have been
     // stopped. A message he forwarded is still answered without a preview, and so is an ask to erase, whose words are checked against what was erased.

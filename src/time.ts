@@ -158,7 +158,7 @@ function clockTimes(text: string): { h: number; mi: number; half: 'am' | 'pm' | 
  * - with am or pm it must be the right half of the day; without, the hour must be the 24 hour one
  *   ("10:00" is 10 in the morning, "22:00" is 10 at night; "10 baje" for a 10 pm reminder is not enough);
  * - the minutes match; no "not" or "no" stands in the line with the time, and no other line takes it back
- *   (25 Dec, real chat: "sleep, not one last scroll" on the next line says nothing about the time);
+ *   (25 Dec, real chat: "bed, not one more episode" on the next line says nothing about the time);
  * - no word beside it moves it ("saade 5 baje", "10 min before 5:00").
  * Words alone ("in five minutes") do not count.
  * With `now`, a time without am or pm also counts when `at` is the next time a clock shows it, less than 12 hours away:
