@@ -609,3 +609,20 @@ test('BACK-2: "erase it for good" and "forget it" are told apart by his words', 
   for (const t of ['forget that, i should not have said it', "don't forget the milk", 'woh baat bhool ja']) assert.equal(erasesFor(t), 'none', t);
   assert.equal(erasesFor('forget the offsite, and erase the job thing for good'), 'some');
 });
+
+test('ERASE-Q: his bare question about it is no copy left; one that says the matter is told (real Telegram, 26 Dec)', async () => {
+  const NOTED = 'Car service is due on 14 March 2027.';
+  for (const [question, told] of [
+    ['when is my car service due?', false],
+    ['so what all is due on 14 march?', true],
+    ['is my car service due before the trip?', true],
+    ['what if the car service on 14 march slips?', true],
+  ] as const) {
+    const k = await paired();
+    await turn(k, 'remember that my car service is due on 14 march', [['remember', { fact: NOTED }]], `[[REMEMBER ${JSON.stringify({ fact: NOTED })}]]`, 'noted, 14 march');
+    await turn(k, question, [], '', 'hmm');
+    const [said] = await turn(k, 'erase the car service thing for good', [['erase', { n: 1, known: true }]], '[[FORGET {"n":1,"erase":true}]]', 'erased');
+    assert.equal(k.store.facts().length, 0);
+    assert.equal(k.channel.sent.some((m) => /much like it is still in/.test(m.text)) || /much like it/.test(said ?? ''), told, question);
+  }
+});
