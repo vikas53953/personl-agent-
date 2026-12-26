@@ -33,7 +33,7 @@ test('OS-3: the reader still gives up to three sources with their dates, so one 
 });
 
 test('OS-4: the app logs how many searches one call asked for, in fixed words', () => {
-  const src = readFileSync(join(process.cwd(), 'src', 'app.ts'), 'utf8');
+  const src = readFileSync(join(process.cwd(), 'src', 'hands', 'tools', 'web-search.ts'), 'utf8');
   assert.match(src, /hands: web_search asked for \$\{queries\.length\} search/);
 });
 
