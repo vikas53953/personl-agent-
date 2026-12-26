@@ -1,4 +1,4 @@
-import { officeText } from './office.js';
+import { readOffice } from './office.js';
 import type { Attachment, InboundFile, InboundMessage } from './types.js';
 
 /**
@@ -36,7 +36,9 @@ export const MEDIA_TEXT = {
   /** His caption asked to keep something and the reply that read his words alone could not do it. */
   captionOff: 'Not saved: I can keep what your words say, not what is inside the photo or file. Tell me in words what to keep.',
   /** The old formats (.doc, .xls, .ppt), OpenDocument, and a file locked with a password: he is told plainly what to do instead. */
-  office: "I can't open that one. It's an older format, or it has a password. Save it as .docx, .xlsx, .pptx or PDF without a password and send it again.",
+  office: "I can't open that one. It's an older format, damaged, or has a password. Save it as .docx, .xlsx, .pptx or PDF without a password and send it again.",
+  /** Reading it took too long or too much memory. */
+  officeSlow: "I couldn't get through that file. Save it as a PDF and send it again.",
   apiBrain: 'I can read photos and files only when I run on Claude Code. Please type what it says.',
 } as const;
 
@@ -229,7 +231,8 @@ export async function load(
     if (bytes.length > max) return { refuse: MEDIA_TEXT.tooBig };
     if (bytes.length === 0) return { refuse: MEDIA_TEXT.wrongType };
     if (f.kind === 'office') {
-      const read = officeText(bytes);
+      const read = await readOffice(bytes, signal);
+      if (read === 'slow') return { refuse: MEDIA_TEXT.officeSlow };
       if (!read) return { refuse: MEDIA_TEXT.office };
       out.push({ kind: 'text', mediaType: 'text/plain', ...(f.name === undefined ? {} : { name: f.name }), office: read.kind, bytes: new TextEncoder().encode(read.text) });
       continue;

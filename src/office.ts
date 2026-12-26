@@ -1,3 +1,4 @@
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { constants, inflateRawSync } from 'node:zlib';
 
 /**
@@ -100,11 +101,38 @@ interface Tag {
 
 /** Walks the tags and the words of an XML part in order. `on` gives false to stop. No entity of the file's own is ever expanded. */
 function walk(xml: string, on: (tag: Tag | undefined, words: string) => boolean | void): void {
-  const re = /<(\/?)(?:[\w.-]+:)?([\w.-]+)((?:[^<>"']|"[^"]*"|'[^']*')*?)(\/?)>|<!--[\s\S]*?-->|<[?!][^>]*>|([^<]+)/g;
-  for (let m = re.exec(xml); m; m = re.exec(xml)) {
-    if (m[5] !== undefined) {
-      if (on(undefined, m[5]) === false) return;
-    } else if (m[2] !== undefined && on({ name: m[2], open: m[1] === '', close: m[1] === '/' || m[4] === '/', attrs: m[3] ?? '' }, '') === false) return;
+  for (let i = 0; i < xml.length; ) {
+    if (xml[i] !== '<') {
+      const next = xml.indexOf('<', i);
+      const to = next < 0 ? xml.length : next;
+      if (on(undefined, xml.slice(i, to)) === false) return;
+      i = to;
+      continue;
+    }
+    const c = xml[i + 1];
+    if (c === '!' || c === '?') {
+      const mark = xml.startsWith('<!--', i) ? '-->' : '>';
+      const to = xml.indexOf(mark, i + 2);
+      if (to < 0) return;
+      i = to + mark.length;
+      continue;
+    }
+    // To the '>' that is not inside quotes.
+    let to = i + 1;
+    for (let quote = ''; to < xml.length; to++) {
+      const ch = xml[to]!;
+      if (quote) quote = ch === quote ? '' : quote;
+      else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === '>') break;
+    }
+    if (to >= xml.length) return;
+    const ending = c === '/';
+    const self = xml[to - 1] === '/';
+    const inside = xml.slice(i + (ending ? 2 : 1), self ? to - 1 : to);
+    i = to + 1;
+    const space = inside.search(/\s/);
+    const full = space < 0 ? inside : inside.slice(0, space);
+    if (on({ name: full.slice(full.indexOf(':') + 1), open: !ending, close: ending || self, attrs: space < 0 ? '' : inside.slice(space) }, '') === false) return;
   }
 }
 
@@ -158,6 +186,7 @@ function flow(xml: string, page: Page): void {
   /** Inside a part that is there twice (a text box for older programs) or that was moved away. */
   let skip = 0;
   let number = false;
+  let hidden = false;
   const end = (): void => {
     if (depth > 0) cell += (cell && line.trim() ? ' / ' : '') + line.trim();
     else page.add((bullet && line.trim() ? '- ' : '') + line);
@@ -166,7 +195,7 @@ function flow(xml: string, page: Page): void {
   };
   walk(xml, (tag, text) => {
     if (!tag) {
-      if (words && skip === 0 && !number) line += unescape(text);
+      if (words && skip === 0 && !number) line += hidden ? `[hidden: ${unescape(text)}]` : unescape(text);
       return !page.full;
     }
     const { name, open, close } = tag;
@@ -175,6 +204,8 @@ function flow(xml: string, page: Page): void {
     if (name === 'fld') number = open && !close && attr(tag.attrs, 'type') === 'slidenum';
     if (skip > 0) return !page.full;
     if (name === 't') words = open && !close;
+    else if (name === 'r' && open) hidden = false;
+    else if (name === 'vanish' && open) hidden = !/^(?:0|false|off)$/.test(attr(tag.attrs, 'w:val') ?? '');
     else if (name === 'tab' && open && /^\s*$/.test(tag.attrs)) line += '\t';
     else if ((name === 'br' || name === 'cr') && open) line += depth > 0 ? ' ' : '\n';
     else if (name === 'numPr' && open) bullet = true;
@@ -215,7 +246,7 @@ function rels(zip: Zip, part: string): Map<string, { target: string; type: strin
 function word(zip: Zip, main: string, page: Page): void {
   flow(zip.read(main), page);
   const more = [...rels(zip, main).values()];
-  for (const [type, title] of [['header', 'Header'], ['footer', 'Footer'], ['footnotes', 'Footnotes'], ['comments', 'Comments']] as const) {
+  for (const [type, title] of [['header', 'Header'], ['footer', 'Footer'], ['footnotes', 'Footnotes'], ['endnotes', 'Endnotes'], ['comments', 'Comments']] as const) {
     const seen = new Set<string>();
     for (const r of more) {
       if (!r.type.endsWith(`/${type}`)) continue;
@@ -237,21 +268,28 @@ function slides(zip: Zip, main: string, page: Page): void {
     if (!part) return;
     const xml = zip.read(part);
     n++;
-    page.title(`Slide ${n}${/<(?:\w+:)?sld\b[^>]*\bshow="0"/.test(xml) ? ', hidden' : ''}`);
+    let hidden = false;
+    walk(xml, (t) => {
+      hidden = /^(?:0|false)$/.test(attr(t?.attrs ?? '', 'show') ?? '');
+      return t === undefined;
+    });
+    page.title(`Slide ${n}${hidden ? ', hidden' : ''}`);
     flow(xml, page);
     for (const r of rels(zip, part).values()) {
       if (!r.type.endsWith('/notesSlide')) continue;
       const notes = new Page();
       flow(zip.read(r.target), notes);
       // The notes page repeats the slide's number as its last line.
-      const said = notes.text().replace(/\n?\d+$/, '').trim();
+      const lines = notes.text().split('\n');
+      if (/^\d{1,4}$/.test(lines.at(-1)!)) lines.pop();
+      const said = lines.join('\n').trim();
       if (said) page.add(`Notes: ${said}`);
     }
     return !page.full;
   });
 }
 
-type Look = 'date' | 'time' | 'percent' | undefined;
+type Look = 'date' | 'time' | 'hours' | 'percent' | undefined;
 /** What kind of number a cell's format shows: a date is kept in Excel as a count of days. */
 function looks(zip: Zip, part: string | undefined): Look[] {
   const own = new Map<number, string>();
@@ -265,8 +303,8 @@ function looks(zip: Zip, part: string | undefined): Look[] {
     else if (tag.name === 'xf' && inCells) {
       const id = Number(attr(tag.attrs, 'numFmtId') ?? 0);
       const code = (own.get(id) ?? '').replace(/"[^"]*"|\\.|\[(?!h|m|s)[^\]]*\]/gi, '');
-      const built: Look = (id >= 14 && id <= 17) || id === 22 ? 'date' : (id >= 18 && id <= 21) || (id >= 45 && id <= 47) ? 'time' : id === 9 || id === 10 ? 'percent' : undefined;
-      out.push(built ?? (/%/.test(code) ? 'percent' : /[yd]/i.test(code) ? 'date' : /[hs]/i.test(code) ? 'time' : undefined));
+      const built: Look = (id >= 14 && id <= 17) || id === 22 ? 'date' : id === 46 ? 'hours' : (id >= 18 && id <= 21) || id === 45 || id === 47 ? 'time' : id === 9 || id === 10 ? 'percent' : undefined;
+      out.push(built ?? (/%/.test(code) ? 'percent' : /\[(?:h+|m+|s+)\]/i.test(code) ? 'hours' : /[yd]|mmm/i.test(code) ? 'date' : /[hs]/i.test(code) ? 'time' : undefined));
     }
   });
   return out;
@@ -276,6 +314,12 @@ function shown(raw: string, look: Look, from1904: boolean): string {
   const n = Number(raw);
   if (raw === '' || !Number.isFinite(n)) return raw;
   if (look === 'percent') return `${Number((n * 100).toFixed(4))}%`;
+  if (look === 'hours') {
+    // A length of time: 1.5 days is 36:00, as Excel shows it.
+    const s = Math.round(Math.abs(n) * 86_400);
+    const two = (x: number): string => String(x).padStart(2, '0');
+    return `${n < 0 ? '-' : ''}${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}${s % 60 ? `:${two(s % 60)}` : ''}`;
+  }
   if ((look === 'date' || look === 'time') && n >= 0 && n < 2_958_466) {
     // Day 60 of the 1900 count is 29 Feb 1900, a day that never was; days after it are one off.
     const days = from1904 ? n + 1462 : n < 60 ? n + 1 : n;
@@ -318,6 +362,8 @@ function sheets(zip: Zip, main: string, page: Page): void {
     const hidden = /hidden/i.test(attr(tag.attrs, 'state') ?? '');
     page.title(`Sheet "${attr(tag.attrs, 'name') ?? ''}"${hidden ? ', hidden' : ''}; each line: row number, then its cells`);
     let row = '';
+    let hiddenRow = false;
+    let far = '';
     let cells: string[] = [];
     let type = '';
     let style = 0;
@@ -330,8 +376,9 @@ function sheets(zip: Zip, main: string, page: Page): void {
       if (t.name === 'row' && t.open) {
         row = attr(t.attrs, 'r') ?? String(Number(row || 0) + 1);
         cells = [];
+        hiddenRow = /^(?:1|true)$/.test(attr(t.attrs, 'hidden') ?? '');
       }
-      if (t.name === 'row' && t.close && cells.some((c) => c !== '')) page.add(`${row}: ${Array.from(cells, (c) => c ?? '').join(' | ')}`);
+      if (t.name === 'row' && t.close && cells.some((c) => c !== '')) page.add(`${row}${hiddenRow ? ' (hidden)' : ''}: ${Array.from(cells, (c) => c ?? '').join(' | ')}`);
       if (t.name === 'c' && t.open) {
         type = attr(t.attrs, 't') ?? 'n';
         style = Number(attr(t.attrs, 's') ?? 0);
@@ -341,18 +388,36 @@ function sheets(zip: Zip, main: string, page: Page): void {
         const col = letters ? [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1 : cells.length;
         // An empty cell between two others keeps its place, so columns line up; a far away one does not fill the line with bars.
         while (cells.length < col && cells.length < 60) cells.push('');
+        far = letters && col > cells.length ? `[column ${letters}] ` : '';
       }
       if (t.name === 'v' || t.name === 't') words = t.open && !t.close;
       if (t.name === 'f') sum = t.open && !t.close;
       if (t.name === 'c' && t.close) {
         const v = type === 's' ? (strings[Number(value)] ?? '') : type === 'b' ? (value === '1' ? 'TRUE' : 'FALSE') : type === 'n' ? shown(value, look[style], from1904) : value;
         // A sum that no program has worked out yet has no value in the file: he sees the formula.
-        cells.push((v === '' && formula ? `=${formula}` : v).replace(/\s*\n\s*/g, ' / ').trim());
+        const said = (v === '' && formula ? `=${formula}` : v).split('\n').map((l) => l.trim()).filter(Boolean).join(' / ');
+        cells.push(said && far + said);
       }
       return !page.full;
     });
     return !page.full;
   });
+}
+
+/** What is in the file and was not read, by name: without this line the model could say it isn't there. */
+function notRead(kind: OfficeKind, parts: string[]): string {
+  const count = (re: RegExp): number => parts.filter((p) => re.test(p)).length;
+  const many = (n: number, one: string): string => (n === 0 ? '' : n === 1 ? `1 ${one}` : `${n} ${one}s`);
+  const charts = count(/\/charts\/chart(?:Ex)?\d*\.xml$/i);
+  const left = [
+    many(count(/\/media\/[^/]+\.(?:png|jpe?g|gif|bmp|tiff?|emf|wmf|svg|webp)$/i), 'picture'),
+    many(charts, 'chart'),
+    many(count(/\/diagrams\/data\d*\.xml$/i), 'SmartArt drawing'),
+    // A chart keeps its numbers in a workbook of its own; that is no file he put in.
+    many(Math.max(0, count(/\/embeddings\/[^/]+$/i) - charts), 'file inside it'),
+    kind !== 'Word' && count(/\/(?:threaded)?comments?(?:\d*\.xml$|\/)/i) > 0 ? (kind === 'Excel' ? 'the comments on cells' : 'the comments on slides') : '',
+  ].filter(Boolean);
+  return left.length > 0 ? `[Not read in this file: ${left.join(', ')}.]` : '';
 }
 
 /** The words of a .docx, .xlsx or .pptx file, or undefined when it can't be read: an older format, locked with a password, or broken. */
@@ -369,10 +434,39 @@ export function officeText(bytes: Uint8Array): OfficeText | undefined {
     else if (kind === 'Excel') sheets(zip, main, page);
     else slides(zip, main, page);
     if (zip.cut) page.goesOn();
-    const pictures = [...zip.parts.keys()].filter((p) => /\/media\/[^/]+\.(?:png|jpe?g|gif|bmp|tiff?|emf|wmf|svg|webp)$/i.test(p)).length;
-    const note = pictures > 0 ? `\n\n[${pictures === 1 ? 'One picture' : `${pictures} pictures`} in this file ${pictures === 1 ? 'was' : 'were'} not read.]` : '';
-    return { kind, text: (page.text() || '[No words in this file.]') + note };
+    const note = notRead(kind, [...zip.parts.keys()]);
+    return { kind, text: (page.text() || '[No words in this file.]') + (note && `\n\n${note}`) };
   } catch {
     return undefined;
   }
 }
+
+/** The longest one file may take, and the memory it may use: a file made to be slow must not hold him up. */
+const READ_MS = 10_000;
+const READ_MB = 256;
+
+/**
+ * The same on a thread of its own, ended after READ_MS or when he says stop: whatever is in the file, the bot goes on answering.
+ * 'slow' = it did not get through the file.
+ */
+export function readOffice(bytes: Uint8Array, signal?: AbortSignal, ms = READ_MS): Promise<OfficeText | undefined | 'slow'> {
+  return new Promise((resolve) => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: { officeFile: bytes }, stdout: false, stderr: false, execArgv: [], resourceLimits: { maxOldGenerationSizeMb: READ_MB } });
+    const end = (got: OfficeText | undefined | 'slow'): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
+      void worker.terminate();
+      resolve(got);
+    };
+    const stop = (): void => end('slow');
+    const timer = setTimeout(stop, ms);
+    worker.once('message', (m: { read?: OfficeText }) => end(m.read));
+    worker.once('error', stop);
+    worker.once('exit', stop);
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop, { once: true });
+  });
+}
+
+const given = isMainThread ? undefined : (workerData as { officeFile?: Uint8Array } | null)?.officeFile;
+if (given) parentPort?.postMessage({ read: officeText(given) });
