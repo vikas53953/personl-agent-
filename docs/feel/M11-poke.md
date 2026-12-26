@@ -100,8 +100,8 @@ Real-AI rows: PK-6 a kept fact comes up when it bears on his next line (2 of 3 c
   `sendMessageDraft` (Bot API 9.5, private chats), updated at most once a second. Words written before a tool call are not the answer: the
   preview then shows "..." until the answer is written into it. Telegram takes a preview away by itself
   after 30 seconds or when a message is sent; previews go out in order and the answer waits for the last one. It is a preview: the
-  answer is still sent the usual way when it is complete. Since 26 Dec 2026 (Vikas: "if theirs shows it while it writes, ours
-  should too") also after news, a look-up, a photo or a file. Held back until the finished answer is checked: every link, site
+  answer is still sent the usual way when it is complete. Since 26 Dec 2026 (the owner's choice)
+  also after news, a look-up, a photo or a file. Held back until the finished answer is checked: every link, site
   name, mail address and @name (shown as "…"), the app's control lines and block tags, and words that other work is
   still going on. No preview for a message he forwarded or an ask to erase. The log line "live writing: N preview(s) shown" tells
   how often. Unit rows P-28 to P-28i; golden chats 194 to 196.
