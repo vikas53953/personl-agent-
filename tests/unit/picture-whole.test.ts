@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WarmBrowser } from '../../src/warm-browser.js';
-import { browserArgs, browserRenderer, findBrowser, rowMarks, wrapHtml } from '../../src/picture.js';
+import { PICTURE_MAX, browserArgs, browserRenderer, findBrowser, rowMarks, wrapHtml } from '../../src/picture.js';
 
 // 26 Dec 2026: an infographic arrived with the lower edge of its lowest box missing.
 
@@ -17,8 +17,12 @@ function drawn(png: Uint8Array): { height: number; last: number } {
   return { height: m.height, last };
 }
 
-test('CUT-1: the browser is told to paint everything before it takes the picture', () => {
-  assert.ok(browserArgs('/x.html', '/x.png', '/p', size).includes('--run-all-compositor-stages-before-draw'));
+test('CUT-1: the browser is told to paint the page in one piece, the largest picture included', () => {
+  const args = browserArgs('/x.html', '/x.png', '/p', size);
+  for (const [side, most] of [['width', PICTURE_MAX.width], ['height', PICTURE_MAX.height]] as const) {
+    const got = Number(args.find((a) => a.startsWith(`--max-untiled-layer-${side}=`))?.split('=')[1]);
+    assert.ok(got >= most * 2, `${side}: ${got}`);
+  }
 });
 
 test('CUT-2: the lowest strip is there every time, four drawings at once, 16 in all', { skip: !bin, timeout: 180_000 }, async () => {

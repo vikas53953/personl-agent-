@@ -4,9 +4,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { freemem, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { browserArgs, findBrowser, rowMarks, wrapHtml } from '../dist/src/picture.js';
+import { ONE_PIECE, browserArgs, findBrowser, rowMarks, wrapHtml } from '../dist/src/picture.js';
 
-const SWITCH = '--run-all-compositor-stages-before-draw';
+const SWITCH = '--max-untiled-layer-';
 const N = Number(process.argv[2]) || 20;
 const atOnce = Number(process.argv[3]) || 2;
 const size = { width: 1080, height: 1350 };
@@ -27,8 +27,8 @@ for (const way of ['without the switch', 'with the switch']) {
       const dir = mkdtempSync(join(tmpdir(), 'picture-strip-'));
       const [page, png] = [join(dir, 'p.html'), join(dir, 'p.png')];
       writeFileSync(page, wrapHtml(html, size));
-      const args = browserArgs(page, png, join(dir, 'profile'), size).filter((a) => a !== SWITCH);
-      if (way.startsWith('with ')) args.splice(args.length - 1, 0, SWITCH);
+      const args = browserArgs(page, png, join(dir, 'profile'), size).filter((a) => !a.startsWith(SWITCH));
+      if (way.startsWith('with ')) args.splice(args.length - 1, 0, ...ONE_PIECE);
       const began = Date.now();
       const child = spawn(bin, args, { stdio: 'ignore', windowsHide: true });
       let bytes;

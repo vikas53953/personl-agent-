@@ -112,6 +112,14 @@ export const QUIET_ARGS: readonly string[] = [
  */
 export const VIRTUAL_MS = 10_000;
 
+/**
+ * The page is painted in one piece. By itself the browser paints it in tiles, and now and then took the picture before the lowest
+ * row of them was done: about 1 in 5 drawings in the cloud on 26 Dec 2026, always from pixel row 2541, the row at which a
+ * picture was cut on the owner's PC. In one piece: 0 of 360. The largest picture is 4000 x 8000 pixels (PICTURE_MAX, twice).
+ * Not --run-all-compositor-stages-before-draw: it cured the strip too, but a drawing of a moving page hung now and then.
+ */
+export const ONE_PIECE = ['--max-untiled-layer-width=8192', '--max-untiled-layer-height=8192'];
+
 /** The arguments the browser is started with for a picture. */
 export function browserArgs(htmlPath: string, pngPath: string, profileDir: string, size: { width: number; height: number }): string[] {
   return [
@@ -119,9 +127,7 @@ export function browserArgs(htmlPath: string, pngPath: string, profileDir: strin
     `--window-size=${size.width},${size.height}`,
     '--force-device-scale-factor=2',
     `--virtual-time-budget=${VIRTUAL_MS}`,
-    // Every part of the page is painted before the picture is taken. Without it the lowest strip was now and then still missing:
-    // 13 of 80 drawings on 26 Dec 2026, always from pixel row 2541, the row at which a picture was cut on the owner's PC. With it 0 of 80.
-    '--run-all-compositor-stages-before-draw',
+    ...ONE_PIECE,
     `--screenshot=${pngPath}`,
     pathToFileURL(htmlPath).href,
   ];
