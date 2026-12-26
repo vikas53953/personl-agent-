@@ -1169,7 +1169,7 @@ test('M5 quiet save: a full memory refuses a quiet fact without a word, and an a
 
 test('M5 quiet save: extractMemory reports the quiet facts and changes nothing else', () => {
   const r = extractMemory('Hi.\n[[REMEMBER {"fact":"A.","quiet":true}]]\n[[REMEMBER {"fact":"B."}]]\n[[REMEMBER {"fact":"C.","quiet":false}]]\n[[REMEMBER {"fact":"","quiet":true}]]', []);
-  assert.deepEqual(r, { text: 'Hi.', remember: ['A.', 'B.', 'C.'], quiet: ['A.'], forget: [], rejected: 1, rejectedQuiet: 1 });
+  assert.deepEqual(r, { text: 'Hi.', remember: ['A.', 'B.', 'C.'], quiet: ['A.'], forget: [], restore: [], erase: [], hide: [], wipe: [], rejected: 1, rejectedQuiet: 1 });
 });
 
 test('M5 quiet save law 4 (G): in a turn with outside text a quiet fact is just dropped, with no second model call and no memory-off line', async () => {

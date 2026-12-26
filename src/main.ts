@@ -11,8 +11,10 @@ import { dataPaths, loadConfig, loadEnv, vaultPage } from './config.js';
 import { Vault } from './vault.js';
 import { extrasFrom, leftOut } from './extras.js';
 import { Store } from './store.js';
+import { ApartStops } from './aside-db.js';
 import { watchHolds } from './hold-watch.js';
-import { App } from './app.js';
+import { App, TEXT } from './app.js';
+import { formatTime } from './time.js';
 import { ALIVE_ON, FEEL_ON, POKE_ON } from './feel.js';
 import { ClaudeBrain } from './agent/brain.js';
 import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
@@ -44,6 +46,7 @@ import { browserPrinter } from './pdf.js';
 import { errandBrowser } from './errand/errand.js';
 import { ErrandRunner } from './errand/runner.js';
 import { WarmBrowser } from './warm-browser.js';
+import { telegramPosition } from './telegram-position.js';
 
 /** How far the trial's clock stands from the real one, so that it reads `hour`:00 today (local time) right now. 0 when no hour is named. */
 function trialShift(hour: string | undefined): number {
@@ -88,7 +91,25 @@ async function main(): Promise<void> {
   }
   process.on('exit', lock.release);
   const config = loadConfig();
-  const store = new Store(config.dbPath);
+  // JIG-117: a database file held by the PC (43 s on 25 Dec) no longer holds the bot. AGENT_DB_ASIDE=0 = as before; the file is the same either way.
+  // Two stops in a row because the file and the copy differed: what caused it may come again at every start, so this run saves the way of before.
+  const apart = new ApartStops(join(config.dataDir, 'db-stops.json'));
+  const plain = apart.tooOften();
+  const store: Store =
+    process.env.AGENT_DB_ASIDE?.trim() === '0' || plain
+      ? new Store(config.dbPath)
+      : new Store(config.dbPath, {
+          note: (line) => store.audit('job', line),
+          stuck: (since) => void tellOwner(TEXT.diskStuck(formatTime(since, config.timeZone))).catch(() => undefined),
+          back: () => void tellOwner(TEXT.diskBack).catch(() => undefined),
+          broken: (why) => {
+            // Going on would lose everything from here at the next start. The keep-running check starts it again from the file.
+            console.error(`database: ${why}. Stopping, so that nothing more is lost.`);
+            apart.note();
+            process.exit(1);
+          },
+        });
+  if (plain) store.audit('error', 'database: stopped twice in a row over a difference; this run saves straight to the file');
   // The chat-feel features of Sprints 4 and 5 are off unless AGENT_EXTRAS in .env names them (src/extras.ts): the owner's
   // locked chat style was set on the build without them. Errands, logins and Jigri's own mail address are not among them.
   const { on: extras, unknown: unknownExtras } = extrasFrom(process.env.AGENT_EXTRAS);
@@ -106,7 +127,7 @@ async function main(): Promise<void> {
     },
     (detail) => store.audit('drop', detail),
     // Sprint 5 (S5-F5), with the extra "nudge": his reactions reach the app, so a thumbs-down on a line sent on its own means fewer of that kind.
-    { reactions: extras.nudge, api: telegramApi(process.env.AGENT_TELEGRAM_API) },
+    { reactions: extras.nudge, api: telegramApi(process.env.AGENT_TELEGRAM_API), saved: (maxMs) => store.saved(maxMs), savedSoon: (maxMs) => store.savedSoon(maxMs), position: telegramPosition(store, undefined, config.telegramToken) },
   );
   const brain =
     config.brain === 'api'
@@ -337,6 +358,7 @@ async function main(): Promise<void> {
   }
 
   await app.start();
+  if (plain) void tellOwner(TEXT.diskPlain).catch(() => undefined);
   // Only under the golden-chat player (tests/golden/play.ts): a small file in the trial's own data folder says whether
   // work is going on, so the player knows when a chat has come to rest. The live bot never writes it.
   if (process.env.AGENT_TELEGRAM_API?.trim()) {
@@ -386,9 +408,12 @@ async function main(): Promise<void> {
       warmBrowser?.close();
       reader.close();
       apps?.close();
-      store.close();
-      // A process whose start was still under way would be left behind: wait, briefly, until all are gone.
-      void allGone().finally(() => leave(true));
+      // What was noted last is on disk before leaving. A file held longer than this is not waited for: Telegram hands the messages over again.
+      void store.saved(15_000).finally(() => {
+        store.close();
+        // A process whose start was still under way would be left behind: wait, briefly, until all are gone.
+        void allGone().finally(() => leave(true));
+      });
     });
   };
   process.on('SIGINT', shutdown);
