@@ -4218,7 +4218,7 @@ export class App {
       const block = this.sources && (g.text || g.cited.length > 0) ? sourcesBlock(allowed, MOST_SOURCES) : '';
       // A reminder set in the same turn is told by the reply's own words here too when they carry the stored time (real Telegram, 26 Dec:
       // "oven at 11:40 pm, done" and "Reminder set: Sat 26 Dec, 11:40 pm IST: check the oven" under one news answer).
-      const shown = this.feel.poke && !fwd ? this.pokeTail(g.text, own) : tail;
+      const shown = this.feel.poke && !fwd ? this.pokeTail(g.text, own, ownerText) : tail;
       const out = [[g.text, ...shown].filter(Boolean).join('\n'), block].filter(Boolean).join('\n\n');
       text = out;
       if (out) await this.say(m, out, true, undefined, block);
@@ -4247,13 +4247,13 @@ export class App {
     } else if (fromUntrusted) {
       // 25 Dec: under the Poke look a reminder set from his own caption is told by the reply's words when they carry the stored time,
       // as on a plain turn. The chat the model reads keeps the app's full lines.
-      const shown = this.feel.poke && !fwd ? this.pokeTail(text, own) : tailShown;
+      const shown = this.feel.poke && !fwd ? this.pokeTail(text, own, ownerText) : tailShown;
       await this.say(m, [text, ...shown].filter(Boolean).join('\n'), true);
       const unseen = tail.filter((l) => !shown.includes(l));
       if (shown.length < tail.length && unseen.length > 0 && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen.join('\n'), tainted: true }, this.now());
     } else if (this.feel.poke) {
       // M11: the reply's own words tell a reminder set. The chat the model reads keeps the app's full lines.
-      const shown = this.pokeTail(text, own);
+      const shown = this.pokeTail(text, own, ownerText);
       const full = [text, ...tail].filter(Boolean).join('\n');
       const out = [text, ...shown].filter(Boolean).join('\n');
       await this.say(m, out, false, { set: [], ids: [], lines: shown, full: own.lines }, undefined, out === full ? undefined : unblock(full));
@@ -4284,11 +4284,12 @@ export class App {
    * A reminder's "Reminder set: ..." line is left out when it is the only reminder, for today, with no repeat and not
    * urgent, and the reply's own words carry its clock time. Any other reminder is shown the short way
    * ("tomorrow 9:00 am: pay rent"), with the time as the app stored it, so a wrong day or time is always seen.
+   * `said`: his own words of this message.
    * Notes kept or dropped ("Saved: ...", "Forgot: ...") are left out when the reply has words, but for one that holds a secret.
    * "Stopped: ..." is left out when the reply's own words say so and one piece of work was stopped.
    * Every other line ("not saved") is shown as it is.
    */
-  private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[]; gone?: Date[] }): string[] {
+  private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[]; gone?: Date[] }, said = ''): string[] {
     const now = this.now();
     const byLine = new Map(own.set.map((r) => [confirmation(r, this.tz), r] as const));
     const alone = own.set.length === 1;
@@ -4319,7 +4320,7 @@ export class App {
       const plain = alone && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(now, this.tz);
       // The time a moved reminder had before is no second time.
       const told = withoutOldTimes(text, r.at, own.gone ?? [], this.tz);
-      if (!r.urgent && tellsReminder(told, r, this.tz, now, own.set.filter((x) => x !== r))) continue;
+      if (!r.urgent && tellsReminder(told, r, this.tz, now, own.set.filter((x) => x !== r), said)) continue;
       const rest = line.slice(line.indexOf(formatWhen(r.at, this.tz)) + formatWhen(r.at, this.tz).length);
       // The reply named a day beside the right time ("9am this morning, thursday"): the app's line says the day too, so it reads as an answer and not a stray time.
       const when = plain && saysTime(told, r.at, this.tz, now) ? `today, ${shortWhen(r.at, now, this.tz)}` : shortWhen(r.at, now, this.tz);
@@ -4565,7 +4566,8 @@ export class App {
   /**
    * 26 Dec 2026 (seen on his PC): "stop that" was being read when the finished picture went out, 60 ms before the stop took hold.
    * So a finished picture or file waits while a line he wrote after asking for it is still being read, until that line has its
-   * answer or has stopped this work, and never longer than NEWER_LINE_MS after the line came.
+   * answer (all its bubbles: his PC, 26 Dec, a csv came between two of them and "still coming" stood under it) or has stopped this work,
+   * and never longer than NEWER_LINE_MS after the line came.
    */
   private async newerLineRead(j: Job): Promise<void> {
     if (!this.feel.poke) return;
@@ -4576,7 +4578,7 @@ export class App {
         const at = this.arrivedAt.get(x) ?? 0;
         return at > j.bornAt && Date.now() - at < NEWER_LINE_MS && ![...this.open].some((t) => t.m === x && t.answered);
       });
-    while (!j.cancelled && Date.now() - since < NEWER_LINE_MS && unread()) await new Promise((r) => setTimeout(r, 50));
+    while (!j.cancelled && Date.now() - since < NEWER_LINE_MS && (unread() || this.bubblings.size > 0)) await new Promise((r) => setTimeout(r, 50));
     const waited = Date.now() - since;
     if (waited >= 50) this.store.audit('job', `hands: a finished picture or file waited ${waited} ms for his newer line${j.cancelled ? ', which stopped it' : ''}`);
   }
