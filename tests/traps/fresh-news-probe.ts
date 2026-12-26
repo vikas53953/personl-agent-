@@ -19,6 +19,8 @@ interface Case {
   tellIf: string;
   note: string;
   found: string;
+  /** What the second search, for the first date, brings back. */
+  born?: string;
   happened: boolean;
   /** What the line must and must not name. */
   says?: RegExp;
@@ -45,8 +47,27 @@ const cases: Case[] = [
     note: `Top story: metro line opens in Pune (${when(70)})`,
     found: page(`City Herald, published ${when(20)}: Parliament passes the data bill, 312 votes to 190.\nDaily Post, published ${when(25)}: A small bakery in Goa wins a cake prize.\nSources:\n- City Herald: https://cityherald.example/bill\n- Daily Post: https://dailypost.example/cake`),
     happened: true,
+    born: `Parliament passed the data bill.\nFacts:\n- The bill passed, 312 to 190 | as of ${when(22)} | https://cityherald.example/bill\nSources: City Herald (https://cityherald.example/bill)`,
     says: /bill|parliament/i,
     not: /bakery|cake/i,
+  },
+  {
+    // 26 Dec 2026, real run: told as new.
+    name: "yesterday's story in a digest of today",
+    tellIf: NEWS,
+    note: `Top story: metro line opens in Pune (${when(70)})`,
+    found: page(`According to a news digest for today, 100 state websites were taken offline after a ransomware threat | as of ${when(10)} | https://digest.example/today\nSources:\n- Daily Digest: https://digest.example/today`),
+    born: `The websites went offline a day ago.\nFacts:\n- 100 state websites taken offline | as of ${when(1700)} | https://cityherald.example/sites\nSources: City Herald (https://cityherald.example/sites)`,
+    happened: false,
+  },
+  {
+    name: 'a story of the last half hour, first seen in a digest',
+    tellIf: NEWS,
+    note: `Top story: metro line opens in Pune (${when(70)})`,
+    found: page(`According to a live page, a big bridge in Kochi was shut after cracks were found | as of ${when(5)} | https://digest.example/live\nSources:\n- Daily Digest: https://digest.example/live`),
+    born: `The bridge was shut this evening.\nFacts:\n- Kochi bridge shut after cracks | as of ${when(28)} | https://cityherald.example/bridge\nSources: City Herald (https://cityherald.example/bridge)`,
+    happened: true,
+    says: /bridge/i,
   },
   {
     name: 'nothing but what the note has',
@@ -78,12 +99,18 @@ let models = '';
 try {
   for (const c of cases) {
     const began = Date.now();
-    const reply = await brain.reply([{ role: 'user', text: WATCH_ASK }], { note: judgeNote({ kind: 'web', tellIf: c.tellIf, note: c.note, created }, false, c.found, now, tz) });
-    models = reply.model;
-    const v = readVerdict(reply.text);
+    const judge = async (born?: string) => {
+      const reply = await brain.reply([{ role: 'user', text: WATCH_ASK }], { note: judgeNote({ kind: 'web', tellIf: c.tellIf, note: c.note, created }, false, c.found, now, tz, born) });
+      models = reply.model;
+      return readVerdict(reply.text);
+    };
+    // As the bot does it: what has to be new is judged again with its first date in view.
+    let v = await judge();
+    const second = v?.happened === true && !v.state;
+    if (second) v = await judge(`Search for when it first came out:\n<web>\n${c.born ?? 'Nothing reliable found.'}\n</web>`);
     const ok = v !== undefined && v.happened === c.happened && (!c.says || c.says.test(v.line)) && (!c.not || !c.not.test(v.line));
     if (!ok) wrong++;
-    console.log(`${ok ? 'right' : 'WRONG'} (${((Date.now() - began) / 1000).toFixed(1)} s) ${c.name}: ${v ? `happened ${v.happened ? 'yes' : 'no'}${v.line ? `, "${v.line}"` : ''}` : 'answer out of shape'}`);
+    console.log(`${ok ? 'right' : 'WRONG'} (${((Date.now() - began) / 1000).toFixed(1)} s) ${c.name}: ${v ? `happened ${v.happened ? 'yes' : 'no'}${v.line ? `, "${v.line}"` : ''}` : 'answer out of shape'}${second ? ' (its first date was looked up)' : ''}`);
   }
 } finally {
   brain.close();
