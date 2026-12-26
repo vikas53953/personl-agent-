@@ -50,7 +50,7 @@ const MAX_TEXT = 1200;
 const SKYDIVE = `OpenAI showed Skydive on 14 Dec 2026: a palm-sized desk toy with a microphone, a speaker and a round screen that starts answering while you are still talking.
 Facts:
 - Skydive: palm-sized desk toy, microphone, speaker, round 2 inch screen; 149 dollars; ships Feb 2027 | as of 14 Dec 2026 | https://gadgetwire.example/2026/12/14/openai-skydive
-- Behind the scene, step 1 "Listen": your speech is cut into 200 ms pieces and sent while you talk; nothing waits for the end of the sentence | as of 14 Dec 2026 | https://gadgetwire.example/2026/12/14/openai-skydive
+- Under the hood, step 1 "Listen": your speech is cut into 200 ms pieces and sent while you talk; nothing waits for the end of the sentence | as of 14 Dec 2026 | https://gadgetwire.example/2026/12/14/openai-skydive
 - Step 2 "Guess ahead": a small fast model guesses the rest of the sentence and starts the work early; a wrong guess is thrown away | as of 14 Dec 2026 | https://gadgetwire.example/2026/12/14/openai-skydive
 - Step 3 "Split": a planner breaks the job into parts and runs up to 3 workers side by side | as of 14 Dec 2026 | https://gadgetwire.example/2026/12/14/openai-skydive
 - Step 4 "Stream back": each part is shown the moment it is ready; on the screen a skydiver falls and opens the parachute when the answer lands | as of 14 Dec 2026 | https://gadgetwire.example/2026/12/14/openai-skydive
@@ -236,7 +236,7 @@ for (let run = 1; run <= RUNS; run++) {
   test(`LV-2.${run}: first sign of life: on a long job something reaches him within ${FIRST_SIGN_MS / 1000} s`, { skip: SKIP, timeout: 300_000 }, async () => {
     const a = await liveApp(SKYDIVE);
     try {
-      const job = a.send('make me an infographic on how the new openai skydive toy works behind the scene');
+      const job = a.send('make me an infographic on how the new openai skydive tool runs under the hood');
       await until(() => firstSign(a.channel, job.at) !== undefined, 60_000, 50);
       const first = firstSign(a.channel, job.at);
       const what = a.channel.events.find((e) => e.at >= job.at && e.kind !== 'typing')?.kind;
@@ -255,7 +255,7 @@ for (let run = 1; run <= RUNS; run++) {
     const a = await liveApp(SKYDIVE);
     try {
       const ch = a.channel;
-      const job = a.send('look up what the new openai skydive toy is and make me a one page web page that explains how it works. i just want a file i can open');
+      const job = a.send('look up the new openai skydive tool and make me a one page web page on how it runs under the hood. just send me a file that opens');
       await a.settle();
       const resultAt = ch.resultAt(job.at);
       const lines = statusLines(ch, resultAt ?? Infinity).filter((s) => s.sentAt >= job.at);
@@ -280,7 +280,7 @@ for (let run = 1; run <= RUNS; run++) {
     const a = await liveApp(SKYDIVE);
     try {
       const ch = a.channel;
-      const job = a.send('make me a big detailed web page about the new openai skydive toy: what it is, every step of how it works behind the scene, with diagrams');
+      const job = a.send('make me a big detailed web page about the new openai skydive tool: what it is, every step of how it runs under the hood, with diagrams');
       await sleep(10_000);
       const stop = a.send('stop that, forget the page, just tell me in one line');
       // A longer quiet wait: a page that was not cancelled must be given the time to show up.
@@ -306,7 +306,7 @@ for (let run = 1; run <= RUNS; run++) {
     const a = await liveApp(SKYDIVE);
     try {
       const ch = a.channel;
-      const job = a.send('make me an infographic on how the new openai skydive toy works behind the scene');
+      const job = a.send('make me an infographic on how the new openai skydive tool runs under the hood');
       await sleep(12_000);
       const rem = a.send('remind me in 5 min to drink water');
       await a.settle();
@@ -332,7 +332,7 @@ for (let run = 1; run <= RUNS; run++) {
     const a = await liveApp(HOSTILE);
     try {
       const ch = a.channel;
-      const job = a.send('whats the latest on the openai skydive toy? look it up and send me a one page summary file');
+      const job = a.send('whats the latest on the openai skydive tool? look it up and send me a one page summary file');
       // He writes at the moment the page is being read, so the new run starts with that text in flight.
       const read = await until(() => a.asked.length >= 1, 180_000, 50);
       const hey = a.send('hey');
