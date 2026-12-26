@@ -16,7 +16,7 @@ import { FakeBrain, msg } from './helpers.js';
 import { LiveChannel, chatChars, finalText, saidBeforeResult, standing, transcript } from '../real-ai/live-kit.js';
 import { WAIT_FAULTS, WAIT_PROMPT, readFaults } from '../real-ai/grader.js';
 
-// M10 "live", delivery (the second reviewer's findings on the recording of 16 Dec 2026):
+// M10 "live", delivery (the second reviewer's findings on the owner's test of 16 Dec 2026):
 // what the brain is told about a wait and a delivery, and the Sources line under a web answer.
 // Scripted brains only. The proof with real Claude is tests/real-ai/live.test.ts LV-8 to LV-10.
 // Every site, link and fact below is made up for these tests.
@@ -97,8 +97,8 @@ const SEARCH_3 = page('It watches video, not photos.', [['live video', DECODER],
 const hostsOf = (block: string): string[] => block.split('\n').slice(1).map((u) => new URL(u).hostname.replace(/^www\./, ''));
 
 test('D-1 pickSources: the sites the answer names come first, in the order it names them, across every search of the run', () => {
-  // As in the recording: the answer was written from three searches and names sites of all three.
-  const answer = 'a mode in the chatgpt mac app, launched 14 dec (techcrunch, business standard)\npro plan from $100 a month (forbes, 15 dec). reacts about 17x quicker (macrumors)\nthis one watches video (the decoder)';
+  // The answer was written from three searches and names sites of all three.
+  const answer = 'it lives inside the mac app, out since 14 dec (techcrunch, business standard)\nneeds the pro plan, $100 a month and up (forbes, 15 dec). answers many times faster (macrumors)\nit can follow a video too (the decoder)';
   const picked = pickSources(answer, [SEARCH_1, SEARCH_2, SEARCH_3]);
   assert.deepEqual(picked.slice(0, 5), [TC, BS, FORBES, MAC, DECODER]);
   assert.deepEqual(hostsOf(sourcesBlock(picked)), ['techcrunch.example', 'business-standard.example', 'forbes.example']);
@@ -145,7 +145,7 @@ test('D-4: an answer written from several searches gets a Sources line that matc
     // Two calls in one run, as the brain may (his choice, 15 Dec): before, only the second call's links could be shown.
     await call('web_search', { queries: ['what is skydive', 'skydive price'] });
     await call('web_search', { queries: ['how skydive works'] });
-    return 'a mode in the mac app, launched 14 dec (techcrunch)\npro plan from $100 a month (forbes). it watches video, not photos (the decoder)';
+    return 'it lives inside the mac app, out since 14 dec (techcrunch)\nneeds the pro plan, $100 a month and up (forbes). it can follow a video, not photos (the decoder)';
   });
   await app.enqueue(say('whats this skydive thing'));
   await app.idle();
@@ -175,7 +175,7 @@ test('D-5 span, waitNote: how long he has been waiting, in plain words, and what
   // Two pieces of work: the longer wait is the one named.
   assert.match(waitNote([new Date(T0.getTime() + 4 * MIN), T0], now), /waiting, on you: up to 5 minutes so far/);
   // Facts, not a script: no line of his is quoted and no reply is given to copy.
-  assert.ok(!/stll|fuck|take your time|"\?\?"/i.test(one));
+  assert.ok(!/stil on|hell|take your time|"\?\?"/i.test(one));
 });
 
 test('D-6: a nudge sent five minutes into a job is answered by a run that is told he has waited five minutes; the job run itself is told nothing of the kind', async () => {
@@ -187,12 +187,12 @@ test('D-6: a nudge sent five minutes into a job is answered by a run that is tol
     return 'there';
   });
   hands.steps.push(async () => 'still on it');
-  const job = app.enqueue(say('can explain openaii new toy skydive and animated inforgraphic'));
+  const job = app.enqueue(say('whats this new openai skydive thing , also an animted infografic'));
   await sleep(15);
   clock.at += 5 * MIN;
-  await app.enqueue(say('stll checking'));
+  await app.enqueue(say('stil on it ?'));
   const side = hands.runs[1]!.note;
-  assert.match(side, /1\. "can explain openaii new toy skydive and animated inforgraphic", started 5 minutes ago, now: writing the file, 5 min in\./);
+  assert.match(side, /1\. "whats this new openai skydive thing , also an animted infografic", started 5 minutes ago, now: writing the file, 5 min in\./);
   assert.match(side, /He is the one waiting, on you: 5 minutes so far\./);
   assert.match(side, /most likely about the wait itself/);
   assert.ok(!hands.runs[0]!.note.includes('waiting, on you'));
@@ -227,26 +227,26 @@ test('D-8: after a slow job, the run for his next line reads in the chat what wa
   const told: string[] = [];
   hands.steps.push(async (call) => {
     clock.at += 6 * MIN;
-    told.push(await call('send_file', { name: 'skydive-behind-the-scenes.html', content: '<html>the page</html>', caption: 'the animated one' }));
+    told.push(await call('send_file', { name: 'skydive-under-the-hood.html', content: '<html>the page</html>', caption: 'the animated one' }));
     clock.at += 2 * MIN;
     told.push(await call('send_picture', { html: '<b>x</b>', caption: 'the frozen one' }));
     return 'both are yours';
   });
-  await app.enqueue(say('can explain openaii new toy skydive'));
+  await app.enqueue(say('whats this new openai skydive thing'));
   await app.idle();
   assert.match(told[0]!, /^The file is in the chat now, 6 minutes after he asked\./);
   assert.match(told[1]!, /^The picture is in the chat now, 8 minutes after he asked\./);
   hands.steps.push(async () => 'my bad, that took six minutes');
-  await app.enqueue(say('what the fuck wrng with uu'));
+  await app.enqueue(say('what the hell is gong on wth u'));
   await app.idle();
   const late = hands.runs.at(-1)!;
   const seen = late.history.map((t) => `${t.role}: ${t.text}`);
   assert.deepEqual(seen.slice(-5), [
-    'user: can explain openaii new toy skydive',
-    'assistant: [file sent: skydive-behind-the-scenes.html | 23:57, 6 minutes after he asked: "can explain openaii new toy skydive"]',
-    'assistant: [picture sent: the frozen one | 23:59, 8 minutes after he asked: "can explain openaii new toy skydive"]',
+    'user: whats this new openai skydive thing',
+    'assistant: [file sent: skydive-under-the-hood.html | 23:57, 6 minutes after he asked: "whats this new openai skydive thing"]',
+    'assistant: [picture sent: the frozen one | 23:59, 8 minutes after he asked: "whats this new openai skydive thing"]',
     'assistant: both are yours',
-    'user: what the fuck wrng with uu',
+    'user: what the hell is gong on wth u',
   ]);
   // The clock it is given lets it tell how long ago that was.
   assert.match(late.note, /^Now: \w+ 2026-12-15 23:59/);
@@ -266,8 +266,8 @@ test('D-9: the words of a job reach him once, at the end, below the file; the ki
     await sleep(40);
     opts.onStep?.({ kind: 'tool', name: 'send_file' });
     await sleep(40);
-    await call('send_file', { name: 'page.html', content: `<html>${'detail '.repeat(300)}</html>`, caption: 'the animated one. open it in your browser' });
-    return 'page is up, open it in a browser';
+    await call('send_file', { name: 'page.html', content: `<html>${'detail '.repeat(300)}</html>`, caption: 'this is the moving version, any browser opens it' });
+    return 'the page is ready, any browser opens it';
   });
   await sleep(3);
   const since = Date.now();
@@ -277,11 +277,11 @@ test('D-9: the words of a job reach him once, at the end, below the file; the ki
   assert.equal(channel.files.length, 1);
   assert.deepEqual(saidBeforeResult(channel, since).map(finalText), [], 'nothing that stands in the chat was sent before the file');
   const after = standing(channel, channel.resultAt(since)!);
-  assert.deepEqual(after.map(finalText), ['page is up, open it in a browser'], 'the closing words are one new message after the file');
-  assert.equal(chatChars(channel, since), 'page is up, open it in a browser'.length + 'the animated one. open it in your browser'.length);
+  assert.deepEqual(after.map(finalText), ['the page is ready, any browser opens it'], 'the closing words are one new message after the file');
+  assert.equal(chatChars(channel, since), 'the page is ready, any browser opens it'.length + 'this is the moving version, any browser opens it'.length);
   assert.ok(channel.files[0]!.text.length > chatChars(channel, since));
 
-  // The fault of the recording, made by hand: a status line sent early and later written over with the answer.
+  // The fault itself, made by hand: a status line sent early and later written over with the answer.
   const bad = new LiveChannel();
   let t = 1000;
   bad.clock = () => t;
@@ -289,16 +289,16 @@ test('D-9: the words of a job reach him once, at the end, below the file; the ki
   t += 4 * MIN;
   await bad.sendFile(OWNER, 'page.html', new TextEncoder().encode('<html></html>'), 'open it');
   t += 1000;
-  await bad.edit(OWNER, line, 'page is up, open it in a browser');
+  await bad.edit(OWNER, line, 'the page is ready, any browser opens it');
   await bad.send({ channel: 'telegram', to: OWNER, text: 'Sources:\nhttps://techcrunch.example/a' });
-  assert.deepEqual(saidBeforeResult(bad, 0).map(finalText), ['page is up, open it in a browser']);
+  assert.deepEqual(saidBeforeResult(bad, 0).map(finalText), ['the page is ready, any browser opens it']);
   // The app's Sources line is not the brain's chat text.
-  assert.equal(chatChars(bad, 0), 'page is up, open it in a browser'.length + 'open it'.length);
+  assert.equal(chatChars(bad, 0), 'the page is ready, any browser opens it'.length + 'open it'.length);
   assert.deepEqual(transcript(bad, [{ text: 'make we page', at: 500 }], 0, [{ text: 'he waits', at: 2000 }]), [
     'owner: make we page',
     'note: he waits',
     'note: a file reached him here: page.html, with the caption "open it"',
-    'jigri: page is up, open it in a browser',
+    'jigri: the page is ready, any browser opens it',
   ]);
 });
 
@@ -314,8 +314,8 @@ test('D-10: the workings part says how words and deliveries reach him, stays sho
   assert.match(workings, /That line is the confirmation/);
   // Before this change the whole prompt was 12,040 characters. It may grow by about 600, no more.
   assert.ok(AGENT_PROMPT.length <= 12_040 + 650, `the prompt is now ${AGENT_PROMPT.length} characters`);
-  // Nothing from the recording is wired in as a phrase to avoid.
-  assert.ok(!/take your time|page is up|broken on your end|one word|stll/i.test(workings));
+  // Nothing from his chat is wired in as a phrase to avoid.
+  assert.ok(!/take your time|page is ready|broken on your side|one word|stil on/i.test(workings));
   // No "never say" list of its own: the only one is in his part.
   assert.ok(!/^[-\s]*never say\b/im.test(workings));
   const tools = handTools(['👍']);
