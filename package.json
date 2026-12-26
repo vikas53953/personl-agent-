@@ -12,6 +12,7 @@
     "test:real": "npm run build && node --disable-warning=ExperimentalWarning --test \"dist/tests/real-ai/*.test.js\"",
     "lint": "node tools/lint/node_modules/eslint/bin/eslint.js --config tools/lint/eslint.config.js src tests",
     "lint:install": "npm ci --prefix tools/lint",
+    "sdk:install": "npm ci --prefix tools/agent-sdk --omit=optional",
     "scan:deps": "npm audit --package-lock-only",
     "agent:start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/agent.ps1 start",
     "agent:stop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/agent.ps1 stop",

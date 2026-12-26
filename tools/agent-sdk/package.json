@@ -1,0 +1,8 @@
+{
+  "name": "jigri-agent-sdk",
+  "private": true,
+  "description": "Anthropic's Agent SDK, apart from the bot's own packages. Installed without its optional parts: they are 200 MB copies of Claude Code, and the bot runs the one already on the PC.",
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.358"
+  }
+}

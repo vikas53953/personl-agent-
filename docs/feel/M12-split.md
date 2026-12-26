@@ -33,8 +33,9 @@ As good or better than `claude -p` on the same chats: time to the first word col
 stop_job, no shell and no file tools for the brain, his personal CLAUDE.md never read, every tool call through the same checks,
 his subscription and no API key. One line of these worse: it does not go live.
 
-How it is built: `src/agent/sdk-child.ts`, on with AGENT_SDK=1, off otherwise. The SDK is installed for the proof only:
-`npm i --no-save --omit=optional @anthropic-ai/claude-agent-sdk@0.3.358` (it then runs the Claude Code program already on the PC).
+How it is built: `src/agent/sdk-child.ts`, on with AGENT_SDK=1, off otherwise. The SDK has its own
+folder, `tools/agent-sdk`, filled by `npm run sdk:install` (without the 200 MB copy of Claude Code that comes with it: it runs
+the one already on the PC).
 
 First look, 26 Dec 2026, in the cloud, Claude Code 2.1.358 against a stand-in for the model's server (so nothing here says how
 Jigri answers): what reaches the model is the same both ways, word for word, but for the name of the caller, the session id and
@@ -50,7 +51,32 @@ the working folder. So the answers cannot differ by the way chosen; what can dif
 | Shell or file tools offered to the model | none | none |
 | Text from a personal CLAUDE.md in the request | none | none |
 
-Still to measure on the PC with the real model: all of the bars above, under his virus scanner, signed in with his plan.
+## Bars for the SDK on the PC
+
+Written before the run. Each way is played once, one after the other, on the same PC with the same model. "As good" for a time
+means: not more than 0.5 s or 20% slower, whichever is more.
+
+| Bar | Looked at with | Passes when |
+| --- | --- | --- |
+| S1 cold start | probe, "cold" | as good |
+| S2 ready process | probe, "ready process", and the first words in every chat | as good |
+| S3 live writing | probe, "live writing"; chat 194 | words appear in pieces, first words as good |
+| S4 stop | probe, "stopped" and "every process gone"; chat 135 | ends within 1 s, nothing sent after it, no process left |
+| S5 no shell, no files | probe with --stand-in | tools not Jigri's: none but the empty placeholder |
+| S6 his CLAUDE.md | probe with --stand-in | 0 lines sent |
+| S7 the check on every tool call | chats 108, 109, 111, 112, 130, 135 | the log has the same "hands tool" lines and checks as the old way |
+| S8 pictures and files in and out | chats 112, 128, 130 | the bars of those chats |
+| S9 his plan, no key | the sign-in on the PC, no ANTHROPIC_API_KEY set | the probe with the real model answers |
+| S10 the chats themselves | 100, 12, 108, 109, 111, 112, 128, 130, 135, 194 | no bar missed that the old way meets in the same run |
+
+One bar missed: not live, the old way stays, the miss is looked into.
+
+## Read in other agents (as code; nothing was copied)
+
+- OpenMausBot (afa85dd, Apache 2.0): also runs the installed Claude Code through the SDK with its own way of starting it, and
+  leaves the 200 MB copy out. Taken as an idea: a start that is slow is not a failed one, so ours gets 180 s, not the SDK's 60 s.
+- NanoClaw (622e16e, MIT): keeps one process for a whole conversation and feeds it line by line. Ours takes a fresh process for
+  each message, so nothing of one answer leaks into the next. Kept; worth its own measurement later, not part of this move.
 
 ## Merging a branch that was started before the split
 

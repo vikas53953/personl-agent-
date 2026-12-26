@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events';
+import { createRequire } from 'node:module';
 import { PassThrough, Writable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 import { answer, type Forward } from './hands-mcp.js';
 import type { HandTool } from './hands-tools.js';
 import { spawnOff, type OffChild } from './off-thread.js';
@@ -12,17 +14,20 @@ import { spawnOff, type OffChild } from './off-thread.js';
  * What differs: the tools are served inside this program, over the pipe the process already has. There is no second helper
  * process beside each brain and no private folder of request files.
  *
- * The SDK is not in package.json while this is a proof: `npm i --no-save --omit=optional @anthropic-ai/claude-agent-sdk@0.3.358`.
- * It runs the Claude Code program given in `bin`, signed in as that program is; no key is read or set here.
+ * The SDK has a folder of its own, tools/agent-sdk, filled by `npm run sdk:install`. It runs the Claude Code program given in `bin`, signed in as that program is; no key is read or set here.
  */
 const SDK = '@anthropic-ai/claude-agent-sdk';
 const MCP = '@modelcontextprotocol/sdk';
+/** One of the SDK's modules, from its own folder (this file runs as dist/src/agent/sdk-child.js). */
+const load = (name: string): Promise<unknown> => import(pathToFileURL(createRequire(new URL('../../../tools/agent-sdk/package.json', import.meta.url)).resolve(name)).href);
+/** A start is not given up before this: on his PC the virus scanner has held one for more than the SDK's own minute. */
+const START_MS = 180_000;
 /** As long as hands-mcp.ts waits for the app. */
 const TOOL_MS = 200_000;
 
 /** The parts of the SDK used here. */
 interface Sdk {
-  startup(p: { options: Record<string, unknown> }): Promise<{ query(prompt: AsyncIterable<unknown>): AsyncIterable<unknown> & { close(): void }; close(): void }>;
+  startup(p: { options: Record<string, unknown>; initializeTimeoutMs: number }): Promise<{ query(prompt: AsyncIterable<unknown>): AsyncIterable<unknown> & { close(): void }; close(): void }>;
 }
 interface ToolServer {
   server: { setRequestHandler(schema: unknown, fn: (req: { params?: Record<string, unknown> }) => Promise<object>): void };
@@ -43,8 +48,8 @@ export interface SdkStart {
 
 /** The brain's tools as a server inside this program. The answers are made by the same code as those of the helper process (hands-mcp.ts). */
 async function toolServer(o: SdkStart): Promise<object> {
-  const { McpServer } = (await import(`${MCP}/server/mcp.js`)) as { McpServer: new (info: object, more: object) => ToolServer };
-  const { ListToolsRequestSchema, CallToolRequestSchema } = (await import(`${MCP}/types.js`)) as Record<string, unknown>;
+  const { McpServer } = (await load(`${MCP}/server/mcp.js`)) as { McpServer: new (info: object, more: object) => ToolServer };
+  const { ListToolsRequestSchema, CallToolRequestSchema } = (await load(`${MCP}/types.js`)) as Record<string, unknown>;
   const instance = new McpServer({ name: o.serverName, version: '1.0.0' }, { capabilities: { tools: {} } });
   const say = async (method: string, params?: Record<string, unknown>): Promise<object> => ((await answer({ id: 1, method, ...(params ? { params } : {}) }, o.forward, o.tools)) as { result: object }).result;
   instance.server.setRequestHandler(ListToolsRequestSchema, () => say('tools/list'));
@@ -135,10 +140,10 @@ export function sdkChild(o: SdkStart): OffChild {
   };
 
   const ready = (async () => {
-    const { startup } = (await import(SDK)) as Sdk;
+    const { startup } = (await load(SDK)) as Sdk;
     const mcpServers = { [o.serverName]: await toolServer(o) };
     if (killed) throw new Error('stopped');
-    waiting = await startup({ options: { ...o.options, mcpServers, strictMcpConfig: true, pathToClaudeCodeExecutable: o.bin, cwd: o.cwd, env: o.env, abortController: ended, spawnClaudeCodeProcess } });
+    waiting = await startup({ initializeTimeoutMs: START_MS, options: { ...o.options, mcpServers, strictMcpConfig: true, pathToClaudeCodeExecutable: o.bin, cwd: o.cwd, env: o.env, abortController: ended, spawnClaudeCodeProcess } });
     if (killed) waiting.close();
     return waiting;
   })();
