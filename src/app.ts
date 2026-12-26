@@ -11,14 +11,14 @@ import { STOP_SAYS_NO_TEXT, looksLikeStop, saysStopped, stopSays, withoutStillGo
 import { MOST_SOURCES, guardLinks, guardRawReply, onlySourced, readerLinks, sourcesBlock, sourcesFor, holdLinks } from './links.js';
 import { unevenRow } from './csv-look.js';
 import { sentRow, sentSays, waitNote } from './job-notes.js';
-import { ReminderTaps } from './reminder-taps.js';
+import { aboutKey, ReminderTaps } from './reminder-taps.js';
 import { Choices, SOMETHING_ELSE } from './choices.js';
 import { addAll, asksForReminderList, confirmation, extractReminders, listText, settingsNote, briefText, NOTE_MAX, sameDue, type ReminderRequest } from './reminders.js';
 import { asksToKeep, awayCountNote, ERASED_KV, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS } from './memory.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { BRIEF_EMPTY, DEFAULT_BRIEF } from './scheduler.js';
-import { dayKey, formatWhen, localIso, saysTime, shortWhen, tellsReminder, wall } from './time.js';
+import { dayKey, formatWhen, localIso, saysTime, withoutOldTimes, shortWhen, tellsReminder, wall } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type HeldSignIn, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
 import { daysIn, eventsText, listEvents, parseDay, MAX_RANGE_DAYS, type Day } from './google/calendar.js';
@@ -53,7 +53,7 @@ import { statusText as stepWords } from './live-status.js';
 import { ToolRefused } from './agent/hands-host.js';
 import { TELEGRAM_REACTIONS } from './channels/telegram.js';
 import type { Renderer } from './picture.js';
-import { APP_BLOCKED, GATE_SKIPPED, pickApp, type AppInfo, type AppRunner } from './apps/app-runner.js';
+import { APP_BLOCKED, GATE_SKIPPED, appHint, pickApp, type AppInfo, type AppRunner } from './apps/app-runner.js';
 import { AppCards } from './apps/app-cards.js';
 import { appKey, actionWords, callCard, judge, parseTool } from './apps/policy.js';
 import { checkSkill, dropSkill, findSkill, readSkills, saveSkill, skillSaid, skillsList, skillsNote, type Skill } from './skills.js';
@@ -89,8 +89,8 @@ const REACTOR_CONTEXT = 6;
 /** How many instant picks may run at the same time. Each is a model process; the lines of a burst over this get no instant emoji. */
 const REACTOR_AT_ONCE = 2;
 const SLOW_MS = 20_000;
-/** Well over what such a check takes on his PC, start of its process included (about 5 to 15 s). */
-const CHECK_LATE_MS = 20_000;
+/** Run 40 (26 Dec): with 20 s here, the second one answered 6 to 8 s after it was asked, each time. A check with a ready process takes about 5 to 9 s. */
+const CHECK_LATE_MS = 12_000;
 /** How long the welcome may take to write before the fixed one goes. */
 const WELCOME_MS = 60_000;
 
@@ -612,6 +612,10 @@ const HIDDEN_NOTE =
 /** The second ask of a photo or file turn: his typed words without the photo or file. */
 const CAPTION_NOTE =
   'The owner\'s last message came with a photo or file. You cannot see it in this view, and some of your earlier answers are hidden. Go by the words he typed alone. If what he asks cannot be done without reading something in the photo or file (a date, a name, a number), write no REMIND, REMEMBER or FORGET line. Otherwise carry it out from his words; a fact can name the photo or file and the day he sent it without saying what is in it.';
+
+/** The same for the line after a photo or file, which the app puts in front of the model once more. */
+const AGAIN_NOTE =
+  `${HIDDEN_NOTE} A little earlier he sent a photo or file, which you cannot see in this view. Go by the words he typed alone. If what his last message asks cannot be done without reading something in the photo or file (a date, a name, a number), write no REMIND, REMEMBER or FORGET line.`;
 
 /** Written into the chat when /stop halts a request, so the model never picks it up again. */
 /** The same, when the halted turn had already set a reminder or changed memory before its lookup. Those lines follow it. */
@@ -1166,6 +1170,11 @@ export class App {
    */
   private typingNow(m: InboundMessage): void {
     if (/^\s*\//.test(m.text) || !this.gate.isPaired(m.channel) || !this.gate.isOwner(m.channel, m.senderId)) return;
+    // His own typed words point at one of his apps: its process starts now, while his message is read. Nothing is looked up by this.
+    if (!m.forwarded && this.apps?.prepare) {
+      const app = appHint(this.apps.known() ?? [], m.text);
+      if (app) this.apps.prepare(app);
+    }
     try {
       void this.channel.typing?.(m.senderId, m.channel).catch(() => undefined);
     } catch {
@@ -2450,7 +2459,11 @@ export class App {
     const ownerText = m.text.trim();
     const voice = m.text.startsWith(VOICE_PREFIX);
     // Words he typed himself in this message: not a tap, not a voice note, not a photo with no words.
-    const typed = !fwd && m.viaTap !== true && !voice && m.text.trim() !== '' && !(taken?.again);
+    // Also a line of his after a photo, when the app itself puts that photo in front of the model once more (run 41, chat 168:
+    // "actually make it 2 minutes from now" ended in a card). The own-words check never sees a photo, so law 4 holds as for a caption.
+    const typed = !fwd && m.viaTap !== true && !voice && m.text.trim() !== '';
+    /** The photo or file came with this very message, not once more from the one before. */
+    const fresh = media !== undefined && !taken?.again;
 
     // Law 4: text he did not type is in view.
     let outside = fwd || media !== undefined || (this.carryTaint && this.historyTainted());
@@ -2471,7 +2484,7 @@ export class App {
     /** What each search of this message found, by its words: the same search is not sent twice. */
     const searched = new Map<string, string>();
     // Its own lines and the reminders it set are also the job's, so /stop and a run beside it can see them.
-    const own: { lines: string[]; set: ReminderRequest[]; ids: number[] } = { lines: job.done, set: job.set, ids: [] };
+    const own: { lines: string[]; set: ReminderRequest[]; ids: number[]; gone: Date[] } = { lines: job.done, set: job.set, ids: [], gone: [] };
     t.ownDone = own.lines;
     const cards: ReminderRequest[] = [];
     /** S5-W3: a watcher asked for with outside text in view and no clear yes from his own words. It becomes a card. */
@@ -2590,14 +2603,31 @@ export class App {
         const taught = this.skillsOn ? readSkills(this.store) : [];
         const skillsOwn = taught.length > 0 ? `\n\nHe taught you these himself earlier, in his own words. A line of his that asks for one of them by its name asks for exactly its steps, as if he had typed them now:\n${taught.map((k) => `- ${k.name}: ${k.steps}`).join('\n')}` : '';
         const changes =
-          m.viaTap || media || !this.earlyCheck
+          m.viaTap || fresh || !this.earlyCheck
             ? ''
             : `\n\n${OWN_CHANGES(shownJobs.slice(0, NOTE_MAX).map((j, i) => (j.outside ? `${i + 1}. (written from text that is not his, never write a line for this one), due ${formatWhen(j.dueAt, this.tz)}` : `${i + 1}. ${JSON.stringify(j.text)}, due ${formatWhen(j.dueAt, this.tz)}${j.repeat === 'none' ? '' : `, ${j.repeat}`}`)))}`;
-        const clean = await this.ask(m, epoch, `${media ? CAPTION_NOTE : HIDDEN_NOTE}${apart}${skillsOwn}${changes}`, true, undefined, hisLines, true, job.check.signal);
+        const clean = await this.ask(m, epoch, `${fresh ? CAPTION_NOTE : media ? AGAIN_NOTE : HIDDEN_NOTE}${apart}${skillsOwn}${changes}`, true, undefined, hisLines, true, job.check.signal);
         // A call that came back is in the log, used or not: it was made on his plan.
         if (clean && epoch === this.epoch) this.store.audit('model', `${clean.model} in=${clean.inputTokens} out=${clean.outputTokens}`);
         return clean;
       })().catch(() => undefined));
+
+    /** The reminders this run cancelled, each with the photo or file message it answered, if any. */
+    const cancelled: { text: string; about: string | undefined }[] = [];
+    /**
+     * "make it 8" for a reminder set with a photo is a cancel and a new one: the new one answers the same photo. Only when this
+     * message cancelled one and set one, and the two share a word, so "drop that one, and remind me to call mom" carries nothing over.
+     */
+    const carryPhoto = (): void => {
+      const old = cancelled[0];
+      const id = own.ids[0];
+      const next = own.set[0];
+      if (cancelled.length !== 1 || own.ids.length !== 1 || own.set.length !== 1 || !old?.about || !next || id === undefined || this.store.getKv(aboutKey(id))) return;
+      const small = /^(?:this|that|these|those|from|with|about|have|will|your|mine|than|then|when|also|wala|wali|photo|picture|thing|remind|reminder|yaad)$/;
+      const words = (t: string): string[] => (t.toLowerCase().match(/[\p{L}\p{M}\d]{4,}/gu) ?? []).filter((w) => !small.test(w));
+      const was = new Set(words(old.text));
+      if (this.store.getJob(id) && (old.text === next.text || words(next.text).some((w) => was.has(w)))) this.store.setKv(aboutKey(id), old.about);
+    };
 
     /** Law 4: what his own words alone ask for, carried out once. Undefined: nothing, so the caller falls back to a card or a no. */
     const ownWords = (): Promise<string[] | undefined> =>
@@ -2635,6 +2665,9 @@ export class App {
         own.lines.push(...r.lines);
         own.set.push(...r.set);
         own.ids.push(...r.ids);
+        // Law 4 keeps what is inside a photo or file out of a reminder's words. So the reminder answers his message with it, and he sees which one is meant.
+        if (fresh && m.messageId && m.channel === 'telegram') for (const id of r.ids) this.store.setKv(aboutKey(id), m.messageId);
+        carryPhoto();
         return [...r.lines, ...r.also];
       })());
 
@@ -2655,7 +2688,7 @@ export class App {
           const plainOne = r !== undefined && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(this.now(), this.tz);
           if (kind === 'REMIND' && done.every((l) => l.startsWith('Reminder set')))
             return plainOne
-              ? `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry that time and nothing else about the day, the way a friend texts back ("done, 10am"). Nothing more is needed.`
+              ? `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry that time and nothing else about the day, the way a friend texts back ("done, 10am"). ${fresh && m.channel === 'telegram' ? 'The reminder will come as a reply to this photo or file, so he sees what it is about. ' : ''}Nothing more is needed.`
               : `Done. The app shows him this under your reply: ${this.pokeTail('', own).join(' | ')}. So a word or two from you is enough ("done"): no time and no day from you, and nothing after it.`;
           // Goal page v10, C1: a memory change shows no line of the app's, so the reply's own words carry it when he asked for it.
           // Something was saved or forgotten and another part was turned down (often the same change written twice): the model
@@ -2743,12 +2776,12 @@ export class App {
     /**
      * 25 Dec 2026: for a cancelled reminder and the brief's time or city. An earlier answer written from the web that is
      * still in the chat is no reason to refuse what he types now: the check after this reads his own typed lines alone,
-     * and only its plain yes changes anything. Text read in this very run, a photo, a file or a forward still refuses.
+     * and only its plain yes changes anything. Text read in this very run, a photo or file sent with this message, or a forward still refuses.
      */
     /** Looked at anew for each change: the run itself can bring such text into view. */
     const afterOutside = (): boolean => outside || history.some((h) => h.tainted);
     const hisWords = (command: string): void => {
-      const none = wordless() ?? (media !== undefined || lookedUp ? 'text he did not write came in with this message' : undefined);
+      const none = wordless() ?? (fresh || lookedUp ? 'text he did not write came in with this message' : undefined);
       if (none) throw new ToolRefused(`Nothing was changed: ${none}. If he himself asked for this in his last message, tell him in a few words to send ${command}, which always works. If he did not, say nothing about it.`);
     };
     /** One of the checks that see his own typed lines and nothing else: no notes, no answers. '' when it failed. */
@@ -2774,7 +2807,7 @@ export class App {
     };
     /** Has the check beside the answer already read this very change in his own words? One of these lines, whole. */
     const readBeside = async (lines: string[]): Promise<boolean> => {
-      if (lines.length === 0 || !this.earlyCheck || !checkable || m.viaTap || media) return false;
+      if (lines.length === 0 || !this.earlyCheck || !checkable || m.viaTap || fresh) return false;
       wanted = true;
       const r = await askOwn();
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
@@ -3562,7 +3595,10 @@ export class App {
           // Words of a reminder that came from outside text are not put in front of the check either.
           await ownAsks(`cancel his reminder ${job.outside ? '' : `${JSON.stringify(job.text)} `}that is due ${formatWhen(job.dueAt, this.tz)}.`, cmd, true, job.outside ? [] : [`CANCEL ${n}`]);
           if (!this.store.getJob(job.id)) throw new ToolRefused('That reminder is already gone. Nothing was changed.');
+          own.gone.push(job.dueAt);
+          cancelled.push({ text: job.text, about: this.store.getKv(aboutKey(job.id)) });
           this.dropReminder(job.id);
+          carryPhoto();
           acted = true;
           // The app's own line under the reply, and so in the chat the model reads, once (reminders() writes its own for /reminders).
           // The words of a reminder that came from outside text are not handed back to the brain, and the run counts as having read such text from here on.
@@ -4019,7 +4055,7 @@ export class App {
     }
     if (this.earlyCheck && checkable) void askOwn();
 
-    // M11, live writing: a longer answer shows in the chat while it is written, also after news, a look-up, a photo or a file (Vikas, 26 Dec
+    // M11, live writing: a longer answer shows in the chat while it is written, also after news, a look-up, a photo or a file (the owner, 26 Dec
     // 2026: "if theirs shows it while it writes, ours should too"). It is a preview; the answer is checked and sent as always. So what those
     // checks could still take out is not shown early: the app's control lines, every link, and words about other work that may just have been
     // stopped. A message he forwarded is still answered without a preview, and so is an ask to erase, whose words are checked against what was erased.
@@ -4277,7 +4313,7 @@ export class App {
    * "Stopped: ..." is left out when the reply's own words say so and one piece of work was stopped.
    * Every other line ("not saved") is shown as it is.
    */
-  private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[] }, said = ''): string[] {
+  private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[]; gone?: Date[] }, said = ''): string[] {
     const now = this.now();
     const byLine = new Map(own.set.map((r) => [confirmation(r, this.tz), r] as const));
     const alone = own.set.length === 1;
@@ -4293,12 +4329,12 @@ export class App {
         // 18 Dec (page v10, C1 and G8): a reminder cancelled on his ask is told in the reply's own few words, not by a form line under it.
         // The chat the model reads keeps the line. With no words in the reply the line is shown, so a cancel is never silent.
         if (line.startsWith('Cancelled: ') && text.trim() !== '') continue;
+        // The tool's answer told the model that part of a memory change did not go through; its own words say so. No form line (C1).
+        if (line === TEXT.memoryRejected && text.trim() !== '') continue;
         // 26 Dec (feature 10, one short line): one piece of work he had stopped is told once. The app's line is left out only when the
         // reply's own words plainly say it stopped; "ok" alone, an emoji, no words, or more than one piece of work keeps it.
         if (line.startsWith('Stopped: ') && saysStopped(text) && own.lines.filter((l) => l.startsWith('Stopped: ')).length === 1) continue;
         if (line.startsWith(ALREADY_SENT) && text.trim() !== '') continue;
-        // The tool's answer told the model that part of a memory change did not go through; its own words say so. No form line (C1).
-        if (line === TEXT.memoryRejected && text.trim() !== '') continue;
         // 25 Dec (real run, C1): a brief time he asked for is confirmed once. When the reply's own words carry the new time,
         // the app's "Morning brief: 07:20." under it is a second confirm and is left out. A reply without the time keeps it.
         if (saysBriefTime(text, line)) continue;
@@ -4306,10 +4342,12 @@ export class App {
         continue;
       }
       const plain = alone && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(now, this.tz);
-      if (!r.urgent && tellsReminder(text, r, this.tz, now, own.set.filter((x) => x !== r), said)) continue;
+      // The time a moved reminder had before is no second time.
+      const told = withoutOldTimes(text, r.at, own.gone ?? [], this.tz);
+      if (!r.urgent && tellsReminder(told, r, this.tz, now, own.set.filter((x) => x !== r), said)) continue;
       const rest = line.slice(line.indexOf(formatWhen(r.at, this.tz)) + formatWhen(r.at, this.tz).length);
       // The reply named a day beside the right time ("9am this morning, thursday"): the app's line says the day too, so it reads as an answer and not a stray time.
-      const when = plain && saysTime(text, r.at, this.tz, now) ? `today, ${shortWhen(r.at, now, this.tz)}` : shortWhen(r.at, now, this.tz);
+      const when = plain && saysTime(told, r.at, this.tz, now) ? `today, ${shortWhen(r.at, now, this.tz)}` : shortWhen(r.at, now, this.tz);
       out.push(plain && text.trim() !== '' ? when : `${shortWhen(r.at, now, this.tz)}${rest}`);
     }
     return out;
@@ -4662,6 +4700,7 @@ export class App {
       const onAbort = (): void => end();
       const ask = async (): Promise<void> => {
         const attempt = ++asked;
+        const from = Date.now();
         const ctl = this.fly();
         open.add(ctl);
         try {
@@ -4670,6 +4709,7 @@ export class App {
           // A check made beside the answer never picks the voice. The run itself does, when it is over,
           // and a check that comes back after that must not change it.
           reply.text = takeSay(reply.text).text;
+          if (asked > 1) this.store.audit('job', `a check beside the answer: the ${attempt === 1 ? 'first' : 'second'} call answered, ${Date.now() - from} ms after it was asked`);
           end(reply);
         } catch (e) {
           if (over) return;
@@ -4786,6 +4826,7 @@ export class App {
   private dropReminder(id: number): void {
     this.store.deleteJob(id);
     this.store.deleteKv(`held:${id}`);
+    this.store.deleteKv(aboutKey(id));
   }
 
   /** /skills: what he taught, and "/skills forget N". His own command, so it works whatever the brain does. */

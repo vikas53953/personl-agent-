@@ -17,6 +17,8 @@ import { answer } from '../../src/agent/hands-mcp.js';
 import { allowedToolNames, handTools } from '../../src/agent/hands-tools.js';
 import { browserArgs, clampSize, findBrowser, wrapHtml, NoBrowser } from '../../src/picture.js';
 import { Friend } from '../../src/followups.js';
+import { Scheduler } from '../../src/scheduler.js';
+import { aboutKey } from '../../src/reminder-taps.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
 // M8: the brain has real tools ("hands"). Rows H-1.. in docs/feel/M8-hands.md.
@@ -74,7 +76,7 @@ const tryCall = async (call: ToolCall, name: string, args: Record<string, unknow
 
 const PNG = new Uint8Array(400).fill(7);
 
-async function paired(opts: { reader?: WebReader; picture?: boolean } = {}) {
+async function paired(opts: { reader?: WebReader; picture?: boolean; feel?: Partial<Feel> } = {}) {
   const store = new Store(':memory:');
   const brain = new FakeBrain();
   brain.delayMs = 1;
@@ -83,7 +85,7 @@ async function paired(opts: { reader?: WebReader; picture?: boolean } = {}) {
   const drawn: string[] = [];
   const app = new App(store, brain, channel, () => T0, {
     timeZone: TZ,
-    feel: LIVE,
+    feel: { ...LIVE, ...opts.feel },
     hands,
     friend: new Friend(store, TZ, () => T0),
     ...(opts.reader ? { reader: opts.reader } : {}),
@@ -112,7 +114,7 @@ test('H-1: asked for an infographic, the brain sends a real picture and no refus
     assert.match(r, /in the chat/);
     return '';
   });
-  await app.enqueue(say('can u create inforgrapic on m365 outage ?'));
+  await app.enqueue(say('pls draw an infografic abt m365 outage ?'));
   assert.equal(channel.photos.length, 1);
   assert.equal(channel.photos[0]!.caption, 'm365 outage, in your blue');
   assert.match(drawn[0]!, /M365 outage/);
@@ -314,7 +316,7 @@ test('H-12 (law 4): with his photo in view the brain sees the photo and may sear
     return 'locked in. that blue and yellow is yours now';
   });
   brain.script.push('[[REMEMBER {"fact":"Follows the infographic design in the photo he sent on 15 Dec."}]]');
-  await app.enqueue(say('remember this is the design i do follow', { files: [photo()] }));
+  await app.enqueue(say('remember, my posters always use this design', { files: [photo()] }));
   assert.equal(hands.runs.at(-1)!.attachments, 1);
   assert.ok(!hands.runs.at(-1)!.note!.includes('HDFC'));
   assert.match(out[0]!, /<web>/, 'photo and search together (his choice, 15 Dec)');
@@ -334,9 +336,9 @@ test('H-13: lines he sends while an answer is being made are each answered on th
   for (const n of [2, 3, 4]) hands.steps.push(async (_call, history) => `answer ${n} to: ${history.at(-1)!.text}`);
   const first = app.enqueue(say('infographic i mean visual picture'));
   await new Promise((r) => setTimeout(r, 10));
-  const a = app.enqueue(say('i cant have no'));
-  const b = app.enqueue(say('u cant tell me no'));
-  const c = app.enqueue(say('u have too'));
+  const a = app.enqueue(say('no is not an anser'));
+  const b = app.enqueue(say('dont say no to me'));
+  const c = app.enqueue(say('u must do it'));
   await new Promise((r) => setTimeout(r, 5));
   // His choice of 16 Dec ("it should be live"): a line sent during a run no longer waits for that run to end.
   assert.equal(hands.runs.length, 3, 'the first run and two lines beside it; at most three at the same time');
@@ -345,7 +347,7 @@ test('H-13: lines he sends while an answer is being made are each answered on th
   await app.idle();
   assert.equal(hands.runs.length, 4, 'four lines, four answers (his choice, 15 Dec)');
   // Each run reads the chat as of its own line, so each line gets its own answer, whichever lands first.
-  assert.deepEqual(texts().filter((t) => !t.startsWith('Still')).sort(), ['answer 2 to: i cant have no', 'answer 3 to: u cant tell me no', 'answer 4 to: u have too', 'first answer']);
+  assert.deepEqual(texts().filter((t) => !t.startsWith('Still')).sort(), ['answer 2 to: no is not an anser', 'answer 3 to: dont say no to me', 'answer 4 to: u must do it', 'first answer']);
   assert.equal(channel.photos.length, 0);
 });
 
@@ -667,4 +669,37 @@ test('H-38: the same search asked twice for one message goes out once: the secon
   assert.equal(got.length, 2);
   assert.deepEqual(web.asked, ['Azure Front Door status', 'm365 status']);
   assert.ok(texts().some((t) => t.startsWith('all up')));
+});
+
+test('H-photo-reminder: a reminder set with a photo answers that photo when it comes, also after a snooze; one set in plain words answers nothing', async () => {
+  const { app, hands, brain, store, channel } = await paired({ feel: { reminderButtons: true } });
+  const at = '2026-12-15T19:00';
+  const ask = async (m: InboundMessage) => {
+    hands.steps.push(async (call) => (await call('set_reminder', { at, text: 'claim this' }), 'done, 7pm'));
+    brain.script.push(`[[REMIND {"at":"${at}","repeat":"none","text":"claim the thing from the photo"}]]`);
+    await app.enqueue(m);
+    await app.idle();
+  };
+  await ask(say('remind me to claim this at 7pm', { files: [photo()], messageId: '77' }));
+  const [job] = store.pendingJobs();
+  assert.ok(job);
+  assert.equal(store.getKv(aboutKey(job.id)), '77');
+  let now = job.dueAt;
+  const sched = new Scheduler(store, channel, 'Asia/Kolkata', () => now, undefined, undefined, { buttons: true });
+  await sched.tick();
+  assert.equal(channel.sent.at(-1)!.text, 'Reminder: claim the thing from the photo');
+  assert.equal(channel.sent.at(-1)!.replyTo, '77');
+  assert.equal(store.getKv(aboutKey(job.id)), undefined, 'nothing is left behind');
+  const snooze = channel.sent.at(-1)!.buttonRows![0]![1]!.data;
+  await app.enqueue(say('', { chatId: OWNER, tap: { proposalId: '', choice: 'cancel', data: snooze, ackId: 'q1', messageId: '90' } }));
+  await app.idle();
+  const [again] = store.pendingJobs();
+  assert.ok(again, 'snoozed');
+  assert.equal(store.getKv(aboutKey(again.id)), '77', 'the snoozed one answers the same photo');
+  store.deleteJob(again.id);
+  const plain = store.addJob(now, 'none', 'pay rent', false);
+  await sched.tick();
+  assert.equal(store.getJob(plain), undefined);
+  assert.equal(channel.sent.at(-1)!.text, 'Reminder: pay rent');
+  assert.equal(channel.sent.at(-1)!.replyTo, undefined);
 });

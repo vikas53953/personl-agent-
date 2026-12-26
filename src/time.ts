@@ -108,9 +108,53 @@ const CLOCK = /(?<![\d:.,/-])(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm|a\.m\.|p\.m\.)(?
 const NOT = /\b(?:not|no|never|nahi|nahin|nai|cannot|can't|couldn't|won't|didn't)\b/i;
 /** Another line that takes the time back: it opens with a "no", or has one beside a number or a word of correction. */
 const NOT_FIRST = /^\W*(?:not|no|never|nahi|nahin|nai|cannot|can't|couldn't|won't|didn't)\b/i;
+const TAKES_BACK = /\d|\b(?:set|galat|wrong|sorry|instead|time)\b|(?:^|[,.!?;:]\s*|\b(?:no|oh|hey|ok|arre)\s+)wait\b/i;
+/** The time it is now, said in passing: "it's 3am and you're still up". */
+const IT_IS = /\b(?:it['’]?s|it is)(?: (?:already|almost|nearly|just|only|like|past))? (\d{1,2})(?::(\d{2}))?\s*(am|pm)\b(?!\s*(?:reminder|alarm|ping))/gi;
+const SAME_NOW_MS = 40 * 60_000;
+
+/** `text` without the clock times that only say what time it is now (within 40 minutes of it). The time of the reminder itself is never taken out. */
+function withoutNow(text: string, at: Date, tz: string, now: Date): string {
+  const a = wall(at, tz);
+  const n = wall(now, tz);
+  return text.replace(IT_IS, (all, hour: string, min: string | undefined, half: string) => {
+    const h = (Number(hour) % 12) + (half.toLowerCase() === 'pm' ? 12 : 0);
+    const mi = Number(min ?? 0);
+    if (h === a.h && mi === a.mi) return all;
+    const off = Math.abs((h - n.h) * 60 + mi - n.mi);
+    return Math.min(off, 1440 - off) * 60_000 <= SAME_NOW_MS ? '' : all;
+  });
+}
+const CALLED_OFF = /\b(?:cancel\w*|gone|dropped|removed|off|hata\w*|hat)\b/i;
+
+/** A time right after one of these, or right before "se", is the one a move comes from: "from 10:40 to 10:03", "10:40 se 10:03". */
+const OLD_BEFORE = /\b(?:from|instead of|was|pehle)\s+(?:the\s+)?$/i;
+const OLD_AFTER = /^\s*(?:se\b|ki jagah\b|->|→)/i;
+
+/**
+ * The reply to a move names the old time too ("moved it to 10:03. the 10:40 one's cancelled"): `text` without the clock times of
+ * the reminders cancelled in the same reply, so that the new one is not said a second time. Only where the reply calls that time off
+ * or names it as the one the move comes from. Anything else stays, so a reply with the two times swapped still gets the app's own
+ * line with the stored time under it: a time said twice is a small blemish, a hidden wrong time is not.
+ */
+export function withoutOldTimes(text: string, at: Date, gone: readonly Date[], tz: string): string {
+  const a = wall(at, tz);
+  const old = gone.map((g) => wall(g, tz)).filter((g) => g.h % 12 !== a.h % 12 || g.mi !== a.mi);
+  if (old.length === 0) return text;
+  const parts = text.split(/([.,](?!\d)|[;!\n])/).map((part) => {
+    const off = CALLED_OFF.test(part) && clockTimes(part).length === 1;
+    return part.replace(CLOCK, (all: string, ...rest: unknown[]) => {
+      const [c] = clockTimes(all);
+      if (!c || !old.some((g) => c.h % 12 === g.h % 12 && c.mi === g.mi && (c.half === undefined || (c.half === 'pm') === g.h >= 12))) return all;
+      const pos = rest.at(-2) as number;
+      return off || OLD_BEFORE.test(part.slice(0, pos)) || OLD_AFTER.test(part.slice(pos + all.length)) ? '' : all;
+    });
+  });
+  // The new time itself called off: nothing is taken out.
+  return parts.some((part) => clockTimes(part).length > 0 && CALLED_OFF.test(part)) ? text : parts.join('');
+}
 /** The time a correction leaves behind, right after the new one: ", not 9", " (not 9 pm)". */
 const NOT_THAT_ONE = /(?<=\d\s*(?:am|pm)?)(?:,\s*|\s+|\s*\()not\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?(?:\s*(?:am|pm)\b|(?![\d:%]|\s*(?:min|hour|day|week)))\)?/gi;
-const TAKES_BACK = /\d|\b(?:set|wait|galat|wrong|sorry|instead|time)\b/i;
 const NUMBER_NO = /\b(?:receipt|bill|invoice|order|ticket|booking|flight|train|seat|room|gate|token|account|ref|reference|phone|serial|slip|parking)\s+no\b\.?|\bno\.?\s*[#:]?\s*(?=\d{5,})/gi;
 /** Words that move the time beside them: "saade 5 baje" is 5:30, "5 baje se pehle" is before 5. */
 const SHIFTED =
@@ -158,14 +202,15 @@ function clockTimes(text: string): { h: number; mi: number; half: 'am' | 'pm' | 
  * - with am or pm it must be the right half of the day; without, the hour must be the 24 hour one
  *   ("10:00" is 10 in the morning, "22:00" is 10 at night; "10 baje" for a 10 pm reminder is not enough);
  * - the minutes match; no "not" or "no" stands in the line with the time, and no other line takes it back
- *   (25 Dec, real chat: "sleep, not one last scroll" on the next line says nothing about the time);
+ *   (25 Dec, real chat: "bed, not one more episode" on the next line says nothing about the time);
  * - no word beside it moves it ("saade 5 baje", "10 min before 5:00").
  * Words alone ("in five minutes") do not count.
  * With `now`, a time without am or pm also counts when `at` is the next time a clock shows it, less than 12 hours away:
  * "done, 5:25" at 5:23 pm is 5:25 pm. A word for a part of the day must fit
  * the stored hour ("11:50 tonight" is 11:50 pm; "subah 10 baje" is never 10 pm). A leading 0 ("05:25") keeps the strict reading.
  */
-export function saysTime(text: string, at: Date, tz: string, now?: Date): boolean {
+export function saysTime(said: string, at: Date, tz: string, now?: Date): boolean {
+  const text = now === undefined ? said : withoutNow(said, at, tz, now);
   if (SHIFTED.test(text)) return false;
   // "I set it for 10 pm, not 9" says 10 pm: read without the time it corrects. Never when that is the time of the reminder itself.
   const fixed = text.replace(NOT_THAT_ONE, (all, hour: string, min: string | undefined) => {

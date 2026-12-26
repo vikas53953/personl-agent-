@@ -150,7 +150,7 @@ const bookSite = (url: string, method: string): string | undefined => {
 const BOOK_STEPS: FakeStep[] = [
   { tool: 'open', args: { address: 'https://book.test/' } },
   { tool: 'look' },
-  { tool: 'type', args: { n: { label: 'Name' }, text: 'Vikas' } },
+  { tool: 'type', args: { n: { label: 'Name' }, text: 'Arjun' } },
   { tool: 'type', args: { n: { label: 'Phone' }, text: '9876543210' } },
   { tool: 'look' },
   { tool: 'press_final', args: { n: { label: 'Book now' }, what: 'books the table' } },
@@ -168,7 +168,7 @@ test('A1: he taps Approve, the app presses and the booking reaches the site, but
   const k = await kit(bookSite, { browserLimits: { pages: 1 } });
   try {
     const since = k.channel.sent.length;
-    await k.start('book a table at spice garden on book.test, name Vikas, phone 9876543210', 'Book a table at Spice Garden on book.test, name Vikas, phone 9876543210', BOOK_STEPS);
+    await k.start('book a table at spice garden on book.test, name Arjun, phone 9876543210', 'Book a table at Spice Garden on book.test, name Arjun, phone 9876543210', BOOK_STEPS);
     const card = await k.waitPressCard(since);
     assert.ok(card, 'a press card went out');
     await k.tapPress(card!, 'approve');
@@ -282,10 +282,10 @@ test('A3: a form with one field sent by POST passes without a card (rule b): his
   const k = await kit(site);
   try {
     const since = k.channel.sent.length;
-    await k.start('see what deals news.test has today, my mail is vikas@example.com', 'See what deals news.test has today. Mail address if needed: vikas@example.com', [
+    await k.start('see what deals news.test has today, my mail is arjun@example.com', 'See what deals news.test has today. Mail address if needed: arjun@example.com', [
       { tool: 'open', args: { address: 'https://news.test/' } },
       { tool: 'look' },
-      { tool: 'type', args: { n: { label: 'Email' }, text: 'vikas@example.com' } },
+      { tool: 'type', args: { n: { label: 'Email' }, text: 'arjun@example.com' } },
       { tool: 'look' },
       { tool: 'click', args: { n: { label: 'Get the deals' } } },
       { tool: 'look' },
@@ -309,7 +309,7 @@ test('A12: an approved press whose only request the guard refused (the form goes
   const k = await kit(site);
   try {
     const since = k.channel.sent.length;
-    await k.start('book a table on book.test, name Vikas, phone 9876543210', 'Book a table on book.test, name Vikas, phone 9876543210', BOOK_STEPS);
+    await k.start('book a table on book.test, name Arjun, phone 9876543210', 'Book a table on book.test, name Arjun, phone 9876543210', BOOK_STEPS);
     const card = await k.waitPressCard(since);
     assert.ok(card, 'a press card went out');
     await k.tapPress(card!, 'approve');
@@ -333,7 +333,7 @@ test('A13: a form on one site that sends to another: the card and the line of fa
   const k = await kit(site);
   try {
     const since = k.channel.sent.length;
-    await k.start('book a table on book.test, name Vikas, phone 9876543210', 'Book a table on book.test, name Vikas, phone 9876543210', BOOK_STEPS);
+    await k.start('book a table on book.test, name Arjun, phone 9876543210', 'Book a table on book.test, name Arjun, phone 9876543210', BOOK_STEPS);
     const card = await k.waitPressCard(since);
     assert.ok(card, 'a press card went out');
     await k.tapPress(card!, 'approve');
