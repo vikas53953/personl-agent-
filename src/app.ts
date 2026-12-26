@@ -18,7 +18,7 @@ import { asksToKeep, awayCountNote, ERASED_KV, extractMemory, memoryList, memory
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { BRIEF_EMPTY, DEFAULT_BRIEF } from './scheduler.js';
-import { dayKey, formatWhen, localIso, namesDay, saysTime, withoutOldTimes, shortWhen, tellsDaily, tellsReminder, wall, withoutPastDates } from './time.js';
+import { dayKey, formatWhen, localIso, saysTime, withoutOldTimes, shortWhen, tellsReminder, wall } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type HeldSignIn, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
 import { daysIn, eventsText, listEvents, parseDay, MAX_RANGE_DAYS, type Day } from './google/calendar.js';
@@ -4317,14 +4317,12 @@ export class App {
         continue;
       }
       const plain = alone && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(now, this.tz);
-      const said = plain && saysTime(withoutOldTimes(text, r.at, own.gone ?? [], this.tz), r.at, this.tz, now);
-      if (said && !namesDay(withoutPastDates(text, r.at, this.tz, now))) continue;
-      if (plain && tellsReminder(withoutOldTimes(text, r.at, own.gone ?? [], this.tz), r.text, r.at, this.tz, now)) continue;
-      // "you'll get a stretch reminder at 5:34 every day": a daily one is told by its time and that it is daily (real Telegram, 26 Dec).
-      if (alone && r.repeat === 'daily' && !r.urgent && tellsDaily(text, r.at, this.tz, now)) continue;
+      // The time a moved reminder had before is no second time.
+      const told = withoutOldTimes(text, r.at, own.gone ?? [], this.tz);
+      if (!r.urgent && tellsReminder(told, r, this.tz, now, own.set.filter((x) => x !== r))) continue;
       const rest = line.slice(line.indexOf(formatWhen(r.at, this.tz)) + formatWhen(r.at, this.tz).length);
       // The reply named a day beside the right time ("9am this morning, thursday"): the app's line says the day too, so it reads as an answer and not a stray time.
-      const when = said ? `today, ${shortWhen(r.at, now, this.tz)}` : shortWhen(r.at, now, this.tz);
+      const when = plain && saysTime(told, r.at, this.tz, now) ? `today, ${shortWhen(r.at, now, this.tz)}` : shortWhen(r.at, now, this.tz);
       out.push(plain && text.trim() !== '' ? when : `${shortWhen(r.at, now, this.tz)}${rest}`);
     }
     return out;
