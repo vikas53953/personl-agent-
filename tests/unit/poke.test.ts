@@ -930,7 +930,12 @@ test('P-68: work he stops while another answer is being made is not called still
 
 test('P-68b: only words about work still going on are left out', () => {
   assert.equal(withoutStillGoing("here's the csv. BGP picture's still being drawn"), "here's the csv.");
-  assert.equal(withoutStillGoing('ye raha csv\nBGP wala abhi ban raha hai'), 'ye raha csv');
+  assert.equal(withoutStillGoing('ye raha csv\nBGP picture abhi ban rahi hai'), 'ye raha csv');
+  assert.equal(withoutStillGoing("my first csv had broken columns, the second one's the good one\nBGP picture's still being drawn"), "my first csv had broken columns, the second one's the good one");
+  assert.equal(withoutStillGoing("csv's done, BGP picture's still being drawn"), "csv's done");
+  assert.equal(withoutStillGoing("csv's done, BGP picture's still being drawn. enjoy"), "csv's done enjoy");
+  assert.equal(withoutStillGoing("BGP picture's still coming but here's the csv"), "here's the csv");
+  for (const t of ['ipv4 is still running most of the net\nhere you go', "the bug in OSPF is still going strong. here's the csv", 'talks are still going on in Geneva, says Reuters\nno deal yet', 'BGP is still running on it. here is the csv']) assert.equal(withoutStillGoing(t), t);
   for (const t of ['still working on the deck?', "you're still going with chai", 'still raining there', "it's still being drawn", 'a\n\nb']) assert.equal(withoutStillGoing(t), t);
 });
 
