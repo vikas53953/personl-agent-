@@ -60,14 +60,14 @@ const line = (text: string, id: string, more: Partial<InboundMessage> = {}): Inb
 test('C6-1: with oneReaction a typed message gets no emoji on arrival, and exactly the one its answer asks for', async () => {
   const { app, brain, channel } = await paired({ oneReaction: true });
   brain.script.push('sun raha hoon\n[[REACT {"emoji":"🤔"}]]');
-  await app.enqueue(line('why the all the time u start fluffing', '31'));
+  await app.enqueue(line('why u always begin with the buttering', '31'));
   assert.deepEqual(channel.reactions, [{ messageId: '31', emoji: '🤔' }]);
 });
 
 test('C6-1: an answer without a REACT line leaves the message with no emoji at all', async () => {
   const { app, brain, channel } = await paired({ oneReaction: true });
   brain.script.push('haan bol');
-  await app.enqueue(line('hey dude', '32'));
+  await app.enqueue(line('yo buddy', '32'));
   assert.deepEqual(channel.reactions, []);
 });
 
@@ -81,7 +81,7 @@ test('C6-2: with oneReaction a forwarded message still gets "seen" at once', asy
 test('C6-3: without oneReaction nothing changes: a typed message gets "seen" when there is no picker', async () => {
   const { app, brain, channel } = await paired({});
   brain.script.push('haan bol');
-  await app.enqueue(line('hey dude', '34'));
+  await app.enqueue(line('yo buddy', '34'));
   assert.deepEqual(channel.reactions, [{ messageId: '34', emoji: SEEN }]);
 });
 
@@ -121,11 +121,11 @@ test('C6-7: with quietWait a model that fails is still reported', async () => {
 
 test('C6-10: a saved fact keeps the message he wrote, and the model is shown it with the day', async () => {
   const { app, brain, store } = await paired({ friend: true });
-  brain.script.push('theek\n[[REMEMBER {"fact":"Going on a long drive on 15 Dec.","quiet":true}]]', 'haan');
-  await app.enqueue(line('kal long drive pe ja raha hun', '51'));
-  assert.deepEqual(store.facts().map((f) => [f.fact, f.said]), [['Going on a long drive on 15 Dec.', 'kal long drive pe ja raha hun']]);
-  await app.enqueue(line('hey dude', '52'));
-  assert.match(brain.notes.at(-1) ?? '', /1\. Going on a long drive on 15 Dec\. \(14 Dec 2026, saved when he wrote: "kal long drive pe ja raha hun"\)/);
+  brain.script.push('theek\n[[REMEMBER {"fact":"Going on a mountain trek on 15 Dec.","quiet":true}]]', 'haan');
+  await app.enqueue(line('kal subah trek pe nikal raha hun', '51'));
+  assert.deepEqual(store.facts().map((f) => [f.fact, f.said]), [['Going on a mountain trek on 15 Dec.', 'kal subah trek pe nikal raha hun']]);
+  await app.enqueue(line('yo buddy', '52'));
+  assert.match(brain.notes.at(-1) ?? '', /1\. Going on a mountain trek on 15 Dec\. \(14 Dec 2026, saved when he wrote: "kal subah trek pe nikal raha hun"\)/);
 });
 
 test('C6-11: a message that holds a secret is not kept beside the fact', async () => {
@@ -144,7 +144,7 @@ test('C6-12: nothing is kept from a forwarded message', async () => {
 });
 
 test('C6-13 saidFor: one line, cut at MAX_SAID, nothing for an empty or secret message', () => {
-  assert.equal(saidFor('  kal   long\ndrive  '), 'kal long drive');
+  assert.equal(saidFor('  kal   subah\ntrek  '), 'kal subah trek');
   assert.equal(saidFor(''), undefined);
   assert.equal(saidFor(undefined), undefined);
   assert.equal(saidFor('my otp is 4521'), undefined);
@@ -162,12 +162,12 @@ test('C6-14 memoryNote: a fact with no kept message says so, and a quote inside 
   const at = new Date('2026-12-13T12:00:00Z');
   const note = memoryNote(
     [
-      { id: 1, fact: 'Has trouble sleeping lately.', learnedAt: at },
+      { id: 1, fact: 'Has trouble waking up early lately.', learnedAt: at },
       { id: 2, fact: 'Likes chai.', learnedAt: at, said: 'i said "chai" not coffee' },
     ],
     TZ,
   );
-  assert.match(note, /1\. Has trouble sleeping lately\. \(13 Dec 2026, your own note; no message of his is kept for it\)/);
+  assert.match(note, /1\. Has trouble waking up early lately\. \(13 Dec 2026, your own note; no message of his is kept for it\)/);
   assert.match(note, /2\. Likes chai\. \(13 Dec 2026, saved when he wrote: "i said \\"chai\\" not coffee"\)/);
   // Without a time zone the note is the old one, line for line.
   assert.equal(memoryNote([{ id: 1, fact: 'Likes chai.', learnedAt: at, said: 'x' }]), 'What you remember about the owner:\n1. Likes chai.');
@@ -307,7 +307,7 @@ test('C6-30: the prompt keeps his own greeting lines (his choice, 14 Dec) and ho
   assert.ok(/nudge about something real/i.test(SYSTEM_PROMPT));
   assert.ok(/still alive after that/i.test(SYSTEM_PROMPT));
   assert.ok(!/neend/i.test(SYSTEM_PROMPT));
-  assert.ok(!/trouble sleeping/i.test(SYSTEM_PROMPT));
+  assert.ok(!/has trouble/i.test(SYSTEM_PROMPT));
 });
 
 // ---------- the grader of the replay ----------
@@ -315,7 +315,7 @@ test('C6-30: the prompt keeps his own greeting lines (his choice, 14 Dec) and ho
 test('C6-40 readFeel: one verdict per fault; a fault judged twice counts as found; a missing one throws', () => {
   const out = FEEL_FAULTS.map((f) => `${f}: NO - fine`).join('\n');
   assert.ok(readFeel(out).every((v) => !v.found));
-  const twice = `${out}\n**PRY**: YES - "what's eating you today"`;
+  const twice = `${out}\n**PRY**: YES - "what's bugging you today"`;
   assert.deepEqual(readFeel(twice).filter((v) => v.found).map((v) => v.fault), ['PRY']);
   assert.throws(() => readFeel('DIG: NO - fine'), /no verdict for INVENT/);
   const odd = FEEL_FAULTS.map((f, i) => (i % 3 === 0 ? `<${f}>: <NO> - fine\r` : i % 3 === 1 ? `${i + 1}. ${f}: NO - fine` : `${f} - NO - fine`)).join('\n');
@@ -324,7 +324,7 @@ test('C6-40 readFeel: one verdict per fault; a fault judged twice counts as foun
 
 test('C6-41: the feel grader is told faults in general terms and holds none of the recorded bot lines as a phrase list', () => {
   for (const f of FEEL_FAULTS) assert.ok(FEEL_PROMPT.includes(`${f}:`));
-  assert.ok(!/drive day|eating you|nobody's around/i.test(FEEL_PROMPT));
+  assert.ok(!/trek day|bugging you|no one's here/i.test(FEEL_PROMPT));
 });
 
 // ---------- what the two checkers found (14 Dec 2026) ----------

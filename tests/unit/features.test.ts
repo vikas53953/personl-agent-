@@ -268,16 +268,16 @@ test('F2-1: a fact he tells it is saved, survives a restart, and is given to the
 
 test('F2-2 and F2-3: /memory lists facts with the date learned; forgetting removes one', async () => {
   const { app, channel, brain, store } = await paired();
-  brain.script.push('[[REMEMBER {"fact":"Works as a network security lead"}]]\n[[REMEMBER {"fact":"Prefers tea"}]]');
+  brain.script.push('[[REMEMBER {"fact":"Works as a school teacher"}]]\n[[REMEMBER {"fact":"Prefers tea"}]]');
   await app.enqueue(msg(OWNER, 'two things about me'));
   await app.enqueue(msg(OWNER, '/memory'));
   const list = channel.sent.at(-1)?.text ?? '';
-  assert.match(list, /1\. Works as a network security lead \(learned Thu 10 Dec\)/);
+  assert.match(list, /1\. Works as a school teacher \(learned Thu 10 Dec\)/);
   assert.match(list, /2\. Prefers tea \(learned Thu 10 Dec\)/);
 
   brain.script.push('[[FORGET {"n":1}]]');
   await app.enqueue(msg(OWNER, 'forget number 1'));
-  assert.equal(channel.sent.at(-1)?.text, 'Forgot: Works as a network security lead');
+  assert.equal(channel.sent.at(-1)?.text, 'Forgot: Works as a school teacher');
   await app.enqueue(msg(OWNER, '/memory forget 1'));
   assert.equal(channel.sent.at(-1)?.text, 'Forgot: Prefers tea');
   assert.equal(store.facts().length, 0);
@@ -353,7 +353,7 @@ test('law: the web reader can only search and fetch, and never gets a shell, fil
   for (const banned of ['--dangerously-skip-permissions', '--mcp-config', '--add-dir']) assert.ok(!args.includes(banned));
 });
 
-// Owner's live test, 11 Dec 2026 00:09 IST: "remind me in 5 minutes to drink water" was held until 7 am.
+// Found in the first live use: a one-off reminder set for a few minutes later, at night, was held until 7 am.
 test('F3-6: a one-off reminder he sets for tonight arrives on time, even in quiet hours', async () => {
   const { app, channel, brain, scheduler, clock } = await paired();
   await app.enqueue(msg(OWNER, '/brief off'));

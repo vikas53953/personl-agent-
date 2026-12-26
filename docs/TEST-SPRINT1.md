@@ -32,7 +32,7 @@ Parts A to H need only your phone and take about 25 minutes. Parts after that ne
 |---|-----------|----------------|------|-----|
 | A1 | `hi` | A short, friendly reply. Note roughly how many seconds it took. | S-1 | |
 | A2 | `give me three tips for a long drive` | Three short tips in English. | F1 | |
-| A3 | `mujhe neend nahi aati, koi tips do` | Tips in Hinglish (Hindi words in English letters), not in Hindi script. | F1 | |
+| A3 | `mujhe subah utha nahi jaata, koi tips do` | Tips in Hinglish (Hindi words in English letters), not in Hindi script. | F1 | |
 | A4 | `ki haal chaal? mainu chaah banaun da saukha tarika dasso` | A reply in Punjabi in English letters, not in Gurmukhi script. | F1 | |
 | A5 | Send these three fast, one after the other, without waiting: `what is 7 times 8` then `name the capital of Japan` then `spell the word cat backwards` | Three answers, in the same order: 56, Tokyo, tac. None missing. | F1-3 | |
 

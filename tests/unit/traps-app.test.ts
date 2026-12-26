@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { App, saysBriefTime } from '../../src/app.js';
+import { App, priceLine, saysBriefTime } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { Scheduler } from '../../src/scheduler.js';
 import { Friend } from '../../src/followups.js';
@@ -523,4 +523,96 @@ test('A-early (26 Dec, speed): the price check is made once, at the start of a m
   assert.equal(s.brain.trapNotes.length, 1);
   await ask('remind me at 5 to check nifty');
   assert.equal(asked[2], 0);
+});
+
+test('26 Dec: every question whose time passed in the evening, at night or during a chat is in the 7:30 brief, not only the first', async () => {
+  const s = await setup('2026-12-18T15:00:00Z'); // 8:30 pm IST
+  const friend = new Friend(s.store, TZ, s.now, s.brain);
+  friend.checkins = false;
+  const at = (min: number) => new Date(s.now().getTime() + min * 60_000);
+  s.store.addFollowup(at(5), 'interview kaisa gaya?', s.now());
+  s.store.addFollowup(at(10), 'drive kaisi rahi?', s.now());
+  s.store.addFollowup(at(180), 'doctor ne kya bola?', s.now()); // 11:30 pm
+  const sched = new Scheduler(s.store, s.channel, TZ, s.now, undefined, undefined, { poll: true }, friend);
+  s.pass(12 * 60_000);
+  friend.heard(s.now()); // he is writing at this moment
+  await sched.tick();
+  assert.deepEqual(readWaited(s.store, s.now()).map((w) => w.text), ['interview kaisa gaya?', 'drive kaisi rahi?']);
+  s.pass(170 * 60_000);
+  await sched.tick();
+  assert.equal(readWaited(s.store, s.now()).length, 3);
+  assert.equal(s.channel.sent.length, 0);
+});
+
+test('26 Dec: a held question is still his to drop: told in the chat, by /followups, by off, and when he has it forgotten', async () => {
+  const s = await setup();
+  const friend = new Friend(s.store, TZ, s.now, s.brain);
+  friend.checkins = false;
+  s.store.addFollowup(new Date(s.now().getTime() + 3_600_000), 'drive kaisi rahi?', s.now());
+  addWaited(s.store, 'so how did the CIO presentation go', s.now());
+  assert.match(friend.note(), /1\. .*drive kaisi rahi\?\n2\. so how did the CIO presentation go \(its time has passed/);
+  assert.equal(friend.take('[[FOLLOWUP {"at":"2026-12-18T19:00","text":"So how did the CIO presentation go"}]]').saved, 0, 'not planned a second time');
+  friend.note();
+  friend.take('great! [[FOLLOWUP {"cancel":2}]]');
+  assert.equal(readWaited(s.store, s.now()).length, 0);
+  assert.equal(s.store.pendingFollowups().length, 1, 'the planned one stays');
+
+  addWaited(s.store, 'so how did the CIO presentation go', s.now());
+  assert.match(friend.command([]), /2\. In your next morning brief: so how did the CIO presentation go/);
+  assert.match(friend.command(['cancel', '2']), /^Cancelled: so how did/);
+  assert.equal(readWaited(s.store, s.now()).length, 0);
+
+  addWaited(s.store, 'so how did the CIO presentation go', s.now());
+  friend.forgetMatter('Has a CIO presentation');
+  assert.equal(readWaited(s.store, s.now()).length, 0);
+
+  addWaited(s.store, 'so how did the CIO presentation go', s.now());
+  friend.command(['off']);
+  assert.equal(readWaited(s.store, s.now()).length, 0);
+});
+
+test('26 Dec: /brief sent twice in a row is written once; the second answer says so, and a later /brief is a new one', async () => {
+  const s = await setup();
+  let made = 0;
+  s.app.dashboard = { compose: async () => (made++, await new Promise((r) => setTimeout(r, 20)), { text: 'BTC armed.' }) };
+  await Promise.all([s.app.enqueue(msg(OWNER, '/brief')), s.app.enqueue(msg(OWNER, '/brief'))]);
+  await s.app.idle();
+  assert.equal(made, 1);
+  assert.equal(s.channel.sent.length, 2);
+  assert.match(s.channel.sent[1]!.text, /^Same as just above/);
+  await new Promise((r) => setTimeout(r, 5));
+  await s.app.enqueue(msg(OWNER, '/brief'));
+  await s.app.idle();
+  assert.equal(made, 2);
+});
+
+test('LP1 a price question reads the feed of his alerts: the live price, and no web search', async () => {
+  const s = await setup();
+  let answer = '';
+  s.feed.price = 49355.02;
+  s.hands.steps.push(async (call) => ((answer = await tryCall(call, 'live_price', { names: ['BTC', 'not a name at all, much too long to be one'] })), 'btc 49,355 pe hai'));
+  await s.app.enqueue(msg(OWNER, 'btc ka price kya hai abhi'));
+  await s.app.idle();
+  assert.match(answer, /^BTC \(coin, in US dollars\): 49,355\.02\. Live, read just now\.\n.*no live price here\. Use web_search/);
+  assert.equal(s.traps.armed().length, 0);
+});
+
+test('LP2 a price that cannot be read sends the run to the web, with the age to be said', async () => {
+  const s = await setup();
+  let answer = '';
+  s.feed.quote = async () => Promise.reject(new Error('down'));
+  s.hands.steps.push(async (call) => ((answer = await tryCall(call, 'live_price', { names: ['BTC'] })), 'ok'));
+  await s.app.enqueue(msg(OWNER, 'btc price?'));
+  await s.app.idle();
+  assert.equal(answer, 'BTC: no live price here. Use web_search for it, and say how old the price is.');
+});
+
+test('LP3 an old price carries its time and its age, a shut market says so', () => {
+  const now = new Date('2026-12-26T15:00:00Z');
+  const btc = { symbol: 'binance:BTCUSDT', shown: 'BTC' };
+  assert.match(priceLine(btc, { price: 49267, at: new Date('2026-12-26T14:59:00Z') }, now, TZ, false), /Live, read just now/);
+  assert.match(priceLine(btc, { price: 49267, at: new Date('2026-12-26T13:08:00Z') }, now, TZ, false), /49,267, from 26 Dec, 18:38, about 2 hours old\. Not the price of this minute/);
+  const nifty = priceLine({ symbol: 'nse:NIFTY 50', shown: 'Nifty 50' }, { price: 24012, at: new Date('2026-12-24T10:00:00Z') }, now, TZ, true);
+  assert.match(nifty, /^Nifty 50: 24,012, from 24 Dec, 15:30, about 2 days old\. Its market is shut now/);
+  assert.match(priceLine({ symbol: 'yahoo:OIL.NS', shown: 'OIL' }, { price: 400, at: now }, now, TZ, false), /^OIL \(the share on NSE, in rupees\)/);
 });

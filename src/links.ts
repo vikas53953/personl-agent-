@@ -263,6 +263,31 @@ export function guardLinks(text: string, allowed: readonly string[] = [], keepNa
   return { text: tidy(s.text), cited: s.cited };
 }
 
+/** What stands in a preview where a link was written. */
+export const HELD_LINK = '\u2026';
+/** A mail address or an @name: a chat app makes both tappable. */
+const AT_NAME = /[\p{L}\p{N}._%+-]{0,64}@[\p{L}\p{N}_][\p{L}\p{N}_.-]*/gu;
+
+/**
+ * Live writing: the words of an answer that is still being written, with nothing in them that a chat app could turn into a link.
+ * Which links he may tap is decided on the finished answer, so until then each one is only "\u2026", its site name too. The last word is
+ * left out while it could still grow into a link ("evil.c"). A subnet ("10.0.0.0/24") and a file name ("report.pdf") stay.
+ */
+export function holdLinks(soFar: string): string {
+  let from = soFar.length;
+  while (from > 0 && !/\s/.test(soFar[from - 1]!)) from--;
+  const text = /[.\u3002\uff0e\uff61:/@]/.test(soFar.slice(from)) ? soFar.slice(0, from) : soFar;
+  return text
+    .replace(LINK, (raw: string, ...rest: unknown[]) => {
+      const g = rest.at(-1) as Record<string, string | undefined>;
+      const url = trimEnd(raw);
+      if (g.ip !== undefined && /^\/\d{1,2}$/.test(url.slice(g.ip.length))) return raw;
+      if (g.ending !== undefined && !isSite(g.ending, Boolean(g.path))) return raw;
+      return HELD_LINK + raw.slice(url.length);
+    })
+    .replace(AT_NAME, HELD_LINK);
+}
+
 /**
  * The same guard for the raw model reply, before the app reads its directives: links that are
  * not allowed go (also inside a REMIND, SEND_MAIL or ADD_EVENT line), allowed ones stay where

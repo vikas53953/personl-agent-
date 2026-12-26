@@ -147,8 +147,9 @@ export interface ChannelAdapter {
   /**
    * M11, live writing: shows `text` as a message still being written (Telegram's sendMessageDraft, private chats).
    * The same `draftId` (not 0) changes the same bubble. It is not a message: the answer is still sent the usual way.
+   * `false`: this chat app does not take previews, nothing was shown.
    */
-  draft?(to: string, draftId: number, text: string, channel?: Channel): Promise<void>;
+  draft?(to: string, draftId: number, text: string, channel?: Channel): Promise<void | false>;
   /** Shows "typing" for a few seconds. The app repeats it while it works. */
   typing?(to: string, channel?: Channel): Promise<void>;
   stop(): void;

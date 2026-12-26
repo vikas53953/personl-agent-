@@ -1,3 +1,4 @@
+import { AGENT_PROMPT } from '../../src/agent/agent-prompt.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -80,11 +81,11 @@ function png(): Uint8Array {
 }
 const photo = (): InboundFile => ({ kind: 'image', size: png().length, mediaType: 'image/png', download: async () => png() });
 
-const BOOK_TASK = 'Book a table at Spice Garden on book.test for 2 people on 20 Dec 2026 at 20:00, name Vikas, phone 9876543210.';
+const BOOK_TASK = 'Book a table at Spice Garden on book.test for 2 people on 20 Dec 2026 at 20:00, name Arjun, phone 9876543210.';
 const BOOK_STEPS = (press: FakeStep[] = [{ tool: 'press_final', args: { n: { label: 'Book now' }, what: 'books the table for 2 at 20:00' } }]): FakeStep[] => [
   { tool: 'open', args: { address: 'https://book.test/' } },
   { tool: 'look' },
-  { tool: 'type', args: { n: { label: 'Name' }, text: 'Vikas' } },
+  { tool: 'type', args: { n: { label: 'Name' }, text: 'Arjun' } },
   { tool: 'type', args: { n: { label: 'Phone' }, text: '9876543210' } },
   { tool: 'type', args: { n: { label: 'Date' }, text: '2026-12-20' } },
   { tool: 'choose', args: { n: { label: 'Time' }, option: '20:00' } },
@@ -311,7 +312,7 @@ test('E3 side question while the card is up: the brain is told that the app show
   try {
     k.fake.script(BOOK_STEPS());
     const since = k.channel.sent.length;
-    await k.ask('book spice garden for 2 on 20 dec 8pm, name vikas 9876543210', { task: BOOK_TASK, site: 'https://book.test/' });
+    await k.ask('book spice garden for 2 on 20 dec 8pm, name arjun 9876543210', { task: BOOK_TASK, site: 'https://book.test/' });
     const card = await k.waitPressCard(since);
     assert.ok(card, 'a press card went out');
     // His tap comes while the answer to his side question is still being written: the case of run 35.
@@ -331,18 +332,22 @@ test('E3 side question while the card is up: the brain is told that the app show
   }
 });
 
+test('E5 his own choice: the prompt never lets a card be pushed, towards Approve or away from Cancel, also not as a joke (real Telegram, 26 Dec)', () => {
+  assert.match(AGENT_PROMPT, /^- Approve or Cancel on a card is his own choice: .*never steer him towards Approve or away from Cancel, not even as a joke\.$/m);
+});
+
 test('E5-a press_final: the runner\'s own click is refused; the card shows the screenshot, the app\'s words, what was filled and the runner\'s note marked; Approve presses once; the line of fact says what was submitted', T, async () => {
   const k = await kit();
   try {
     k.fake.script(BOOK_STEPS());
     const since = k.channel.sent.length;
     const photos = k.channel.photos.length;
-    await k.ask('book spice garden for 2 on 20 dec 8pm, name vikas 9876543210', { task: BOOK_TASK, site: 'https://book.test/' });
+    await k.ask('book spice garden for 2 on 20 dec 8pm, name arjun 9876543210', { task: BOOK_TASK, site: 'https://book.test/' });
     const card = await k.waitPressCard(since);
     assert.ok(card, 'a press card went out');
     assert.equal(k.channel.photos.length, photos + 1, 'the screenshot came first');
     assert.match(card!.text, /^About to press "Book now" on book\.test\.\nFilled in:\n/);
-    for (const l of ['- Name: "Vikas"', '- Phone: "9876543210"', '- Date: "2026-12-20"', '- Time: "20:00"', '- Guests: "2"']) assert.ok(card!.text.includes(l), `${l} in\n${card!.text}`);
+    for (const l of ['- Name: "Arjun"', '- Phone: "9876543210"', '- Date: "2026-12-20"', '- Time: "20:00"', '- Guests: "2"']) assert.ok(card!.text.includes(l), `${l} in\n${card!.text}`);
     assert.match(card!.text, /\nHelper's note, from the page: books the table for 2 at 20:00\n/);
     assert.match(card!.text, /\nNothing is pressed until you tap Approve\. This expires at \d{1,2}:\d{2} (am|pm)\.$/);
     assert.equal(k.web.reached.filter((r) => r.method === 'POST').length, 0, 'nothing was sent before his tap');
@@ -749,7 +754,7 @@ test('E8-c shutdown sends nothing and keeps the record; after a restart one line
     await app2.start();
     const lines = channel2.sent.map((m) => m.text);
     assert.equal(lines.length, 1);
-    assert.match(lines[0]!, /^I restarted, so the errand "Book a table at Spice Garden on book\.test for 2 people on 20 Dec 2026 at 20:00, name Vikas, phone 9876543210" was cut off\. Pressed "Book now" on book\.test at \d{1,2}:\d{2} (am|pm); it was sent to book\.test\.$/);
+    assert.match(lines[0]!, /^I restarted, so the errand "Book a table at Spice Garden on book\.test for 2 people on 20 Dec 2026 at 20:00, name Arjun, phone 9876543210" was cut off\. Pressed "Book now" on book\.test at \d{1,2}:\d{2} (am|pm); it was sent to book\.test\.$/);
     assert.equal(store2.getKv(ERRAND_KEY), undefined, 'said once');
     assert.ok(store2.recentMessages(5).some((m) => m.text === lines[0] && m.tainted));
     assert.equal(errandOpen(), false, 'no errand is resumed');
