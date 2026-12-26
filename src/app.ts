@@ -17,7 +17,7 @@ import { asksToKeep, awayCountNote, ERASED_KV, extractMemory, memoryList, memory
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { BRIEF_EMPTY, DEFAULT_BRIEF } from './scheduler.js';
-import { dayKey, formatWhen, localIso, namesDay, saysTime, shortWhen, wall, withoutPastDates } from './time.js';
+import { dayKey, formatWhen, localIso, namesDay, saysTime, withoutOldTimes, shortWhen, wall, withoutPastDates } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type HeldSignIn, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
 import { daysIn, eventsText, listEvents, parseDay, MAX_RANGE_DAYS, type Day } from './google/calendar.js';
@@ -576,6 +576,10 @@ const HIDDEN_NOTE =
 /** The second ask of a photo or file turn: his typed words without the photo or file. */
 const CAPTION_NOTE =
   'The owner\'s last message came with a photo or file. You cannot see it in this view, and some of your earlier answers are hidden. Go by the words he typed alone. If what he asks cannot be done without reading something in the photo or file (a date, a name, a number), write no REMIND, REMEMBER or FORGET line. Otherwise carry it out from his words; a fact can name the photo or file and the day he sent it without saying what is in it.';
+
+/** The same for the line after a photo or file, which the app puts in front of the model once more. */
+const AGAIN_NOTE =
+  `${HIDDEN_NOTE} A little earlier he sent a photo or file, which you cannot see in this view. Go by the words he typed alone. If what his last message asks cannot be done without reading something in the photo or file (a date, a name, a number), write no REMIND, REMEMBER or FORGET line.`;
 
 /** Written into the chat when /stop halts a request, so the model never picks it up again. */
 /** The same, when the halted turn had already set a reminder or changed memory before its lookup. Those lines follow it. */
@@ -2428,7 +2432,7 @@ export class App {
     /** What each search of this message found, by its words: the same search is not sent twice. */
     const searched = new Map<string, string>();
     // Its own lines and the reminders it set are also the job's, so /stop and a run beside it can see them.
-    const own: { lines: string[]; set: ReminderRequest[]; ids: number[] } = { lines: job.done, set: job.set, ids: [] };
+    const own: { lines: string[]; set: ReminderRequest[]; ids: number[]; gone: Date[] } = { lines: job.done, set: job.set, ids: [], gone: [] };
     t.ownDone = own.lines;
     const cards: ReminderRequest[] = [];
     /** S5-W3: a watcher asked for with outside text in view and no clear yes from his own words. It becomes a card. */
@@ -2544,7 +2548,7 @@ export class App {
           m.viaTap || fresh || !this.earlyCheck
             ? ''
             : `\n\n${OWN_CHANGES(shownJobs.slice(0, NOTE_MAX).map((j, i) => (j.outside ? `${i + 1}. (written from text that is not his, never write a line for this one), due ${formatWhen(j.dueAt, this.tz)}` : `${i + 1}. ${JSON.stringify(j.text)}, due ${formatWhen(j.dueAt, this.tz)}${j.repeat === 'none' ? '' : `, ${j.repeat}`}`)))}`;
-        const clean = await this.ask(m, epoch, `${fresh ? CAPTION_NOTE : HIDDEN_NOTE}${apart}${skillsOwn}${changes}`, true, undefined, hisLines, true, job.check.signal);
+        const clean = await this.ask(m, epoch, `${fresh ? CAPTION_NOTE : media ? AGAIN_NOTE : HIDDEN_NOTE}${apart}${skillsOwn}${changes}`, true, undefined, hisLines, true, job.check.signal);
         // A call that came back is in the log, used or not: it was made on his plan.
         if (clean && epoch === this.epoch) this.store.audit('model', `${clean.model} in=${clean.inputTokens} out=${clean.outputTokens}`);
         return clean;
@@ -3454,6 +3458,7 @@ export class App {
           // Words of a reminder that came from outside text are not put in front of the check either.
           await ownAsks(`cancel his reminder ${job.outside ? '' : `${JSON.stringify(job.text)} `}that is due ${formatWhen(job.dueAt, this.tz)}.`, cmd, true, job.outside ? [] : [`CANCEL ${n}`]);
           if (!this.store.getJob(job.id)) throw new ToolRefused('That reminder is already gone. Nothing was changed.');
+          own.gone.push(job.dueAt);
           cancelled.push({ text: job.text, about: this.store.getKv(aboutKey(job.id)) });
           this.dropReminder(job.id);
           carryPhoto();
@@ -4100,7 +4105,7 @@ export class App {
    * Notes kept or dropped ("Saved: ...", "Forgot: ...") are left out when the reply has words, but for one that holds a secret.
    * Every other line ("Stopped: ...", "not saved") is shown as it is.
    */
-  private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[] }): string[] {
+  private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[]; gone?: Date[] }): string[] {
     const now = this.now();
     const byLine = new Map(own.set.map((r) => [confirmation(r, this.tz), r] as const));
     const alone = own.set.length === 1;
@@ -4125,10 +4130,11 @@ export class App {
         continue;
       }
       const plain = alone && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(now, this.tz);
-      if (plain && saysTime(text, r.at, this.tz, now) && !namesDay(withoutPastDates(text, r.at, this.tz, now))) continue;
+      const said = plain && saysTime(withoutOldTimes(text, r.at, own.gone ?? [], this.tz), r.at, this.tz, now);
+      if (said && !namesDay(withoutPastDates(text, r.at, this.tz, now))) continue;
       const rest = line.slice(line.indexOf(formatWhen(r.at, this.tz)) + formatWhen(r.at, this.tz).length);
       // The reply named a day beside the right time ("9am this morning, thursday"): the app's line says the day too, so it reads as an answer and not a stray time.
-      const when = plain && saysTime(text, r.at, this.tz, now) ? `today, ${shortWhen(r.at, now, this.tz)}` : shortWhen(r.at, now, this.tz);
+      const when = said ? `today, ${shortWhen(r.at, now, this.tz)}` : shortWhen(r.at, now, this.tz);
       out.push(plain && text.trim() !== '' ? when : `${shortWhen(r.at, now, this.tz)}${rest}`);
     }
     return out;

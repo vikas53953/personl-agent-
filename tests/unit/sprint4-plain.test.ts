@@ -248,7 +248,7 @@ test('P2-d: a photo reminder moved by words still answers its photo, in either o
 
 test('P2-e (run 41, chat 168): the line right after a photo is his own typed words too: a reminder is moved without a card, and the check never gets the photo', async () => {
   for (const confirm of ['YES', 'NO']) {
-    const { app, hands, store, brain, channel, gym, mom } = await paired();
+    const { app, hands, store, brain, channel, gym, mom } = await paired({ feel: { ...LIVE, poke: true } });
     const remind = (at_: string, text: string) => `[[REMIND ${JSON.stringify({ at: at_, repeat: 'none', text })}]]`;
     brain.script.push(remind('2026-12-15T18:00', 'claim this (the photo)'));
     hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T18:00', text: 'claim this' }), 'done, 6pm'));
@@ -265,8 +265,9 @@ test('P2-e (run 41, chat 168): the line right after a photo is his own typed wor
     hands.steps.push(async (call) => {
       got.push(await tryCall(call, 'set_reminder', { at: '2026-12-15T20:00', text: 'claim Rs 340, receipt 88213' }));
       got.push(await tryCall(call, 'cancel_reminder', { n: 2 }));
-      return '8pm it is';
+      return "moved it to 8pm. the 6pm one's cancelled";
     });
+    const from = channel.sent.length;
     await app.enqueue(say(confirm === 'YES' ? 'make it 8' : 'nice'));
     await app.idle();
     const now = store.pendingJobs().filter((j) => j.id !== gym && j.id !== mom);
@@ -274,11 +275,13 @@ test('P2-e (run 41, chat 168): the line right after a photo is his own typed wor
       assert.deepEqual(now.map((j) => j.text), ['claim this (the photo)'], JSON.stringify(got));
       assert.notEqual(now[0]!.id, first.id);
       assert.equal(store.getKv(aboutKey(now[0]!.id)), '77');
+      assert.ok(!channel.sent.slice(from).some((m) => /8:00 pm/.test(m.text)), 'the time is said once');
       assert.ok(!channel.sent.some((m) => m.buttons || m.text.includes('Set this reminder?')), 'no card');
     } else {
       assert.deepEqual(now.map((j) => j.id), [first.id], 'words of his that ask for nothing change nothing');
       assert.match(got[1]!, /^REFUSED/);
     }
+    assert.ok(brain.notes.some((n) => /A little earlier he sent a photo or file, which you cannot see/.test(n ?? '')), 'the check is told that a photo is missing');
     assert.ok(brain.attachments.every((a) => a === undefined || a.length === 0), 'the check is never given the photo');
   }
 });

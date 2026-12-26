@@ -125,6 +125,23 @@ function withoutNow(text: string, at: Date, tz: string, now: Date): string {
     return Math.min(off, 1440 - off) * 60_000 <= SAME_NOW_MS ? '' : all;
   });
 }
+const CALLED_OFF = /\b(?:cancel\w*|gone|dropped|removed|off|hata\w*|hat)\b/i;
+
+/**
+ * The reply to a move names the old time too ("moved it to 10:03. the 10:40 one's cancelled"): `text` without the clock times of
+ * the reminders cancelled in the same reply, so that the new one is not said a second time. Unchanged when the new time could be
+ * the one called off ("10:03 is cancelled, 10:40 it is"): then the app's own line with the stored time is still shown.
+ */
+export function withoutOldTimes(text: string, at: Date, gone: readonly Date[], tz: string): string {
+  const a = wall(at, tz);
+  const old = gone.map((g) => wall(g, tz)).filter((g) => g.h % 12 !== a.h % 12 || g.mi !== a.mi);
+  if (old.length === 0) return text;
+  const out = text.replace(CLOCK, (all) => {
+    const [c] = clockTimes(all);
+    return c && old.some((g) => c.h % 12 === g.h % 12 && c.mi === g.mi && (c.half === undefined || (c.half === 'pm') === g.h >= 12)) ? '' : all;
+  });
+  return out.split(/[.,;!\n](?!\d)/).some((part) => clockTimes(part).length > 0 && CALLED_OFF.test(part)) ? text : out;
+}
 const NUMBER_NO = /\b(?:receipt|bill|invoice|order|ticket|booking|flight|train|seat|room|gate|token|account|ref|reference|phone|serial|slip|parking)\s+no\b\.?|\bno\.?\s*[#:]?\s*(?=\d{5,})/gi;
 /** Words that move the time beside them: "saade 5 baje" is 5:30, "5 baje se pehle" is before 5. */
 const SHIFTED =

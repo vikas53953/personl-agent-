@@ -10,7 +10,7 @@ import type { ToolCall } from '../../src/agent/hands-host.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { MAX_BUBBLES_POKE, bubbles, plain } from '../../src/bubbles.js';
 import { textOf } from '../../src/agent/steps.js';
-import { namesDay, saysTime, shortWhen, withoutPastDates } from '../../src/time.js';
+import { namesDay, saysTime, withoutOldTimes, shortWhen, withoutPastDates } from '../../src/time.js';
 import { Friend } from '../../src/followups.js';
 import { TelegramAdapter } from '../../src/channels/telegram.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
@@ -286,6 +286,18 @@ test('P-8d: the time it is now said in passing, and a "wait" that takes nothing 
   }
   // The reminder's own time, said this way, still counts.
   assert.equal(saysTime("done, it's 3:01am", three, TZ, now), true);
+});
+
+test('P-8e: the old time of a moved reminder, named beside the new one, does not bring the time a second time (26 Dec, chat 168)', () => {
+  const at = (iso: string) => new Date(`${iso}:00+05:30`);
+  const now = at('2026-12-26T10:01');
+  const next = at('2026-12-26T10:03');
+  const old = [at('2026-12-26T10:40')];
+  const says = (t: string, gone = old) => saysTime(withoutOldTimes(t, next, gone, TZ), next, TZ, now);
+  for (const ok of ["moved it to 10:03. the 10:40 one's cancelled", 'done, 10:03 am\n10:40 is gone', '10:40 wala hata diya, ab 10:03']) assert.equal(says(ok), true, ok);
+  for (const no of ["10:03 is cancelled, 10:40 it is", 'moved it to 10:40', 'done, 10:04. 10:40 is gone', 'cancelled 10:40 and set 10:03', '10:03 or 10:15', 'not 10:03']) assert.equal(says(no), false, no);
+  assert.equal(says("moved it to 10:03. the 10:40 one's cancelled", []), false, 'nothing was cancelled');
+  assert.equal(says('done, 10:03. 10:40 pm is gone'), false, 'another half of the day than the cancelled one');
 });
 
 test('P-8b: namesDay', () => {
