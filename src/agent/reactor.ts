@@ -15,8 +15,8 @@ export const REACTOR_TIMEOUT_MS = 8000;
 
 /**
  * Picks the emoji that goes on the owner's message the moment it arrives. It is a model, not a
- * table of words: the owner's decision of 13 Dec 2026 ("LLM should be applying the emoji, rather
- * than we just writing some rules, because those rules, at the end of a day, get failed").
+ * table of words: the owner's decision of 13 Dec 2026, because
+ * rules fail sooner or later.
  * Undefined, or a rejected promise, means no pick: the app then puts nothing, and never a stand-in.
  */
 export interface Reactor {
