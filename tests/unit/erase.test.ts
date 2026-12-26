@@ -683,3 +683,6 @@ test('ERASE-R: in the talk, an answer that shares only the date with it stays at
   assert.match(rows, /1\. pay rent, 1 march/);
   assert.doesNotMatch(rows, /noted, 14 march|"14 march 2027"|book that car/);
 });
+
+for (const t of ['erase the locker code for good', 'delete my door code permanently']) test(`CODE: "${t}" is an ask to erase`, () => assert.equal(erasesFor(t), 'all'));
+for (const t of ['erase the code you wrote', 'delete that code for good']) test(`CODE: "${t}" is none`, () => assert.equal(erasesFor(t), 'none'));

@@ -2000,7 +2000,7 @@ export class App {
     // three of its own replies still held the plan, and the next answer named it again). Only its own rows: a later
     // line of his on a like matter is his, and stays.
     const hideEchoes = (f: { id: number; fact: string }): void => {
-      for (const id of answersHolding(this.store.visibleRows().reverse(), f.fact, this.store.facts().filter((o) => o.id !== f.id).map((o) => o.fact))) this.store.hideRow(f.id, id);
+      for (const id of answersHolding(this.store.visibleRows().reverse(), f.fact, this.store.facts().filter((o) => o.id !== f.id).map((o) => o.fact), this.store.linesOf(f.id)[0]?.id)) this.store.hideRow(f.id, id);
       // A follow-up planned about it and an open loop that quotes it are shown to the model each turn: they go as well.
       this.friend?.forgetMatter(f.fact);
     };
@@ -2069,7 +2069,7 @@ export class App {
           for (const f of gone) if (!wasAway.has(f.id) && !sentences.includes(f)) hideSource(f);
           matter = matterOf(gone, (id) => this.store.linesOf(id));
           // The answers to him about it, while his lines still stand beside them.
-          for (const x of matter.named) for (const id of answersHolding(this.store.rowsWith([]), x, this.store.facts().filter((o) => !gone.some((g) => g.id === o.id)).map((o) => o.fact))) this.store.hideRow(gone[0]!.id, id);
+          for (const x of matter.named) for (const id of answersHolding(this.store.rowsWith([]), x, this.store.facts().filter((o) => !gone.some((g) => g.id === o.id)).map((o) => o.fact), matter.from)) this.store.hideRow(gone[0]!.id, id);
           for (const f of gone) {
             this.store.eraseLinesOf(f.id);
             this.store.deleteFact(f.id);

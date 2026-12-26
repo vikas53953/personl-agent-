@@ -387,3 +387,11 @@ test('R4c: which answers go with a note, and which stay (the checker, 26 Dec)', 
   for (const w of ['wedding', 'friend', 'marriage', 'money', 'market', 'deck', 'mark', 'fridge', 'junior', 'Sunita', 'may', 'sun', 'mar']) assert.deepEqual([...valueWords(`the ${w} thing`)], [], w);
   assert.deepEqual([...valueWords('on 5 may, sun 14, 40 lakh, Sunday, december')].length, 8);
 });
+
+test('R4d: after "forget my salary" the bare value goes too, though his own first line is out of the chat already (the checker, 26 Dec)', async () => {
+  const k = await paired();
+  await tool(k, 'remember my salary is 40 lakh', '[[REMEMBER {"fact":"Salary is 40 lakh."}]]', 'remember', { fact: 'Salary is 40 lakh.' }, 'noted');
+  await plain(k, 'how much do i make?', '40 lakh');
+  await tool(k, 'forget my salary', '[[FORGET {"n":1}]]', 'forget', { n: 1 }, 'gone');
+  assert.deepEqual(chat(k.store).filter((t) => /40/.test(t)), []);
+});

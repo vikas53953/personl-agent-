@@ -241,7 +241,7 @@ export function eraseCopies(store: Store, m: Matter, spare?: number): void {
   };
   const repeats = (t: string): boolean => places(t).some((p) => m.all.some((x) => words(x).length > 0 && most(p, x)));
   // And the answers to a question of his about it, which hold only its value ("14 march 2027").
-  const told = new Set(m.named.flatMap((x) => answersHolding(store.rowsWith([]), x, store.facts().map((f) => f.fact).filter((f) => !m.named.includes(f)))));
+  const told = new Set(m.named.flatMap((x) => answersHolding(store.rowsWith([]), x, store.facts().map((f) => f.fact).filter((f) => !m.named.includes(f)), m.from)));
   // His line that is the source of another note in use stays with that note.
   const kept = new Set(store.facts().flatMap((f) => (f.said ? [f.said] : [])));
   // Soon after his line, and in the part of the chat that the model still reads, one word is enough ("you said you might go
