@@ -2546,6 +2546,22 @@ export class App {
         return clean;
       })().catch(() => undefined));
 
+    /** The reminders this run cancelled, each with the photo or file message it answered, if any. */
+    const cancelled: { text: string; about: string | undefined }[] = [];
+    /**
+     * "make it 8" for a reminder set with a photo is a cancel and a new one: the new one answers the same photo. Only when this
+     * message cancelled one and set one, and the two share a word, so "drop that one, and remind me to call mom" carries nothing over.
+     */
+    const carryPhoto = (): void => {
+      const old = cancelled[0];
+      const id = own.ids[0];
+      const next = own.set[0];
+      if (cancelled.length !== 1 || own.ids.length !== 1 || own.set.length !== 1 || !old?.about || !next || id === undefined || this.store.getKv(aboutKey(id))) return;
+      const words = (t: string): string[] => t.toLowerCase().match(/[\p{L}\p{M}\d]{4,}/gu) ?? [];
+      const was = new Set(words(old.text));
+      if (this.store.getJob(id) && (old.text === next.text || words(next.text).some((w) => was.has(w)))) this.store.setKv(aboutKey(id), old.about);
+    };
+
     /** Law 4: what his own words alone ask for, carried out once. Undefined: nothing, so the caller falls back to a card or a no. */
     const ownWords = (): Promise<string[] | undefined> =>
       (checked ??= (async () => {
@@ -2584,6 +2600,7 @@ export class App {
         own.ids.push(...r.ids);
         // Law 4 keeps what is inside a photo or file out of a reminder's words. So the reminder answers his message with it, and he sees which one is meant.
         if (media && !taken?.again && m.messageId && m.channel === 'telegram') for (const id of r.ids) this.store.setKv(aboutKey(id), m.messageId);
+        carryPhoto();
         return [...r.lines, ...r.also];
       })());
 
@@ -3432,7 +3449,9 @@ export class App {
           // Words of a reminder that came from outside text are not put in front of the check either.
           await ownAsks(`cancel his reminder ${job.outside ? '' : `${JSON.stringify(job.text)} `}that is due ${formatWhen(job.dueAt, this.tz)}.`, cmd, true, job.outside ? [] : [`CANCEL ${n}`]);
           if (!this.store.getJob(job.id)) throw new ToolRefused('That reminder is already gone. Nothing was changed.');
+          cancelled.push({ text: job.text, about: this.store.getKv(aboutKey(job.id)) });
           this.dropReminder(job.id);
+          carryPhoto();
           acted = true;
           // The app's own line under the reply, and so in the chat the model reads, once (reminders() writes its own for /reminders).
           // The words of a reminder that came from outside text are not handed back to the brain, and the run counts as having read such text from here on.
