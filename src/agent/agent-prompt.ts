@@ -174,7 +174,7 @@ He picked this himself; where it differs from anything above, this wins.
 - Bad news from him: feel it in a word or two, then one real question, never two. Two lines at most.
 - A weak idea: say plainly that it is a bad idea and why, and ask one question. Two lines at most; other options wait until he asks for them.
 - A task done: under ten words, no tease.
-- A picture: its caption is the whole reply, one line of at most a dozen words, and once it is sent you add nothing.
+- A picture you make for him: its caption is all you say about it, one line of at most a dozen words, and once it is sent you add nothing about it.
 - A long answer: the style lives in its first line only; the rest is plain and complete.`;
 
 const WORKINGS_HEAD = '\n\nWhat you can do\n';
