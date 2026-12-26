@@ -1,0 +1,124 @@
+export type Channel = 'telegram' | 'whatsapp' | 'imessage';
+
+export interface InboundMessage {
+  channel: Channel;
+  senderId: string;
+  text: string;
+  at: Date;
+  /** True for a message with no text in it (photo, voice note, sticker). */
+  unsupported?: boolean;
+  /** A tap on a card button. The text is then empty. */
+  tap?: Tap;
+  /** The chat the message or tap came from, when the adapter knows it. For Telegram a private chat has the sender's id. */
+  chatId?: string;
+  /** Photos and documents (Sprint 2, P rows). Bytes stay in memory for the one turn (law 12). */
+  attachments?: Attachment[];
+  /**
+   * Photos and documents not fetched yet. The app checks the sender and the limits first and
+   * only then calls download(), so a stranger's file or a refused one is never fetched.
+   */
+  files?: InboundFile[];
+}
+
+export interface InboundFile {
+  /**
+   * What the chat app says it is. The app checks the bytes itself. 'voice' is a recorded voice
+   * note, 'audio' an uploaded sound file (Sprint 3, V rows). 'other' is video, sticker and the like.
+   */
+  kind: Attachment['kind'] | 'voice' | 'audio' | 'other';
+  mediaType?: string;
+  name?: string;
+  /** The size the chat app reports, when it does. Checked before download. */
+  size?: number;
+  /** Voice and audio: the length in seconds the chat app reports. Checked before download. */
+  duration?: number;
+  /** Voice and audio: the chat app marks it as forwarded from someone else (S3 law 13). */
+  forwarded?: boolean;
+  /** Fetches the bytes, and fails with FileTooBig past max bytes. Its errors never carry a URL. */
+  download?(max: number, signal?: AbortSignal): Promise<Uint8Array>;
+}
+
+export interface Tap {
+  /** As the button carried it. The app checks it; the adapter does not trust it. */
+  proposalId: string;
+  choice: 'approve' | 'cancel';
+  /** What the adapter needs to answer the tap (Telegram callback_query id). */
+  ackId?: string;
+}
+
+export interface Attachment {
+  kind: 'image' | 'pdf' | 'text';
+  mediaType: string;
+  name?: string;
+  bytes: Uint8Array;
+}
+
+export interface Button {
+  label: string;
+  data: string;
+}
+
+export interface OutboundMessage {
+  channel: Channel;
+  to: string;
+  text: string;
+  /** One row of buttons under the message. An adapter without buttons ignores them. */
+  buttons?: Button[];
+}
+
+/** One per chat app. All app-specific rules stay inside the adapter. */
+export interface ChannelAdapter {
+  readonly channel: Channel;
+  start(onMessage: (m: InboundMessage) => Promise<void>): Promise<void>;
+  /** Resolves to the id of the sent message (the last piece when it was cut), when the app has one. */
+  send(m: OutboundMessage): Promise<string | undefined>;
+  /** Changes a sent message's text and removes its buttons. */
+  edit?(to: string, messageId: string, text: string): Promise<void>;
+  /** Sends a voice note (Ogg Opus bytes). Only Telegram has it; the bytes are not kept (S3-T6). */
+  sendVoice?(to: string, ogg: Uint8Array): Promise<void>;
+  /** Answers a tap so the button stops spinning, with an optional short toast. */
+  ack?(ackId: string, text?: string): Promise<void>;
+  stop(): void;
+}
+
+export interface ChatTurn {
+  role: 'user' | 'assistant';
+  text: string;
+  /** Written from text the owner did not type (S2 law 4). Present only when true. */
+  tainted?: boolean;
+}
+
+export interface BrainReply {
+  text: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  /** What the run cost, when the brain reports it. */
+  costUsd?: number;
+}
+
+export interface BrainOptions {
+  /** Extra system text for this turn only, such as the current time. */
+  note?: string;
+  /** Aborting it must stop the model call. */
+  signal?: AbortSignal;
+  /** Photos and files sent with the owner's last message. In memory for this turn only (S2 law 12). */
+  attachments?: Attachment[];
+}
+
+/** The model behind the agent. The real one calls Claude. */
+export interface Brain {
+  reply(history: ChatTurn[], opts?: BrainOptions): Promise<BrainReply>;
+}
+
+export interface WebResult {
+  text: string;
+  costUsd?: number;
+}
+
+/** Looks things up on the open web. It is given the search words and nothing private. */
+export interface WebReader {
+  search(query: string, signal?: AbortSignal): Promise<WebResult>;
+}
+
+export type AuditKind = 'drop' | 'pair' | 'model' | 'send' | 'error' | 'stop' | 'budget' | 'job' | 'command' | 'memory' | 'web' | 'mail' | 'approval' | 'voice';

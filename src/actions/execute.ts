@@ -1,0 +1,116 @@
+import type { Proposal, ProposalKind, Store } from '../store.js';
+import { APPROVAL_TTL_MS, type ReminderPayload } from './proposal.js';
+import { EVENT_INSERT_URL, MAIL_SEND_URL, type GoogleAuth } from '../google/oauth.js';
+import { errText } from '../errors.js';
+import {
+  capReached,
+  checkEvent,
+  checkMail,
+  countSend,
+  insertBody,
+  rememberAddresses,
+  sendBody,
+} from './google-write.js';
+
+/**
+ * What runs a proposal once the owner tapped Approve. The approval module calls it
+ * only with a proposal it has moved to `executing` and whose hash still matches, and
+ * only with the stored payload: the model is never asked between the tap and the run.
+ *
+ * S2 law 6: this is the only module that may make a Google request that is not a GET,
+ * through `GoogleAuth.write`, which itself checks the address and the proposal's status.
+ */
+export type ExecResult =
+  /** It went out. `at` is when, for the done text. */
+  | { ok: true; at: Date }
+  /** Refused or failed; nothing went out. `google` gives the failure text, `not-connected` the reconnect text. */
+  | { ok: false; why: 'google' | 'not-connected' | 'cap' | 'unknown' };
+
+export interface Executor {
+  readonly kind: ProposalKind;
+  run(p: Proposal, payload: unknown, now: Date): Promise<ExecResult>;
+}
+
+/** Sets the reminder exactly as the card showed it. */
+export class ReminderExecutor implements Executor {
+  readonly kind = 'reminder' as const;
+  constructor(private store: Store) {}
+  async run(_p: Proposal, payload: unknown, now: Date): Promise<ExecResult> {
+    const r = payload as ReminderPayload;
+    this.store.addJob(new Date(r.at), r.repeat, r.text, r.urgent);
+    return { ok: true, at: now };
+  }
+}
+
+/**
+ * Sends one mail or adds one event from the stored payload, once. The payload is checked
+ * again, the daily cap is checked again, and nothing is retried: a refusal or a timeout
+ * leaves the proposal `failed` and the owner decides whether to ask again (S2-M6).
+ */
+abstract class GoogleWrite implements Executor {
+  abstract readonly kind: 'mail' | 'event';
+  constructor(
+    protected google: GoogleAuth,
+    protected store: Store,
+    protected tz: string,
+  ) {}
+
+  protected abstract request(payload: Record<string, unknown>, now: Date): { url: string; body: unknown; after?: () => void } | undefined;
+
+  async run(p: Proposal, payload: unknown, now: Date): Promise<ExecResult> {
+    if (!this.google.writeAllowed()) return { ok: false, why: 'not-connected' };
+    const req = payload && typeof payload === 'object' ? this.request(payload as Record<string, unknown>, now) : undefined;
+    if (!req) return { ok: false, why: 'google' };
+    if (capReached(this.store, this.kind, now, this.tz)) return { ok: false, why: 'cap' };
+    let res: { ok: boolean; status: number };
+    try {
+      res = await this.google.write(req.url, req.body, p.id);
+    } catch (e) {
+      const why = errText(e);
+      this.store.audit('error', `${this.kind} ${p.id}: ${why}`);
+      // The sign-in was refused before the request left: nothing went out and nothing is counted.
+      if (/google (is not connected|sign-in expired)/.test(why)) return { ok: false, why: 'not-connected' };
+      // No answer: it may have gone. It is counted, and he is told to check before asking again,
+      // so a second card cannot quietly send the same mail twice.
+      countSend(this.store, this.kind, now, this.tz, 1);
+      return { ok: false, why: 'unknown' };
+    }
+    countSend(this.store, this.kind, now, this.tz, 1);
+    if (!res.ok) {
+      countSend(this.store, this.kind, now, this.tz, -1);
+      this.store.audit('error', `${this.kind} ${p.id}: google said ${res.status}`);
+      return { ok: false, why: 'google' };
+    }
+    req.after?.();
+    return { ok: true, at: now };
+  }
+}
+
+export class MailExecutor extends GoogleWrite {
+  readonly kind = 'mail' as const;
+  protected request(payload: Record<string, unknown>) {
+    const mail = checkMail(payload);
+    if (!mail) return undefined;
+    return { url: MAIL_SEND_URL, body: sendBody(mail), after: () => rememberAddresses(this.store, mail.to) };
+  }
+}
+
+export class EventExecutor extends GoogleWrite {
+  readonly kind = 'event' as const;
+  protected request(payload: Record<string, unknown>, now: Date) {
+    // Approve comes within the card's life, so the event may have started a few minutes ago by then.
+    const event = checkEvent(payload, new Date(now.getTime() - APPROVAL_TTL_MS));
+    return event ? { url: EVENT_INSERT_URL, body: insertBody(event) } : undefined;
+  }
+}
+
+export class Executors {
+  private byKind = new Map<ProposalKind, Executor>();
+  register(e: Executor): this {
+    this.byKind.set(e.kind, e);
+    return this;
+  }
+  get(kind: ProposalKind): Executor | undefined {
+    return this.byKind.get(kind);
+  }
+}
