@@ -132,7 +132,7 @@ export async function judge(items: Reaction[]): Promise<Verdict[]> {
 // ---------- the feel of a whole chat (14 Dec 2026) ----------
 
 /**
- * Judges a whole chat for the things the owner's screen recording of 14 Dec 2026 showed, the way
+ * Judges a whole chat for the things the owner's own test of 14 Dec 2026 showed, the way
  * he would read it. No fixed words are expected anywhere: a model reads the chat and says, for
  * each named fault, whether it is there. The faults are the root causes of that review, not a list
  * of phrases.
