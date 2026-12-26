@@ -614,7 +614,7 @@ test('ERASE-Q: his bare question about it is no copy left; one that says the mat
   const NOTED = 'Car service is due on 14 March 2027.';
   for (const [question, told] of [
     ['when is my car service due?', false],
-    ['so what all is due on 14 march?', true],
+    ['so what all is due on 14 march?', false],
     ['is my car service due before the trip?', true],
     ['what if the car service on 14 march slips?', true],
   ] as const) {
@@ -645,4 +645,26 @@ test('ERASE-O: his earlier orders about it are no copy left and name it no more;
     assert.deepEqual(left.filter((r) => /bring back/.test(r)), []);
     assert.equal(left.some((r) => /rohit/.test(r)), told);
   }
+});
+
+test('ERASE-P: old and long answers that only share words with the matter stay, at a forget and at an erase (real erase, 26 Dec)', async () => {
+  const k = await paired();
+  const old = (role: 'user' | 'assistant', text: string) => k.store.addMessage('telegram', { role, text }, new Date(T0.getTime() - 9 * 86_400_000));
+  const LONG = `Here is the service desk plan.\n${'- the desk opens at nine and the team answers calls\n'.repeat(12)}- the contract runs to March 2027.\n${'- one more point about the rota\n'.repeat(6)}- invoices are due monthly, and a card is needed at the gate.`;
+  const STAY = [LONG, 'remember, the change is due on 14 march at 9', "the customer service team is back, i'll remember that", 'your passport runs out in march 2027'];
+  old('user', 'which service do i need for the card in march?');
+  for (const t of STAY) old('assistant', t);
+  await turn(k, 'remember that my car service is due on 14 march', [['remember', { fact: 'Car service is due on 14 March 2027.' }]], '[[REMEMBER {"fact":"Car service is due on 14 March 2027."}]]', 'noted, 14 march');
+  await turn(k, 'summarise the desk page', [], '', LONG.replace('Here', 'Again, here'));
+  await turn(k, 'when is my car service due?', [], '', '14 march 2027');
+  await turn(k, 'forget the car service thing', [['forget', { n: 1 }]], '[[FORGET {"n":1}]]', 'forgotten');
+  const seen = () => k.store.visibleRows().map((r) => r.text);
+  for (const t of [...STAY, LONG.replace('Here', 'Again, here')]) assert.ok(seen().includes(t), `put away at the forget: ${t.slice(0, 60)}`);
+  assert.ok(!seen().includes('14 march 2027'));
+  await turn(k, 'bring back that car thing i told you to forget', [['bring_back', {}]], '[[FORGET {"away":1,"back":true}]]', "it's back");
+  const [said] = await turn(k, 'erase it for good', [['erase', { n: 1, known: true }]], '[[FORGET {"n":1,"erase":true}]]', 'erased');
+  const rows = everywhere(k.store).filter((r) => r.startsWith('messages')).join('\n');
+  for (const t of [...STAY, LONG.replace('Here', 'Again, here')]) assert.ok(rows.includes(JSON.stringify(t).slice(1, -1)), `erased: ${t.slice(0, 60)}`);
+  assert.doesNotMatch(rows, /noted, 14 march|"14 march 2027"/);
+  assert.doesNotMatch(said ?? '', /much like it/);
 });

@@ -28,9 +28,12 @@ const STOPPED_WORDS = /\b(stopped|dropped|killed|cancell?ed|scrapped|binned|ditc
 /** Words that could turn it round ("couldn't", "not stopped", "nahi"): then the app's own line stays. */
 const TURNED_ROUND = /\b(not|never|cannot|nahi|nahin|nhi|mat|unless|if|should|want me)\b|n['’]t\b|\?|नहीं/i;
 
+/** "I stopped the BGP picture, so it won't be sent" says it twice over and turns nothing round (real Telegram, 26 Dec). */
+const NOT_COMING = /\b(?:it|that|the (?:picture|infographic|image|file|pdf|csv))(?:\s+(?:will not|is not|isn['’]t|won['’]t)|['’]s not)\s+(?:be (?:sent|coming|drawn|made)|come|coming|arrive|arriving|show up|land|go out|going out)\b/gi;
+
 /** Do the reply's own words plainly say that the work was stopped? When in doubt no, and the app's line is shown as well. */
 export function saysStopped(text: string): boolean {
-  return text.split(/\n|(?<=[.!?])\s+/).some((part) => STOPPED_WORDS.test(part) && !TURNED_ROUND.test(part));
+  return text.split(/\n|(?<=[.!?])\s+/).some((part) => STOPPED_WORDS.test(part) && !TURNED_ROUND.test(part.replace(NOT_COMING, ' ')));
 }
 
 /** "BGP picture's still being drawn", "that one is still on its way", "wo abhi ban rahi hai". */

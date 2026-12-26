@@ -1,5 +1,5 @@
 import type { Fact, Store } from './store.js';
-import { STOP, stem } from './recall.js';
+import { DATE_WORD, STOP, answersHolding, places, stem } from './recall.js';
 
 // "Erase it for good" (his choice 4, 19 Dec 2026), made to hold in code (run 39, 25 Dec 2026: the note was erased while his
 // own sentence had been put away as a second entry in the same step, and came back one message later).
@@ -14,7 +14,7 @@ export function words(text: string): string[] {
   const raw = text.replace(/(\d),(?=\d)/g, '$1').split(/[^\p{L}\p{M}\p{N}]+/u);
   return [...new Set(raw.filter((w) => (/\d/.test(w) || [...w].length >= 3 || /[^\x00-\x7f]/.test(w)) && !FILLER.has(w.toLowerCase())).map(stem))];
 }
-const FILLER = new Set([...STOP, ...'between just really actually still also then than now not but very much such what who whom said says told tell telling been being has had have was were are will would could should can may might must did does done its it\'s let lets okay yeah yes please good thing things think thinking thought want wants wanted maybe might considering plan plans planning going gonna'.split(' '), ...'में है हैं हूँ हूं हो था थी थे से का की के को ने पर और या भी ही तो यह वह ये वो मैं मेरा मेरी मेरे मुझे आप तुम कि एक रहा रही रहे'.split(' ')]);
+const FILLER = new Set([...STOP, ...'between just really actually still also then than now not but very much such what who whom said says told tell telling been being has had have was were are will would could should can may might must did does done its it\'s let lets okay yeah yes please good thing things think thinking thought want wants wanted maybe might considering plan plans planning going gonna remember'.split(' '), ...'में है हैं हूँ हूं हो था थी थे से का की के को ने पर और या भी ही तो यह वह ये वो मैं मेरा मेरी मेरे मुझे आप तुम कि एक रहा रही रहे'.split(' ')]);
 
 /** The same word: one stem, or one begins with the other when the shorter has four letters or more. Numbers only when equal. */
 const same = (a: string, b: string): boolean => a === b || (Math.min(a.length, b.length) >= 4 && !/\d/.test(a + b) && (a.startsWith(b) || b.startsWith(a)));
@@ -53,10 +53,17 @@ const named1 = (text: string, matter: string): boolean => {
   return words(matter).some((t) => !/^(\d.*|lakh|crore|rupe\w*|rs|inr)$/.test(t) && have.some((w) => same(w, t)));
 };
 
+/** Not by its date alone: two of the matter's words that are no number, month or day, or the only one. */
+const beyondDate = (text: string, matter: string): boolean => {
+  const own = words(matter).filter((w) => !DATE_WORD.test(w)).join(' ');
+  const s = share(text, own);
+  return own === '' || s.n >= Math.min(2, s.of);
+};
+
 /** Alike enough to tell him of it, though not to erase it unasked: as `enough`, and two words when the matter has only three. */
 const near = (text: string, matter: string): boolean => {
   const s = share(text, matter);
-  return named1(text, matter) && (enough(text, matter) || (s.of === 3 && s.n === 2));
+  return named1(text, matter) && beyondDate(text, matter) && (enough(text, matter) || (s.of === 3 && s.n === 2));
 };
 
 /** Two notes are one matter when they have the same words, both ways. "40 lakh from HDFC" and "15 lakh from HDFC" are two. */
@@ -70,7 +77,8 @@ const isCopy = (line: string, m: Matter): boolean =>
   (m.all.some((x) => sameNote(line, x)) || m.named.some((x) => enough(line, x) && holdsAll([x, ...m.all].join(' '), line) && share(x, line).n * 2 > words(line).length)) && words(line).length > 0;
 
 /** The same for words of Jigri's own (a planned follow-up, a kept question): also when two words of the matter are half of the text. */
-const sideCopy = (text: string, m: Matter): boolean =>
+const sideCopy = (all: string, m: Matter): boolean => places(all).some((text) => sideCopy1(text, m));
+const sideCopy1 = (text: string, m: Matter): boolean =>
   m.named.some((x) => enough(text, x) || (share(text, x).n >= 2 && share(x, text).n * 2 >= words(text).length)) || m.all.some((x) => sameNote(text, x));
 
 /** The words of an entry that keeps none of his own: a PIN is never written into a note, not even a put-away one. */
@@ -225,15 +233,25 @@ export function eraseCopies(store: Store, m: Matter, spare?: number): void {
   const side = (t: string): boolean => sideCopy(t, m);
   // An answer of Jigri's in the chat that names two words of the matter goes: no word of his is lost with it, and it would be repeated.
   const answer = (t: string): boolean => side(t) || m.all.some((x) => share(t, x).n >= Math.min(words(x).length <= 8 ? 2 : 3, words(x).length || 1));
+  // Away from the talk about it, and in a long answer, only one that says most of it in one place, by more than its date: a page
+  // of 14 Dec that holds "service" and "march" is not about a car service told on 26 Dec (real erase, 26 Dec 2026: eight old answers went).
+  const most = (p: string, x: string): boolean => {
+    const s = share(p, x);
+    return s.n >= Math.min(3, s.of) && s.n >= s.of * 0.6 && beyondDate(p, x);
+  };
+  const repeats = (t: string): boolean => places(t).some((p) => m.all.some((x) => words(x).length > 0 && most(p, x)));
+  // And the answers to a question of his about it, which hold only its value ("14 march 2027").
+  const told = new Set(m.named.flatMap((x) => answersHolding(store.rowsWith([]), x)));
   // His line that is the source of another note in use stays with that note.
   const kept = new Set(store.facts().flatMap((f) => (f.said ? [f.said] : [])));
   // Soon after his line, and in the part of the chat that the model still reads, one word is enough ("you said you might go
   // work with your friend"). Those are Jigri's own lines; what he wrote is never deleted on one word.
   const rows = store.rowsWith([]).slice(-RECENT);
   const recent = rows.length > 0 ? rows[0]!.id : 0;
-  const near1 = (r: { id: number; text: string }): boolean => (r.id >= recent || (m.from !== undefined && r.id > m.from && r.id <= m.from + RECENT)) && m.all.some((x) => share(r.text, x).n > 0);
+  const inTalk = (id: number): boolean => (m.from === undefined ? id >= recent : id > m.from && (id >= recent || id <= m.from + RECENT));
+  const near1 = (r: { id: number; text: string }): boolean => m.all.some((x) => share(r.text, x).n > 0);
   for (const r of store.rowsWith(look)) {
-    if (r.role === 'assistant' ? answer(r.text) || near1(r) : r.id !== spare && isCopy(r.text, m) && !kept.has(r.text.replace(/\s+/g, ' ').trim())) store.deleteRow(r.id);
+    if (r.role === 'assistant' ? told.has(r.id) || (places(r.text).length > 1 || !inTalk(r.id) ? repeats(r.text) : answer(r.text) || near1(r)) : r.id !== spare && isCopy(r.text, m) && !kept.has(r.text.replace(/\s+/g, ' ').trim())) store.deleteRow(r.id);
   }
   // His earlier orders about it say nothing more, but they name it: only that he ordered something is kept.
   if (m.from !== undefined) for (const r of store.rowsWith([])) if (r.role === 'user' && r.id > m.from && r.id <= m.from + RECENT && r.id !== spare && onlyOrders(r.text, m)) store.rewriteRow(r.id, ORDER_KEPT);
@@ -272,7 +290,7 @@ export function leftOf(store: Store, m: Matter, spare?: number, ask?: string): s
     if (t.table === 'messages' && t.rowid === spare) continue;
     for (const text of leaves(parsed(t.text))) {
       if (t.table === 'work' && ask !== undefined && text.trim() === ask.trim()) continue;
-      if (!m.all.some((x) => holdsAll(text, x)) && !m.named.some((x) => (t.table === 'memory' ? enough(text, x) : t.table === 'jobs' ? named1(text, x) : near(text, x) && !(t.table === 'messages' && asksOnly(text, x))))) continue;
+      if (!m.all.some((x) => places(text).some((p) => holdsAll(p, x))) && !m.named.some((x) => (t.table === 'memory' ? enough(text, x) : t.table === 'jobs' ? named1(text, x) : places(text).some((p) => near(p, x)) && !(t.table === 'messages' && asksOnly(text, x))))) continue;
       if (t.table === 'memory') out.add(t.away ? 'something else you told me to forget' : 'a note about you');
       else if (t.table === 'kv') out.add(PLACE_KV[t.key ?? ''] ?? 'a setting');
       else out.add(PLACE[t.table] ?? 'my records');
