@@ -288,16 +288,16 @@ test('F2-1: a fact he tells it is saved, survives a restart, and is given to the
 
 test('F2-2 and F2-3: /memory lists facts with the date learned; forgetting removes one', async () => {
   const { app, channel, brain, store } = await paired();
-  brain.script.push('[[REMEMBER {"fact":"Works as a network security lead"}]]\n[[REMEMBER {"fact":"Prefers tea"}]]');
+  brain.script.push('[[REMEMBER {"fact":"Works as a school teacher"}]]\n[[REMEMBER {"fact":"Prefers tea"}]]');
   await app.enqueue(msg(OWNER, 'two things about me'));
   await app.enqueue(msg(OWNER, '/memory'));
   const list = channel.sent.at(-1)?.text ?? '';
-  assert.match(list, /1\. Works as a network security lead \(learned Thu 10 Dec\)/);
+  assert.match(list, /1\. Works as a school teacher \(learned Thu 10 Dec\)/);
   assert.match(list, /2\. Prefers tea \(learned Thu 10 Dec\)/);
 
   brain.script.push('[[FORGET {"n":1}]]');
   await app.enqueue(msg(OWNER, 'forget number 1'));
-  assert.equal(channel.sent.at(-1)?.text, 'Forgot: Works as a network security lead');
+  assert.equal(channel.sent.at(-1)?.text, 'Forgot: Works as a school teacher');
   await app.enqueue(msg(OWNER, '/memory forget 1'));
   assert.equal(channel.sent.at(-1)?.text, 'Forgot: Prefers tea');
   assert.equal(store.facts().length, 0);
