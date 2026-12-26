@@ -70,7 +70,7 @@ export const AGENT_PROMPT = `${persona()}\n\n${WORKINGS}`;
 
 /**
  * M11 (17 Dec 2026): texting like Poke. The owner put real Poke chats next to his own recording and chose to
- * match them in full ("pick all"): a few words per bubble, one bubble mostly, a task done and said with no
+ * match them in full: a few words per bubble, one bubble mostly, a task done and said with no
  * comment after it, and a reminder told in the reply's own words. His Sharp Friend lines stay as they are;
  * these lines say where the teasing belongs. They describe how a friend texts, they are not a rule per case.
  */
