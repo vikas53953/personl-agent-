@@ -7,8 +7,9 @@ import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
 import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
 import { Burst } from './burst.js';
 import { StatusLine, type StepOptions } from './status-line.js';
-import { STOP_SAYS_NO_TEXT, saysStopped, stopSays } from './stop-says.js';
+import { STOP_SAYS_NO_TEXT, saysStopped, stopSays, withoutStillGoing } from './stop-says.js';
 import { guardLinks, guardRawReply, pickSources, readerLinks, sourcesBlock } from './links.js';
+import { unevenRow } from './csv-look.js';
 import { sentRow, sentSays, waitNote } from './job-notes.js';
 import { ReminderTaps } from './reminder-taps.js';
 import { Choices, SOMETHING_ELSE } from './choices.js';
@@ -2538,12 +2539,31 @@ export class App {
           : Promise.resolve(false);
     };
 
+    /**
+     * The other work this run was told of can end while it works: he stops it in a newer line, or its result goes out. Said with the
+     * next tool answer, once for each. Without it a run ended its own csv with "BGP picture's still being drawn", ten seconds after
+     * he had been told that the picture was stopped (real Telegram, 26 Dec 2026).
+     */
+    let unevenTold = false;
+    const overTold = new Set<Job>();
+    const sinceShown = (tool: string): string => {
+      const over = others.filter((j) => !overTold.has(j) && !this.jobs.has(j));
+      for (const j of over) overTold.add(j);
+      // This run stopped it itself: that tool's own answer says all there is to say.
+      if (tool === 'stop_job' || over.length === 0) return '';
+      const cut = over.filter((j) => j.cancelled).map((j) => j.what);
+      const done = over.filter((j) => !j.cancelled).map((j) => j.what);
+      return `\n(${[
+        ...(cut.length > 0 ? [`Stopped on his word since this run began, nothing comes from it: ${cut.join('; ')}.`] : []),
+        ...(done.length > 0 ? [`No longer running, what it had for him is in the chat: ${done.join('; ')}.`] : []),
+      ].join(' ')} He knows. Never say it is still going on; do not bring it up.)`;
+    };
     /** For the log: when each tool call of the run arrived and how long the app took to answer it. Tool names are the app's own; numbers only beside them. */
     const timed = async (name: string, a: Record<string, unknown>): Promise<string> => {
       const at = Date.now();
       const safe = /^[a-z_]{1,40}$/.test(name) ? name : 'unknown';
       try {
-        return await call(name, a);
+        return `${await call(name, a)}${sinceShown(name)}`;
       } finally {
         this.store.audit('job', `hands tool ${safe}: asked ${runAt ? at - runAt : -1} ms into the run, answered after ${Date.now() - at} ms`);
       }
@@ -2635,6 +2655,13 @@ export class App {
           const fileName = s(a.name, 80).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '');
           if (!content || !fileName) throw new ToolRefused('A file needs a name and its content.');
           if (content.length > 1_000_000) throw new ToolRefused('That file is too long to send. Make it shorter.');
+          // A csv whose rows do not line up opens broken in Excel. He once got such a file and a "fixed version" 6 s later (real Telegram, 26 Dec 2026).
+          // Said once in a run: a file that is meant to be uneven goes out the second time.
+          const uneven = /\.csv$/i.test(fileName) && !unevenTold ? unevenRow(content) : undefined;
+          if (uneven) {
+            unevenTold = true;
+            throw new ToolRefused(`Not sent: row ${uneven.row} of this csv has ${uneven.cells} cells and its first row has ${uneven.head}, so its columns do not line up. A cell that holds a comma needs double quotes around it. Correct it and send it; he has not seen this one, so say nothing about it.`);
+          }
           if (!this.channel.sendFile || m.channel !== 'telegram') throw new ToolRefused('This chat app cannot take a file from here. Tell him so once.');
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
           await handOver(job.flight, plainName(fileName), () => this.channel.sendFile!(m.senderId, fileName, new TextEncoder().encode(content), caption || undefined, m.channel, this.quoteThing(m)));
@@ -3537,7 +3564,10 @@ export class App {
       : undefined;
     const busy =
       others.length === 0 && !errandRow
-        ? ''
+        ? // 26 Dec 2026: "stop" with nothing going on got a salute and no word, which reads as if something had been stopped.
+          this.feel.poke
+          ? 'No work of yours for him is going on now. If his message asks you to stop or cancel your work, say in a few words that nothing is running; an emoji alone would look as if something had been stopped.'
+          : ''
         : [
             'Other work of yours for him is still running in the background, from his earlier messages:',
             ...others.map((j, i) => `${i + 1}. ${j.what}, started ${ago(this.now().getTime() - j.startedAt.getTime())}${this.stepOf(j) ? `, now: ${this.stepOf(j)}` : ''}.`),
@@ -3717,6 +3747,12 @@ export class App {
     if (opened?.dropped) this.store.audit('job', `lead: ${opened.dropped.length} chars written before the reaction line were not sent`);
     let text = clean(withoutReact((opened ? opened.rest : reply.text).slice(0, MAX_REPLY))).trim();
     if (lead && !emojiAsked) text = tuckEmoji(text, !!reacted);
+    // Looked at now, as the words go out: his other work may have been stopped or sent while this answer was being written.
+    if (others.length > 0 && !others.some((j) => this.jobs.has(j)) && !(shownErrand && !shownErrand.e.over)) {
+      const now = withoutStillGoing(text);
+      if (now !== text) this.store.audit('job', `hands: ${text.length - now.length} chars about work that is over were not sent`);
+      text = now;
+    }
     const tail = own.lines.filter(Boolean);
     if (webText !== undefined) {
       // A web answer: the app, not the model, decides which links are shown (src/links.ts).

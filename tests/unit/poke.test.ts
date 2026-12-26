@@ -12,7 +12,8 @@ import { MAX_BUBBLES_POKE, bubbles, plain } from '../../src/bubbles.js';
 import { textOf } from '../../src/agent/steps.js';
 import { namesDay, saysTime, shortWhen, withoutPastDates } from '../../src/time.js';
 import { Friend } from '../../src/followups.js';
-import { saysStopped } from '../../src/stop-says.js';
+import { saysStopped, withoutStillGoing } from '../../src/stop-says.js';
+import { unevenRow } from '../../src/csv-look.js';
 import { TelegramAdapter } from '../../src/channels/telegram.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
@@ -890,4 +891,88 @@ test('P-67: a drawing cut off by his stop is not logged as an error', async () =
   await app.idle();
   assert.match(said, /He stopped this/);
   assert.deepEqual(store.auditTail(80).map((x) => x.detail).filter((d) => d.startsWith('picture:')), []);
+});
+
+test('P-68: work he stops while another answer is being made is not called still going on in that answer', async () => {
+  const { app, hands, channel } = await paired();
+  const files: string[] = [];
+  Object.assign(channel, { sendFile: async (_to: string, name: string) => (files.push(name), 'f') });
+  let end = () => {};
+  const long = new Promise<void>((r) => (end = r));
+  let go = () => {};
+  const door = new Promise<void>((r) => (go = r));
+  let up = 0;
+  const told: string[] = [];
+  hands.steps.push(async () => (up++, await long, ''));
+  hands.steps.push(async (call) => {
+    up++;
+    await door;
+    told.push(await call('send_file', { name: 'a.csv', content: 'a,b\n1,2' }));
+    told.push(await call('send_file', { name: 'b.csv', content: 'a,b\n1,2' }));
+    return "there you go\nBGP picture's still being drawn";
+  });
+  hands.steps.push(async (call) => (await call('stop_job', { n: 1 }), 'ok, dropped it'));
+  const one = app.enqueue(say('make me an infographic of BGP states'));
+  while (up < 1) await new Promise((r) => setTimeout(r, 2));
+  const two = app.enqueue(say('also a csv of the 7 OSI layers'));
+  while (up < 2) await new Promise((r) => setTimeout(r, 2));
+  await app.enqueue(say('stop the infographic'));
+  go();
+  end();
+  await Promise.all([one, two]);
+  await app.idle();
+  assert.deepEqual(files, ['a.csv', 'b.csv']);
+  assert.match(told[0]!, /Stopped on his word since this run began, nothing comes from it: "make me an infographic of BGP states"/);
+  assert.doesNotMatch(told[1]!, /Stopped on his word/, 'said once');
+  assert.ok(channel.sent.some((m) => m.text === 'there you go'), 'the words that were no longer true are left out');
+  assert.ok(!channel.sent.some((m) => /still being drawn/.test(m.text)));
+});
+
+test('P-68b: only words about work still going on are left out', () => {
+  assert.equal(withoutStillGoing("here's the csv. BGP picture's still being drawn"), "here's the csv.");
+  assert.equal(withoutStillGoing('ye raha csv\nBGP wala abhi ban raha hai'), 'ye raha csv');
+  for (const t of ['still working on the deck?', "you're still going with chai", 'still raining there', "it's still being drawn", 'a\n\nb']) assert.equal(withoutStillGoing(t), t);
+});
+
+test('P-69: a csv whose rows do not line up is not sent; the corrected one is, and an uneven one that is meant goes out the second time', async () => {
+  for (const [first, second, sent] of [
+    ['Layer,What\n6,Encoding, encryption', 'Layer,What\n6,"Encoding, encryption"', ['Layer,What\n6,"Encoding, encryption"']],
+    ['a,b\n1,2,3', 'a,b\n1,2,3', ['a,b\n1,2,3']],
+    ['a,b\n1,2', undefined, ['a,b\n1,2']],
+  ] as const) {
+    const { app, hands, channel } = await paired();
+    const out: string[] = [];
+    Object.assign(channel, { sendFile: async (_to: string, _name: string, data: Uint8Array) => (out.push(new TextDecoder().decode(data)), 'f') });
+    let why = '';
+    hands.steps.push(async (call) => {
+      await call('send_file', { name: 'osi.csv', content: first }).catch((e) => (why = String(e)));
+      if (second) await call('send_file', { name: 'osi.csv', content: second });
+      return '';
+    });
+    await app.enqueue(say('make me a csv'));
+    await app.idle();
+    assert.deepEqual(out, [...sent]);
+    if (second) assert.match(why, /row 2 of this csv has 3 cells and its first row has 2/);
+  }
+  assert.equal(unevenRow('a,b\r\n"x ""y"", z",2\r\n\r\n"two\nlines",3\r\n'), undefined, 'quotes, line ends in a cell, empty lines');
+  assert.equal(unevenRow('Title only\na,b'), undefined);
+  assert.equal(unevenRow('a;b\n1;2,5'), undefined);
+  assert.deepEqual(unevenRow('a,b,c\n1,2,\n1,2'), { row: 3, cells: 2, head: 3 });
+});
+
+test('P-70: with no work going on, the run is told so, for a "stop" that has nothing to stop', async () => {
+  const { app, hands } = await paired();
+  const notes: string[] = [];
+  const run = hands.run.bind(hands);
+  hands.run = async (h, o) => (notes.push(o.note ?? ''), await run(h, o));
+  await app.enqueue(say('stop'));
+  await app.idle();
+  assert.match(notes[0]!, /No work of yours for him is going on now\./);
+});
+
+test('P-71: "10 pm, not 9" says 10 pm, so the time is not added under it', () => {
+  const at = new Date('2026-12-26T16:30:00Z');
+  const now = new Date('2026-12-26T07:09:31Z');
+  for (const t of ["I set it for 10 pm, not 9. I'll remind you to call the bank then.", '10 pm (not 9 pm)', '10 pm not 9 pm']) assert.ok(saysTime(t, at, TZ, now), t);
+  for (const t of ['9 pm, not 10', '9 pm, not 10 pm', 'not 10 pm', '11 pm, not 9', 'done, 10 pm. not 10']) assert.ok(!saysTime(t, at, TZ, now), t);
 });

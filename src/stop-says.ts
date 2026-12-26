@@ -32,3 +32,27 @@ const TURNED_ROUND = /\b(not|never|cannot|nahi|nahin|nhi|mat|unless|if|should|wa
 export function saysStopped(text: string): boolean {
   return text.split(/\n|(?<=[.!?])\s+/).some((part) => STOPPED_WORDS.test(part) && !TURNED_ROUND.test(part));
 }
+
+/** "BGP picture's still being drawn", "that one is still on its way", "wo abhi ban rahi hai". */
+const STILL_GOING =
+  /\bstill\s+(?:being\s+(?:drawn|made|built|written|rendered|put together|worked on)|drawing|making|building|writing|rendering|cooking|coming|going|running|working on (?:it|that|the|your)|on (?:it|its way|the way)|in progress|in the works)\b|\babhi(?: bhi)?\s+(?:ban|chal|aa)\s+rah[aei]\b/i;
+
+/**
+ * The reply without the lines that call his other work still going on. Only for a reply whose other work has all ended since it was
+ * begun (stopped by him, or sent): such a line was true when it was written and is not when it goes out. A line that asks him
+ * something or is about him ("still working on the deck?") stays, and so does a reply that is nothing else.
+ */
+export function withoutStillGoing(text: string): string {
+  const kept = text
+    .split('\n')
+    .map((line) =>
+      line
+        .split(/(?<=[.!?])\s+/)
+        .filter((part) => !STILL_GOING.test(part) || /\?|\byou(?:['’]re)?\b/i.test(part))
+        .join(' '),
+    )
+    .filter((line, i, all) => line.trim() !== '' || (text.split('\n')[i]!.trim() === '' && i < all.length - 1))
+    .join('\n')
+    .trim();
+  return kept || text;
+}
