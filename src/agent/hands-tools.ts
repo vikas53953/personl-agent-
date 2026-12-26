@@ -185,7 +185,7 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     },
     {
       name: 'remember',
-      description: 'Keep one lasting fact about him. quiet:true for something you noticed in passing (nothing is shown); leave it out when he asked you to remember it.',
+      description: 'Keep one lasting fact about him, as he said it: never what you conclude from it ("lands from Vancouver on the 27th" does not say that she lives there). quiet:true for something you noticed in passing (nothing is shown); leave it out when he asked you to remember it.',
       inputSchema: { type: 'object', properties: { fact: str('One short sentence.'), quiet: { type: 'boolean' } }, required: ['fact'] },
     },
     {

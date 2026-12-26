@@ -61,7 +61,7 @@ import { BlankPicture, BrowserSlow, NoBrowser, pageText } from './picture.js';
 import { BlankPdf, PDF_MAX, PdfCut, PdfNotA4, PdfTooBig, pdfFits, unlinked, type Printer } from './pdf.js';
 import { ERASE_ASKED, NO_WORDS, alsoGone, eraseCopies, holdsMost, isSourceOf, leftOf, matterOf, names, namesNothing, sameEntries, type Matter } from './erase.js';
 import { carries, echoes, linesToForget, recallNote, recallWithAfter, withoutMatter } from './recall.js';
-import { asksToBringBack, asksToEraseIt, asksToForget, asksToPutAway, erasesFor, meantBy, holdsSecret, saysErased, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
+import { asksToBringBack, asksToEraseIt, asksToForget, asksToPutAway, erasesFor, leavesItKept, meantBy, holdsSecret, saysErased, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
   OWN_VOICE_NOTE,
@@ -1947,6 +1947,12 @@ export class App {
       if (!away) mem.hide.splice(0, mem.hide.length, ...mem.hide.filter((w) => !mem.wipe.includes(w)));
       this.store.audit('memory', `nothing erased: his message did not ask for it${away ? ', put away only' : ''}`);
     }
+    // "do not erase it", "is that saved?": he asks for nothing to go, so nothing is put away either. A correction still replaces.
+    if (mem.remember.length === 0 && mem.forget.length + mem.hide.length > 0 && leavesItKept(meant)) {
+      mem.forget.length = 0;
+      mem.hide.length = 0;
+      this.store.audit('memory', 'nothing put away: his message did not ask for it');
+    }
     // "Erase it for good" with the note only named as forgotten: his words decide.
     if (erases === 'all' && mem.remember.length === 0) mem.erase.push(...mem.forget.splice(0).filter((f) => !mem.erase.includes(f)));
     /** His own lines this step put away that he asked to have erased. */
@@ -2099,7 +2105,13 @@ export class App {
     // Law 4: only his own typed words, never a forwarded message, and never while the chat holds outside text.
     // Not a tapped button (the model wrote its text) and not a voice note (the transcript is the engine's wording).
     const said = !typed || forwarded || this.historyTainted() ? undefined : saidFor(ownerText);
-    for (const f of saved) this.store.addFact(f, now, said);
+    // A thing noticed a few lines later is kept beside the line of his it is from, not beside the one he sent last ("fair").
+    const from = (fact: string): string | undefined => {
+      if (said === undefined || carries(said, fact)) return said;
+      const lines = linesToForget(this.store, fact, askId, 3);
+      return lines.length === 1 && isSourceOf(lines[0]!.text, fact) ? saidFor(lines[0]!.text) : said;
+    };
+    for (const f of saved) this.store.addFact(f, now, from(f));
     if (saved.length + mem.forget.length > 0) {
       this.store.audit('memory', `saved ${saved.length}, forgot ${mem.forget.length}`);
     }
@@ -3473,6 +3485,7 @@ export class App {
         case 'remember':
           return act('REMEMBER', a.quiet === true ? { fact: a.fact, quiet: true } : { fact: a.fact });
         case 'forget': {
+          if (leavesItKept(meant) && !asksToPutAway(ownerText)) throw new ToolRefused('Nothing was forgotten: this message of his does not ask for that. It is still kept. Answer what he asked.');
           if (typeof a.about === 'string' && a.about.trim() && typeof a.n !== 'number') return act('FORGET', { lines: s(a.about, 200) });
           const fact = typeof a.n === 'number' ? shownFacts[a.n - 1] : undefined;
           const now = fact ? this.store.facts().findIndex((f) => f.id === fact.id) : -1;
