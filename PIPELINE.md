@@ -80,9 +80,9 @@ Three checkers tried to break the build. Fixed with a regression test each: a lo
 
 ## Owner's live test and change requests
 
-- **11 Dec 2026, 00:09 IST, first live use on Telegram (his screenshot):** pairing, chat, reminder, memory, `/memory` and a Hinglish web lookup all answered correctly. His words: "its too slow", "agent keep on saying I'm having trouble reaching my brain, trying again".
+- **11 Dec 2026, 00:09 IST, first live use on Telegram:** pairing, chat, reminder, memory, `/memory` and a Hinglish web lookup all answered correctly. He reported two things: it was slow, and it said too often that it could not reach its brain.
 - **CR-01 (from that report):** a slow answer now gets one line, "Still working on it.", at most once per message. The "trouble" line is kept for a real failure only. Spec row F1-4 read "slow or fails" for the same line.
-- **CR-02 (from that report, awaiting his yes):** his "remind me in 5 minutes" at 00:09 was held until 7 am. Now a one-off reminder arrives at the time he set, even at night. Quiet hours hold repeating reminders and the morning brief unless urgent. Spec row F3-6 held every non-urgent reminder.
+- **CR-02 (from that report, awaiting his yes):** a short one-off reminder set at night was held until 7 am. Now a one-off reminder arrives at the time he set, even at night. Quiet hours hold repeating reminders and the morning brief unless urgent. Spec row F3-6 held every non-urgent reminder.
 - **Speed, measured on his PC 11 Dec:** the agent had picked an old leftover copy of Claude Code (18 to 26 s per reply); the current copy takes 7 to 8 s. Fixed: the launcher's own path wins and leftover dot-folders are skipped. A spare process waiting on plain input exits after 3 s, so the spare now uses JSON-line input, which waits (`src/agent/claude-proc.ts`). One process per message, nothing carried over. Effect of the spare on his PC not yet measured.
 
 ### Sprint 3 independent check
@@ -118,11 +118,11 @@ A checker who did not write the code tried to break voice and iMessage: nothing 
 | D-07 | direction | Where it lives | "My PC for Sprint 1, small always-on server from Sprint 2" | owner, 2026-12-10 |
 | D-08 | direction | Repository visibility | "Keep the repo public." Consequence: synthetic test data only, no real data, keys or machine details in the repo, ever. | owner, 2026-12-10 |
 | D-09 | mechanical | Telegram client | Plain HTTPS long polling, no bot framework, to keep the dependency list to one runtime package | mechanical |
-| D-10 | direction | What powers the brain | "use my existing Claude subscription to test this rather then using api". Default brain = his own Claude Code on his PC (`claude -p`, all tools off). API key stays as an option (`AGENT_BRAIN=api`). Note: Anthropic's help centre says `claude -p` signed in with a plan draws from plan limits; its terms describe plan sign-in as for "ordinary use", so heavy always-on use may need the API key later. | owner, 2026-12-10 |
+| D-10 | direction | What powers the brain | His existing Claude subscription, not a paid API key. Default brain = his own Claude Code on his PC (`claude -p`, all tools off). API key stays as an option (`AGENT_BRAIN=api`). Note: Anthropic's help centre says `claude -p` signed in with a plan draws from plan limits; its terms describe plan sign-in as for "ordinary use", so heavy always-on use may need the API key later. | owner, 2026-12-10 |
 
 ## Overnight run, 11 Dec (owner's instruction)
 
-- His words, 11 Dec 01:05 IST: "once Sprint 1 gets completed with all of the tests with AI and following the pipeline ... do just start with the pipeline for Sprint 2 ... complete Sprint 2, and then move to Sprint 3 ... In the morning, when I come back, I will do my own checks ... Do keep running this pipeline till 9 am in the morning in a fully automatic fashion."
+- His instruction of 11 Dec, in short: when Sprint 1 has passed all its real-AI tests, go on to Sprint 2 and then Sprint 3 by the same pipeline, by itself, until 9 am. He does his own checks in the morning.
 - So: Sprint 2 starts when Sprint 1's real-AI round is clean, then Sprint 3. Each sprint gets its spec and its checks on paper first, then build, independent checkers, real-AI runs on his PC. His own test of all sprints is in the morning. Anything only he can do is queued, never guessed, and work goes on around it.
 
 ### Real-AI run of 11 Dec morning, commit f6d9369, on his PC (first half)
@@ -162,15 +162,15 @@ REPORTED, each check 3 runs: **Sprint 1: 49 of 49** (smoke 10, features 24, goog
 
 - **11 Dec, owner's answer:** "Should the bot start on its own after the PC restarts or wakes from sleep?" "Yes". Auto-start is to be installed on his PC after the real-AI run.
 
-- **11 Dec, owner's answer** to "Do you use an iPhone, and do you own a Mac? ... voice replies, ... daily spend cap ..., which server": "Iphone since bot will logged in  using user eisting sub claude or any". Read as: he uses an iPhone; the bot runs on his existing Claude subscription, so a money cap matters little (our reading, to confirm). Not answered yet: Mac, voice replies, server.
+- **11 Dec, owner's answer** to "Do you use an iPhone, and do you own a Mac? ... voice replies, ... daily spend cap ..., which server". Read as: he uses an iPhone; the bot runs on his existing Claude subscription, so a money cap matters little (our reading, to confirm). Not answered yet: Mac, voice replies, server.
 
 - **11 Dec, owner's decision** on "Do you own a Mac that can stay switched on at home?": "Skip iMessage for now". iMessage stays off; the adapter shell stays in the code, unused. Telegram and WhatsApp are the channels.
 
 - **11 Dec, owner's decision** on "Do you want the agent to answer with voice notes too?": "Voice when I send voice". Voice replies are to be switched on once the speech programs are on his PC.
 
-- **11 Dec, owner's change request for voice:** "we can use voice models from openai or from google rather ten downloading voce locally" and "I really want you to use those things, and the same for Google. Google also has a voice model." Built: `VOICE_CLOUD=openai` (GPT-Transcribe to hear, GPT-Audio-1.5 to speak) or `google` (Gemini to hear, Gemini 3.8 Flash TTS to speak), one key in `.env`. Claude stays the brain. OpenAI is the default in the guide (our pick, to confirm): its answer is a voice bubble with nothing installed. Unit pre-checks green (`tests/unit/cloud-voice.test.ts`); UNVERIFIED against the real services until he adds a key, in particular the exact shape of Google's answer and OpenAI's `opus` output.
+- **11 Dec, owner's change request for voice:** use the voice models of OpenAI or Google instead of a speech program on the PC. Built: `VOICE_CLOUD=openai` (GPT-Transcribe to hear, GPT-Audio-1.5 to speak) or `google` (Gemini to hear, Gemini 3.8 Flash TTS to speak), one key in `.env`. Claude stays the brain. OpenAI is the default in the guide (our pick, to confirm): its answer is a voice bubble with nothing installed. Unit pre-checks green (`tests/unit/cloud-voice.test.ts`); UNVERIFIED against the real services until he adds a key, in particular the exact shape of Google's answer and OpenAI's `opus` output.
 
-- **11 Dec, owner's rule (his words):** "I want you to perform the AI testing for all of those features which we have completed before we go for sprint 4, 5, or any other sprint. We will go one by one ... You should be dividing all the features in the milestone. Complete it, test it, and then move forward. We have to follow the pipeline." So: no new sprint until every Sprint 1 to 3 feature has passed with the real AI, one milestone at a time.
+- **11 Dec, owner's rule:** every finished feature is tested with the real AI before the next sprint starts, and work goes milestone by milestone. So: no new sprint until every Sprint 1 to 3 feature has passed with the real AI, one milestone at a time.
 
 ## Open questions (waiting on owner)
 
