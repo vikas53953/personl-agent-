@@ -9,6 +9,7 @@ import { findClaude } from './find-claude.js';
 import { ClaudeProc, STREAM_ARGS, resultOf, whyFailed, spareCounts, type Spawn, type Stall } from './claude-proc.js';
 import { escapeTags, mediaBlocks } from './claude-code-brain.js';
 import { agentPrompt, chatStyle } from './agent-prompt.js';
+import { languageLine } from './message-language.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
 import { HANDS_SERVER, allowedToolNames, handTools } from './hands-tools.js';
 import { EndWatch, stepOf, type Step, textOf } from './steps.js';
@@ -355,7 +356,7 @@ export class AgentBrain implements HandsRunner, Brain {
       // From the moment the process is taken to end(), its tool calls, and no other process's, reach this run's `call`.
       const bind = (token: string | undefined) => lane.host.begin(opts.call, token);
       const otherReady = !opts.deep && this.lanes.some((l) => l !== lane && !l.busy && (l.proc.spareAge() ?? 0) >= READY_AGE_MS);
-      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, watch ? (line) => watch.see(line) : undefined, opts.stall ? (otherReady ? STALL_OTHER_READY : STALL) : undefined);
+      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note, false, this.style), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, watch ? (line) => watch.see(line) : undefined, opts.stall ? (otherReady ? STALL_OTHER_READY : STALL) : undefined);
       const parsed = resultOf(out);
       if (!parsed) throw new Error('claude -p returned something that is not JSON');
       // A run that used its tools and wrote no closing words is a complete answer (a picture, a reaction).
@@ -395,12 +396,13 @@ export class AgentBrain implements HandsRunner, Brain {
 }
 
 /** One prompt holding the recent chat, as ClaudeCodeBrain renders it, with the ending for a brain that has tools. */
-export function renderForAgent(history: ChatTurn[], note?: string, textOnly = false): string {
+export function renderForAgent(history: ChatTurn[], note?: string, textOnly = false, style?: string): string {
   const lines = history.map((t) => {
     const tag = t.role === 'user' ? 'owner' : 'you';
     return `<${tag}>\n${escapeTags(t.text)}\n</${tag}>`;
   });
   const context = note ? `<context>\n${escapeTags(note, true)}\n</context>\n\n` : '';
   const ending = textOnly ? 'Write your next message to him now, as the notes in <context> ask. Write nothing but that message.' : 'Answer him now. Do what he asked with your tools; then your final message is what he reads as text. Write nothing but that message.';
-  return `${context}This is your text conversation with your owner so far, oldest first.\n\n${lines.join('\n')}\n\n${ending}`;
+  const language = style === 'd' && !textOnly ? languageLine(history.filter((t) => t.role === 'user').at(-1)?.text) : '';
+  return `${context}This is your text conversation with your owner so far, oldest first.\n\n${lines.join('\n')}\n\n${ending}${language}`;
 }
