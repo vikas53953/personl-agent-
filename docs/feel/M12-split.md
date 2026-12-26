@@ -1,0 +1,47 @@
+# M12: splitting the harness
+
+Why: `handsRun` in `src/app.ts` was about 1,900 lines, half of it one switch over 36 tool names, all sharing 24 loose
+variables. Every fault about something being said twice sat in there, and nobody could test one part of it alone.
+
+Rule for steps 1 and 2: code moves, nothing changes. No tool is joined, dropped or reworded.
+
+## Steps
+
+| Step | What | Done when |
+| --- | --- | --- |
+| 1a | What the tools of a run change goes into one object, `src/hands/run-state.ts` | all unit tests give the result they gave before |
+| 1b | Each tool in a file of its own, `src/hands/tools/`, found in a look-up table. A tool gets one object with what it may use: `src/hands/tool-run.ts` | the same, plus SPLIT-1 to SPLIT-4 (`tests/unit/hands-tools-table.test.ts`), plus every old case compared with its new file token by token |
+| 2 | Real AI on the PC, a short set of chats that use many tools | the checker reads them as he reads any build |
+| 3 | A small proof: the same chats with Anthropic's Agent SDK in place of our own process handling | the bars below; decides steps 4 and 5 |
+| 4 | Tools reshaped by Anthropic's guidance, one group at a time | nothing he can do today is lost, no check gets looser |
+| 5 | Four modules: understand, decide, do, speak. Then a test that keeps `app.ts` from growing back | each has its own tests |
+
+No size limit on `app.ts` before step 5: other branches still add to it, and the limit would stop their merges.
+
+## Which practice each step follows
+
+| Step | Practice | What Jigri had already |
+| --- | --- | --- |
+| 1a, 1b | OpenAI, "Harness engineering": clear boundaries, held by tests of the structure and not by good intentions | tool words apart from tool code (`src/agent/hands-tools.ts`) |
+| 1b | Anthropic, "Building effective agents": keep the design simple, make each tool easy to test | every tool call already passed one gate, `timed` |
+| 3 | Anthropic, "Harnessing Claude's intelligence": use what the model's own harness gives, drop what is no longer needed | the loop is Claude Code's, run by `claude -p` |
+| 4 | Anthropic, "Writing tools for agents" and the tool definition page: join related operations, return only what the model needs | refusals that say what to do next |
+
+## What the SDK proof has to show (step 3)
+
+As good or better than `claude -p` on the same chats: time to the first word cold and warm on the PC, live writing, /stop and
+stop_job, no shell and no file tools for the brain, his personal CLAUDE.md never read, every tool call through the same checks,
+his subscription and no API key. One line of these worse: it does not go live.
+
+## Merging a branch that was started before the split
+
+The two moves were made by scripts, not by hand, so they can be made again: merge the branch into the last commit before the
+split (fa01763), run the scripts on the result, and take that as the content of the merge.
+Scripts: `/mnt/project-files/harness-split/1-run-state.mjs`, then `2-tools.mjs`.
+
+## Choices taken (each can be undone)
+
+- Tools that shared one piece of code still share it: read_mail and read_calendar, think_deeper and think_hard, bring_back and
+  erase, propose_mail and propose_event. 36 names, 32 files.
+- The parts of the app a tool may touch are listed in `JigriParts`. They are no longer marked `private` on `App`.
+- Words of the app (`TEXT`) are in `src/app-text.ts`. `app.ts` still passes on every name that tests and other files take from it.
