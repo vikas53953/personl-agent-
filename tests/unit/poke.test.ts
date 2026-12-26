@@ -810,9 +810,52 @@ test('P-64: a line that is no stop is answered first, then the picture goes out,
 test('P-65: a stop that comes after the picture is out is never called a stop', async () => {
   let told = '';
   const r = await lateStop('stop that, not needed', async (call) => ((told = await call('stop_job', {})), 'too late, it had just gone out'), { stopAfterSent: true });
-  assert.match(told, /^Too late/);
+  assert.match(told, /Already out in the chat, too late to stop: the picture\./);
   assert.equal(r.log.filter((x) => x === 'photo').length, 1);
   assert.deepEqual(r.texts.filter((t) => /stop|late|dropped/i.test(t)), ['too late, it had just gone out']);
   const quiet = await lateStop('stop that, not needed', async (call) => (await call('stop_job', {}), ''), { stopAfterSent: true });
-  assert.ok(quiet.texts.includes('Too late to stop it: it had just gone out.'), 'with no words of its own the app says it');
+  assert.ok(quiet.texts.includes('Already sent: the picture. Nothing more comes.'), 'with no words of its own the app says it');
+});
+
+test('P-66: he asked for two things and stops the second: the first is named as sent, and it is not called too late; a send that failed does not count as sent', async () => {
+  for (const fails of [false, true]) {
+    const store = new Store(':memory:');
+    const brain = new FakeBrain();
+    brain.delayMs = 1;
+    const hands = new FakeHands();
+    const channel = Object.assign(new Channel(), {
+      sendFile: async () => {
+        if (fails) throw new Error('telegram sendDocument failed');
+        return 'f';
+      },
+    });
+    const app = new App(store, brain, channel, () => T0, { timeZone: TZ, feel: LIVE, hands, friend: new Friend(store, TZ, () => T0) });
+    await app.start();
+    const code = app.gate.newPairingCode();
+    await app.enqueue(msg(OWNER, '/start'));
+    await app.enqueue(msg(OWNER, code));
+    let open = () => {};
+    const door = new Promise<void>((r) => (open = r));
+    let out = false;
+    hands.steps.push(async (call) => {
+      await call('send_file', { name: 'osi-layers.csv', content: 'a,b' }).catch(() => undefined);
+      out = true;
+      await door;
+      return 'done';
+    });
+    let told = '';
+    hands.steps.push(async (call) => ((told = await call('stop_job', {})), fails ? 'ok, dropped it' : ''));
+    const job = app.enqueue(say('make a csv of the OSI layers and an infographic of BGP'));
+    while (!out) await new Promise((r) => setTimeout(r, 2));
+    await app.enqueue(say('stop the infographic'));
+    open();
+    await job;
+    await app.idle();
+    const texts = channel.sent.map((m) => m.text);
+    if (fails) assert.match(told, /^Stopped, it sends nothing more/);
+    else {
+      assert.match(told, /csv of the OSI layers and an infographic of BGP.*too late to stop: osi-layers\.csv\..*that this part is stopped/s);
+      assert.ok(texts.includes('Already sent: osi-layers.csv. Nothing more comes.'), texts.join('|'));
+    }
+  }
 });
