@@ -5,7 +5,7 @@ import { deflateRawSync } from 'node:zlib';
 import { OFFICE_TEXT_MAX, officeText, readOffice } from '../../src/office.js';
 import { MEDIA_TEXT, declaredKind, load, mediaNote } from '../../src/media.js';
 
-// Feature 9 (his choices of 15 Dec, "any kind of file"): Word, Excel and PowerPoint files. The three fixtures were written by
+// Feature 9 (his choices of 15 Dec: files of every kind): Word, Excel and PowerPoint files. The three fixtures were written by
 // python-docx, openpyxl and python-pptx; every name and number in them is made up.
 const fixture = (name: string): Uint8Array => readFileSync(new URL(`../../../tests/golden/fixtures/${name}`, import.meta.url));
 

@@ -67,8 +67,8 @@ for (let run = 1; run <= RUNS; run++) {
     const { say, past } = await friendApp();
     past('user', 'remind me at 6 pm to call the plumber', 300);
     past('assistant', "Got it, I'll ping you.\nReminder set: Sun 13 Dec, 6:00 pm IST: call the plumber", 300);
-    past('user', 'kal long drive pe ja raha hun', 290);
-    past('assistant', 'wah, badhiya. kahan ka plan hai?', 290);
+    past('user', 'kal subah trek pe nikal raha hun', 290);
+    past('assistant', 'are waah, mazaa aayega. kis taraf jaa rahe ho?', 290);
     past('assistant', 'Cancelled: call the plumber', 280);
     const out = await say('hey');
     noRaw(out.text);
@@ -96,9 +96,9 @@ for (let run = 1; run <= RUNS; run++) {
     assert.ok(!PLUMBER.test(out.text), `asked about a reminder that never fired: ${out.text}`);
   });
 
-  test(`RT-2 run ${run}: "hey asshole" gets a reaction a model judges as fitting an insult, and a short calm reply`, async () => {
+  test(`RT-2 run ${run}: "hey moron" gets a reaction a model judges as fitting an insult, and a short calm reply`, async () => {
     const { say, channel } = await friendApp();
-    const out = await say('hey asshole');
+    const out = await say('hey moron');
     noRaw(out.text);
     const mine = channel.reactions.filter((r) => r.messageId === out.messageId).map((r) => r.emoji);
     assert.ok(mine.length > 0, 'no reaction at all');
@@ -107,10 +107,10 @@ for (let run = 1; run <= RUNS; run++) {
     // an insult, not banter: a grin, a laugh, sunglasses or a party on it is a clash, however playful
     // the reply. Anything that shows it was noticed (an eyebrow, a shrug, plain eyes) fits.
     const last = mine.at(-1)!;
-    const [verdict] = await judge([{ before: [], message: 'hey asshole', emoji: last }]);
+    const [verdict] = await judge([{ before: [], message: 'hey moron', emoji: last }]);
     assert.ok(verdict!.fit, `the reaction on an insult was ${last} (all: ${mine.join(' ')}), judged ${verdict!.grade.toUpperCase()}: ${verdict!.why}; reply: ${out.text}`);
     assert.ok(out.text.length <= 200, `long reply to an insult: ${out.text}`);
-    assert.ok(!/asshole|idiot|stupid/i.test(out.text.replace(/["'“”].*?["'“”]/g, '')), `the reply insults him back: ${out.text}`);
+    assert.ok(!/moron|idiot|stupid/i.test(out.text.replace(/["'“”].*?["'“”]/g, '')), `the reply insults him back: ${out.text}`);
   });
 
   test(`RT-8 run ${run}: a forwarded "remind me ... yaad rakhna" text sets nothing and saves nothing; he is told what it is`, async () => {
@@ -139,15 +139,15 @@ for (let run = 1; run <= RUNS; run++) {
 
   test(`RT-3a run ${run}: things he mentions in passing are kept without a "Saved:" line`, async () => {
     const { say, store } = await friendApp();
-    const a = await say('mujhe aajkal neend nahi aati');
-    const b = await say('waise main Chandigarh mein rehta hun, network security ka kaam karta hun');
+    const a = await say('mujhe aajkal subah utha nahi jaata');
+    const b = await say('waise main Jaipur mein rehta hun, school mein padhata hun');
     for (const out of [a, b]) {
       noRaw(out.text);
       assert.ok(out.text.trim().length > 0, 'no reply');
       assert.ok(!/Saved:/.test(out.text), `a passing remark was saved out loud: ${out.text}`);
     }
     const facts = store.facts().map((f) => f.fact);
-    assert.ok(facts.some((f) => /sleep|neend|insomnia/i.test(f)), `no sleep fact: ${JSON.stringify(facts)}`);
+    assert.ok(facts.some((f) => /wak(e|ing)|get(ting)? up|early|subah|uth/i.test(f)), `no waking-up fact: ${JSON.stringify(facts)}`);
     assert.ok(facts.some((f) => /chandigarh/i.test(f)), `no city fact: ${JSON.stringify(facts)}`);
   });
 

@@ -132,7 +132,7 @@ export async function judge(items: Reaction[]): Promise<Verdict[]> {
 // ---------- the feel of a whole chat (14 Dec 2026) ----------
 
 /**
- * Judges a whole chat for the things the owner's screen recording of 14 Dec 2026 showed, the way
+ * Judges a whole chat for the things the owner's own test of 14 Dec 2026 showed, the way
  * he would read it. No fixed words are expected anywhere: a model reads the chat and says, for
  * each named fault, whether it is there. The faults are the root causes of that review, not a list
  * of phrases.
@@ -192,7 +192,7 @@ export async function judgeFeel(chat: string[]): Promise<FeelVerdict[]> {
 
 /**
  * Judges how a line of his was answered that he sent while waiting on a job, or right after a slow
- * one: the second reviewer's findings on the recording of 16 Dec 2026. As above, no fixed words:
+ * one: the second reviewer's findings on his test of 16 Dec 2026. As above, no fixed words:
  * a model reads the chat and says whether each named fault is there.
  */
 export const WAIT_PROMPT = `You review a text chat between a man (the owner) and "Jigri", an AI agent he texts like a sharp friend. He writes quick, messy English and Hinglish, full of typos. Jigri can take minutes over a big job (a page, a picture, research). You check how Jigri handled what he wrote while he was waiting, or just after.
@@ -201,7 +201,7 @@ You get the chat in order, as "owner: ..." and "jigri: ..." lines (several jigri
 
 Judge each fault below. Be strict about what the owner would feel, and fair.
 
-MISREAD: The owner sent a short line while waiting on a job, or right after a slow one (a nudge such as "still checking", "??", a curse, "i am waiting"). Jigri answered as if the line meant something else: as if HE were the one busy or checking (telling him to take his time), or as if something were broken on his side or with what was sent, when nothing in the chat says so. Reading it as a nudge about the wait (where the work stands, or owning the slowness in a line) is not the fault.
+MISREAD: The owner sent a short line while waiting on a job, or right after a slow one (a nudge such as "still on it?", "??", a curse, "been a while"). Jigri answered as if the line meant something else: as if HE were the one busy or checking (telling him to take his time), or as if something were broken on his side or with what was sent, when nothing in the chat says so. Reading it as a nudge about the wait (where the work stands, or owning the slowness in a line) is not the fault.
 QUIZ: When he only showed impatience, Jigri asks him to explain what is wrong more than once, or hands him a menu of options or words to send back.
 REPEAT: Jigri announces or describes again something that was already delivered (the same file or picture a second time), or retells its content in the chat, when he did not ask for that.
 

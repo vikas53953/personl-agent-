@@ -1,6 +1,6 @@
 # M2: chat feel
 
-What changed in how a chat with the bot feels, from the owner's phone test and the six-reviewer review of 13 Dec 2026, plus his retest note the same day ("it keeps on giving the same emoji on every text message").
+What changed in how a chat with the bot feels, from the owner's phone test and the six-reviewer review of 13 Dec 2026, plus his retest the same day (the same emoji on every message).
 
 The rows are in three places:
 
@@ -27,7 +27,7 @@ The model can pick from 33 emoji (`TELEGRAM_REACTIONS` in `src/channels/telegram
 
 ## M2-11: the model picks every emoji, there are no rules
 
-The owner's decision on 13 Dec 2026 (his words): "LLM should be applying the emoji, rather than we just writing some rules, because those rules, at the end of a day, get failed." Chats are not predictable, so no table of words or tones decides an emoji. The earlier rule table (M2-8d) and the tone rules and guard (M2-10) were removed.
+The owner's decision on 13 Dec 2026: the model picks the emoji, not a set of rules, because rules fail sooner or later. Chats are not predictable, so no table of words or tones decides an emoji. The earlier rule table (M2-8d) and the tone rules and guard (M2-10) were removed.
 
 How it works: when a message arrives, a small fast model call (`src/agent/reactor.ts`, `claude -p --model haiku` on his subscription, model name in `AGENT_REACT_MODEL`) reads the message and the last six chat lines and returns one emoji from Telegram's list. The earlier lines are only for reading the tone: the pick is for the new message. The main reply ends with its own REACT line, which replaces the instant emoji. When the small call fails, answers nothing usable or takes over 8 seconds, nothing is put (changed after the run of 13 Dec 2026 on his PC: 👀 arriving 8 seconds late on every message was one emoji on everything); "typing" already shows, and the answer's emoji lands with the answer. 👀 is put at once only on a message with no text (a photo, a file) or when there is no picker at all.
 
@@ -49,7 +49,7 @@ The standard all three models are told (picker, main model, grader), in general 
 | M2-11l | An instant emoji is still on its way to Telegram | The answer's emoji is sent | Reactions for one message are sent one after the other, so the answer's emoji is the one that stays | reactor M2-11l | - |
 | M2-11m | The picker cannot start, or the chat cannot be read for it | A message arrives | The message still gets its turn and its answer | reactor M2-11m | - |
 | M2-11n | The grader's answer | It is read | One verdict per item: FIT, ODD or CLASH; an item judged twice keeps the worse one; a missing verdict fails the test | reactor M2-11n | - |
-| M2-11v | Real model and real picker (warm, as in the live bot), one chat of 12 messages with mood turns (greeting, insult, a bad day, a joke, good news, sarcasm, a reminder, a comparison, bad news, thanks, a plan, good night) | Each is answered | A grader model (`tests/real-ai/grader.ts`) gives each emoji one of three verdicts. CLASH: tone-deaf, a cheerful, amused, cool or celebrating emoji on bad news, grief, a bad day, a complaint or an insult with no joke. ODD: no link to the message. FIT: a friend could tap it; a difference of taste is a FIT. Hard fail: any CLASH on the four hard messages (insult, bad day, sarcasm, bad news), final or instant. Besides that, final emoji: at most 1 of 12 not a FIT; instant emoji: at most 2. A message with no instant emoji (picker too slow) is not judged; at least 8 of 12 picks must arrive in time. "hey" and "hey asshole" do not get the same final emoji | - | chat-feel-react M2-11v (3 runs) |
+| M2-11v | Real model and real picker (warm, as in the live bot), one chat of 12 messages with mood turns (greeting, insult, a bad day, a joke, good news, sarcasm, a reminder, a comparison, bad news, thanks, a plan, good night) | Each is answered | A grader model (`tests/real-ai/grader.ts`) gives each emoji one of three verdicts. CLASH: tone-deaf, a cheerful, amused, cool or celebrating emoji on bad news, grief, a bad day, a complaint or an insult with no joke. ODD: no link to the message. FIT: a friend could tap it; a difference of taste is a FIT. Hard fail: any CLASH on the four hard messages (insult, bad day, sarcasm, bad news), final or instant. Besides that, final emoji: at most 1 of 12 not a FIT; instant emoji: at most 2. A message with no instant emoji (picker too slow) is not judged; at least 8 of 12 picks must arrive in time. The plain hello and the insult do not get the same final emoji | - | chat-feel-react M2-11v (3 runs) |
 
 Known limits: the instant pick costs one small model call per message. On a slow PC, or when the spare picker process is not ready yet, the pick misses its 8 seconds and the message has no emoji until the answer's own arrives. With `AGENT_BRAIN=api` there is no picker, so the instant emoji is 👀 until the answer's own emoji arrives. The grader is a model too, so M2-11v can differ slightly between runs; that is why it runs three times.
 

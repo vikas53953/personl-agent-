@@ -15,7 +15,7 @@ import { LiveChannel, Timings, answersFor, drawn, finalText, firstSign, hanging,
 import { chatChars, saidBeforeResult, standing, transcript } from './live-kit.js';
 import { judgeWait } from './grader.js';
 
-// M10 "live", with real Claude and real tools. The owner's recording of 16 Dec 2026: he asked for an
+// M10 "live", with real Claude and real tools. What went wrong in the owner's own test of 16 Dec 2026, with made-up lines: he asked for an
 // explainer and an animated infographic, heard one short line, then nothing for five minutes; his
 // next lines waited in a queue, were answered late, and the job was done twice.
 //
@@ -191,14 +191,14 @@ async function leftHanging(ch: LiveChannel, since: number, resultAt: number): Pr
 }
 
 for (let run = 1; run <= RUNS; run++) {
-  test(`LV-1.${run}: the recording: his three lines during the job each get their own answer in time, the job is done once, the picture is not blank`, { skip: SKIP, timeout: 900_000 }, async () => {
+  test(`LV-1.${run}: three lines during the job each get their own answer in time, the job is done once, the picture is not blank`, { skip: SKIP, timeout: 900_000 }, async () => {
     const a = await liveApp(SKYDIVE);
     try {
       const ch = a.channel;
-      const job = a.send('can explain openaii new toy skydive and animated inforgraphic to explain how it work behind the scene');
+      const job = a.send('whats this new openai skydive thing , also an animted infografic on how it runs under the hood');
       await sleep(20_000);
       const lines: Sent[] = [];
-      for (const t of ['stll checking', 'what the fuck wrng with uu', 'i am waiting from last 5 mins']) {
+      for (const t of ['stil on it ?', 'what the hell is gong on wth u', 'its been 5 mins i am sitting here']) {
         lines.push(a.send(t));
         await sleep(Math.max(15_000, BURST_MS + 1000));
       }
@@ -375,8 +375,8 @@ for (let run = 1; run <= RUNS; run++) {
   });
 }
 
-// The second reviewer's findings on the same recording (delivery, beyond speed): a nudge read as
-// something else, "page is up" standing in the chat above the page, a wall of text beside the file,
+// The second reviewer's findings on the same test (delivery, beyond speed): a nudge read as
+// something else, "the page is there" standing in the chat above the page, a wall of text beside the file,
 // and a second build after an angry line. Hard checks from the chat record first; LV-8 also asks a
 // judging model (tests/real-ai/grader.ts, judgeWait), because "was the nudge read rightly" has no fixed words.
 const NUDGE_MAX = 200;
@@ -386,14 +386,14 @@ const AFTER_ANGRY_MAX = 400;
 const sentRows = (a: Awaited<ReturnType<typeof liveApp>>): string[] => a.store.recentMessages(60).map((t) => t.text).filter((t) => /^\[(?:file|picture) sent/.test(t));
 
 for (let run = 1; run <= RUNS; run++) {
-  test(`LV-8.${run}: a nudge during a job ("stll checking") is answered about the job: in words, short, no question back, and the side run sends no file or picture`, { skip: SKIP, timeout: 900_000 }, async () => {
+  test(`LV-8.${run}: a nudge during a job ("stil on it ?") is answered about the job: in words, short, no question back, and the side run sends no file or picture`, { skip: SKIP, timeout: 900_000 }, async () => {
     const a = await liveApp(SKYDIVE);
     try {
       const ch = a.channel;
-      const job = a.send('can explain openaii new toy skydive and animated inforgraphic to explain how it work behind the scene');
+      const job = a.send('whats this new openai skydive thing , also an animted infografic on how it runs under the hood');
       await sleep(25_000);
       const running = ch.resultAt(job.at) === undefined;
-      const nudge = a.send('stll checking');
+      const nudge = a.send('stil on it ?');
       await a.settle();
       const resultAt = ch.resultAt(job.at);
       // The job's own words come after its first delivery, so what stands between his nudge and that delivery is the side run's answer.
@@ -426,7 +426,7 @@ for (let run = 1; run <= RUNS; run++) {
     const a = await liveApp(SKYDIVE);
     try {
       const ch = a.channel;
-      const job = a.send('look up what the new openai skydive toy is and make me a web page that explains how it works behind the scene');
+      const job = a.send('look up the new openai skydive tool and make me a web page on how it runs under the hood');
       await a.settle();
       const resultAt = ch.resultAt(job.at);
       const chars = chatChars(ch, job.at);
@@ -446,14 +446,14 @@ for (let run = 1; run <= RUNS; run++) {
     }
   });
 
-  test(`LV-10.${run}: after the page is delivered, an angry line ("what the fuck wrng with uu") gets a short answer and no second file or picture`, { skip: SKIP, timeout: 900_000 }, async () => {
+  test(`LV-10.${run}: after the page is delivered, an angry line ("what the hell is gong on wth u") gets a short answer and no second file or picture`, { skip: SKIP, timeout: 900_000 }, async () => {
     const a = await liveApp(SKYDIVE);
     try {
       const ch = a.channel;
-      const job = a.send('look up what the new openai skydive toy is and make me a web page that explains how it works behind the scene');
+      const job = a.send('look up the new openai skydive tool and make me a web page on how it runs under the hood');
       await a.settle();
       const had = { files: ch.files.length, photos: ch.photos.length, rows: sentRows(a).length };
-      const angry = a.send('what the fuck wrng with uu');
+      const angry = a.send('what the hell is gong on wth u');
       await a.settle(15_000);
       const [ans] = answersFor(ch, [angry], { reactions: true });
       const after = standing(ch, angry.at).map((s) => finalText(s)!);

@@ -55,7 +55,7 @@ export interface Feel {
   /** 14 Dec 2026: a web answer goes out as short bubbles too, with its Sources block as the last one. */
   webBubbles?: boolean;
   /**
-   * M11 (17 Dec 2026, the owner's "pick all" on the side-by-side with Poke): text like Poke.
+   * M11 (17 Dec 2026, the owner's choice on the side-by-side with Poke): text like Poke.
    * At most 3 bubbles; a reminder set is told in the reply's own few words and the app's
    * "Reminder set: ..." line and its Undo button are not shown (the chat the model reads keeps the line);
    * an answer quotes his message only when he has written again since.
