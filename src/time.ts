@@ -234,6 +234,12 @@ function bareTime(line: string): boolean {
   const left = line.replace(CLOCK, ' ').replace(AROUND_TIME, ' ').split(/[^\p{L}]+/u).filter((w) => w.length >= 3);
   return left.length <= 1;
 }
+/** "wait, that's friday", "no, friday": a day and hardly a word more. "no rate change since 4 dec" is news and takes nothing back. */
+function dayTakenBack(line: string): boolean {
+  if (!namesDay(line) || /\b(?:since|as of|until|till)\b/i.test(line)) return false;
+  const left = line.replace(AROUND_TIME, ' ').split(/[^\p{L}]+/u).filter((w) => w.length >= 3 && !namesDay(w) && !/^(?:not|never|nahi+n?|wait|actually|sorry|oops|correction|scratch|make|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)$/i.test(w));
+  return left.length <= 1;
+}
 /** Opens a line that is still about the thing above it: "that's tomorrow", "it's for friday". */
 const GOES_ON = /^\W*(?:(?:and|so|but)\s+)?(?:it|that|this|which|woh|wo|ye|yeh)\b/i;
 
@@ -254,7 +260,7 @@ export function tellsReminder(text: string, what: string, at: Date, tz: string, 
     return parts.every((o, j) => {
       if (j === i) return true;
       const clock = clockTimes(o).length > 0;
-      if (CORRECTS.test(o)) return !clock && !namesDay(o) && !about(o) && !/\b(?:set|remind\w*|time|ping)\b/i.test(o);
+      if (CORRECTS.test(o)) return !clock && !dayTakenBack(o) && !about(o) && !/\b(?:set|remind\w*|time|ping)\b/i.test(o);
       if (about(o) || GOES_ON.test(o)) return !namesDay(o) && (!clock || saysTime(o, at, tz, now));
       return true;
     });
