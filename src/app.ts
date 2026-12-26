@@ -398,7 +398,16 @@ interface Job {
   done: string[];
   /** Ends the own-words check of this run if it is still being asked. Called when the run is over or stopped. */
   check: AbortController;
+  /** When it began, by the computer's own clock. */
+  bornAt: number;
+  /** Its picture or file is going out or has gone out: a stop from here on comes too late for it. */
+  sent: boolean;
 }
+
+/** How long a finished picture or file waits for the answer to a line he wrote just before: it may be "stop that". */
+const NEWER_LINE_MS = 12_000;
+/** Hands: the app's line when he asked to stop work whose picture or file had gone out by then. */
+export const STOP_TOO_LATE = 'Too late to stop it: it had just gone out.';
 
 /** How much of his request another run is shown. */
 const JOB_SAYS_MAX = 300;
@@ -809,6 +818,8 @@ export class App {
   /** M2-9: his messages that arrived while another one was being worked on. */
   private waited = new Set<string>();
   private burst: Burst | undefined;
+  /** When each message of his took its place in line, by the computer's own clock (newerLineRead). */
+  private readonly arrivedAt = new WeakMap<InboundMessage, number>();
   /** Bubbles: the replies going out in several messages now; /stop waits for them and cuts their pauses. */
   private bubblings = new Set<Promise<void>>();
   /** Counts the owner's messages as they arrive, so a reply going out in parts can tell that he wrote in between. */
@@ -1122,6 +1133,7 @@ export class App {
   private line(m: InboundMessage): Promise<void> {
     const epoch = this.epoch;
     this.lined.add(m);
+    this.arrivedAt.set(m, Date.now());
     // He wrote this while the run that was sent the last photo or file still goes on (see takeMedia).
     if (this.mediaBusy()) this.besideMedia.add(m);
     let whole: Promise<void> | undefined;
@@ -2389,7 +2401,7 @@ export class App {
     const fwd = m.forwarded === true;
     const ownerText = m.text.trim();
     const what = fwd ? 'a message he forwarded' : ownerText ? `"${ownerText.replace(/\s+/g, ' ').slice(0, JOB_SAYS_MAX)}"` : 'a photo, a file or a voice note he sent';
-    const job: Job = { m, turn: t, what, startedAt: this.now(), step: undefined, flight: undefined, cancelled: false, set: [], peers: new Set(), beat: undefined, done: [], check: new AbortController() };
+    const job: Job = { m, turn: t, what, startedAt: this.now(), step: undefined, flight: undefined, cancelled: false, set: [], peers: new Set(), beat: undefined, done: [], check: new AbortController(), bornAt: Date.now(), sent: false };
     if (media && !taken.again) {
       // Kept with the run they were sent to: while it goes on, a line he sends beside it does not get them (takeMedia).
       this.lastMedia = { at: this.now().getTime(), media, job };
@@ -2897,6 +2909,12 @@ export class App {
         this.store.audit('job', `hands tool ${safe}: asked ${runAt ? at - runAt : -1} ms into the run, answered after ${Date.now() - at} ms`);
       }
     };
+    /** Just before a finished picture or file goes out: a "stop that" he wrote meanwhile comes first. From here on a stop is too late for it. */
+    const handOver = async (flight: AbortController | undefined): Promise<void> => {
+      await this.newerLineRead(job);
+      if (stopped() || flight?.signal.aborted) throw new ToolRefused('He stopped this. Do nothing more.');
+      job.sent = true;
+    };
     const call = async (name: string, a: Record<string, unknown>): Promise<string> => {
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       switch (name) {
@@ -2939,6 +2957,7 @@ export class App {
           }
           // A run that failed while this was being drawn has been given up on: its picture is not sent, the next try draws its own.
           if (stopped() || ctl.signal.aborted) throw new ToolRefused('He stopped this. Do nothing more.');
+          await handOver(flight);
           // A caption is a short line of the model's own; a link in it is never needed and is taken out.
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
           sending = true;
@@ -2968,6 +2987,7 @@ export class App {
           if (!content || !fileName) throw new ToolRefused('A file needs a name and its content.');
           if (content.length > 1_000_000) throw new ToolRefused('That file is too long to send. Make it shorter.');
           if (!this.channel.sendFile || m.channel !== 'telegram') throw new ToolRefused('This chat app cannot take a file from here. Tell him so once.');
+          await handOver(job.flight);
           sending = true;
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
           this.between(m);
@@ -3033,6 +3053,7 @@ export class App {
           }
           // A run that failed or was stopped while this was being printed has been given up on: its PDF is not sent.
           if (stopped() || ctl.signal.aborted) throw new ToolRefused('He stopped this. Do nothing more.');
+          await handOver(flight);
           const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
           sending = true;
           // S4-T1: as the first thing this run sends, it quotes his message when something stands between the two.
@@ -3475,10 +3496,12 @@ export class App {
           for (const j of mine) {
             this.endJob(j);
             // The app says it in its own line under the reply, so work of his is never stopped unseen.
-            told.push(stopSays(j.turn.m) ?? STOP_SAYS_NO_TEXT, ...j.done.splice(0));
+            told.push(this.feel.poke && j.sent ? STOP_TOO_LATE : (stopSays(j.turn.m) ?? STOP_SAYS_NO_TEXT), ...j.done.splice(0));
           }
           own.lines.push(...told);
           this.store.audit('stop', `hands: ${mine.length} run(s)${errandToo ? ' and the errand' : ''} stopped on his ask`);
+          if (this.feel.poke && mine.length === 1 && !errandToo && mine[0]!.sent)
+            return `Too late: what he wanted stopped had already gone out to him, just now. Nothing more comes from it. Say so in one short line of your own ("too late, it had just gone out"), and never that you stopped it. If he wants something else instead, do it now.`;
           if (this.feel.poke && mine.length + (errandToo ? 1 : 0) === 1)
             return `Stopped, it sends nothing more: ${told.join(' | ')} Say so in one short line of your own ("ok, dropped it"), one bubble, in words that say it is stopped, nothing else about it. What that work had already sent stays in the chat. If he wants something else instead, do it now and say in a few words that the first one is dropped.`;
           return `Stopped. The app shows him this under your reply, so do not repeat it: ${told.join(' | ')}. What that work had already sent stays in the chat. If he wants something else instead, do it now.`;
@@ -4225,6 +4248,7 @@ export class App {
         // 26 Dec (feature 10, one short line): one piece of work he had stopped is told once. The app's line is left out only when the
         // reply's own words plainly say it stopped; "ok" alone, an emoji, no words, or more than one piece of work keeps it.
         if (line.startsWith('Stopped: ') && saysStopped(text) && own.lines.filter((l) => l.startsWith('Stopped: ')).length === 1) continue;
+        if (line === STOP_TOO_LATE && text.trim() !== '') continue;
         // 25 Dec (real run, C1): a brief time he asked for is confirmed once. When the reply's own words carry the new time,
         // the app's "Morning brief: 07:20." under it is a second confirm and is left out. A reply without the time keeps it.
         if (saysBriefTime(text, line)) continue;
@@ -4476,12 +4500,31 @@ export class App {
     await this.errand?.done;
   }
 
+  /**
+   * 26 Dec 2026 (seen on his PC): "stop that" was being read when the finished picture went out, 60 ms before the stop took hold.
+   * So a finished picture or file waits while a line he wrote after asking for it is still being read, until that line has its
+   * answer or has stopped this work, and never longer than NEWER_LINE_MS after the line came.
+   */
+  private async newerLineRead(j: Job): Promise<void> {
+    if (!this.feel.poke) return;
+    const since = Date.now();
+    const unread = (): boolean =>
+      (this.burst?.size ?? 0) > 0 ||
+      this.unanswered(j.m).some((x) => {
+        const at = this.arrivedAt.get(x) ?? 0;
+        return at > j.bornAt && Date.now() - at < NEWER_LINE_MS && ![...this.open].some((t) => t.m === x && t.answered);
+      });
+    while (!j.cancelled && Date.now() - since < NEWER_LINE_MS && unread()) await new Promise((r) => setTimeout(r, 50));
+    const waited = Date.now() - since;
+    if (waited >= 50) this.store.audit('job', `hands: a finished picture or file waited ${waited} ms for his newer line${j.cancelled ? ', which stopped it' : ''}`);
+  }
+
   /** Hands: he had one run stopped from another (stop_job). It sends nothing more; what it already sent stays. */
   private endJob(j: Job): void {
     j.cancelled = true;
     j.flight?.abort();
     j.check.abort();
-    j.turn.status?.stop(); // its line says so at once, as after /stop
+    j.turn.status?.stop(this.feel.poke); // its line says so at once, as after /stop; texting like Poke it is taken away and the reply says it
     // It no longer counts as running: the next run is not told of it, and its place is free.
     this.jobs.delete(j);
     this.slotWaiters.shift()?.();

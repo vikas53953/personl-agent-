@@ -276,14 +276,15 @@ export class StatusLine {
     if (this.live) this.live.passed = true;
   }
 
-  /** /stop: the line says so at once. Never waited for. */
-  stop(): void {
+  /** /stop: the line says so at once. Never waited for. `away`: a stop he hears about in words takes the line away, so he is told once. */
+  stop(away = false): void {
     this.over = true;
     this.unhold();
     const l = this.live;
     if (!l) return;
     this.live = undefined;
     this.quiet(l);
+    if (away && this.steps && this.channel.remove) return void l.id.then((id) => this.close(l, id)).catch(() => undefined);
     void l.id.then((id) => (id === undefined ? undefined : l.tail.then(() => this.channel.edit!(l.to, id, STATUS.stopped)))).catch(() => undefined);
   }
 

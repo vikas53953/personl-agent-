@@ -849,3 +849,74 @@ test('P-62: only words that plainly say it stopped count', () => {
   for (const t of ['ok, dropped it', '8 seconds and you already changed your mind? fine, I killed it', 'done, stopped', 'theek hai, rok diya', 'band kar diya', 'cancelled, no picture then']) assert.ok(saysStopped(t), t);
   for (const t of ['ok', 'fine', '👍', '', 'got it', "couldn't stop it, it's not stopped", 'nahi roka', 'want me to have it cancelled?', 'udaipur it is, drawing that now']) assert.ok(!saysStopped(t), t);
 });
+
+/** A job whose picture is drawn at once and waits at `door`; his next line is answered by `side`. */
+async function lateStop(line: string, side: (call: ToolCall) => Promise<string>, o: { sideMs?: number; stopAfterSent?: boolean } = {}) {
+  const store = new Store(':memory:');
+  const brain = new FakeBrain();
+  brain.delayMs = 1;
+  const hands = new FakeHands();
+  const log: string[] = [];
+  const channel = Object.assign(new Channel(), {
+    sendPhoto: async () => (log.push('photo'), 'p'),
+    remove: async (_to: string, id: string) => void log.push(`remove ${id}`),
+  });
+  const app = new App(store, brain, channel, () => T0, { timeZone: TZ, feel: LIVE, hands, friend: new Friend(store, TZ, () => T0), picture: async () => new Uint8Array(400).fill(7), liveStatus: { holdMs: 0, gapMs: 5 } });
+  await app.start();
+  const code = app.gate.newPairingCode();
+  await app.enqueue(msg(OWNER, '/start'));
+  await app.enqueue(msg(OWNER, code));
+  const from = channel.sent.length;
+  let open = () => {};
+  const door = new Promise<void>((r) => (open = r));
+  let end = () => {};
+  const over = new Promise<void>((r) => (end = r));
+  let up = false;
+  hands.steps.push(async (call) => {
+    up = true;
+    await door;
+    await call('send_picture', { html: '<b>x</b>', caption: 'NAT vs PAT' });
+    await over;
+    return 'there it is';
+  });
+  hands.steps.push(async (call) => (await new Promise((r) => setTimeout(r, o.sideMs ?? 120)), await side(call)));
+  const job = app.enqueue(say('make me an infographic of NAT vs PAT'));
+  while (!up) await new Promise((r) => setTimeout(r, 2));
+  if (o.stopAfterSent) {
+    open();
+    while (!log.includes('photo')) await new Promise((r) => setTimeout(r, 2));
+  }
+  const second = app.enqueue(say(line));
+  await new Promise((r) => setTimeout(r, 20));
+  open(); // the picture is finished while his line is being read
+  await second;
+  const atAnswer = log.includes('photo');
+  end();
+  await job;
+  await app.idle();
+  return { log, atAnswer, texts: channel.sent.slice(from).map((m) => m.text), edits: channel.edits?.map((e) => e.text) ?? [], audit: store.auditTail(80).map((x) => x.detail) };
+}
+
+test('P-63: a picture that is finished while "stop that" is being read does not go out, and he is told once', async () => {
+  const r = await lateStop('stop that, not needed', async (call) => (await call('stop_job', {}), 'ok, dropped it'));
+  assert.ok(!r.log.includes('photo'), r.log.join());
+  assert.deepEqual(r.texts.filter((t) => !/drawing|typing/i.test(t)), ['ok, dropped it']);
+  assert.ok(!r.edits.includes('Stopped.'), 'the status line does not say it a second time');
+  assert.ok(r.audit.some((a) => /waited \d+ ms for his newer line, which stopped it/.test(a)), r.audit.join('\n'));
+});
+
+test('P-64: a line that is no stop is answered first, then the picture goes out, once', async () => {
+  const r = await lateStop('what time is it in Toronto', async () => '1:30 am there');
+  assert.equal(r.log.filter((x) => x === 'photo').length, 1);
+  assert.ok(r.texts.includes('1:30 am there'));
+});
+
+test('P-65: a stop that comes after the picture is out is never called a stop', async () => {
+  let told = '';
+  const r = await lateStop('stop that, not needed', async (call) => ((told = await call('stop_job', {})), 'too late, it had just gone out'), { stopAfterSent: true });
+  assert.match(told, /^Too late/);
+  assert.equal(r.log.filter((x) => x === 'photo').length, 1);
+  assert.deepEqual(r.texts.filter((t) => /stop|late|dropped/i.test(t)), ['too late, it had just gone out']);
+  const quiet = await lateStop('stop that, not needed', async (call) => (await call('stop_job', {}), ''), { stopAfterSent: true });
+  assert.ok(quiet.texts.includes('Too late to stop it: it had just gone out.'), 'with no words of its own the app says it');
+});
