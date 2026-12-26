@@ -25,7 +25,7 @@ export function stopSays(halted: InboundMessage | undefined): string | undefined
 
 /** Any word about the stop, English and Hinglish. */
 const STOP_TALK =
-  /\b(?:stop(?:ped|ping|s)?|halt(?:ed|ing)?|drop(?:ped|ping)?|kill(?:ed|ing)?|cancel(?:l?ed|l?ing)?|scrap(?:ped|ping)?|bin(?:ned|ning)|ditch(?:ed|ing)?|pull(?:ed|ing)|axed|call(?:ed|ing) (?:it )?off|(?:it|that|one|picture|infographic|image|drawing|graphic|csv|pdf|file)(?:['’]s| is) (?:off|gone|dead|out)|rok (?:di?ya|di|raha|rahi)|ruk ga(?:ya|yi)|band (?:kar|kiya|ho)|cancel (?:kar|kiya|ho)|hata (?:di?ya|di)|chhod (?:di?ya|di))\b|(?:रोक|बंद|कैंसल|हटा)/i;
+  /\b(?:stop(?:ped|ping|s)?|halt(?:ed|ing)?|drop(?:ped|ping)?|kill(?:ed|ing)?|cancel(?:l?ed|l?ing)?|scrap(?:ped|ping)?|bin(?:ned|ning)|ditch(?:ed|ing)?|pull(?:ed|ing)|axed|call(?:ed|ing) (?:it )?off|(?:it|that|one|picture|infographic|image|drawing|graphic|csv|pdf|file)(?:['’]s| is) (?:off|gone|dead)|rok (?:di?ya|di|raha|rahi)|ruk ga(?:ya|yi)|band (?:kar|kiya|ho)|cancel (?:kar|kiya|ho)|hata (?:di?ya|di)|chhod (?:di?ya|di))\b|(?:रोक|बंद|कैंसल|हटा)/i;
 /** The work is not coming: "no picture will come", "nothing else is coming", "okay, no BGP picture then". */
 const NOT_COMING =
   /\bno (?:more )?(?:[\w-]+ ){0,2}(?:picture|infographic|image|drawing|graphic|poster|chart|csv|pdf|file)s?\b|\b(?:won['’]t|will not|not|nothing(?: else| more)?(?: is| will be)?) (?:be )?(?:com(?:e|ing)|sent|send(?:ing)?|arriv(?:e|ing)|draw(?:n|ing)|land(?:ing)?)\b|\bnahi+n? (?:aa\w*|bhej\w*|ban\w*)/i;
