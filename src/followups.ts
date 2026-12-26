@@ -3,7 +3,7 @@ import type { Followup, Proposal, Store } from './store.js';
 import { clean, cut, findDirectives } from './agent/directives.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { memoryNote } from './memory.js';
-import { dropWaited, readWaited, type Waited } from './poll.js';
+import { briefsOff, dropWaited, readWaited, type Waited } from './poll.js';
 import { carries } from './recall.js';
 import { dayKey, formatWhen, inQuietHours, localIso, parseLocal, wall, wallToUtc } from './time.js';
 import { NUDGE_ASK, NUDGE_KEY, NUDGE_NOTE, WELCOME_TEXT, inNudgeWindow, nudgeState, nudgeText, readNudge, type NudgeRow } from './welcome.js';
@@ -64,7 +64,7 @@ export const FOLLOWUP_TEXT = {
 /** What the model reads in <context> on an own-words turn. */
 export const FOLLOWUP_NOTE = {
   planned: 'Follow-ups you have planned (the app sends them; cancel one that is no longer needed with [[FOLLOWUP {"cancel":N}]]):',
-  held: 'its time has passed and it waits for his next morning brief; cancel it when he has told you how it went, or when you ask it now',
+  held: 'its time has passed and it waits for his next brief; cancel it when he has told you how it went, or when you ask it now',
   full: 'That is the most allowed: write no FOLLOWUP line.',
   off: 'Follow-ups and check-ins: switched off by the owner. Write no FOLLOWUP line.',
   loop: (text: string) =>
@@ -507,8 +507,8 @@ export class Friend {
       if (!this.enabled()) return FOLLOWUP_NOTE.off;
       const lines: string[] = [];
       const pending = this.store.pendingFollowups();
-      // With his brief off the app puts a held line in front of the model itself (src/app.ts), so it is not listed here.
-      const held = this.store.getKv('brief_time') === 'off' ? [] : this.held();
+      // With both briefs off the app puts a held line in front of the model itself (src/app.ts), so it is not listed here.
+      const held = briefsOff(this.store) ? [] : this.held();
       this.listed = [...pending.map((f) => f.id), ...held];
       if (this.listed.length > 0) lines.push(`${FOLLOWUP_NOTE.planned}\n${this.numbered(pending, held, true)}`);
       if (pending.length >= FOLLOWUP_LIMITS.pending) lines.push(FOLLOWUP_NOTE.full);
@@ -625,7 +625,7 @@ export class Friend {
     const say = (s: string) => (forModel ? escapeTags(s) : s);
     return [
       ...rows.map((f) => `${formatWhen(f.dueAt, this.tz)}: ${say(f.text)}`),
-      ...held.map((w) => (forModel ? `${say(w.text)} (${FOLLOWUP_NOTE.held})` : `In your next morning brief: ${w.text}`)),
+      ...held.map((w) => (forModel ? `${say(w.text)} (${FOLLOWUP_NOTE.held})` : `In your next brief: ${w.text}`)),
     ]
       .map((line, i) => `${i + 1}. ${line}`)
       .join('\n');
