@@ -847,8 +847,8 @@ test('P-61: a stop is never silent: with no words in the reply, or two pieces of
 });
 
 test('P-62: only words that plainly say it stopped count', () => {
-  for (const t of ['ok, dropped it', '8 seconds and you already changed your mind? fine, I killed it', 'done, stopped', 'theek hai, rok diya', 'band kar diya', 'cancelled, no picture then']) assert.ok(saysStopped(t), t);
-  for (const t of ['ok', 'fine', '👍', '', 'got it', "couldn't stop it, it's not stopped", 'nahi roka', 'want me to have it cancelled?', 'udaipur it is, drawing that now']) assert.ok(!saysStopped(t), t);
+  for (const t of ['ok, dropped it', '8 seconds and you already changed your mind? fine, I killed it', 'done, stopped', 'theek hai, rok diya', 'band kar diya', 'cancelled, no picture then', "I stopped the BGP picture, so it won't be sent.", "stopped, it's not coming"]) assert.ok(saysStopped(t), t);
+  for (const t of ['ok', 'fine', '👍', '', 'got it', "couldn't stop it, it's not stopped", 'nahi roka', "not stopped yet, so it won't come today", 'want me to have it cancelled?', 'udaipur it is, drawing that now']) assert.ok(!saysStopped(t), t);
 });
 
 /** A job whose picture is drawn at once and waits at `door`; his next line is answered by `side`. */

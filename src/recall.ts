@@ -160,6 +160,22 @@ export function linesToForget(store: Store, words: string, before?: number, need
 /** Every word of a sentence that says something: three letters or more, no filler word, as its stem, each once. No cap, unlike a search. */
 const matterWords = (text: string): string[] => [...new Set(text.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !STOP.has(w.toLowerCase())).map(stem))];
 
+/** For a matter that is put away or erased, a word is the same only when both forms have four letters: "car" is not "card". */
+const sameWord = (w: string, t: string): boolean => w === t || (Math.min(w.length, t.length) >= 4 && !/^\d/.test(w + t) && (w.startsWith(t) || t.startsWith(w)));
+
+/** A text of more words than this is not about a matter because its words stand somewhere in it. */
+const LONG = 40;
+/**
+ * The pieces of a text in which the words of a matter must stand together: a short text whole, a long one by two sentences or lines.
+ * Real erase, 26 Dec 2026: old answers of up to 3,262 characters went with "car service is due on 14 march", for "service" in one
+ * place and "march" in another.
+ */
+export function places(text: string): string[] {
+  if (text.split(/\s+/).filter(Boolean).length <= LONG) return [text];
+  const parts = text.split(/\n+|(?<=[.!?\u0964])\s+/).filter((x) => x.trim() !== '');
+  return parts.length < 2 ? [text] : parts.slice(0, -1).map((x, i) => `${x}\n${parts[i + 1]!}`);
+}
+
 /** His line holds the matter of these words: at least two of them, or the only one. */
 export function carries(line: string | undefined, words: string): boolean {
   if (!line) return false;
@@ -173,8 +189,19 @@ export function carries(line: string | undefined, words: string): boolean {
 export function echoes(text: string, fact: string): boolean {
   const terms = matterWords(fact);
   if (terms.length < 2) return false;
-  const have = wordsOf(text);
-  return terms.filter((t) => have.some((w) => meets(w, t))).length >= Math.min(3, terms.length);
+  return places(text).some((part) => {
+    const have = wordsOf(part);
+    return terms.filter((t) => have.some((w) => sameWord(w, t))).length >= Math.min(3, terms.length);
+  });
+}
+
+/** A number, or the name of a month or a day. */
+export const DATE_WORD = /^(?:\d|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)[a-z]*$)/;
+/** His line is about the matter: two of its words, or the only one, and not by a month or a year. */
+function asksOf(line: string, fact: string): boolean {
+  const terms = matterWords(fact).filter((t) => !DATE_WORD.test(t));
+  const have = wordsOf(line);
+  return terms.length === 0 ? carries(line, fact) : terms.filter((t) => have.some((w) => sameWord(w, t))).length >= Math.min(2, terms.length);
 }
 
 /** His line names no matter of its own: no word that says something, or one or two beside "it", "that" and the like. */
@@ -198,14 +225,15 @@ export function answersHolding(rows: readonly { id: number; role: string; text: 
   let lines: string[] = [];
   let answers: { id: number; text: string }[] = [];
   const close = (): void => {
-    const about = lines.filter((l) => carries(l, fact));
+    const about = lines.filter((l) => asksOf(l, fact));
     if (about.length > 0) asked = about.flatMap(wordsOf);
     else if (!lines.every(goesOn)) asked = undefined;
     const q = asked;
     // The words of the fact that his question did not say itself: its value.
-    const value = q === undefined ? [] : terms.filter((t) => !q.some((w) => meets(w, t)));
-    const tells = value.length > 0 && value.length < terms.length && answers.some((a) => wordsOf(a.text).some((w) => value.some((t) => meets(w, t))));
-    for (const a of answers) if (tells || echoes(a.text, fact)) out.push(a.id);
+    const value = q === undefined ? [] : terms.filter((t) => !q.some((w) => sameWord(w, t)));
+    const tells = value.length > 0 && value.length < terms.length && answers.some((a) => wordsOf(a.text).some((w) => value.some((t) => sameWord(w, t))));
+    // A long answer (a page, a list) goes only when it repeats the matter itself.
+    for (const a of answers) if ((tells && places(a.text).length === 1) || echoes(a.text, fact)) out.push(a.id);
     answers = [];
     lines = [];
   };
