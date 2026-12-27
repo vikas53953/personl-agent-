@@ -72,6 +72,8 @@ export interface Quote {
   at: Date;
   /** Where the feed has it: the highest and lowest trade of each second since `since` (only the newest second without it), oldest first, by the exchange's clock. */
   recent?: { at: number; high: number; low: number }[];
+  /** Who gave this price, and a page anyone can open that shows the same thing. */
+  from?: { name: string; page: string };
 }
 
 export interface PriceFeed {

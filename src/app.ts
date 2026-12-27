@@ -3210,7 +3210,7 @@ export class App implements JigriParts {
     if (state.webText !== undefined) {
       // A web answer: the app, not the model, decides which links are shown (src/links.ts).
       // From every search of the run, the pages of the facts the answer uses.
-      const allowed = this.sources ? sourcesFor(text, webTexts) : [];
+      const allowed = this.sources ? [...new Set([...state.pricePages, ...sourcesFor(text, webTexts)])] : [];
       const g = this.sources ? guardLinks(clean(guardRawReply(text, allowed)), allowed) : { text, cited: [] };
       const block = this.sources && (g.text || g.cited.length > 0) ? sourcesBlock(allowed, MOST_SOURCES) : '';
       // A reminder set in the same turn is told by the reply's own words here too when they carry the stored time (real Telegram, 26 Dec:
@@ -3222,6 +3222,10 @@ export class App implements JigriParts {
       const unseen = tail.filter((l) => !shown.includes(l));
       if (out && unseen.length > 0 && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen.join('\n'), tainted: true }, this.now());
     }
+    // A price he asked the source of, in an answer without a web search: the link goes under it as under a web answer.
+    const priceBlock = state.webText === undefined && this.sources ? sourcesBlock(state.pricePages, MOST_SOURCES) : '';
+    if (priceBlock) text = guardLinks(clean(guardRawReply(text, state.pricePages, true)), state.pricePages, true).text;
+    const linked = (s: string): string => (priceBlock ? `${s}\n\n${priceBlock}` : s);
     if (state.webText !== undefined && text) {
       // said above
     } else if (!text && tail.length === 0) {
@@ -3245,7 +3249,7 @@ export class App implements JigriParts {
       // 25 Dec: under the Poke look a reminder set from his own caption is told by the reply's words when they carry the stored time,
       // as on a plain turn. The chat the model reads keeps the app's full lines.
       const shown = this.feel.poke && !fwd ? this.pokeTail(text, own, ownerText) : tailShown;
-      await this.say(m, [text, ...shown].filter(Boolean).join('\n'), true);
+      await this.say(m, linked([text, ...shown].filter(Boolean).join('\n')), true, undefined, priceBlock || undefined);
       const unseen = tail.filter((l) => !shown.includes(l));
       if (shown.length < tail.length && unseen.length > 0 && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen.join('\n'), tainted: true }, this.now());
     } else if (this.feel.poke) {
@@ -3253,9 +3257,9 @@ export class App implements JigriParts {
       const shown = this.pokeTail(text, own, ownerText);
       const full = [text, ...tail].filter(Boolean).join('\n');
       const out = [text, ...shown].filter(Boolean).join('\n');
-      await this.say(m, out, false, { set: [], ids: [], lines: shown, full: own.lines }, undefined, out === full ? undefined : unblock(full));
+      await this.say(m, linked(out), false, { set: [], ids: [], lines: shown, full: own.lines }, priceBlock || undefined, out === full ? undefined : unblock(linked(full)));
     } else {
-      await this.say(m, [text, ...tailShown].filter(Boolean).join('\n'), false, { ...own, lines: own.lines.filter((l) => !LOOKED_UP.test(l)) });
+      await this.say(m, linked([text, ...tailShown].filter(Boolean).join('\n')), false, { ...own, lines: own.lines.filter((l) => !LOOKED_UP.test(l)) }, priceBlock || undefined);
     }
     if (question && epoch === this.epoch) {
       if (buttons) {

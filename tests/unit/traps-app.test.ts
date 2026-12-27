@@ -598,6 +598,32 @@ test('LP1 a price question reads the feed of his alerts: the live price, and no 
   assert.equal(s.traps.armed().length, 0);
 });
 
+test('LP4 27 Dec: he asks where the price is from: it is named, and its page stands as a link under the answer; without that ask there is no link', async () => {
+  const s = await setup('2026-12-18T05:00:00Z', { ...LIVE, sources: true, webBubbles: true } as Feel);
+  const page = 'https://www.binance.com/en/trade/BTC_USDT';
+  s.feed.quote = async () => ({ price: 49980, at: s.now(), from: { name: 'Binance', page } });
+  let answer = '';
+  const ask = async (line: string, args: Record<string, unknown>, reply: string) => {
+    s.channel.sent.length = 0;
+    s.hands.steps.push(async (call) => ((answer = await tryCall(call, 'live_price', args)), reply));
+    await s.app.enqueue(msg(OWNER, line));
+    await s.app.idle();
+    return s.channel.sent.map((m) => m.text);
+  };
+  assert.deepEqual(await ask('btc kitne pe hai', { names: ['BTC'] }, 'btc $49,980 pe hai'), ['btc $49,980 pe hai']);
+  assert.match(answer, /Live, read just now\. From Binance\.$/);
+  // The app gives the link once, also when the model writes one of its own, and no other site gets one.
+  for (const reply of ['btc $49,980 pe hai, Binance se', `btc $49,980 pe hai, Binance se ${page} ya https://other.example/btc`]) {
+    const sent = await ask('source?', { names: ['BTC'], source: true }, reply);
+    assert.match(answer, /The app puts the link/);
+    assert.equal(sent.at(-1), `Sources:\n${page}`);
+    assert.equal(sent.join('\n').split('https://').length, 2, sent.join('\n'));
+    assert.match(sent[0]!, /^btc \$49,980 pe hai, Binance se/);
+  }
+  // The page of one question does not stay for the next question.
+  assert.deepEqual(await ask('aur ab?', { names: ['BTC'] }, 'ab bhi wahi'), ['ab bhi wahi']);
+});
+
 test('LP2 a price that cannot be read sends the run to the web, with the age to be said', async () => {
   const s = await setup();
   let answer = '';

@@ -138,8 +138,8 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     },
     {
       name: 'live_price',
-      description: 'The price right now of a coin (BTC, ETH), an Indian index (NIFTY, BANKNIFTY, SENSEX), an Indian share by its NSE symbol (RELIANCE, HDFCBANK) or the dollar in rupees (USDINR), from the feed his price alerts read. Use it whenever he asks what one of these is at: pages on the web carry older prices. Not for gold, oil, foreign shares or a price on another day: those are web_search. Each line of the answer says whether the price is live or how old it is.',
-      inputSchema: { type: 'object', properties: { names: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 4, description: 'The names: BTC, NIFTY, RELIANCE.' } }, required: ['names'] },
+      description: 'The price right now of a coin (BTC, ETH), an Indian index (NIFTY, BANKNIFTY, SENSEX), an Indian share by its NSE symbol (RELIANCE, HDFCBANK) or the dollar in rupees (USDINR), from the feed his price alerts read. Use it whenever he asks what one of these is at: pages on the web carry older prices. Not for gold, oil, foreign shares or a price on another day: those are web_search. Each line of the answer says whether the price is live or how old it is, and who gave it. When he asks where a price comes from, or for a source or a link, set source to true, also when you told him the price a moment ago: the app then puts the link under your answer.',
+      inputSchema: { type: 'object', properties: { names: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 4, description: 'The names: BTC, NIFTY, RELIANCE.' }, source: { type: 'boolean', description: 'true when he wants to know where the price is from.' } }, required: ['names'] },
     },
     {
       name: 'web_search',
