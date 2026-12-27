@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { App, saysBriefTime } from '../../src/app.js';
+import { App, priceLine, saysBriefTime } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { Scheduler } from '../../src/scheduler.js';
 import { Friend } from '../../src/followups.js';
@@ -584,4 +584,35 @@ test('26 Dec: /brief sent twice in a row is written once; the second answer says
   await s.app.enqueue(msg(OWNER, '/brief'));
   await s.app.idle();
   assert.equal(made, 2);
+});
+
+test('LP1 a price question reads the feed of his alerts: the live price, and no web search', async () => {
+  const s = await setup();
+  let answer = '';
+  s.feed.price = 49355.02;
+  s.hands.steps.push(async (call) => ((answer = await tryCall(call, 'live_price', { names: ['BTC', 'not a name at all, much too long to be one'] })), 'btc 49,355 pe hai'));
+  await s.app.enqueue(msg(OWNER, 'btc ka price kya hai abhi'));
+  await s.app.idle();
+  assert.match(answer, /^BTC \(coin, in US dollars\): 49,355\.02\. Live, read just now\.\n.*no live price here\. Use web_search/);
+  assert.equal(s.traps.armed().length, 0);
+});
+
+test('LP2 a price that cannot be read sends the run to the web, with the age to be said', async () => {
+  const s = await setup();
+  let answer = '';
+  s.feed.quote = async () => Promise.reject(new Error('down'));
+  s.hands.steps.push(async (call) => ((answer = await tryCall(call, 'live_price', { names: ['BTC'] })), 'ok'));
+  await s.app.enqueue(msg(OWNER, 'btc price?'));
+  await s.app.idle();
+  assert.equal(answer, 'BTC: no live price here. Use web_search for it, and say how old the price is.');
+});
+
+test('LP3 an old price carries its time and its age, a shut market says so', () => {
+  const now = new Date('2026-12-26T15:00:00Z');
+  const btc = { symbol: 'binance:BTCUSDT', shown: 'BTC' };
+  assert.match(priceLine(btc, { price: 49267, at: new Date('2026-12-26T14:59:00Z') }, now, TZ, false), /Live, read just now/);
+  assert.match(priceLine(btc, { price: 49267, at: new Date('2026-12-26T13:08:00Z') }, now, TZ, false), /49,267, from 26 Dec, 18:38, about 2 hours old\. Not the price of this minute/);
+  const nifty = priceLine({ symbol: 'nse:NIFTY 50', shown: 'Nifty 50' }, { price: 24012, at: new Date('2026-12-24T10:00:00Z') }, now, TZ, true);
+  assert.match(nifty, /^Nifty 50: 24,012, from 24 Dec, 15:30, about 2 days old\. Its market is shut now/);
+  assert.match(priceLine({ symbol: 'yahoo:OIL.NS', shown: 'OIL' }, { price: 400, at: now }, now, TZ, false), /^OIL \(the share on NSE, in rupees\)/);
 });

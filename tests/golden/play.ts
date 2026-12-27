@@ -8,6 +8,7 @@ import { SCRIPTS } from './memory-script.js';
 import { DatabaseSync } from 'node:sqlite';
 import { Watch } from './programs.js';
 import { Standin } from './standin.js';
+import { LimitServer } from './limit-server.js';
 import { timing, type Transcript } from './transcript.js';
 import { BRIEF_MARK } from '../../src/dashboard.js';
 import { Store } from '../../src/store.js';
@@ -235,12 +236,15 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     tg.shift = want.getTime() - Date.now();
   }
   const api = await tg.start();
+  // "@limit:" lines: the trial bot's model calls go to a stand-in on this PC that refuses them as a used-up plan does. No AI.
+  const limits = c.send.some((l) => l.startsWith('@limit:')) ? new LimitServer() : undefined;
+  const limitEnv = (await limits?.start()) ?? {};
   let printed = '';
   let errors = '';
   const boot = (): ChildProcess => {
     // His real apps are read only when a run asks for it (AGENT_APPS=look): the bot reads them with nothing set.
     const b = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', ...(APP_STUB ? ['--import', APP_STUB] : []), ...(process.env.GOLDEN_NODE_ARGS?.trim().split(/\s+/).filter(Boolean) ?? []), main], {
-      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: relative(process.cwd(), data), AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, AGENT_TRIAL_CLOCK: clockFile, AGENT_APPS: process.env.AGENT_APPS?.trim() || '0', ...(c.env ?? {}), ...(APP_STUB ? { AGENT_APPS: 'look' } : {}) },
+      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: relative(process.cwd(), data), AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, AGENT_TRIAL_CLOCK: clockFile, AGENT_APPS: process.env.AGENT_APPS?.trim() || '0', ...(c.env ?? {}), ...limitEnv, ...(APP_STUB ? { AGENT_APPS: 'look' } : {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     startedBots.push(b);
@@ -369,8 +373,21 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         await sleep(1500);
         continue;
       }
+      const limited = limits?.take(line);
+      if (limited) {
+        if (sent > 0) await rest(tg, data);
+        tg.state(limited);
+        continue;
+      }
       if (line === '@rest') {
         if (sent > 0) await rest(tg, data);
+        continue;
+      }
+      const nowOf = /^@now:(.+)$/.exec(line);
+      if (nowOf) {
+        // The real price as the player reads it itself, to hold beside what he was told just before.
+        const q = await liveFeed.quote(nowOf[1]!).catch(() => undefined);
+        tg.state(q ? `REAL PRICE: ${nowOf[1]} reads ${q.price}, a price of ${q.at.toISOString()}.` : `REAL PRICE: ${nowOf[1]} could not be read.`);
         continue;
       }
       const live = /^@live:(.+):(\d+)$/.exec(line);
@@ -542,6 +559,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
   } finally {
     await stopBot(bot);
     tg.stop();
+    limits?.stop();
     recorders++;
     try {
       rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
