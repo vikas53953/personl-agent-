@@ -11,6 +11,7 @@ import { dataPaths, loadConfig, loadEnv, vaultPage } from './config.js';
 import { Vault } from './vault.js';
 import { extrasFrom, leftOut } from './extras.js';
 import { Store } from './store.js';
+import { dropSession } from './session-env.js';
 import { ApartStops } from './aside-db.js';
 import { watchHolds } from './hold-watch.js';
 import { App, TEXT } from './app.js';
@@ -83,6 +84,8 @@ async function main(): Promise<void> {
     return jump;
   };
   const clock = (): Date => new Date(Date.now() + shift + jumped());
+  const session = dropSession(); // before .env, so that what he sets there stays
+  if (session.length) console.log(`Settings of a Claude session taken out: ${session.join(', ')}`);
   loadEnv(); // AGENT_DATA_DIR may be set in .env
   const lock = takeLock(dataPaths().lockPath);
   if (!lock.ok) {
