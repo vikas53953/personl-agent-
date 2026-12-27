@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../../src/store.js';
-import { linesToForget, recall, recallNote, searchTerms, stem } from '../../src/recall.js';
+import { linesToForget, recall, recallKept, recallNote, recallWithAfter, searchTerms, stem } from '../../src/recall.js';
 import { extractMemory, memoryNote } from '../../src/memory.js';
 
 const at = (n: number) => new Date(Date.UTC(2026, 11, 1, 10, n));
@@ -111,4 +111,77 @@ test('RC-9: "forget that" about something in no note: his line is found by his w
   store.showLinesOf(id);
   assert.equal(recall(store, ['quitting startup']).length, 1);
   assert.deepEqual(linesToForget(store, 'the of'), []);
+});
+
+// 27 Dec 2026, real Telegram: a look-up about dinner brought his next two lines along and stopped one line before the correction. It
+// stayed in the chat as looked up, so the next question was answered with the old number and nothing was looked up.
+const MIN = 60_000;
+function told(lines: [string, number][]): Store {
+  const s = new Store(':memory:');
+  for (const [text, min] of lines) s.addMessage('telegram', { role: 'user', text }, new Date(Date.parse('2026-12-26T14:10:00Z') + min * MIN));
+  return s;
+}
+const DINNER: [string, number][] = [
+  ['tried that new biryani place, 7 on 10', 0],
+  ['old colleague Ritika moved to zscaler', 5],
+  ['the plumber quoted 4,500 for the geyser', 9],
+  ['wrong, it was 5,400', 9.07],
+  ['good night', 60],
+];
+
+test('THEN-1: a line that comes along with a found one brings the correction sent right after it', () => {
+  const found = recallWithAfter(told(DINNER), ['biryani']);
+  assert.deepEqual(found.map((l) => l.text), DINNER.slice(0, 4).map((l) => l[0]));
+  assert.deepEqual(found.map((l) => l.beside === undefined), [true, false, false, false]);
+  const note = recallNote(found, 'Asia/Kolkata');
+  assert.match(note, /pm: "tried that/);
+  assert.match(note, /pm, then: "the plumber quoted 4,500/);
+});
+
+test('THEN-2: what stays in the chat never holds the old number alone', () => {
+  assert.match(recallKept(recallWithAfter(told(DINNER), ['biryani'])), /^"tried that new biryani place, 7 on 10", then "old colleague Ritika moved to zscaler", then "the plumber quoted 4,500 for the geyser", then "wrong, it was 5,400" \(what/);
+  assert.match(recallKept(recallWithAfter(told(DINNER), ['plumber'])), /^"the plumber quoted 4,500 for the geyser", then "wrong, it was 5,400", then "good night" \(what stands after/);
+  // All of it within a minute or two: the number stays, and so does what took it back, in two words too.
+  const quick = told([...DINNER.slice(0, 3).map(([t], i): [string, number] => [t, i]), ['no, 5,400', 2.1]]);
+  assert.match(recallKept(recallWithAfter(quick, ['biryani'])), /4,500 for the geyser", then "no, 5,400"/);
+});
+
+test('THEN-3: the run ends at a pause, and after six lines at most', () => {
+  const many = Array.from({ length: 12 }, (_, i): [string, number] => [`line about thing ${i}`, 1 + i]);
+  assert.equal(recallWithAfter(told([['the dentist is on friday', 0], ...many]), ['dentist']).length, 7);
+  const slow = many.map(([t], i): [string, number] => [t, 10 * (i + 1)]);
+  assert.equal(recallWithAfter(told([['the dentist is on friday', 0], ...slow]), ['dentist']).length, 3);
+});
+
+test('THEN-4: a correction a day later is found by itself, after the old line', () => {
+  const s = told([['the plumber quoted 4,500 for the geyser', 0], ...Array.from({ length: 30 }, (_, i): [string, number] => [`filler number ${i}`, 10 + i]), ['that plumber quote is wrong, it is 5,400', 1500]]);
+  const kept = recallKept(recallWithAfter(s, ['plumber geyser']));
+  assert.ok(kept.indexOf('4,500') < kept.indexOf('5,400') && kept.includes('5,400'), kept);
+});
+
+// The checker, 27 Dec 2026: with two found lines close together the correction hung on the first one, and could be dropped with it.
+const dinnerAt = (...min: number[]): Store => told(DINNER.slice(0, 4).map(([t], i): [string, number] => [t, min[i]!]));
+const FIXED = /"the plumber quoted 4,500 for the geyser", then "wrong, it was 5,400"/;
+
+test('THEN-5: a correction stands with the nearest found line before it, whatever the pauses', () => {
+  for (const s of [dinnerAt(0, 0.5, 1, 1.5), dinnerAt(0, 1, 4.5, 7), dinnerAt(0, 1, 4.5, 60)]) assert.match(recallKept(recallWithAfter(s, ['biryani', 'plumber geyser'])), FIXED);
+});
+
+test('THEN-6: nor is it dropped when only the last found lines stay', () => {
+  const s = told([...DINNER.slice(0, 1), ['the plumber quoted 4,500 for the geyser', 1], ['wrong, it was 5,400', 2], ...[100, 200, 300].map((m): [string, number] => [`plumber came for visit ${m}`, m])]);
+  const kept = recallKept(recallWithAfter(s, ['biryani', 'plumber']));
+  assert.doesNotMatch(kept, /biryani/);
+  assert.match(kept, FIXED);
+});
+
+test('THEN-7: a short correction that was found itself stands with what it corrects', () => {
+  const s = told([['the plumber quoted 4,500 for the geyser', 0], ['geyser 5,400', 1]]);
+  assert.match(recallKept(recallWithAfter(s, ['geyser'])), /4,500 for the geyser", then "geyser 5,400"/);
+});
+
+test('THEN-8: a correction two lines later stays beside the old value after a pause too', () => {
+  const ok = told([['the plumber quoted 4,500 for the geyser', 0], ['ok', 10], ['wrong, it was 5,400', 20]]);
+  assert.match(recallKept(recallWithAfter(ok, ['plumber'])), FIXED);
+  const hmm = told([['the plumber quoted 4,500 for the geyser', 0], ['hmm wait', 1], ['no it is 5,400', 9]]);
+  assert.match(recallKept(recallWithAfter(hmm, ['plumber'])), /4,500 for the geyser", then "hmm wait", then "no it is 5,400"/);
 });
