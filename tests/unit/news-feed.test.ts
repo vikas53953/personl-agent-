@@ -245,8 +245,8 @@ test('NF-7: off unless switched on, and the switch is read in one place', () => 
   assert.match(main, /const newsFeed = process\.env\.AGENT_NEWS_FEED\?\.trim\(\);/);
   assert.match(main, /chatReader = newsFeed === 'google' \?/);
   assert.equal((main.match(/AGENT_NEWS_FEED/g) ?? []).length, 1);
-  // The chat gets it with "google", the watchers with "google" or "watch"; the brief and the dashboard keep the usual reader.
-  assert.match(main, /watchFeed = newsFeed === 'google' \|\| newsFeed === 'watch';/);
+  // The chat gets it with "google", the watchers with "google" or "watch", and in their one-day trial; the brief and the dashboard keep the usual reader.
+  assert.match(main, /watchFeed = newsFeed === 'google' \|\| newsFeed === 'watch' \|\| trialEnds !== undefined;/);
   assert.equal((main.match(/\bchatReader\b/g) ?? []).length, 2);
   assert.match(readFileSync(join(process.cwd(), '.env.example'), 'utf8'), /AGENT_NEWS_FEED/);
 });
