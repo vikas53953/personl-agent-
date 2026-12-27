@@ -603,12 +603,36 @@ test('P-28k: a slow chat app gets the newest words, not every one in between, an
   assert.ok(took[1]!.length > took[0]!.length + 60, 'the ones in between are skipped');
 });
 
-test('P-28c: a preview the chat app does not take is counted as not shown', async () => {
+test('P-28l: three answers written side by side stay under what Telegram takes in one chat', async () => {
+  const k = await paired({ ...LIVE, liveWriting: true });
+  const calls: number[] = [];
+  k.channel.draft = async () => void calls.push(Date.now());
+  const text = Array.from({ length: 160 }, (_, i) => `part ${i} of the answer is here. `).join('');
+  let going = 0;
+  let most = 0;
+  k.hands.run = async (_h, opts) => {
+    most = Math.max(most, ++going);
+    opts.onText?.('');
+    for (let i = 1; i <= 160; i++) {
+      opts.onText?.(text.slice(0, i * 30));
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    going--;
+    return { text: 'done', model: 'fake', inputTokens: 1, outputTokens: 1 };
+  };
+  const all = ['how does ospf elect the dr', 'what is a vlan', 'why is mtu 1500'].map((q) => k.app.enqueue(say(q)));
+  await Promise.all(all);
+  assert.equal(most, 3, 'they really ran side by side');
+  const in5s = Math.max(...calls.map((t) => calls.filter((u) => u >= t && u < t + 5000).length));
+  assert.ok(calls.length >= 6 && in5s <= 12, `${calls.length} calls, ${in5s} in 5 s`);
+});
+
+test('P-28c: a preview the chat app does not take is counted as not shown, and none follows it', async () => {
   const k = await paired({ ...LIVE, liveWriting: true });
   k.channel.draft = async () => false;
   writes(k, LONG);
   await k.app.enqueue(say('how does ospf elect the dr'));
-  assert.match(logged(k, 'live writing: ')[0] ?? '', /^live writing: 0 preview\(s\) shown, [1-9] not taken; \d+ characters written in \d+ ms$/);
+  assert.match(logged(k, 'live writing: ')[0] ?? '', /^live writing: 0 preview\(s\) shown, 1 not taken; \d+ characters written in \d+ ms$/);
 });
 
 test('P-28d: an answer about his own photo shows while it is written', async () => {

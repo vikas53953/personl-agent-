@@ -470,6 +470,9 @@ export const DRAFT_MIN_CHARS = 40;
 export const DRAFT_QUICK_MS = 350;
 export const DRAFT_QUICK = 8;
 export const DRAFT_EVERY_MS = 1200;
+/** Telegram counts per chat, not per answer: at most this many previews in 5 seconds and in 30, of all his work side by side. */
+const DRAFTS_IN_5S = 12;
+const draftsIn30s = (jobs: number): number => 38 - Math.max(1, jobs) * Math.ceil(30_000 / TYPING_EVERY_MS); // "typing" of each job counts too
 /** M11, live writing: the words so far as he may see them: no control lines of the app, no links, no block tags, no bold marks, no half-written tag at the end. */
 export function draftText(soFar: string): string {
   const words = soFar
@@ -869,6 +872,8 @@ export class App {
   private poll: boolean;
   /** Hands: the runs in flight, oldest first, at most HANDS_AT_ONCE. /stop ends them all. */
   private jobs = new Set<Job>();
+  /** Live writing: when previews went out in the last 30 seconds, of all his work together. */
+  private draftCalls: number[] = [];
   /** Hands: a message that waits for one of those runs to end before its own starts. It holds the line, so there is at most one. */
   private slotWaiters: (() => void)[] = [];
   /** Every lookup, download and model call going on now, of every turn. /stop ends them all. */
@@ -4093,7 +4098,9 @@ export class App {
       drafting = drafting
         .then(async () => {
           // One that waited behind another is not sent any more once a newer one is there, the run is over or he said stop.
-          if (nth !== asks || !open || stopped()) return;
+          // After one the chat app did not take none follows: a refusal for too many calls would hold up the answer itself.
+          if (nth !== asks || !open || stopped() || drafts.not > 0) return;
+          this.draftCalls.push(Date.now());
           const took = await this.channel.draft!(m.senderId, draftId, text, m.channel);
           if (took === false) return void drafts.not++;
           drafts.first ||= Date.now();
@@ -4114,7 +4121,11 @@ export class App {
               shown = false;
               return;
             }
-            if (!open || stopped() || Date.now() - draftAt < (asks < DRAFT_QUICK ? DRAFT_QUICK_MS : DRAFT_EVERY_MS)) return;
+            const at = Date.now();
+            const quick = asks < DRAFT_QUICK && this.jobs.size <= 1;
+            if (!open || stopped() || drafts.not > 0 || at - draftAt < (quick ? DRAFT_QUICK_MS : DRAFT_EVERY_MS)) return;
+            this.draftCalls = this.draftCalls.filter((t) => at - t < 30_000);
+            if (this.draftCalls.length >= draftsIn30s(this.jobs.size) || this.draftCalls.filter((t) => at - t < 5000).length >= DRAFTS_IN_5S) return;
             let text = draftText(soFar);
             // Beside other work only whole sentences are shown, without those that call it still going on: it may be stopped while he reads.
             if (maySayStillGoing) text = withoutStillGoing(text.slice(0, Math.max(text.lastIndexOf('\n'), ...['. ', '! ', '? '].map((end) => text.lastIndexOf(end) + 1), 0)), true);
