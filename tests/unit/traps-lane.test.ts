@@ -367,4 +367,5 @@ test('27 Dec: the brief knows how many reminders went off and that the chat it s
   assert.match(brain.notes[1]!, /only the end of it, there was more before/);
   assert.doesNotMatch(brain.notes[1]!, /first line of the day/);
   assert.match(brain.notes[1]!, /- 2 reminders went off since the last brief/);
+  assert.match(brain.notes[1]!, /What only you brought up .* is not his: never write that he owes it/);
 });
