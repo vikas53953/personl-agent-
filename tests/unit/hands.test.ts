@@ -329,18 +329,22 @@ test('H-12 (law 4): with his photo in view the brain sees the photo and may sear
 
 test('H-13: lines he sends while an answer is being made are each answered on their own, by a run beside the one in flight (M10)', async () => {
   const { app, hands, channel, texts } = await paired();
-  hands.delayMs = 30;
-  hands.steps.push(async () => 'first answer');
-  for (const n of [2, 3, 4]) hands.steps.push(async (_call, history) => `answer ${n} to: ${history.at(-1)!.text}`);
+  // The runs wait until they have been counted, however busy the machine is.
+  let go = () => {};
+  const counted = new Promise<void>((r) => (go = r));
+  hands.steps.push(async () => (await counted, 'first answer'));
+  for (const n of [2, 3, 4]) hands.steps.push(async (_call, history) => (await counted, `answer ${n} to: ${history.at(-1)!.text}`));
   const first = app.enqueue(say('infographic i mean visual picture'));
   await new Promise((r) => setTimeout(r, 10));
   const a = app.enqueue(say('i cant have no'));
   const b = app.enqueue(say('u cant tell me no'));
   const c = app.enqueue(say('u have too'));
+  while (hands.runs.length < 3) await new Promise((r) => setTimeout(r, 2));
   await new Promise((r) => setTimeout(r, 5));
   // His choice of 16 Dec ("it should be live"): a line sent during a run no longer waits for that run to end.
   assert.equal(hands.runs.length, 3, 'the first run and two lines beside it; at most three at the same time');
   assert.match(hands.runs[1]!.note!, /still running in the background/);
+  go();
   await Promise.all([first, a, b, c]);
   await app.idle();
   assert.equal(hands.runs.length, 4, 'four lines, four answers (his choice, 15 Dec)');
