@@ -27,6 +27,8 @@ const tools = new Set<string>();
 let requests = 0;
 /** A page that can be opened from anywhere; what is on it does not matter. */
 const PAGE = 'https://raw.githubusercontent.com/github/gitignore/main/README.md';
+/** What each request of the row was: a missing one must be seen by its kind. */
+let kinds: string[] = [];
 /** The words of the last request. */
 let asked = '';
 /** Everything a tool gave back to the model. */
@@ -37,6 +39,9 @@ const server = createServer((q, r) => {
     if (!q.url?.startsWith('/v1/messages') || q.url.includes('count_tokens')) return void r.writeHead(200, { 'content-type': 'application/json' }).end('{"input_tokens":1}');
     const o = JSON.parse(body) as Asked;
     requests++;
+    const last = o.messages.at(-1)?.content;
+    const back = Array.isArray(last) && last.some((c) => c.type === 'tool_result');
+    kinds.push(back ? 'after a tool' : (o.tools?.length ?? 0) > 0 ? `with ${o.tools!.length} tools` : 'without tools');
     asked = JSON.stringify(o.messages);
     for (const t of o.tools ?? []) tools.add(t.name);
     const say = (type: string, more: object): void => void r.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...more })}\n\n`);
@@ -122,9 +127,10 @@ const timed = async (name: string, work: () => Promise<[boolean, string]>): Prom
   const began = Date.now();
   tools.clear();
   given = '';
+  kinds = [];
   try {
     const [ok, what] = await work();
-    row(name, ok, `${what} (${Date.now() - began} ms)`);
+    row(name, ok, `${what} (${Date.now() - began} ms; ${kinds.length} request(s)${kinds.length > 0 ? `: ${kinds.join(', ')}` : ''})`);
   } catch (e) {
     row(name, false, failed(e));
   }
@@ -188,7 +194,14 @@ await timed('errand runner, stopped while a call waits', () => stopped((signal) 
 const made = (): number => readFileSync(calls, 'utf8').split('\n').filter(Boolean).length;
 const app = { name: 'claude_ai_Diary', label: 'Diary', state: 'connected' as const };
 const apps = new ClaudeAppRunner('claude-opus-5-5');
-await timed('list of his apps', async () => ((names) => [names === 'claude_ai_Diary', names || 'none'])((await apps.apps()).map((a) => a.name).join()));
+// The list stands in the first line of the process, which is ended there. Its one request ("Reply with OK") has often left by then; nobody waits for its
+// answer. Whether it left is a race (27 Dec: 33 and 34 requests in all), so it is counted here and not in the sum that both ways must share.
+await timed('list of his apps', async () => {
+  const names = (await apps.apps()).map((a) => a.name).join();
+  await new Promise((r) => setTimeout(r, 1000));
+  requests -= kinds.length;
+  return [names === 'claude_ai_Diary' && kinds.length <= 1, `${names || 'none'}, not in the sum: ${kinds.length}`];
+});
 for (const allow of [true, false])
   await timed(`app runner, the gate says ${allow ? 'yes' : 'no'}`, async () => {
     const before = made();
@@ -234,6 +247,6 @@ for (const b of full) b.close();
 plan.stop();
 await allGone(10_000);
 rmSync(dir, { recursive: true, force: true });
-console.log(`${way} | ${requests} requests to the model`);
+console.log(`${way} | ${requests} requests to the model, without the one for the list of his apps`);
 console.log(`${way} | ${bad === 0 ? 'all as it should be' : `${bad} NOT OK`}`);
 process.exit(bad === 0 ? 0 : 1);
