@@ -413,7 +413,7 @@ export function pickSources(answer: string, readerTexts: readonly string[], name
 /** A fact line of the reader: what it says and the page it came from. */
 const FACT_LINE = /^(.*?)\|\s*as of\b[^|]*\|([^|]*)$/i;
 const TIMES: Record<string, number> = { k: 1e3, m: 1e6, mn: 1e6, million: 1e6, b: 1e9, bn: 1e9, billion: 1e9, t: 1e12, trillion: 1e12, lakh: 1e5, crore: 1e7, cr: 1e7 };
-const FIGURE = /(?<![\p{L}\p{N}.:])([$\u20b9\u20ac\u00a3]?)(\d[\d,]*(?:\.\d+)?)\s?(%|percent\b|per cent\b|(?:million|billion|trillion|lakh|crore|mn|bn|cr|[kmbt])\b)?(?![\p{N}:])/giu;
+const FIGURE = /(?<![\p{L}\p{N}.:])([$\u20b9\u20ac\u00a3]?)(\d(?:[\d,]*\d)?(?:\.\d+)?)\s?(%|percent\b|per cent\b|(?:million|billion|trillion|lakh|crore|mn|bn|cr|[kmbt])\b)?(?![\p{N}:])/giu;
 
 /** A figure and the size of its last written digit: "$1.7b" is 1.7e9 to the nearest 1e8. */
 export interface Figure {
