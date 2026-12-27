@@ -144,6 +144,8 @@ interface Opts {
   watchers?: boolean;
   /** The headlines of the news feed, when it is switched on. */
   headlines?: WatcherOptions['headlines'];
+  /** The end of a one-day trial. */
+  end?: Date;
 }
 
 async function setup(o: Opts = {}) {
@@ -160,7 +162,7 @@ async function setup(o: Opts = {}) {
   const g = new FakeGoogle();
   const google = o.google ? new GoogleAuth(store, 'test-client-id', 'test-client-secret', g.fetch, now) : undefined;
   const useReader = o.reader !== false;
-  const watchers = new Watchers(store, TZ, now, judge, { ...(useReader ? { reader } : {}), ...(google ? { google } : {}), ...(o.headlines ? { headlines: o.headlines } : {}), readerMs: 2000, modelMs: 2000 });
+  const watchers = new Watchers(store, TZ, now, judge, { ...(useReader ? { reader } : {}), ...(google ? { google } : {}), ...(o.headlines ? { headlines: o.headlines } : {}), ...(o.end ? { end: o.end } : {}), readerMs: 2000, modelMs: 2000 });
   const friend = o.friend ? new Friend(store, TZ, now) : undefined;
   const app = new App(store, brain, channel, now, {
     timeZone: TZ,
@@ -1014,6 +1016,21 @@ test('W5-a8: a headline that the last search shows to be old is not told, a numb
   t.judge.script.push(YES());
   t.reader.results.push(page('48,999'));
   assert.equal((await t.tickAt(new Date(T0.getTime() + 3 * HOUR)))[0], 'Phone X dropped to 48,999 at Shop Example.');
+});
+
+test('W5-a9: in a one-day trial a watcher runs to the end of that day at most and says so, ends by itself, and none is started after it', async () => {
+  const end = new Date(T0.getTime() + DAY);
+  const s = await setup({ end });
+  await s.watch();
+  assert.deepEqual(s.store.watchers()[0]!.until, end);
+  assert.match(s.channel.sent.at(-1)!.text, /until Thu 17 Dec\./);
+  // Its last look at the end, then the app says that it stopped.
+  const out = [...(await s.tickAt(end)), ...(await s.tickAt(new Date(end.getTime() + 60_000)))];
+  assert.deepEqual(out, ['Stopped watching: the price of Phone X drops below 50,000. Nothing in 1 day.']);
+  assert.equal(s.store.watchers().length, 0);
+  const no = s.watchers.whyNot({ kind: 'web', look: ['x'], tellIf: 'y', everyHours: 1, days: 3 });
+  assert.equal(no?.why, 'over');
+  assert.match(s.watchers.note([]), /one-day test, and that day is over/);
 });
 
 test('W5-a3: when the first date cannot be looked up nothing is told, and the check is made again', async () => {
