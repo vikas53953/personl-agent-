@@ -219,6 +219,15 @@ export function watchShown(r: WatchRequest): string {
 /** The last line of the chat the judge call sees, in the owner's place. He wrote nothing. */
 export const WATCH_ASK = '(No message from the owner. This is a check by the app: answer in the fixed shape only.)';
 
+/**
+ * The lookup of every look after the first. 27 Dec 2026, real run: with his bare search words the web reader gave the biggest
+ * stories of the day an hour later too, and a story that had come out in that hour was missed. So it is told from when on something is new.
+ */
+export function laterLook(look: string, created: Date, now: Date, tz: string): string {
+  const since = new Date(Math.max(created.getTime(), now.getTime() - DAY_MS));
+  return `${look}\n(This is looked up again and again, so the newest counts, not the biggest: first of all what came out or changed after ${formatWhen(since, tz)}, each with its own date and hour. A site's own list of its latest stories shows the hours. With nothing after that time, the newest there is.)`;
+}
+
 /** What is about to be told as new, and what the search for its first date brought back. Both are web text. */
 export interface FirstDate {
   story: string;
@@ -764,7 +773,7 @@ export class Watchers {
     const reader = this.reader;
     if (!reader) throw new Error('no web reader');
     // Choice 18: a search that names a fixed address is never run on a timer, also one kept by an earlier version.
-    const got = await Promise.allSettled(w.look.map((q) => (holdsAddress(q) ? Promise.reject(new Error('an address in the search')) : within(this.readerMs, signal, (s) => reader.search(q, s)))));
+    const got = await Promise.allSettled(w.look.map((q) => (holdsAddress(q) ? Promise.reject(new Error('an address in the search')) : within(this.readerMs, signal, (s) => reader.search(first ? q : laterLook(q, w.created, this.now(), this.tz), s)))));
     if (signal.aborted) throw new Error('stopped');
     const texts: string[] = [];
     const parts: string[] = [];
