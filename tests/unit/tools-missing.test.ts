@@ -20,6 +20,7 @@ const READY = init('connected', ['mcp__hands__web_search']);
 
 test('TM-1: only a first line that names the tool server and holds none of its tools counts', () => {
   assert.equal(toolsMissing(FAILED), true);
+  assert.equal(toolsMissing(init('connected', [])), true, 'the Agent SDK way: the server is inside the bot, and gave no tools');
   assert.equal(toolsMissing(READY), false);
   assert.equal(toolsMissing(init('pending', ['mcp__hands__web_search'])), false, 'its tools are there');
   assert.equal(toolsMissing(init('pending', [])), false, 'its tools may still come');

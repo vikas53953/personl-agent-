@@ -13,7 +13,7 @@ import type { Receipts } from './receipts.js';
 import type { ErrandMail } from './errand-mail.js';
 import { BRIEF_MARK, EVENING_MARK, type Dash, type Dashboard } from './dashboard.js';
 import type { TrapWatch } from './trap-watch.js';
-import { addWaited, clearWaited, DEFAULT_EVENING, EVENING_TIME } from './poll.js';
+import { addWaited, clearWaited, defaultEvening, EVENING_TIME } from './poll.js';
 
 const TICK_MS = 20_000;
 const SECOND_MS = 1_000;
@@ -34,9 +34,9 @@ export const EVENING_EMPTY = 'evening_empty';
  * its time, as a brief at midnight is of no use); `lastSend`: one already written is not sent any more from this one on.
  */
 type Slot = 'morning' | 'evening';
-const SLOTS: Record<Slot, { time: string; def: string; last: string; empty: string; mark: string; lastStart: (at: number) => number; lastSend: number }> = {
-  morning: { time: 'brief_time', def: DEFAULT_BRIEF, last: 'brief_last', empty: BRIEF_EMPTY, mark: BRIEF_MARK, lastStart: () => BRIEF_LATEST_H * 60, lastSend: (BRIEF_LATEST_H + 1) * 60 },
-  evening: { time: EVENING_TIME, def: DEFAULT_EVENING, last: EVENING_LAST, empty: EVENING_EMPTY, mark: EVENING_MARK, lastStart: (at) => at + 120, lastSend: 24 * 60 },
+const SLOTS: Record<Slot, { time: string; def: () => string; last: string; empty: string; mark: string; lastStart: (at: number) => number; lastSend: number }> = {
+  morning: { time: 'brief_time', def: () => DEFAULT_BRIEF, last: 'brief_last', empty: BRIEF_EMPTY, mark: BRIEF_MARK, lastStart: () => BRIEF_LATEST_H * 60, lastSend: (BRIEF_LATEST_H + 1) * 60 },
+  evening: { time: EVENING_TIME, def: defaultEvening, last: EVENING_LAST, empty: EVENING_EMPTY, mark: EVENING_MARK, lastStart: (at) => at + 120, lastSend: 24 * 60 },
 };
 
 export interface SchedulerOptions {
@@ -346,7 +346,7 @@ export class Scheduler {
    */
   private async maybeDash(owner: string, now: Date, quiet: boolean, board: Dashboard, slot: Slot): Promise<void> {
     const kind = SLOTS[slot];
-    const at = this.store.getKv(kind.time) ?? kind.def;
+    const at = this.store.getKv(kind.time) ?? kind.def();
     if (at === 'off') return;
     const today = dayKey(now, this.tz);
     if (this.store.getKv(kind.last) === today) return;

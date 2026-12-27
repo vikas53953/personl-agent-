@@ -96,9 +96,9 @@ export function feedQuery(lookup: string, now: Date, tz: string): string | undef
 }
 
 /** The feed's address for a subject: one fixed site, the words encoded, the last two days. */
-export function feedAddress(subject: string): string {
+export function feedAddress(subject: string, span = '2d'): string {
   const u = new URL(`https://${HOST}/rss/search`);
-  u.searchParams.set('q', `${subject} when:2d`);
+  u.searchParams.set('q', `${subject} when:${span}`);
   u.searchParams.set('hl', 'en-IN');
   u.searchParams.set('gl', 'IN');
   u.searchParams.set('ceid', 'IN:en');
@@ -274,6 +274,41 @@ async function download(address: string, signal: AbortSignal): Promise<string> {
     }
   }
   return text.slice(0, MAX_BYTES);
+}
+
+const MAX_HEADLINES = 100;
+
+/**
+ * For a watcher (27 Dec 2026): every headline of the last two days on the subject of a news lookup, newest first, each with the
+ * hour it came out. The web search does not know the stories of the last hours, so a watcher that waits for news stayed silent.
+ * The hours since he asked are fetched on their own as well: the two-day list holds at most 100 and is not in order of time.
+ * Undefined: not a news lookup, or the feed did not answer. The watcher then goes by its search alone.
+ */
+export async function headlines(lookup: string, since: Date, o: NewsFeedOptions, signal?: AbortSignal): Promise<FeedItem[] | undefined> {
+  const now = (o.now ?? (() => new Date()))();
+  const subject = feedQuery(lookup, now, o.tz);
+  if (subject === undefined || signal?.aborted) return undefined;
+  const hours = Math.min(48, Math.max(1, Math.ceil((now.getTime() - since.getTime()) / 3_600_000)));
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? TIMEOUT_MS);
+  const onStop = () => ctl.abort();
+  signal?.addEventListener('abort', onStop, { once: true });
+  try {
+    const got = await Promise.all([`${hours}h`, '2d'].map((span) => (o.fetch ?? download)(feedAddress(subject, span), ctl.signal)));
+    const byTitle = new Map<string, FeedItem>();
+    for (const i of got.flatMap((xml) => parseFeed(xml, now, MAX_HEADLINES))) {
+      // The same headline twice: the earlier hour is when it came out.
+      const had = byTitle.get(i.title.toLowerCase());
+      if (!had || i.at < had.at) byTitle.set(i.title.toLowerCase(), i);
+    }
+    return [...byTitle.values()].sort((a, b) => b.at.getTime() - a.at.getTime());
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+    ctl.abort();
+    signal?.removeEventListener('abort', onStop);
+  }
 }
 
 /** A reader that answers a news lookup from the feed, and hands everything else, and every failure, to the usual one. */
