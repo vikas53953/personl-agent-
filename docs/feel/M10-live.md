@@ -1,8 +1,8 @@
 # M10: live (16 Dec 2026)
 
-## What the owner saw (recording of 16 Dec, chat 23:51 to 00:06 IST)
+## What the owner saw (his test of 16 Dec)
 
-He tested the M9 build and said: "engine too slow", "got stuck", and that it should feel like talking with a live person: start the moment he says something and show results at once, not queue his messages and answer them one by one. He asked for a review, a numbered list of problems, and fixes built by a team of agents with real-AI and stress tests.
+He tested the M9 build and found it slow and stuck at times. It should feel like talking with a live person: start the moment he says something and show results at once, not queue his messages and answer them one by one. He asked for a review, a numbered list of problems, and fixes built by a team of agents with real-AI and stress tests.
 
 1. Silent while it works: five minutes with no sign of life during a page and picture job.
 2. His new messages wait in a line behind the job.

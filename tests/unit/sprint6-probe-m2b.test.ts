@@ -67,11 +67,11 @@ async function kit(o: Partial<Parameters<typeof errandApp>[0]> = {}) {
   return { ...k, hands, writer, fake, ask, done };
 }
 
-const BOOK_TASK = 'Book a table at Spice Garden on book.test for 2 people on 20 Dec 2026 at 20:00, name Vikas, phone 9876543210.';
+const BOOK_TASK = 'Book a table at Spice Garden on book.test for 2 people on 20 Dec 2026 at 20:00, name Arjun, phone 9876543210.';
 const BOOK_STEPS: FakeStep[] = [
   { tool: 'open', args: { address: 'https://book.test/' } },
   { tool: 'look' },
-  { tool: 'type', args: { n: { label: 'Name' }, text: 'Vikas' } },
+  { tool: 'type', args: { n: { label: 'Name' }, text: 'Arjun' } },
   { tool: 'type', args: { n: { label: 'Phone' }, text: '9876543210' } },
   { tool: 'type', args: { n: { label: 'Date' }, text: '2026-12-20' } },
   { tool: 'choose', args: { n: { label: 'Time' }, option: '20:00' } },

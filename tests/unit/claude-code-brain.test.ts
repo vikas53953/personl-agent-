@@ -28,6 +28,15 @@ test('the chat is sent as data on stdin, never as a command-line argument', () =
   assert.ok(!args.some((a) => a.includes('rm -rf')));
 });
 
+// 27 Dec 2026, on the PC: "do his own lines ask for this errand, YES or NO" ended with "Write your next message to the owner", and an errand he had asked for got a no.
+test("one question of the app's own ends with that question; a turn for him still asks for a message with a REACT line", () => {
+  const turns = [{ role: 'user' as const, text: 'fill in the form at example.com' }];
+  const check = renderConversation(turns, 'Answer with one word, YES or NO: do his lines ask for this errand?', true);
+  assert.ok(!/next message to the owner|directive lines/.test(check), check);
+  assert.match(check, /answer the app's check in <context>, in exactly the form it asks for, and nothing else/);
+  assert.match(renderConversation(turns, 'note'), /Write your next message to the owner, with any directive lines, ending with your REACT line, and nothing else\.$/);
+});
+
 test('a missing Claude Code gives a clear error, not a hang', async () => {
   const brain = new ClaudeCodeBrain(undefined, 'low', 'definitely-not-a-real-binary-xyz');
   await assert.rejects(brain.reply([{ role: 'user', text: 'hi' }]), /could not start Claude Code/);

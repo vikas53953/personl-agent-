@@ -47,14 +47,14 @@ const REMIND = (text: string) => `[[REMIND {"at":"2026-12-15T09:00","repeat":"no
 test('CP-1: a caption that asks to remember is saved when the reply that never saw the photo writes the line too', async () => {
   const { app, brain, store, texts, callsFrom } = await paired();
   brain.script.push(`nice, clean two-colour layout\n${REMEMBER('Text inside the photo.')}`, REMEMBER('Follows the design in the photo he sent on 14 Dec.'));
-  await app.enqueue(withPhoto('remember this is the design i do follow'));
+  await app.enqueue(withPhoto('remember, my posters always use this design'));
   await app.idle();
   // Only the second reply's fact is kept: the first reply saw the photo.
   assert.deepEqual(store.facts().map((f) => f.fact), ['Follows the design in the photo he sent on 14 Dec.']);
   assert.equal(brain.calls.length - callsFrom, 2);
   // The second call got no photo, and his caption is in what it read.
   assert.ok(brain.attachments.at(-2)?.length === 1 && brain.attachments.at(-1) === undefined);
-  assert.ok(brain.calls.at(-1)!.at(-1)!.text.includes('remember this is the design i do follow'));
+  assert.ok(brain.calls.at(-1)!.at(-1)!.text.includes('remember, my posters always use this design'));
   assert.match(brain.notes.at(-1) ?? '', /You cannot see it in this view/);
   const out = texts().join('\n');
   assert.ok(out.includes('nice, clean two-colour layout'), out);

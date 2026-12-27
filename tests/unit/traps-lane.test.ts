@@ -1,3 +1,4 @@
+import { NO_PAGE } from '../../src/agent/web-pages.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../../src/store.js';
@@ -5,7 +6,7 @@ import { Traps, type PriceFeed, type Quote } from '../../src/traps.js';
 import { TrapWatch } from '../../src/trap-watch.js';
 import { FreeFeed, nseTime, resolveSymbol, shownSymbol } from '../../src/price-feed.js';
 import { addWaited, clearWaited, newsTopics, readWaited, setNewsTopics, validTopic } from '../../src/poll.js';
-import { BRIEF_MARK, Dashboard } from '../../src/dashboard.js';
+import { BRIEF_MARK, Dashboard, EVENING_MARK } from '../../src/dashboard.js';
 
 const FreeFeedOpen = (symbol: string, iso: string): boolean => new FreeFeed().open(symbol, new Date(iso));
 import { readNews, readTrap, readTraps } from '../../src/app.js';
@@ -295,9 +296,76 @@ test('26 Dec: /brief on demand leaves the held questions for the morning', async
   const store = new Store(':memory:');
   addWaited(store, 'so how did the CIO thing go', T0);
   store.addMessage('telegram', { role: 'user', text: 'make me an infographic of BGP' }, new Date(T0.getTime() - 60_000));
-  const brain = new ScriptBrain('<text>t</text>');
-  await new Dashboard(store, brain, TZ, now).compose(undefined, true);
+  const brain = new ScriptBrain('<text>t</text><page><html></html></page>');
+  let drawn = 0;
+  const picture = async () => (drawn++, new Uint8Array([1]));
+  const d = await new Dashboard(store, brain, TZ, now, { picture }).compose(undefined, { onDemand: true });
+  assert.deepEqual([d?.text, d?.how, drawn], ['t', 'text', 0], 'answered as text, so nothing is drawn');
+  assert.doesNotMatch(brain.notes[0]!, /dashboard picture/);
   assert.doesNotMatch(brain.notes[0]!, /held back for this brief/);
-  assert.match(brain.notes[0]!, /in his next morning brief: so how did the CIO thing go/);
+  assert.match(brain.notes[0]!, /in his next brief: so how did the CIO thing go/);
   assert.equal(readWaited(store, T0).length, 1);
+});
+
+test('26 Dec: the evening brief is from this morning on, holds tomorrow, and an empty tomorrow sends nothing', async () => {
+  const now = () => new Date('2026-12-18T15:24:00Z'); // 8:54 pm IST
+  const store = new Store(':memory:');
+  store.addJob(new Date('2026-12-22T04:00:00Z'), 'none', 'renew the passport', false);
+  const brain = new ScriptBrain('<caption>c</caption><text>t</text>');
+  const board = new Dashboard(store, brain, TZ, now);
+  assert.equal(await board.compose(undefined, { evening: true }), undefined, 'a reminder in four days is no reason');
+  assert.equal(brain.notes.length, 0);
+  store.addJob(new Date('2026-12-19T03:30:00Z'), 'none', 'call the bank', false); // tomorrow 9 am
+  store.addMessage('telegram', { role: 'assistant', text: `${BRIEF_MARK}\nthis morning's words`, tainted: true }, new Date('2026-12-18T02:00:00Z'));
+  store.addMessage('telegram', { role: 'assistant', text: `${EVENING_MARK}\nlast evening's words`, tainted: true }, new Date('2026-12-17T15:30:00Z'));
+  assert.ok(await board.compose(undefined, { evening: true }));
+  const note = brain.notes[0]!;
+  assert.match(note, /his evening brief/);
+  assert.match(note, /call the bank/);
+  assert.match(note, /2\. Still open: what is left from today/);
+  assert.match(note, /4\. Tomorrow: its reminders/);
+  assert.doesNotMatch(note, /his morning brief, which|Last night|this morning's words|last evening's words|text from a web page, mail/);
+  await board.compose();
+  assert.equal(brain.notes.length, 1, 'the morning form does not count a reminder for tomorrow');
+});
+
+test('27 Dec: a web fact no page could confirm is named as such to the brief, and its mark never reaches him', async () => {
+  const store = new Store(':memory:');
+  store.setKv('brief_city', 'Pune');
+  store.addJob(new Date(T0.getTime() + 3_600_000), 'none', 'call mom', false);
+  let found = `Rain, 24 C\nFacts:\n- 24 C | as of 27 Dec | ${NO_PAGE}`;
+  const reader = { search: async () => ({ text: found }) };
+  const page = `<page><html>24 C (${NO_PAGE})</html></page>`;
+  const brain = new ScriptBrain(`<caption>24 C, ${NO_PAGE}</caption><text>Weather: 24 C, ${NO_PAGE}</text>${page}`);
+  let html = '';
+  const board = new Dashboard(store, brain, TZ, () => T0, { reader, picture: async (h: string) => ((html = h), new Uint8Array([1])) });
+  const d = await board.compose();
+  assert.match(brain.notes[0]!, /no page could be opened to confirm it: leave it out/);
+  assert.match(brain.notes[0]!, /only when what was read gives it for today/);
+  assert.deepEqual([d?.caption, d?.text], ['24 C, not confirmed', 'Weather: 24 C, not confirmed']);
+  assert.equal(html, '<html>24 C (not confirmed)</html>');
+  found = 'Rain, 24 C';
+  await board.compose();
+  assert.doesNotMatch(brain.notes[1]!, /no page could be opened/);
+});
+
+test('27 Dec: the brief knows how many reminders went off and that the chat it sees is only the end of a long day', async () => {
+  const store = new Store(':memory:');
+  const brain = new ScriptBrain('<caption>c</caption><text>t</text>');
+  const board = new Dashboard(store, brain, TZ, () => T0);
+  const ago = (min: number) => new Date(T0.getTime() - min * 60_000);
+  store.addJob(new Date(T0.getTime() + 3_600_000), 'none', 'call mom', false);
+  store.addMessage('telegram', { role: 'user', text: 'first line of the day' }, ago(300));
+  await board.compose();
+  assert.doesNotMatch(brain.notes[0]!, /only the end of it|went off since/);
+  for (let i = 0; i < 120; i++) store.addMessage('telegram', { role: 'user', text: `line ${i}` }, ago(200 - i));
+  store.audit('job', 'telegram 40 chars (reminder)');
+  store.audit('job', 'telegram 40 chars (reminder)');
+  store.audit('job', 'telegram 40 chars (alert)');
+  store.audit('job', 'telegram brief picture 5 bytes');
+  await board.compose();
+  assert.match(brain.notes[1]!, /only the end of it, there was more before/);
+  assert.doesNotMatch(brain.notes[1]!, /first line of the day/);
+  assert.match(brain.notes[1]!, /- 2 reminders went off since the last brief/);
+  assert.match(brain.notes[1]!, /What only you brought up .* is not his: never write that he owes it/);
 });

@@ -273,6 +273,26 @@ test('S2-H5: an ending date that changes is told at once; with an API brain noth
   assert.equal(api.channel.sent.length, 0);
 });
 
+test('S2-H5: a sign-in that ends soon is told once a day and never at night, also when the printed date moves', async () => {
+  let t = new Date('2026-12-25T23:47:00Z'); // 05:17 on 26 Dec in IST
+  let day = 29;
+  const auth = async () => ({ code: 0, out: `Login method: Claude Max account\nSign-in ends: between 2026-12-${day} and 2026-12-30` });
+  const { store, channel, watch } = watchSetup(() => t, auth);
+  await watch.checkSignIn();
+  assert.equal(channel.sent.length, 0, 'nothing at night');
+  t = new Date('2026-12-26T04:54:00Z'); // 10:24
+  await watch.checkSignIn();
+  assert.equal(channel.sent.length, 1);
+  day = 28; // the range moved
+  t = new Date('2026-12-26T11:51:00Z'); // 17:21, after a restart
+  const again = new HostWatch(store, channel, { timeZone: TZ, now: () => t, authStatus: auth });
+  await again.checkSignIn();
+  assert.equal(channel.sent.length, 1, 'not twice in one day');
+  t = new Date('2026-12-27T04:54:00Z');
+  await again.checkSignIn();
+  assert.deepEqual(channel.sent.map((s) => s.text), [HOST_TEXT.signInEnds('Tue 29 Dec 2026'), HOST_TEXT.signInEnds('Mon 28 Dec 2026')]);
+});
+
 test('S2-H5: a check that times out says nothing and leaves the answer unknown', async () => {
   const fake = fakeClaude(`setTimeout(() => {}, 60_000);`);
   const { channel, watch } = watchSetup(() => NOW, () => runAuthStatus(fake.bin, fake.pre, 300));
