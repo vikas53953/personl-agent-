@@ -14,6 +14,9 @@ import { BRIEF_MARK, EVENING_MARK } from '../../src/dashboard.js';
 import { Store } from '../../src/store.js';
 import { checkOggOpus } from '../../src/voice/audio.js';
 import { FreeFeed } from '../../src/price-feed.js';
+import { dropSessionAloud } from './session-env.js';
+
+dropSessionAloud();
 
 // node dist/tests/golden/play.js <out folder> [--chats 1,2,8] [--runs 3] [--warm 45]
 //
