@@ -366,9 +366,17 @@ export const HANDS_AT_ONCE = LANES;
 /** How long /stop, and a new errand, wait at most for an errand's end (its fixed words, its browser closed). */
 const ERRAND_STOP_MS = 15_000;
 /** M11, live writing: an answer shorter than this just arrives; a longer one is shown while it is written. */
-export const DRAFT_MIN_CHARS = 80;
-/** M11, live writing: at least this long between two updates of the preview. */
-export const DRAFT_EVERY_MS = 1000;
+export const DRAFT_MIN_CHARS = 40;
+/**
+ * M11, live writing: at least this long between two updates of the preview. The first few follow quickly, since a news answer is written
+ * in about a second. Telegram takes at most 20 such calls in 5 seconds and 40 in 30, "typing" included (core.telegram.org/api/bots/ai).
+ */
+export const DRAFT_QUICK_MS = 350;
+export const DRAFT_QUICK = 8;
+export const DRAFT_EVERY_MS = 1200;
+/** Telegram counts per chat, not per answer: at most this many previews in 5 seconds and in 30, of all his work side by side. */
+const DRAFTS_IN_5S = 12;
+const draftsIn30s = (jobs: number): number => 38 - Math.max(1, jobs) * Math.ceil(30_000 / TYPING_EVERY_MS); // "typing" of each job counts too
 /** M11, live writing: the words so far as he may see them: no control lines of the app, no links, no block tags, no bold marks, no half-written tag at the end. */
 export function draftText(soFar: string): string {
   const words = soFar
@@ -690,6 +698,8 @@ export class App implements JigriParts {
   poll: boolean;
   /** Hands: the runs in flight, oldest first, at most HANDS_AT_ONCE. /stop ends them all. */
   jobs = new Set<Job>();
+  /** Live writing: when previews went out in the last 30 seconds, of all his work together. */
+  private draftCalls: number[] = [];
   /** Hands: a message that waits for one of those runs to end before its own starts. It holds the line, so there is at most one. */
   private slotWaiters: (() => void)[] = [];
   /** Every lookup, download and model call going on now, of every turn. /stop ends them all. */
@@ -2908,14 +2918,21 @@ export class App implements JigriParts {
     let shown = false;
     /** For the log: how many previews the chat app took, how many it did not, and when the first one went out. */
     const drafts = { sent: 0, not: 0, first: 0 };
+    /** How many previews were asked for, and the newest one: an older one still waiting its turn is skipped. */
+    let asks = 0;
+    /** For the log: when the block being written began, when it last grew, and how long it is. */
+    const block = { at: 0, last: 0, chars: 0 };
     const maySayStillGoing = others.length > 0 || shownErrand !== undefined;
     /** The preview calls, one after the other, so an older one cannot land on a newer one or on the answer. */
     let drafting: Promise<void> = Promise.resolve();
     const preview = (text: string): void => {
+      const nth = ++asks;
       drafting = drafting
         .then(async () => {
-          // One that waited behind another is not sent any more once the run is over or he said stop.
-          if (stopped()) return;
+          // One that waited behind another is not sent any more once a newer one is there, the run is over or he said stop.
+          // After one the chat app did not take none follows: a refusal for too many calls would hold up the answer itself.
+          if (nth !== asks || !open || stopped() || drafts.not > 0) return;
+          this.draftCalls.push(Date.now());
           const took = await this.channel.draft!(m.senderId, draftId, text, m.channel);
           if (took === false) return void drafts.not++;
           drafts.first ||= Date.now();
@@ -2936,7 +2953,11 @@ export class App implements JigriParts {
               shown = false;
               return;
             }
-            if (!open || stopped() || Date.now() - draftAt < DRAFT_EVERY_MS) return;
+            const at = Date.now();
+            const quick = asks < DRAFT_QUICK && this.jobs.size <= 1;
+            if (!open || stopped() || drafts.not > 0 || at - draftAt < (quick ? DRAFT_QUICK_MS : DRAFT_EVERY_MS)) return;
+            this.draftCalls = this.draftCalls.filter((t) => at - t < 30_000);
+            if (this.draftCalls.length >= draftsIn30s(this.jobs.size) || this.draftCalls.filter((t) => at - t < 5000).length >= DRAFTS_IN_5S) return;
             let text = draftText(soFar);
             // Beside other work only whole sentences are shown, without those that call it still going on: it may be stopped while he reads.
             if (maySayStillGoing) text = withoutStillGoing(text.slice(0, Math.max(text.lastIndexOf('\n'), ...['. ', '! ', '? '].map((end) => text.lastIndexOf(end) + 1), 0)), true);
@@ -2954,6 +2975,12 @@ export class App implements JigriParts {
       lead || onDraft
         ? (soFar: string): void => {
             if (firstAt === 0 && soFar !== '') firstAt = Date.now();
+            if (soFar === '') block.at = 0;
+            else {
+              block.last = Date.now();
+              block.at ||= block.last;
+              block.chars = soFar.length;
+            }
             const first = lead && soFar !== '' ? leadReaction(soFar, false) : undefined;
             if (first && !state.reacted && open && !stopped() && m.channel === 'telegram' && TELEGRAM_REACTIONS.has(first.emoji)) tap(first.emoji);
             // Nothing is previewed before it is known where the answer starts: a line written before the emoji line is never shown.
@@ -3044,7 +3071,7 @@ export class App implements JigriParts {
     open = false;
     // M11: a preview still on its way lands before the answer, never after it. Not waited for long.
     if (onText) await Promise.race([drafting, new Promise<void>((r) => setTimeout(r, 1500).unref())]);
-    if (drafts.sent + drafts.not > 0) this.store.audit('job', `live writing: ${drafts.sent} preview(s) shown, ${drafts.not} not taken${drafts.first ? `, the first ${Date.now() - drafts.first} ms before the answer was complete` : ''}`);
+    if (drafts.sent + drafts.not > 0) this.store.audit('job', `live writing: ${drafts.sent} preview(s) shown, ${drafts.not} not taken${drafts.first ? `, the first ${Date.now() - drafts.first} ms before the answer was complete` : ''}; ${block.chars} characters written in ${block.last - (block.at || block.last)} ms`);
     // Its own-words check, if nothing asked for it, is ended now and not when the answer has gone out.
     job.check.abort();
     t.status?.settle();
