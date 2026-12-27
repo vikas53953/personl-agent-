@@ -149,8 +149,8 @@ const KEPT_HITS = 4;
 const KEPT_CHARS = 160;
 /**
  * What stays in the chat the model reads after a look-up, so that its next answer still knows where this one came from (rerun of
- * 25 Dec 2026: a right answer was taken back one message later as "made up"). The found lines, each with the line he wrote next and
- * what followed that soon after. Any other line stands with the nearest found one before it, never with an earlier one: a correction
+ * 25 Dec 2026: a right answer was taken back one message later as "made up"). The found lines, each with the two lines he wrote next
+ * and what followed those soon after. Any other line stands with the nearest found one before it, never with an earlier one: a correction
  * must not be parted from what it corrects. A line from later that only came along stays out: it would stand there as looked up.
  */
 export function recallKept(lines: readonly DiaryLine[]): string {
@@ -165,7 +165,7 @@ export function recallKept(lines: readonly DiaryLine[]): string {
       groups.push({ found: l, next: [] });
       open = true;
     } else if (g && open) {
-      open = g.next.length === 0 || l.at.getTime() - g.next.at(-1)!.at.getTime() <= SOON_MS;
+      open = g.next.length < AFTER || l.at.getTime() - g.next.at(-1)!.at.getTime() <= SOON_MS;
       if (open) g.next.push(l);
     }
   }

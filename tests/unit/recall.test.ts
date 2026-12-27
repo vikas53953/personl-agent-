@@ -139,8 +139,8 @@ test('THEN-1: a line that comes along with a found one brings the correction sen
 });
 
 test('THEN-2: what stays in the chat never holds the old number alone', () => {
-  assert.match(recallKept(recallWithAfter(told(DINNER), ['biryani'])), /^"tried that new biryani place, 7 on 10", then "old colleague Ritika moved to zscaler" \(what/);
-  assert.match(recallKept(recallWithAfter(told(DINNER), ['plumber'])), /^"the plumber quoted 4,500 for the geyser", then "wrong, it was 5,400" \(what stands after/);
+  assert.match(recallKept(recallWithAfter(told(DINNER), ['biryani'])), /^"tried that new biryani place, 7 on 10", then "old colleague Ritika moved to zscaler", then "the plumber quoted 4,500 for the geyser", then "wrong, it was 5,400" \(what/);
+  assert.match(recallKept(recallWithAfter(told(DINNER), ['plumber'])), /^"the plumber quoted 4,500 for the geyser", then "wrong, it was 5,400", then "good night" \(what stands after/);
   // All of it within a minute or two: the number stays, and so does what took it back, in two words too.
   const quick = told([...DINNER.slice(0, 3).map(([t], i): [string, number] => [t, i]), ['no, 5,400', 2.1]]);
   assert.match(recallKept(recallWithAfter(quick, ['biryani'])), /4,500 for the geyser", then "no, 5,400"/);
@@ -177,4 +177,11 @@ test('THEN-6: nor is it dropped when only the last found lines stay', () => {
 test('THEN-7: a short correction that was found itself stands with what it corrects', () => {
   const s = told([['the plumber quoted 4,500 for the geyser', 0], ['geyser 5,400', 1]]);
   assert.match(recallKept(recallWithAfter(s, ['geyser'])), /4,500 for the geyser", then "geyser 5,400"/);
+});
+
+test('THEN-8: a correction two lines later stays beside the old value after a pause too', () => {
+  const ok = told([['the plumber quoted 4,500 for the geyser', 0], ['ok', 10], ['wrong, it was 5,400', 20]]);
+  assert.match(recallKept(recallWithAfter(ok, ['plumber'])), FIXED);
+  const hmm = told([['the plumber quoted 4,500 for the geyser', 0], ['hmm wait', 1], ['no it is 5,400', 9]]);
+  assert.match(recallKept(recallWithAfter(hmm, ['plumber'])), /4,500 for the geyser", then "hmm wait", then "no it is 5,400"/);
 });
