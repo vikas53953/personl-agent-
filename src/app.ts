@@ -13,7 +13,7 @@ import { MOST_SOURCES, guardLinks, guardRawReply, onlySourced, readerLinks, sour
 import { waitNote } from './job-notes.js';
 import { aboutKey, ReminderTaps } from './reminder-taps.js';
 import { Choices, SOMETHING_ELSE } from './choices.js';
-import { addAll, asksForListInScript, asksForReminderList, confirmation, extractReminders, listText, settingsNote, briefText, NOTE_MAX, sameDue, type ReminderRequest } from './reminders.js';
+import { addAll, asksForListInScript, asksForReminderList, confirmation, extractReminders, listText, settingsNote, briefText, NOTE_MAX, sameDue, sameThing, type ReminderRequest } from './reminders.js';
 import { asksToKeep, awayCountNote, ERASED_KV, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS } from './memory.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
@@ -108,7 +108,7 @@ const NOT_ALL_GONE = 'Maybe not all of it is gone.';
 /** The same when the next line of his may belong to it. */
 const ONE_LINE_STAYS = 'What you named is erased for good.';
 /** The tools whose "done" is about something kept: a reminder, a note, an alert, the brief, a skill. */
-const KEEPS = /^(set_|cancel_|save_|stop_watch$|watch$|remember$|forget|bring_back$|erase$|follow_up$|work_note$)/;
+const KEEPS = /^(reminder$|set_|cancel_|save_|stop_watch$|watch$|remember$|forget|bring_back$|erase$|follow_up$|work_note$)/;
 /** How long such an answer waits for the disk, counted from when the file began to be held. */
 const KEPT_MS = 20_000;
 const NOT_SAVED_NOTE = "(His PC is slow to save this: it is done, but not on disk yet. Tell him in a few words that it is noted, and to check it if the PC restarts in the next few minutes.)";
@@ -426,7 +426,7 @@ const STATUS_BEAT_MS = 10_000;
 /** S6-V4: the /help line for saved logins, shown only where they are switched on. */
 const LOGINS_HELP = '/logins  sites I have a saved login for. /logins add irctc.co.in gives you a secure page to type one, /logins remove 1 deletes one';
 
-const OWN_WORDS_TOOLS = new Set(['set_reminder', 'remember', 'forget']);
+const OWN_WORDS_TOOLS = new Set(['reminder', 'set_reminder', 'remember', 'forget']);
 
 const SEARCH = /\[\[SEARCH\s+(\{.*?\})\s*\]\]/s;
 /** Longer model output is cut before parsing, which also bounds the directive scan. */
@@ -2588,10 +2588,7 @@ export class App implements JigriParts {
       const id = own.ids[0];
       const next = own.set[0];
       if (cancelled.length !== 1 || own.ids.length !== 1 || own.set.length !== 1 || !old?.about || !next || id === undefined || this.store.getKv(aboutKey(id))) return;
-      const small = /^(?:this|that|these|those|from|with|about|have|will|your|mine|than|then|when|also|wala|wali|photo|picture|thing|remind|reminder|yaad)$/;
-      const words = (t: string): string[] => (t.toLowerCase().match(/[\p{L}\p{M}\d]{4,}/gu) ?? []).filter((w) => !small.test(w));
-      const was = new Set(words(old.text));
-      if (this.store.getJob(id) && (old.text === next.text || words(next.text).some((w) => was.has(w)))) this.store.setKv(aboutKey(id), old.about);
+      if (this.store.getJob(id) && sameThing(old.text, next.text)) this.store.setKv(aboutKey(id), old.about);
     };
     /** cancel_reminder's last step: the reminder goes, and what a new one in this message needs of it is kept. */
     const cancelledOne = (was: { id: number; text: string; dueAt: Date }): void => {
@@ -2688,7 +2685,7 @@ export class App implements JigriParts {
       return `${news!.told.length > 0 && !news!.waiting ? `Done, and the app has just texted him: ${JSON.stringify(news!.told.at(-1))}` : `Done: ${what}. The app texts him that itself, in one line`}. Never say it again in any form, no time, no day, no "done". ${left}`;
     };
     /** One reminder, memory change or follow-up, as the line the app's own checks already read. */
-    const act = async (kind: 'REMIND' | 'REMEMBER' | 'FORGET', json: object): Promise<string> => {
+    const act = async (kind: 'REMIND' | 'REMEMBER' | 'FORGET', json: object, noCard = false): Promise<string> => {
       const line = `[[${kind} ${JSON.stringify(json)}]]`;
       // Always (his choice, 15 Dec; closes probe P3): a reminder or memory change is never carried out as this run asked for it.
       // The run may have read text he did not write, now or long ago. What his own typed lines ask for is worked out apart, and that is done.
@@ -2732,6 +2729,7 @@ export class App implements JigriParts {
       if (kind === 'REMIND') {
         const found = extractReminders(line, this.tz, this.now(), job.startedAt);
         if (found.requests.length === 0) throw new ToolRefused(TEXT.reminderRejected);
+        if (noCard) throw new ToolRefused('Nothing was changed: the app did not find the new time in his own words, so the reminder stays as it was. If he did ask in his last message, ask him for the new time in a few words. If he did not, say nothing about it.');
         cards.push(...found.requests.filter((r) => !cards.some((c) => sameDue(c.at, r.at) && c.text === r.text)));
         return state.outside
           ? 'Text he did not write is in view, so this reminder is not set yet: the app shows him a card and it waits for his tap. Say that it waits for his tap.'

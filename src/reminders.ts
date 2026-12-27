@@ -45,6 +45,15 @@ const MAX_IN_MIN = 7 * 24 * 60;
 /** How far a span and the clock time beside it may lie apart and still be the same ask. */
 const SPAN_SLACK_MS = 150_000;
 
+const SMALL_WORDS = /^(?:this|that|these|those|from|with|about|have|will|your|mine|than|then|when|also|wala|wali|photo|picture|thing|remind|reminder|yaad)$/;
+
+/** Do two reminders' words speak of the same thing: the same text, or one word of four letters or more in both. */
+export function sameThing(a: string, b: string): boolean {
+  const words = (t: string): string[] => (t.toLowerCase().match(/[\p{L}\p{M}\d]{4,}/gu) ?? []).filter((w) => !SMALL_WORDS.test(w));
+  const was = new Set(words(a));
+  return a === b || words(b).some((w) => was.has(w));
+}
+
 /**
  * Two due times that are the same ask. Clock times are whole minutes and must be equal; a span counted from now is not,
  * and the same words worked out twice, seconds apart, land seconds apart.

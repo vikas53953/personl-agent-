@@ -16,6 +16,7 @@ import { ApartStops } from './aside-db.js';
 import { watchHolds } from './hold-watch.js';
 import { App, TEXT } from './app.js';
 import { formatTime } from './time.js';
+import { joinedFrom } from './agent/joined-tools.js';
 import { ALIVE_ON, FEEL_ON, POKE_ON, reminderVoice, type Feel } from './feel.js';
 import { ClaudeBrain } from './agent/brain.js';
 import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
@@ -176,6 +177,8 @@ async function main(): Promise<void> {
   const teller = look.poke ? reminderVoice(process.env.AGENT_REMINDER_VOICE) : undefined;
   const feel: Feel = { ...look, ...(teller ? { reminderVoice: teller } : {}), ...(process.env.AGENT_PLAIN_LIST?.trim() === '1' ? { plainList: true } : {}) };
   if (hands) hands.reminderVoice = teller;
+  // M12, step 4: groups of tools joined into one (AGENT_JOINED_TOOLS=reminder). Off until its golden chats did no worse than before.
+  if (hands) hands.joined = joinedFrom(process.env.AGENT_JOINED_TOOLS);
   if (hands) hands.poke = feel.poke === true;
   if (hands) hands.lead = feel.lead === true;
   if (hands) hands.without = leftOut(extras);
