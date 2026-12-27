@@ -123,7 +123,7 @@ const unchanged = (store: Store, ids: number[]) => {
 test('S4 tools: cancel_reminder and set_brief are declared, and the prompt names them in one line, not a phrase list', () => {
   const names = handTools(['👍']).map((t) => t.name);
   assert.ok(names.includes('cancel_reminder') && names.includes('set_brief'));
-  assert.match(AGENT_PROMPT, /- Reminders \(set, cancel\), his morning brief \(both in <context>\), things/);
+  assert.match(AGENT_PROMPT, /- Reminders \(set, cancel\), his morning and evening briefs \(all in <context>\), things/);
 });
 
 test('P1-a: a plain run is shown his pending reminders, numbered, with time, repeat and text, and the brief setting', async () => {
