@@ -1,3 +1,4 @@
+import { NO_PAGE } from '../../src/agent/web-pages.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../../src/store.js';
@@ -326,4 +327,24 @@ test('26 Dec: the evening brief is from this morning on, holds tomorrow, and an 
   assert.doesNotMatch(note, /his morning brief, which|Last night|this morning's words|last evening's words|text from a web page, mail/);
   await board.compose();
   assert.equal(brain.notes.length, 1, 'the morning form does not count a reminder for tomorrow');
+});
+
+test('27 Dec: a web fact no page could confirm is named as such to the brief, and its mark never reaches him', async () => {
+  const store = new Store(':memory:');
+  store.setKv('brief_city', 'Pune');
+  store.addJob(new Date(T0.getTime() + 3_600_000), 'none', 'call mom', false);
+  let found = `Rain, 24 C\nFacts:\n- 24 C | as of 27 Dec | ${NO_PAGE}`;
+  const reader = { search: async () => ({ text: found }) };
+  const page = `<page><html>24 C (${NO_PAGE})</html></page>`;
+  const brain = new ScriptBrain(`<caption>24 C, ${NO_PAGE}</caption><text>Weather: 24 C, ${NO_PAGE}</text>${page}`);
+  let html = '';
+  const board = new Dashboard(store, brain, TZ, () => T0, { reader, picture: async (h: string) => ((html = h), new Uint8Array([1])) });
+  const d = await board.compose();
+  assert.match(brain.notes[0]!, /no page could be opened to confirm it: leave it out/);
+  assert.match(brain.notes[0]!, /only when what was read gives it for today/);
+  assert.deepEqual([d?.caption, d?.text], ['24 C, not confirmed', 'Weather: 24 C, not confirmed']);
+  assert.equal(html, '<html>24 C (not confirmed)</html>');
+  found = 'Rain, 24 C';
+  await board.compose();
+  assert.doesNotMatch(brain.notes[1]!, /no page could be opened/);
 });
