@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AgentBrain, NO_TOOLS, toolsMissing } from '../../src/agent/agent-brain.js';
+import { AgentBrain, LOST_CALL, NO_TOOLS, toolCalled, toolsMissing } from '../../src/agent/agent-brain.js';
 
-// 27 Dec, golden chat 194 on his PC under load: a news question got "my lookup's down" and no search was made. Claude Code
-// had gone on without the app's tool server, which it says only in its first line. The lines here are those of 2.1.358.
+// 27 Dec, golden chat 194 on his PC: a news question got "my lookup's down" and no search was made. Claude Code can go on without
+// the app's tool server, which it says only in its first line (TM-1, TM-2). In that chat the server was connected, and the
+// model's call never reached the app (TM-3). The lines here are those of 2.1.358.
 const init = (status: string, tools: string[]): string => JSON.stringify({ type: 'system', subtype: 'init', tools, mcp_servers: [{ name: 'hands', status, source: 'dynamic' }] });
 const FAILED = init('failed', []);
 const READY = init('connected', ['mcp__hands__web_search']);
@@ -15,6 +16,7 @@ test('TM-1: only a first line that names the tool server and holds none of its t
   assert.equal(toolsMissing(FAILED), true);
   assert.equal(toolsMissing(READY), false);
   assert.equal(toolsMissing(init('pending', ['mcp__hands__web_search'])), false, 'its tools are there');
+  assert.equal(toolsMissing(init('pending', [])), false, 'its tools may still come');
   assert.equal(toolsMissing(JSON.stringify({ type: 'system', subtype: 'init', tools: [], mcp_servers: [] })), false, 'a process that was given no tool server');
   assert.equal(toolsMissing('{"type":"assistant","message":{"content":[{"type":"text","text":"\\"mcp_servers\\""}]}}'), false);
   assert.equal(toolsMissing('"mcp_servers" not JSON'), false);
@@ -49,4 +51,25 @@ process.stdin.resume().once('data', () => {
     }
   }
   rmSync(dir, { recursive: true, force: true });
+});
+
+test('TM-3: a call to a tool that is not there never reaches the app: that answer is not taken, and the log names the tool', async () => {
+  const start = (name: string): string => JSON.stringify({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 't1', name, input: {} } }, parent_tool_use_id: null });
+  assert.equal(toolCalled(start('web_search')), 'web_search');
+  assert.equal(toolCalled(READY), undefined);
+  assert.equal(toolCalled('{"type":"user","message":{"content":"\\"content_block_start\\" \\"tool_use\\""}}'), undefined);
+  const dir = mkdtempSync(join(tmpdir(), 'tools-missing-'));
+  const script = join(dir, 'fake-claude.cjs');
+  const lines = [READY, start('web_search\nx'), JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: "my lookup's down" })];
+  writeFileSync(script, `process.stdin.resume().once('data', () => console.log(${JSON.stringify(lines.join('\n'))}));`);
+  const brain = new AgentBrain(undefined, 'low', process.execPath, false, undefined, 'high', [script], 1);
+  const said: string[] = [];
+  brain.timing = (l) => said.push(l);
+  try {
+    await assert.rejects(brain.run([{ role: 'user', text: 'bitcoin news today?' }], { call: async () => 'ok' }), (e: unknown) => e instanceof Error && e.message === LOST_CALL);
+    assert.ok(said.includes('a tool that is not there was called: web_searchx'), said.join(' | '));
+  } finally {
+    brain.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
