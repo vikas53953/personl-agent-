@@ -79,11 +79,23 @@ test('JIG-117 h: with its file held for 8 s the whole bot answers, reminds on ti
       stdio: ['ignore', 'ignore', 'pipe'],
     });
   t.after(async () => {
-    bot?.kill('SIGKILL');
+    if (bot && bot.exitCode === null && bot.signalCode === null) {
+      const ended = new Promise((r) => bot!.once('exit', r));
+      bot.kill('SIGKILL');
+      await ended;
+    }
     server.closeAllConnections();
     server.close();
-    await sleep(200);
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    // Windows keeps the folder for a while after the bot is gone. Still kept after 20 s = a real fault.
+    for (let i = 0; ; i++) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+        break;
+      } catch (e) {
+        if (i >= 100) throw e;
+        await sleep(200);
+      }
+    }
   });
   /** When a line that fits came after `from`, or fails after `ms`. */
   const reply = async (fits: RegExp, from: number, ms: number): Promise<number> => {

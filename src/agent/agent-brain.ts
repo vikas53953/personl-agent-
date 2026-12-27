@@ -1,5 +1,5 @@
 import type { Extra } from '../extras.js';
-import { withoutNotes } from '../feel.js';
+import { withoutNotes, type ReminderVoice } from '../feel.js';
 import { runError } from '../plan-limit.js';
 import { randomBytes } from 'node:crypto';
 import { rmSync, writeFileSync } from 'node:fs';
@@ -7,12 +7,13 @@ import { removeDir, workDir } from '../temp-sweep.js';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from './find-claude.js';
-import { ClaudeProc, STREAM_ARGS, resultOf, whyFailed, spareCounts, type Spawn, type Stall } from './claude-proc.js';
+import { ClaudeProc, resultOf, whyFailed, spareCounts, type Spawn, type Stall } from './claude-proc.js';
 import { escapeTags, mediaBlocks } from './claude-code-brain.js';
 import { agentPrompt, chatStyle } from './agent-prompt.js';
 import { languageLine } from './message-language.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
-import { HANDS_SERVER, allowedToolNames, handTools } from './hands-tools.js';
+import { cliArgs, sdkOn, sdkSpawn, type ClaudeOptions } from './claude-options.js';
+import { HANDS_SERVER, allowedToolNames, handTools, type HandTool } from './hands-tools.js';
 import { EndWatch, stepOf, type Step, textOf } from './steps.js';
 import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
 import type { Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
@@ -23,13 +24,18 @@ const DEEP_TIMEOUT_MS = 420_000;
 /** Read when a brain is made, not when this file loads: the settings file is read after the imports. */
 const hardEffort = (): string => process.env.AGENT_EFFORT_HARD?.trim() || 'high';
 /** A model that has not started by then is asked afresh, once: "15% of 800" waited 170.8 s for its start (chat 154, 25 Dec). Usual on his PC: 1 to 5 s after the first line. */
-const STALL: Stall = { lineMs: 45_000, modelMs: 25_000 };
+/** 35 s for the first line: one that came after 23.1 s was good (run 40), and a cold start in its place can take as long again. */
+const STALL: Stall = { lineMs: 35_000, modelMs: 25_000 };
+/**
+ * A process that says nothing at all (run 40, "good night": 45 s of silence, 73.3 s in all) is given up sooner when another lane has one
+ * past its slow start: that one takes the message over in a second or two. Without one the next is started cold, so it is waited for longer.
+ */
+const STALL_OTHER_READY: Stall = { ...STALL, lineMs: 12_000 };
+const READY_AGE_MS = 10_000;
 const TEXT_TIMEOUT_MS = 90_000;
 /** How many steps (a tool call and its result is one) the brain may take for one message. */
 export const MAX_STEPS = 14;
 
-/** Claude Code's switch for output lines while a message is still being written (only with stream-json output). */
-export const PARTIAL_ARG = '--include-partial-messages';
 /** How many runs can go on side by side. Each has its own lane; the app starts no more than this. */
 export const LANES = 3;
 /** How many lanes keep a started process ready. The first answers his message; the second answers a line he sends while the first is busy. */
@@ -166,7 +172,7 @@ export class AgentBrain implements HandsRunner, Brain {
         busy: false,
       });
     }
-    this.textProc = new ClaudeProc(this.bin, () => [...this.pre, ...this.textArgs()], this.cwd, 'Claude Code');
+    this.textProc = new ClaudeProc(this.bin, () => (this.sdk ? sdkSpawn(this.bin, this.textLimits()) : [...this.pre, ...this.textArgs()]), this.cwd, 'Claude Code');
     for (const [k, l] of this.lanes.entries()) {
       l.proc.extra = l.deepProc.extra = k > 0;
       l.proc.timing = (line) => this.timing?.(`lane ${k}: ${line}`);
@@ -182,6 +188,10 @@ export class AgentBrain implements HandsRunner, Brain {
   poke = false;
   /** 18 Dec 2026: the reaction is the first line of the reply, not a tool. Set before the first message, like `poke`. */
   lead = false;
+  /** M12: through Anthropic's Agent SDK (claude-options.ts). */
+  sdk = sdkOn();
+  /** M12: who tells him about a reminder (src/feel.ts reminderVoice). Set before the first message, like `poke`. */
+  reminderVoice: ReminderVoice | undefined;
   /** 24 Dec 2026: the chat style he picked (AGENT_STYLE=d). None: the prompt as the live bot had it that day. */
   style: string | undefined = chatStyle();
   /** 25 Dec 2026: every reply opens with the reaction line, an emoji or a dot (run 33). AGENT_LEAD_DOT=0: the prompt as the live bot had it before. */
@@ -215,6 +225,11 @@ export class AgentBrain implements HandsRunner, Brain {
    */
   private spawn(effort: string, lane: number): Spawn {
     const token = randomBytes(24).toString('hex');
+    if (this.sdk) {
+      const tools = this.tools();
+      const host = (this.lanes[lane] ?? this.lanes[0]!).host;
+      return sdkSpawn(this.bin, this.limits(effort, tools), { tag: token, server: { name: HANDS_SERVER, tools, forward: (name, args) => host.callFrom(token, name, args) } });
+    }
     const config = this.settings(lane, token);
     return {
       args: [...this.pre, ...this.argsWith(effort, config)],
@@ -223,11 +238,34 @@ export class AgentBrain implements HandsRunner, Brain {
     };
   }
 
+  /** What a process of any lane may do. The same whichever way it is started. */
+  private limits(effort: string, tools: HandTool[]): ClaudeOptions {
+    return {
+      // None of Claude Code's own tools: no shell, no files, no web fetch.
+      tools: [],
+      allowedTools: allowedToolNames(tools),
+      strictMcpConfig: true,
+      settingSources: ['project'],
+      permissionPrompts: 'none',
+      maxTurns: MAX_STEPS,
+      effort,
+      systemPrompt: agentPrompt(this.poke, this.lead, this.style, this.without, this.leadDot, this.reminderVoice),
+      // Live status: the output also says when the model starts a tool call, not only when the call is written out in full.
+      // A long picture page then shows its step while it is still being written.
+      includePartialMessages: true,
+      model: this.model,
+    };
+  }
+
+  private tools(): HandTool[] {
+    return handTools([...TELEGRAM_REACTIONS], { jigri: this.jigri, poke: this.poke, lead: this.lead, reminderVoice: this.reminderVoice, without: this.without, apps: this.appsNow?.() ?? this.apps, skills: this.skills });
+  }
+
   /** Writes a settings file for one process: where its tool server is, which folder it shares with the app, and its token. */
   private settings(lane: number, token: string): string {
     const host = (this.lanes[lane] ?? this.lanes[0]!).host;
     const config = join(this.cwd, `hands-${lane}-${++this.spawned}.json`);
-    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.jigri ? { HANDS_TOOLS: 'jigri' } : {}), ...(this.poke ? { HANDS_POKE: '1' } : {}), ...(this.lead ? { HANDS_LEAD: '1' } : {}), ...(this.without.length ? { HANDS_WITHOUT: this.without.join(',') } : {}), ...((apps) => (apps ? { HANDS_APPS: apps === 'only' ? 'only' : '1' } : {}))(this.appsNow?.() ?? this.apps), ...(this.skills ? { HANDS_SKILLS: '1' } : {}) } };
+    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.jigri ? { HANDS_TOOLS: 'jigri' } : {}), ...(this.poke ? { HANDS_POKE: '1' } : {}), ...(this.lead ? { HANDS_LEAD: '1' } : {}), ...(this.reminderVoice ? { HANDS_REMINDER_VOICE: this.reminderVoice } : {}), ...(this.without.length ? { HANDS_WITHOUT: this.without.join(',') } : {}), ...((apps) => (apps ? { HANDS_APPS: apps === 'only' ? 'only' : '1' } : {}))(this.appsNow?.() ?? this.apps), ...(this.skills ? { HANDS_SKILLS: '1' } : {}) } };
     writeFileSync(config, JSON.stringify({ mcpServers: { [HANDS_SERVER]: server } }), { mode: 0o600 });
     return config;
   }
@@ -242,27 +280,7 @@ export class AgentBrain implements HandsRunner, Brain {
 
   /** `config`: the settings file the process reads. Everything else is the same for every lane and process. */
   private argsWith(effort: string, config: string): string[] {
-    const a = [
-      '-p',
-      // None of Claude Code's own tools: no shell, no files, no web fetch.
-      '--tools', '',
-      '--mcp-config', config,
-      '--strict-mcp-config',
-      '--allowedTools', ...allowedToolNames(handTools([...TELEGRAM_REACTIONS], { poke: this.poke, lead: this.lead, without: this.without, apps: this.appsNow?.() ?? this.apps, skills: this.skills })),
-      '--setting-sources', 'project',
-      '--disable-slash-commands',
-      '--no-session-persistence',
-      '--permission-prompts', 'none',
-      '--max-turns', String(MAX_STEPS),
-      '--effort', effort,
-      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.without, this.leadDot),
-      ...STREAM_ARGS,
-      // Live status: the output also says when the model starts a tool call, not only when the call is written out in full.
-      // A long picture page then shows its step while it is still being written.
-      PARTIAL_ARG,
-    ];
-    if (this.model) a.push('--model', this.model);
-    return a;
+    return cliArgs(this.limits(effort, this.tools()), { mcpConfig: config });
   }
 
   /**
@@ -270,22 +288,21 @@ export class AgentBrain implements HandsRunner, Brain {
    * on its own (an errand's end, a brief, a check-in) has no line of his to react to, and the dot went out as text (run 33, chat 148).
    */
   textArgs(): string[] {
-    const a = [
-      '-p',
-      '--tools', '',
-      '--disallowedTools', 'mcp__*',
-      '--strict-mcp-config',
-      '--setting-sources', 'project',
-      '--disable-slash-commands',
-      '--no-session-persistence',
-      '--permission-prompts', 'none',
-      '--max-turns', '1',
-      '--effort', this.effort,
-      '--system-prompt', agentPrompt(this.poke, this.lead, this.style, this.without),
-      ...STREAM_ARGS,
-    ];
-    if (this.model) a.push('--model', this.model);
-    return a;
+    return cliArgs(this.textLimits());
+  }
+
+  private textLimits(): ClaudeOptions {
+    return {
+      tools: [],
+      disallowedTools: ['mcp__*'],
+      strictMcpConfig: true,
+      settingSources: ['project'],
+      permissionPrompts: 'none',
+      maxTurns: 1,
+      effort: this.effort,
+      systemPrompt: agentPrompt(this.poke, this.lead, this.style, this.without),
+      model: this.model,
+    };
   }
 
   /**
@@ -411,7 +428,8 @@ export class AgentBrain implements HandsRunner, Brain {
         return opts.call(name, args);
       };
       const bind = (token: string | undefined) => lane.host.begin(call, token);
-      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note, false, this.style), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, endOf, opts.stall ? STALL : undefined);
+      const otherReady = !opts.deep && this.lanes.some((l) => l !== lane && !l.busy && (l.proc.spareAge() ?? 0) >= READY_AGE_MS);
+      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note, false, this.style), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, endOf, opts.stall ? (otherReady ? STALL_OTHER_READY : STALL) : undefined);
       if (noTools) throw new Error(NO_TOOLS);
       const parsed = resultOf(out);
       if (!parsed) throw new Error('claude -p returned something that is not JSON');

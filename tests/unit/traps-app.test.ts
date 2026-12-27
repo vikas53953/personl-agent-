@@ -9,7 +9,7 @@ import { FEEL_ON, type Feel } from '../../src/feel.js';
 import { Traps, type PriceFeed, type Quote } from '../../src/traps.js';
 import { TrapWatch } from '../../src/trap-watch.js';
 import { shownSymbol } from '../../src/price-feed.js';
-import { addWaited, newsTopics, readWaited } from '../../src/poll.js';
+import { addWaited, briefsOff, defaultEvening, newsTopics, readWaited } from '../../src/poll.js';
 import type { BrainOptions, BrainReply, ChatTurn } from '../../src/types.js';
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
@@ -598,6 +598,32 @@ test('LP1 a price question reads the feed of his alerts: the live price, and no 
   assert.equal(s.traps.armed().length, 0);
 });
 
+test('LP4 27 Dec: he asks where the price is from: it is named, and its page stands as a link under the answer; without that ask there is no link', async () => {
+  const s = await setup('2026-12-18T05:00:00Z', { ...LIVE, sources: true, webBubbles: true } as Feel);
+  const page = 'https://www.binance.com/en/trade/BTC_USDT';
+  s.feed.quote = async () => ({ price: 49980, at: s.now(), from: { name: 'Binance', page } });
+  let answer = '';
+  const ask = async (line: string, args: Record<string, unknown>, reply: string) => {
+    s.channel.sent.length = 0;
+    s.hands.steps.push(async (call) => ((answer = await tryCall(call, 'live_price', args)), reply));
+    await s.app.enqueue(msg(OWNER, line));
+    await s.app.idle();
+    return s.channel.sent.map((m) => m.text);
+  };
+  assert.deepEqual(await ask('btc kitne pe hai', { names: ['BTC'] }, 'btc $49,980 pe hai'), ['btc $49,980 pe hai']);
+  assert.match(answer, /Live, read just now\. From Binance\.$/);
+  // The app gives the link once, also when the model writes one of its own, and no other site gets one.
+  for (const reply of ['btc $49,980 pe hai, Binance se', `btc $49,980 pe hai, Binance se ${page} ya https://other.example/btc`]) {
+    const sent = await ask('source?', { names: ['BTC'], source: true }, reply);
+    assert.match(answer, /The app puts the link/);
+    assert.equal(sent.at(-1), `Sources:\n${page}`);
+    assert.equal(sent.join('\n').split('https://').length, 2, sent.join('\n'));
+    assert.match(sent[0]!, /^btc \$49,980 pe hai, Binance se/);
+  }
+  // The page of one question does not stay for the next question.
+  assert.deepEqual(await ask('aur ab?', { names: ['BTC'] }, 'ab bhi wahi'), ['ab bhi wahi']);
+});
+
 test('LP2 a price that cannot be read sends the run to the web, with the age to be said', async () => {
   const s = await setup();
   let answer = '';
@@ -618,7 +644,9 @@ test('LP3 an old price carries its time and its age, a shut market says so', () 
   assert.match(priceLine({ symbol: 'yahoo:OIL.NS', shown: 'OIL' }, { price: 400, at: now }, now, TZ, false), /^OIL \(the share on NSE, in rupees\)/);
 });
 
-test('26 Dec: both briefs come by themselves, each once a day, and a question asked in the evening is not asked in the morning', async () => {
+test('26 Dec: both briefs come by themselves, each once a day, and a question asked in the evening is not asked in the morning', async (t) => {
+  process.env.AGENT_EVENING_BRIEF = '1';
+  t.after(() => delete process.env.AGENT_EVENING_BRIEF);
   const s = await setup('2026-12-18T15:20:00Z'); // 8:50 pm IST
   const friend = new Friend(s.store, TZ, s.now, s.brain);
   friend.checkins = false;
@@ -652,6 +680,41 @@ test('26 Dec: both briefs come by themselves, each once a day, and a question as
   await run(12 * 60);
   assert.equal(s.channel.photos.length, 2);
   assert.equal(notes.length, 2);
+});
+
+test('27 Dec: no evening brief comes until it is switched on; the morning one comes as before and holds the question', async () => {
+  const s = await setup('2026-12-18T15:20:00Z'); // 8:50 pm IST
+  assert.equal(defaultEvening(), 'off');
+  const friend = new Friend(s.store, TZ, s.now, s.brain);
+  friend.checkins = false;
+  s.store.setKv('brief_last', '2026-12-18');
+  s.store.addFollowup(new Date(s.now().getTime() - 60_000), 'so how did the CIO thing go', new Date(s.now().getTime() - 3_600_000));
+  s.store.addJob(new Date('2026-12-19T05:30:00Z'), 'none', 'call the bank', false);
+  const writer = new FakeBrain();
+  writer.delayMs = 1;
+  const notes: string[] = [];
+  const reply = writer.reply.bind(writer);
+  writer.reply = async (h, o) => (notes.push(o?.note ?? ''), reply(h, o));
+  writer.script.push('<caption>morning</caption><text>t</text><page><html><body>d</body></html></page>');
+  const board = new Dashboard(s.store, writer, TZ, s.now, { picture: async () => new Uint8Array([9, 9]) });
+  const sched = new Scheduler(s.store, s.channel, TZ, s.now, undefined, undefined, { poll: true, dashboard: board }, friend);
+  const run = async (minutes: number) => {
+    for (let i = 0; i < minutes; i++) {
+      await sched.tick();
+      await sched.briefDone();
+      s.pass(60_000);
+    }
+  };
+  await run(4 * 60); // to 12:50 am
+  assert.equal(s.channel.photos.length, 0, 'nothing at 9 pm');
+  assert.equal(notes.length, 0, 'none is written either');
+  assert.equal(readWaited(s.store, s.now()).length, 1, 'the question waits');
+  assert.equal(briefsOff(s.store), false, 'the morning brief is on, so the question is not asked in the chat instead');
+  await run(6 * 60 + 50); // to 7:40 am
+  assert.deepEqual(s.channel.photos.map((p) => p.caption), ['morning']);
+  assert.match(notes[0]!, /held back for this brief[^\n]*\n- so how did the CIO thing go/);
+  s.store.setKv('brief_time', 'off');
+  assert.equal(briefsOff(s.store), true, 'with the morning one off too, a question is asked when he next writes');
 });
 
 test('26 Dec: the evening brief comes at an hour he picked after 10 pm; none is started two hours after its time or at midnight', async () => {

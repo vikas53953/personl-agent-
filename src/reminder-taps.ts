@@ -4,6 +4,7 @@ import type { Store } from './store.js';
 import { errText } from './errors.js';
 import { CHOICE_DATA, type Choices } from './choices.js';
 import { confirmation, listText, type ReminderRequest } from './reminders.js';
+import { listSays, type Lang } from './reminder-says.js';
 import { dayKey, formatTime, formatWhen } from './time.js';
 
 /** What a tap on a button that no longer does anything is told. */
@@ -47,6 +48,9 @@ export const FIRED_KEY = 'reminders:fired';
 export const UNDO_KEY = 'reminders:undo';
 
 /** One reminder that went out with buttons. Kept in kv, because a one-off job is deleted when it fires. */
+/** Where the id of the photo or file message a reminder is about is kept, so the reminder can answer it. */
+export const aboutKey = (jobId: number): string => `about:${jobId}`;
+
 export interface Fired {
   /** The reminder's own words. */
   text: string;
@@ -58,6 +62,8 @@ export interface Fired {
   urgent: boolean;
   /** The reminder's words came from a card made with outside text in view: a snooze keeps that mark. */
   outside?: boolean;
+  /** The photo or file message it is about: a snooze answers the same one. */
+  about?: string;
   state: 'open' | 'done' | 'snoozed';
 }
 
@@ -189,6 +195,8 @@ const undoRows = (g: UndoGroup) => rowsOf(g.items.filter((i) => i.state === 'ope
 export class ReminderTaps {
   /** What each list message shows now, so a second tap in the same moment does not edit it to the same thing. In memory only. */
   private lists = new Map<string, string>();
+  /** The language of a list he asked for in plain words. */
+  private listLang = new Map<string, Lang>();
 
   constructor(
     private store: Store,
@@ -270,7 +278,8 @@ export class ReminderTaps {
     if (minutes !== undefined) {
       const at = new Date(now.getTime() + minutes * 60_000);
       // A snooze is a new one-off reminder from now, whatever the first one was.
-      this.store.addJob(at, 'none', rec.text, rec.urgent, rec.outside === true);
+      const id = this.store.addJob(at, 'none', rec.text, rec.urgent, rec.outside === true);
+      if (rec.about) this.store.setKv(aboutKey(id), rec.about);
       // "12:30 am" alone would hide that it is tomorrow, so past midnight the day is named too.
       toast = TAP_TEXT.snoozed(dayKey(at, this.tz) === dayKey(now, this.tz) ? formatTime(at, this.tz) : formatWhen(at, this.tz));
       line = `${toast}: ${rec.text}`;
@@ -378,6 +387,7 @@ export class ReminderTaps {
     }
     this.store.deleteJob(id);
     this.store.deleteKv(`held:${id}`);
+    this.store.deleteKv(aboutKey(id));
     const removed = `Removed: ${item.text}`;
     // Its own line, by its place in the message: another reminder's line may start with the same words.
     const at = typeof item.pos === 'number' && group.text.startsWith(item.line, item.pos) ? item.pos : -1;
@@ -397,9 +407,9 @@ export class ReminderTaps {
   }
 
   /** The /reminders list as it is now, with a [Cancel n] button for each of the first 12. The data names the job, never the position. */
-  private list(): { text: string; rows: Button[][] } {
+  private list(lang?: Lang): { text: string; rows: Button[][] } {
     const jobs = this.store.pendingJobs();
-    const text = listText(jobs, this.tz);
+    const text = lang ? listSays(jobs, this.now(), this.tz, lang) : listText(jobs, this.tz);
     if (text.length > ONE_MESSAGE) return { text, rows: [] };
     return { text, rows: rowsOf(jobs.slice(0, MAX_CANCEL_BUTTONS).map((j, i) => ({ label: `Cancel ${i + 1}`, data: `rc:${j.id}` }))) };
   }
@@ -411,15 +421,18 @@ export class ReminderTaps {
     for (const old of this.lists.keys()) {
       if (this.lists.size <= 20) break;
       this.lists.delete(old);
+      this.listLang.delete(old);
     }
   }
 
-  /** Answers /reminders on Telegram: the list, with its Cancel buttons. */
-  async sendList(m: InboundMessage): Promise<void> {
-    const shown = this.list();
-    const messageId = await this.channel.send({ channel: m.channel, to: m.senderId, text: shown.text, ...(shown.rows.length > 0 ? { buttonRows: shown.rows } : {}) });
+  /** Answers /reminders on Telegram: the list, with its Cancel buttons. With `lang` (M12, asked in plain words) in his language. */
+  async sendList(m: InboundMessage, lang?: Lang, quote?: string): Promise<void> {
+    const shown = this.list(lang);
+    const messageId = await this.channel.send({ channel: m.channel, to: m.senderId, text: shown.text, ...(shown.rows.length > 0 ? { buttonRows: shown.rows } : {}), ...(quote ? { replyTo: quote } : {}) });
     this.store.audit('send', `${m.channel} ${shown.text.length} chars`);
-    if (messageId !== undefined) this.noteList(messageId, shown);
+    if (messageId === undefined) return;
+    this.noteList(messageId, shown);
+    if (lang) this.listLang.set(messageId, lang);
   }
 
   /** [Cancel n] under the list: that job is deleted, and the list message becomes the fresh list. */
@@ -428,6 +441,7 @@ export class ReminderTaps {
     if (job) {
       this.store.deleteJob(id);
       this.store.deleteKv(`held:${id}`);
+      this.store.deleteKv(aboutKey(id));
       // Into the chat the model reads: it cannot see the list, so without this it would still think the reminder is on.
       this.store.addMessage(m.channel, { role: 'assistant', text: `Cancelled: ${job.text}` }, this.now());
       this.store.audit('job', 'reminder cancelled by button');
@@ -435,7 +449,7 @@ export class ReminderTaps {
     await ack(job ? TAP_TEXT.cancelled(job.text) : ALREADY_DONE);
     const messageId = m.tap?.messageId;
     if (!messageId) return;
-    let shown = this.list();
+    let shown = this.list(this.listLang.get(messageId));
     // Only one message can be edited, so a list that has outgrown it is not shown cut in half.
     if (shown.text.length > ONE_MESSAGE) shown = { text: TAP_TEXT.listTooLong, rows: [] };
     if (this.lists.get(messageId) === JSON.stringify(shown)) return;

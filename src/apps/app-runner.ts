@@ -1,14 +1,16 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { freemem, homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from '../agent/find-claude.js';
-import { ClaudeProc, STREAM_ARGS, resultOf, type Spawn } from '../agent/claude-proc.js';
+import { ClaudeProc, resultOf, type Spawn } from '../agent/claude-proc.js';
+import { cliArgs, sdkOn, sdkSpawn, type ClaudeOptions } from '../agent/claude-options.js';
+import type { MayUse } from '../agent/sdk-child.js';
 import { HandsHost } from '../agent/hands-host.js';
 import { runnerEnv } from '../errand/runner.js';
 import { removeDir, workDir } from '../temp-sweep.js';
-import { DENY, GATE_SERVER, GATE_TOOL_NAME } from './gate-mcp.js';
+import { DENY, GATE_SERVER, GATE_TOOL, GATE_TOOL_NAME } from './gate-mcp.js';
 import { appKey, appLabel } from './policy.js';
 
 /** One app on his Claude account, as Claude Code reports it at start. */
@@ -47,8 +49,18 @@ export interface AppRunner {
   known(): AppInfo[] | undefined;
   /** Does one task in one app and answers in plain text. Throws when it could not run. */
   run(app: AppInfo, task: string, opts: AppRunOptions): Promise<string>;
+  /** His message reads as if it will need this app: its process may be started now, so a task finds it ready. Never throws. */
+  prepare?(app: AppInfo): void;
   close(): void;
 }
+
+/** How long a process started ahead waits for its task: for his message's own look-up, and after a look-up for his next question about the same app. */
+const READY_MS = 60_000;
+const READY_AFTER_MS = 3 * 60_000;
+/** The answer to him is being written right after a task: a process started beside it would slow it (run 17). */
+const READY_REST_MS = 8_000;
+/** Less free memory than this on the PC, and nothing is started ahead of time. */
+const READY_FREE_BYTES = 2.5 * 1024 ** 3;
 
 const RUN_TIMEOUT_MS = 180_000;
 const LIST_TIMEOUT_MS = 90_000;
@@ -58,6 +70,7 @@ const APPS_FRESH_MS = 6 * 60 * 60_000;
 export const APP_STEPS = 8;
 /** How long one connector call may wait, mostly for his tap on a card. The gate gives up a little earlier. */
 export const TOOL_WAIT_MS = 160_000;
+const GATE_WAIT_MS = TOOL_WAIT_MS - 20_000;
 
 export const RUNNER_PROMPT = `You do one task in one of the owner's apps for another program. The input gives the date and time, the app and the task.
 Rules:
@@ -128,6 +141,31 @@ export interface GateWatch {
   /** A call was shown some time ago, nothing is being waited for before it, and no question ever came: it may be running unasked. */
   open: () => boolean;
   end: () => void;
+}
+
+/**
+ * When each step of a task came, for the log: the first line (the app is connected), each call asked for, each answer of the
+ * app, the last words. Numbers, and the model's name as Claude Code gives it. Nothing of what was read or written.
+ */
+export function stepTimes(): { line(l: string, at: number): void; said(): string } {
+  const out: string[] = [];
+  return {
+    line: (l, at) => {
+      if (out.length > 24) return;
+      const has = (x: string): boolean => l.includes(x);
+      let o: { type?: string; subtype?: string; model?: unknown; message?: { content?: unknown } };
+      try {
+        o = JSON.parse(l) as typeof o;
+      } catch {
+        return;
+      }
+      if (o.type === 'system' && o.subtype === 'init') out.push(`first line ${at}${typeof o.model === 'string' && /^claude-[a-z0-9-]{1,40}$/.test(o.model) ? ` (${o.model})` : ''}`);
+      else if (o.type === 'result') out.push(`end ${at}`);
+      else if (o.type === 'assistant') out.push(`${has('"tool_use"') ? 'call' : 'words'} ${at}`);
+      else if (o.type === 'user' && has('"tool_result"')) out.push(`answer of the app ${at}`);
+    },
+    said: () => out.join(', ') || 'none',
+  };
 }
 
 /**
@@ -263,6 +301,24 @@ export function pickApp(apps: AppInfo[], asked: string): AppInfo | undefined {
   return part.length === 1 ? part[0] : undefined;
 }
 
+/** Words of his that point at an app without its name. Only for starting its process early: which app is used is the brain's choice. */
+const HINTS: [string, RegExp][] = [
+  ['gmail', /\b(e-?mails?|mails?|inbox)\b/i],
+  ['googlecalendar', /\b(calendar|meetings?|appointments?)\b/i],
+];
+
+/** The one connected app his words point at, or undefined when they point at none or at more than one. */
+export function appHint(apps: AppInfo[], text: string): AppInfo | undefined {
+  const words = ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+  const hit = apps.filter((a) => {
+    if (a.state !== 'connected') return false;
+    const label = a.label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const short = label.replace(/^google /, '');
+    return (label !== '' && (words.includes(` ${label} `) || words.includes(` ${short} `))) || HINTS.some(([key, re]) => appKey(a.name) === key && re.test(text));
+  });
+  return hit.length === 1 ? hit[0] : undefined;
+}
+
 /** The names under `key` in a small JSON file: its keys, or its entries when it is a list. Nothing else of the file is kept. */
 function namesIn(file: string, key: string): string[] {
   try {
@@ -319,6 +375,7 @@ export class ClaudeAppRunner implements AppRunner {
     private now: () => number = () => Date.now(),
     /** Where the names of his plugins and local servers are kept between starts. */
     private seenFile?: string,
+    private freeMemory: () => number = freemem,
   ) {
     if (seenFile) this.addExtras(namesIn(seenFile, 'servers'), namesIn(seenFile, 'plugins'));
   }
@@ -350,9 +407,31 @@ export class ClaudeAppRunner implements AppRunner {
     const settings = join(this.cwd, `settings-${id}.json`);
     writeFileSync(
       mcp,
-      JSON.stringify({ mcpServers: { [GATE_SERVER]: { command: process.execPath, args: [this.gateFile], env: { GATE_DIR: this.host.dir, GATE_TOKEN: token, GATE_WAIT_MS: String(TOOL_WAIT_MS - 20_000) } } } }),
+      JSON.stringify({ mcpServers: { [GATE_SERVER]: { command: process.execPath, args: [this.gateFile], env: { GATE_DIR: this.host.dir, GATE_TOKEN: token, GATE_WAIT_MS: String(GATE_WAIT_MS) } } } }),
       { mode: 0o600 },
     );
+    writeFileSync(settings, this.settings(only), { mode: 0o600 });
+    return { args: [...this.pre, ...cliArgs(this.limits(steps), { mcpConfig: mcp, promptTool: GATE_TOOL_NAME, settings })], files: [mcp, settings] };
+  }
+
+  /** What a process may do. The same whichever way it is started. */
+  private limits(steps: number): ClaudeOptions {
+    return {
+      // None of Claude Code's own tools: no shell, no files, no web.
+      tools: [],
+      // Every connector call is put to the gate. Nothing is allowed ahead of time.
+      permissionMode: 'default',
+      // His Claude account's connectors load only with his own settings in view (measured on his PC, 18 Dec).
+      settingSources: ['user'],
+      maxTurns: steps,
+      effort: 'low',
+      systemPrompt: RUNNER_PROMPT,
+      model: this.model,
+    };
+  }
+
+  /** The settings that go before his own. `only`: as for args(). */
+  private settings(only: AppInfo | undefined): string {
     // Every tool server seen at the last look is left out, his own plugins and local servers too: all but the gate and this task's app.
     // A look at the list (`only` undefined) must still load every connector of his account, or it would see none: there only
     // what is not a connector of his account (a local or plugin server) is left out.
@@ -364,53 +443,91 @@ export class ClaudeAppRunner implements AppRunner {
       .filter((n) => n !== GATE_SERVER && n !== only?.name && (only !== undefined || !CONNECTOR.test(n)))
       .map((n) => ({ serverName: n }));
     const plugins = [...this.extras.plugins];
-    writeFileSync(
-      settings,
-      JSON.stringify({
-        disableAllHooks: true,
-        // Whatever his own settings allow ahead of time, here every tool call is asked about, so each one reaches the gate.
-        // Claude Code joins the rules of all settings and takes deny first, then ask, then allow, however specific a rule is
-        // (its documentation, "Manage permissions"), so an "always allow" of his own does not go before this. run() checks it held.
-        permissions: { defaultMode: 'default', ask: ['mcp__*'] },
-        ...(others.length > 0 ? { deniedMcpServers: others } : {}),
-        // His own plugins, seen at the last look, are switched off for this process: a setting given at start outranks his own.
-        ...(plugins.length > 0 ? { enabledPlugins: Object.fromEntries(plugins.map((id) => [id, false])) } : {}),
-      }),
-      { mode: 0o600 },
-    );
-    const a = [
-      ...this.pre,
-      '-p',
-      // None of Claude Code's own tools: no shell, no files, no web.
-      '--tools', '',
-      '--mcp-config', mcp,
-      // Every connector call is put to the gate. Nothing is allowed ahead of time.
-      '--permission-prompt-tool', GATE_TOOL_NAME,
-      '--permission-mode', 'default',
-      // His Claude account's connectors load only with his own settings in view (measured on his PC, 18 Dec).
-      '--setting-sources', 'user',
-      '--settings', settings,
-      '--disable-slash-commands',
-      '--no-session-persistence',
-      '--max-turns', String(steps),
-      '--effort', 'low',
-      '--system-prompt', RUNNER_PROMPT,
-      ...STREAM_ARGS,
-    ];
-    if (this.model) a.push('--model', this.model);
-    return { args: a, files: [mcp, settings] };
+    return JSON.stringify({
+      disableAllHooks: true,
+      // Whatever his own settings allow ahead of time, here every tool call is asked about, so each one reaches the gate.
+      // Claude Code joins the rules of all settings and takes deny first, then ask, then allow, however specific a rule is
+      // (its documentation, "Manage permissions"), so an "always allow" of his own does not go before this. run() checks it held.
+      permissions: { defaultMode: 'default', ask: ['mcp__*'] },
+      ...(others.length > 0 ? { deniedMcpServers: others } : {}),
+      // His own plugins, seen at the last look, are switched off for this process: a setting given at start outranks his own.
+      ...(plugins.length > 0 ? { enabledPlugins: Object.fromEntries(plugins.map((id) => [id, false])) } : {}),
+    });
   }
 
-  private proc(only?: AppInfo, steps = APP_STEPS): ClaudeProc {
+  /** The Agent SDK way: Claude Code asks the app itself, over the pipe, and there is no gate process. Whatever goes wrong, the answer is a no. */
+  private async mayUse(token: string, tool: string, input: Record<string, unknown>, id: string): Promise<MayUse> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<undefined>((go) => (timer = setTimeout(() => go(undefined), GATE_WAIT_MS)));
+    const out = await Promise.race([this.host.callFrom(token, GATE_TOOL, { tool_name: tool, input, tool_use_id: id }), late]);
+    clearTimeout(timer);
+    try {
+      const said = JSON.parse(out && !out.isError ? out.text : '') as { behavior?: unknown; message?: unknown };
+      if (said.behavior === 'allow') return { behavior: 'allow', updatedInput: input };
+      if (said.behavior === 'deny' && typeof said.message === 'string') return { behavior: 'deny', message: said.message };
+    } catch {
+      // no answer that can be read
+    }
+    return { behavior: 'deny', message: 'The app could not be asked, so this was not done.' };
+  }
+
+  /** The process started ahead for one app, at most one. It has no task and no question of his yet. */
+  private ready: { app: string; p: ClaudeProc; end: NodeJS.Timeout } | undefined;
+  private rest: NodeJS.Timeout | undefined;
+
+  prepare(app: AppInfo, forMs = READY_MS): void {
+    try {
+      if (this.closed || app.state !== 'connected') return;
+      if (this.ready?.app === app.name && this.ready.p.hasSpare()) {
+        clearTimeout(this.ready.end);
+      } else {
+        this.dropReady();
+        if (this.freeMemory() < READY_FREE_BYTES) return;
+        const p = this.proc(app, APP_STEPS, true);
+        this.ready = { app: app.name, p, end: undefined as unknown as NodeJS.Timeout };
+        p.warmUp();
+      }
+      const mine = this.ready!;
+      mine.end = setTimeout(() => this.ready === mine && this.dropReady(), forMs);
+      mine.end.unref();
+    } catch {
+      // only a head start: the task starts its own process
+    }
+  }
+
+  private dropReady(): void {
+    const r = this.ready;
+    this.ready = undefined;
+    if (!r) return;
+    clearTimeout(r.end);
+    r.p.close();
+    this.procs.delete(r.p);
+  }
+
+  /** The ready process when it is for this app, else a new one. A ready one for another app is ended: it only holds memory. */
+  private take(app: AppInfo): ClaudeProc {
+    clearTimeout(this.rest);
+    const r = this.ready;
+    if (r?.app !== app.name || !r.p.hasSpare()) {
+      this.dropReady();
+      return this.proc(app);
+    }
+    clearTimeout(r.end);
+    this.ready = undefined;
+    return r.p;
+  }
+
+  private proc(only?: AppInfo, steps = APP_STEPS, warm = false): ClaudeProc {
     const spawn = (): Spawn => {
       const token = randomBytes(24).toString('hex');
+      if (sdkOn()) return sdkSpawn(this.bin, { ...this.limits(steps), settings: this.settings(only) }, { tag: token, mayUse: (tool, input, id) => this.mayUse(token, tool, input, id) });
       const made = this.args(token, only, steps);
       return { args: made.args, tag: token, ended: () => made.files.forEach((f) => rmSync(f, { force: true })) };
     };
     // TELEGRAM_STATE_DIR: his Claude Code Telegram plugin ends its older copy at start, by a number kept in that folder. It is switched
     // off here; should it start all the same, it finds an empty folder: no key and no copy of his to end (25 Dec: his went away in a run).
     // Its environment is the errand runner's short allow-list: never the chat app's token, the Google client or another key of the app's.
-    const p = new ClaudeProc(this.bin, spawn, this.cwd, 'the app runner', false, 1, { MCP_TOOL_TIMEOUT: String(TOOL_WAIT_MS), ...STARTUP_WAIT, TELEGRAM_STATE_DIR: join(this.cwd, 'no-telegram') }, () => runnerEnv());
+    const p = new ClaudeProc(this.bin, spawn, this.cwd, 'the app runner', warm, 1, { MCP_TOOL_TIMEOUT: String(TOOL_WAIT_MS), ...STARTUP_WAIT, TELEGRAM_STATE_DIR: join(this.cwd, 'no-telegram') }, () => runnerEnv());
     if (this.timing) p.timing = (line) => this.timing?.(only ? line : `a look at the list: ${line}`);
     this.procs.add(p);
     return p;
@@ -498,7 +615,9 @@ export class ClaudeAppRunner implements AppRunner {
       // The first line therefore proves nothing either way. What counts: every task in an app makes at least one call, and
       // every call is put to the gate. A try that ends without one question to the gate did not reach the app.
       const once = async (): Promise<string | undefined> => {
-        const p = this.proc(app);
+        const p = this.take(app);
+        const began = Date.now();
+        const steps = stepTimes();
         let asks = 0;
         // A call that ran without the gate being asked ends the task at once, and it is never tried again.
         const seen = gateWatch();
@@ -514,6 +633,7 @@ export class ClaudeAppRunner implements AppRunner {
             RUN_TIMEOUT_MS,
             [],
             (l) => {
+              steps.line(l, Date.now() - began);
               const said = seen.line(l);
               // A blocked call ran nothing, so the task goes on: it may have other calls, and one of those may yet turn out unasked.
               if (said === 'skipped') {
@@ -541,23 +661,37 @@ export class ClaudeAppRunner implements AppRunner {
           throw bad || seen.open() ? new Error(GATE_SKIPPED) : e;
         } finally {
           seen.end();
+          try {
+            this.timing?.(`the steps of the task, in ms: ${steps.said()}`);
+          } catch {
+            // a note only
+          }
           opts.signal?.removeEventListener('abort', pass);
           this.host.end();
           p.close();
           this.procs.delete(p);
         }
       };
+      // He often asks one more thing about the same app: its next process waits a few minutes, started once his answer is out.
+      const again = (text: string): string => {
+        clearTimeout(this.rest);
+        this.rest = setTimeout(() => this.prepare(app, READY_AFTER_MS), READY_REST_MS);
+        this.rest.unref();
+        return text;
+      };
       const first = await once();
-      if (first !== undefined) return first;
+      if (first !== undefined) return again(first);
       if (opts.signal?.aborted) throw new Error('stopped');
       const second = await once();
-      if (second !== undefined) return second;
+      if (second !== undefined) return again(second);
       throw new Error(APP_NOT_LOADED);
     });
   }
 
   close(): void {
     this.closed = true;
+    clearTimeout(this.rest);
+    this.dropReady();
     for (const p of this.procs) p.close();
     this.host.stop();
     removeDir(this.cwd);

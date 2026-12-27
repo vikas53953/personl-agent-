@@ -1,12 +1,14 @@
 import { startBrowser } from './browser-proc.js';
 import { WarmBrowser } from './warm-browser.js';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { existsSync, readdirSync } from 'node:fs';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { inflateSync } from 'node:zlib';
+import { beside, type Seen } from './picture-look.js';
 import { removeDirLater } from './temp-sweep.js';
+
+export { UNPAINTED_RGB, fitHeight, inkShare, look, rowMarks, sameShare, type Seen } from './picture-look.js';
 
 /**
  * Hands: turns a small web page the model wrote into a PNG, with the browser the PC already
@@ -110,6 +112,14 @@ export const QUIET_ARGS: readonly string[] = [
  */
 export const VIRTUAL_MS = 10_000;
 
+/**
+ * The page is painted in one piece. By itself the browser paints it in tiles, and now and then took the picture before the lowest
+ * row of them was done: about 1 in 5 drawings in the cloud on 26 Dec 2026, always from pixel row 2541, the row at which a
+ * picture was cut on the owner's PC. In one piece: 0 of 360. The largest picture is 4000 x 8000 pixels (PICTURE_MAX, twice).
+ * Not --run-all-compositor-stages-before-draw: it cured the strip too, but a drawing of a moving page hung now and then.
+ */
+export const ONE_PIECE = ['--max-untiled-layer-width=8192', '--max-untiled-layer-height=8192'];
+
 /** The arguments the browser is started with for a picture. */
 export function browserArgs(htmlPath: string, pngPath: string, profileDir: string, size: { width: number; height: number }): string[] {
   return [
@@ -117,6 +127,7 @@ export function browserArgs(htmlPath: string, pngPath: string, profileDir: strin
     `--window-size=${size.width},${size.height}`,
     '--force-device-scale-factor=2',
     `--virtual-time-budget=${VIRTUAL_MS}`,
+    ...ONE_PIECE,
     `--screenshot=${pngPath}`,
     pathToFileURL(htmlPath).href,
   ];
@@ -138,6 +149,14 @@ export const MOTION: Record<Motion, string> = {
 };
 
 /**
+ * A box of the page is never lower than what stands in it. A page of a fixed height whose box hides what runs over it
+ * cut itself off (26 Dec 2026: the lowest box of an infographic lost its lower edge), and no taller sheet shows that.
+ * It weighs nothing, so a least height of the page's own wins, and a box that has room is drawn as before. Only for boxes with
+ * parts of their own (two or more, or parts inside a part): a round badge with one letter or icon in it keeps its shape.
+ */
+export const ROOM = ':where(:has(> * + *, > :not(svg) > *):not(svg, svg *)){min-height:min-content}';
+
+/**
  * The policy that stands in front of everything the model wrote, in a picture and in a print: no script,
  * nothing loaded from anywhere; only the page's own inline styles, and images and fonts written into the page itself.
  */
@@ -154,21 +173,12 @@ export function wrapHtml(html: string, size: { width: number; height: number }, 
   // A fragment gets a plain page around it. A whole page is used as it is.
   const page = /<html[\s>]/i.test(html) ? html : `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0}</style></head><body>${html}</body></html>`;
   // The doctype first keeps the page in standards mode; the page's own doctype and <html>/<head> tags after it are taken as before.
-  const inner = `<!doctype html><style>${MOTION[motion]}</style>${page}`;
+  const inner = `<!doctype html><style>${MOTION[motion]}${ROOM}</style>${page}`;
   const escaped = inner.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   const box = `width:${size.width}px;height:${size.height}px`;
   return `<!doctype html><html><head><meta charset="utf-8">${POLICY}<style>html,body{margin:0;padding:0;${box};overflow:hidden;background:${UNPAINTED_CSS}}iframe{display:block;border:0;${box}}</style></head><body><iframe sandbox srcdoc="${escaped}"></iframe></body></html>`;
 }
 
-/**
- * The outer page's own background. The frame covers all of it, and a page that sets no background
- * of its own lets it show through, so it is a white the eye cannot tell from pure white: pages look
- * as they always did. But it is not pure white, and the model's page never paints it: a picture that
- * is this colour in every pixel was taken before the frame was drawn.
- * (Measured: a frame with an opaque white backdrop of its own needs a different colour scheme from the
- * outer page, and then the page's "prefers dark" styles switch on. So the frame stays see-through.)
- */
-export const UNPAINTED_RGB = [255, 255, 254] as const;
 const UNPAINTED_CSS = '#fffffe';
 
 export type Renderer = (html: string, width?: number, height?: number, signal?: AbortSignal) => Promise<Uint8Array>;
@@ -189,64 +199,6 @@ const THIN_INK = 0.003;
 const PAINT_TRIES = 5;
 /** A flat colour this light is an empty page, not a colour card. */
 const NEAR_WHITE = 240;
-
-/** What a picture shows, as far as judging it goes. */
-export interface Seen {
-  /** Share of pixels that stand out from the pixel left of them or above them (lines, letters, edges). */
-  ink: number;
-  /** Every pixel is the outer page's own background: the frame was not drawn yet. */
-  unpainted: boolean;
-  /** The one colour of a picture that is a single flat colour. Undefined when anything else shows (a gradient included). */
-  flat: [number, number, number] | undefined;
-}
-
-/**
- * How much of the picture is lines and letters: the share of pixels that stand out from the
- * pixel left of them or above them. A flat colour or a smooth gradient gives 0; one short line of
- * small text gives about 0.0005, a full infographic about 0.015. Every second row and column is
- * looked at. Undefined when the PNG is of a kind this does not read (then it is not judged).
- */
-export function inkShare(png: Uint8Array): number | undefined {
-  return look(png)?.ink;
-}
-
-/** Reads the picture once. Undefined when the PNG is of a kind this does not read. */
-export function look(png: Uint8Array): Seen | undefined {
-  try {
-    let marked = 0;
-    let seen = 0;
-    let unpainted = true;
-    let flat = true;
-    let first: [number, number, number] | undefined;
-    const [ur, ug, ub] = UNPAINTED_RGB;
-    const ok = scanPng(png, (y, row, up, channels) => {
-      // Every pixel, for the two "all of it" questions: one pixel of the page is enough to say it was drawn.
-      if (unpainted || flat) {
-        first ??= [row[0]!, row[1]!, row[2]!];
-        const [fr, fg, fb] = first;
-        for (let o = 0; o < row.length && (unpainted || flat); o += channels) {
-          const r = row[o]!;
-          const g = row[o + 1]!;
-          const b = row[o + 2]!;
-          if (r !== ur || g !== ug || b !== ub) unpainted = false;
-          if (Math.abs(r - fr) + Math.abs(g - fg) + Math.abs(b - fb) > 6) flat = false;
-        }
-      }
-      if (y % 2 === 0 || !up) return;
-      for (let o = 2 * channels; o < row.length; o += 2 * channels) {
-        const l = o - channels;
-        const dl = Math.abs(row[o]! - row[l]!) + Math.abs(row[o + 1]! - row[l + 1]!) + Math.abs(row[o + 2]! - row[l + 2]!);
-        const du = Math.abs(row[o]! - up[o]!) + Math.abs(row[o + 1]! - up[o + 1]!) + Math.abs(row[o + 2]! - up[o + 2]!);
-        if (dl > 48 || du > 48) marked++;
-        seen++;
-      }
-    });
-    if (!ok || !seen || !first) return undefined;
-    return { ink: marked / seen, unpainted, flat: flat ? first : undefined };
-  } catch {
-    return undefined;
-  }
-}
 
 /**
  * What the app knows of the page itself, to judge its picture by.
@@ -376,65 +328,6 @@ function finder(text: string, pattern: () => RegExp): (from: number) => { start:
 }
 
 /**
- * A small PNG reader for what the browser writes: 8 bits, colour with or without alpha, not
- * interlaced. Each row is rebuilt from the one above it and handed on; only two rows are kept.
- * False when the PNG is of another kind.
- */
-function scanPng(png: Uint8Array, onRow: (y: number, row: Uint8Array, up: Uint8Array | undefined, channels: number) => void): boolean {
-  const buf = Buffer.from(png.buffer, png.byteOffset, png.byteLength);
-  if (buf.length < 33 || buf.readUInt32BE(0) !== 0x89504e47) return false;
-  let p = 8;
-  let width = 0;
-  let height = 0;
-  let channels = 0;
-  const data: Buffer[] = [];
-  while (p + 8 <= buf.length) {
-    const len = buf.readUInt32BE(p);
-    const type = buf.toString('latin1', p + 4, p + 8);
-    const body = buf.subarray(p + 8, p + 8 + len);
-    if (type === 'IHDR') {
-      width = body.readUInt32BE(0);
-      height = body.readUInt32BE(4);
-      channels = body[9] === 6 ? 4 : body[9] === 2 ? 3 : 0;
-      if (body[8] !== 8 || !channels || body[12] !== 0) return false;
-    } else if (type === 'IDAT') data.push(body);
-    else if (type === 'IEND') break;
-    p += 12 + len;
-  }
-  const stride = width * channels;
-  if (!stride || !height) return false;
-  const raw = inflateSync(Buffer.concat(data), { maxOutputLength: (stride + 1) * height });
-  if (raw.length < (stride + 1) * height) return false;
-  const pair = [new Uint8Array(stride), new Uint8Array(stride)] as const;
-  let up: Uint8Array | undefined;
-  for (let y = 0; y < height; y++) {
-    const filter = raw[y * (stride + 1)];
-    const src = y * (stride + 1) + 1;
-    const row = pair[y % 2]!;
-    for (let x = 0; x < stride; x++) {
-      const a = x >= channels ? row[x - channels]! : 0;
-      const b = up ? up[x]! : 0;
-      const c = up && x >= channels ? up[x - channels]! : 0;
-      let v = raw[src + x]!;
-      if (filter === 1) v += a;
-      else if (filter === 2) v += b;
-      else if (filter === 3) v += (a + b) >> 1;
-      else if (filter === 4) {
-        const q = a + b - c;
-        const pa = Math.abs(q - a);
-        const pb = Math.abs(q - b);
-        const pc = Math.abs(q - c);
-        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-      }
-      row[x] = v & 255;
-    }
-    onRow(y, row, up, channels);
-    up = row; // the next row is written into the other buffer
-  }
-  return true;
-}
-
-/**
  * Draws the page and returns the PNG bytes. Everything it wrote to disk is removed again.
  * Animations are shown finished; see drawBest for what happens when the picture comes out empty.
  */
@@ -447,6 +340,9 @@ export function browserRenderer(bin: string | undefined = findBrowser(), warm?: 
     if (!bin) throw new NoBrowser();
     if (html.length > HTML_MAX) throw new Error('the page is too long to draw');
     const size = clampSize(width, height);
+    // Trial runs only: the page itself is kept in this folder, so that a picture that came out wrong can be explained.
+    const keep = process.env.AGENT_KEEP_PAGES?.trim();
+    if (keep) await writeFile(join(keep, `page-${Date.now()}-${size.width}x${size.height}.html`), html).catch(() => undefined);
     const kind = pageKind(html);
     const at = (s: { width: number; height: number }) => drawBest((motion) => drawOnce(bin, wrapHtml(html, s, motion), s, signal, warm, note), kind);
     if (size.height >= PICTURE_MAX.height) return await at(size);
@@ -475,7 +371,7 @@ export function browserRenderer(bin: string | undefined = findBrowser(), warm?: 
         if ('e' in got) throw got.e;
         [long] = got.r;
       } else [long] = await drawTall();
-      fit = fitHeight(first, long, size.height);
+      fit = await beside('fitHeight', first, long, size.height);
     } catch (e) {
       if (signal?.aborted) throw e;
       return first; // the picture as asked for is still a picture
@@ -489,7 +385,7 @@ export function browserRenderer(bin: string | undefined = findBrowser(), warm?: 
       let bestShare = -1;
       for (let i = 0; i < 3; i++) {
         const png = await at({ width: size.width, height: fit });
-        const share = long ? sameShare(png, long) : 1;
+        const share = long ? await beside('sameShare', png, long) : 1;
         if (share > bestShare) [best, bestShare] = [png, share];
         if (share >= 0.8) break;
       }
@@ -499,75 +395,6 @@ export function browserRenderer(bin: string | undefined = findBrowser(), warm?: 
       return first;
     }
   };
-}
-
-/** The share of the rows of `a` that are the same in `b`, from the top. 1 when it cannot be told. */
-export function sameShare(a: Uint8Array, b: Uint8Array): number {
-  const x = rowMarks(a);
-  const y = rowMarks(b);
-  if (!x || !y || x.width !== y.width) return 1;
-  const n = Math.min(x.height, y.height);
-  let same = 0;
-  for (let i = 0; i < n; i++) if (x.marks[i] === y.marks[i]) same++;
-  return n ? same / n : 1;
-}
-
-/** Room left under the last thing on a page that was made taller to fit. */
-const FIT_PAD = 40;
-/** A page whose end is this close under the asked height is taken as fitting. */
-const FIT_SLACK = 0;
-
-/** Width, height and one mark per row of pixels. Undefined when the PNG is of a kind this does not read. */
-export function rowMarks(png: Uint8Array): { width: number; height: number; marks: Uint32Array } | undefined {
-  try {
-    const marks: number[] = [];
-    let width = 0;
-    const ok = scanPng(png, (_y, row, _up, channels) => {
-      width = row.length / channels;
-      let h = 2166136261;
-      for (let o = 0; o < row.length; o += channels) {
-        h = Math.imul(h ^ row[o]!, 16777619);
-        h = Math.imul(h ^ row[o + 1]!, 16777619);
-        h = Math.imul(h ^ row[o + 2]!, 16777619);
-      }
-      marks.push(h >>> 0);
-    });
-    if (!ok || marks.length === 0) return undefined;
-    return { width, height: marks.length, marks: Uint32Array.from(marks) };
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * The height a page needs when the asked height cut it off; undefined when it fits or it cannot be told.
- * `first` is the page at the asked height, `long` the same page on a taller sheet.
- * - The page ends where the rows of the long picture stop changing (everything under it is one row repeated).
- * - It counts as cut only when the top of the long picture is the first picture again: then the page just
- *   went on under the edge. A page that stretches with its sheet (a footer pinned to the bottom, a
- *   background over the full height) looks different on a taller sheet, and is left as it was asked for.
- */
-export function fitHeight(first: Uint8Array, long: Uint8Array, asked: number): number | undefined {
-  const a = rowMarks(first);
-  const b = rowMarks(long);
-  if (!a || !b || a.width !== b.width || b.height <= a.height) return undefined;
-  // The browser draws at a whole number of picture rows per row of the page.
-  const scale = a.height / asked;
-  if (!Number.isInteger(scale) || scale < 1) return undefined;
-  let same = 0;
-  for (let y = 0; y < a.height; y++) if (a.marks[y] === b.marks[y]) same++;
-  const last = b.marks[b.height - 1];
-  let end = b.height;
-  while (end > 0 && b.marks[end - 1] === last) end--;
-  // Two drawings of one page are not always the same to the pixel (letters can come out a shade apart), so a page
-  // that ends well inside the long sheet only has to look much the same at the top. One that reaches the bottom of
-  // the long sheet may be a page that stretches (a pinned footer moves, the rest stays): there the top must match.
-  const reachesBottom = end >= b.height * 0.94;
-  if (same < a.height * (reachesBottom ? 0.97 : 0.8)) return undefined;
-  // Nothing but one repeated row: there is no end to find.
-  if (end === 0) return undefined;
-  if (end <= a.height + FIT_SLACK * scale) return undefined;
-  return Math.min(b.height / scale, Math.ceil(end / scale) + FIT_PAD);
 }
 
 /**
@@ -598,7 +425,7 @@ export async function drawBest(draw: (motion: Motion) => Promise<Uint8Array>, pa
 async function drawPainted(draw: () => Promise<Uint8Array>, tries: number): Promise<[Uint8Array, Seen | undefined]> {
   for (let i = 1; ; i++) {
     const png = await draw();
-    const seen = look(png);
+    const seen = await beside('look', png);
     if (!seen?.unpainted || i >= tries) return [png, seen];
   }
 }
@@ -672,10 +499,11 @@ async function drawOnce(bin: string, page: string, size: { width: number; height
 
 /** One drawing by the kept browser: the wrapped page is written to a folder of its own and opened from there. */
 async function drawWarm(warm: WarmBrowser, page: string, size: { width: number; height: number }, signal?: AbortSignal): Promise<Uint8Array> {
-  const dir = mkdtempSync(join(tmpdir(), 'agent-picture-'));
+  const dir = await mkdtemp(join(tmpdir(), 'agent-picture-'));
   try {
     const htmlPath = join(dir, 'page.html');
-    writeFileSync(htmlPath, page);
+    await writeFile(htmlPath, page);
+    if (signal?.aborted) throw new Error('stopped'); // stopped while the page was written
     return await warm.shot(pathToFileURL(htmlPath).href, size, signal);
   } finally {
     removeDirLater(dir);
@@ -684,12 +512,13 @@ async function drawWarm(warm: WarmBrowser, page: string, size: { width: number; 
 
 async function drawNow(bin: string, page: string, size: { width: number; height: number }, later: (gone: Promise<void>) => void, signal?: AbortSignal): Promise<Uint8Array> {
   if (signal?.aborted) throw new Error('stopped');
-  const dir = mkdtempSync(join(tmpdir(), 'agent-picture-'));
+  const dir = await mkdtemp(join(tmpdir(), 'agent-picture-'));
   let still: Promise<void> | undefined;
   try {
     const htmlPath = join(dir, 'page.html');
     const pngPath = join(dir, 'page.png');
-    writeFileSync(htmlPath, page);
+    await writeFile(htmlPath, page);
+    if (signal?.aborted) throw new Error('stopped'); // stopped while the page was written
     const began = Date.now();
     await new Promise<void>((done, fail) => {
       // Started and ended beside the bot (browser-proc.ts): on his PC either step can take 10 s, and the bot must keep moving.
@@ -709,12 +538,12 @@ async function drawNow(bin: string, page: string, size: { width: number; height:
     // Some browser versions end the process that was started a second or two in and hand the work to another one,
     // which writes the picture seconds later (seen with Edge 159: 3 to 26 s). So the file is waited for, whole.
     const ended = Date.now();
-    let png = readWhole(pngPath);
+    let png = await readWhole(pngPath);
     while (!png) {
       if (signal?.aborted) throw new Error('stopped');
       if (Date.now() - began > RENDER_MS || Date.now() - ended > AFTER_EXIT_MS) throw new Error(existsSync(pngPath) ? 'the browser made an empty picture' : 'the browser made no picture');
       await new Promise((r) => setTimeout(r, 150));
-      png = readWhole(pngPath);
+      png = await readWhole(pngPath);
     }
     return new Uint8Array(png);
   } finally {
@@ -725,14 +554,13 @@ async function drawNow(bin: string, page: string, size: { width: number; height:
 }
 
 /** The PNG at this path when it is there and complete (it ends with the PNG end mark), otherwise undefined. */
-function readWhole(path: string): Buffer | undefined {
+async function readWhole(path: string): Promise<Buffer | undefined> {
   try {
-    if (!existsSync(path)) return undefined;
-    const png = readFileSync(path);
+    const png = await readFile(path);
     if (png.length < 100) return undefined;
     return png.subarray(png.length - 8, png.length - 4).toString('latin1') === 'IEND' ? png : undefined;
   } catch {
-    return undefined; // still being written
+    return undefined; // not there yet, or still being written
   }
 }
 
@@ -785,14 +613,15 @@ async function browserNow(
   maxBytes?: number,
 ): Promise<Uint8Array | undefined> {
   if (signal?.aborted) throw new Error('stopped');
-  const dir = mkdtempSync(join(tmpdir(), 'agent-picture-'));
+  const dir = await mkdtemp(join(tmpdir(), 'agent-picture-'));
   /** The browser did not end by itself: it was stopped, ran out of time or never started. */
   let ended = false;
   let still: Promise<void> | undefined;
   try {
     const pagePath = join(dir, page.name);
     const madePath = join(dir, made);
-    writeFileSync(pagePath, page.text);
+    await writeFile(pagePath, page.text);
+    if (signal?.aborted) throw new Error('stopped'); // stopped while the page was written
     await new Promise<void>((done, fail) => {
       const child = startBrowser(bin, args(pagePath, madePath, join(dir, 'profile')), { pipes: false });
       let ending = false;
@@ -823,10 +652,10 @@ async function browserNow(
     });
     if (!existsSync(madePath)) return undefined;
     if (maxBytes !== undefined) {
-      const bytes = statSync(madePath).size;
+      const bytes = (await stat(madePath)).size;
       if (bytes > maxBytes) throw new TooBig(bytes);
     }
-    return new Uint8Array(readFileSync(madePath));
+    return new Uint8Array(await readFile(madePath));
   } catch (e) {
     ended = true;
     throw e;
