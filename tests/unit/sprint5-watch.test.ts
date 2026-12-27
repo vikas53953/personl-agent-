@@ -667,7 +667,8 @@ test('W4-a: a check calls only the web search, or only the Gmail search: no othe
   s.g.mails = [{ id: 'm1', from: 'Sharma <sharma@example.test>', subject: 'Re: Invoice', at: new Date(T0.getTime() + HOUR).toISOString(), snippet: 'Will pay on Friday.' }];
   const sent = s.channel.sent.length;
   await s.tickAt(new Date(T0.getTime() + 3 * HOUR));
-  assert.deepEqual(s.reader.queries, ['phone x price india', 'phone x price india']);
+  assert.deepEqual(s.reader.queries.map((q) => q.split('\n')[0]), ['phone x price india', 'phone x price india']);
+  assert.ok(!s.reader.queries.join(' ').toLowerCase().includes('sharma'), 'nothing of his mail watcher goes into a web search');
   assert.ok(s.g.calls.length > 0 && s.g.onlyReads(), 'Google is only read');
   // The calendar is read by the clash check (S5-W8), which is not this watcher's check. All else is the Gmail search.
   const cal = (c: { url: string }) => c.url.startsWith('https://www.googleapis.com/calendar/v3/calendars/primary/events?');
@@ -951,6 +952,16 @@ test('W5-a5: a fact that stands on no opened page never sets off a message; the 
   s.judge.script = [YES()];
   s.reader.results.push(page('48,999'));
   assert.equal((await s.tickAt(new Date(T0.getTime() + 12 * HOUR + 6 * HOUR)))[0], 'Phone X dropped to 48,999 at Shop Example.');
+});
+
+test('W5-a6: the first look uses his search words as they are, every later one asks for what came out since he asked, a day back at most', async () => {
+  const s = await setup();
+  await s.watch();
+  assert.equal(s.reader.queries[0], 'phone x price india');
+  await s.tickAt(new Date(T0.getTime() + 3 * HOUR));
+  assert.match(s.reader.queries.at(-1)!, /^phone x price india\n\(.*the newest counts.*after Wed 16 Dec[^)]*2:00 ?pm/i);
+  await s.tickAt(new Date(T0.getTime() + 4 * DAY));
+  assert.match(s.reader.queries.at(-1)!, /after Sat 19 Dec/);
 });
 
 test('W5-a3: when the first date cannot be looked up nothing is told, and the check is made again', async () => {
