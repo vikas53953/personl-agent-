@@ -1,5 +1,5 @@
 import { ToolRefused } from '../../agent/hands-host.js';
-import { parseErrand, ERRAND_TEXT } from '../../errand/texts.js';
+import { ERRAND_CARD_ANSWER, ERRAND_NO_STEER, ERRAND_TEXT, parseErrand } from '../../errand/texts.js';
 import type { Tool } from '../tool-run.js';
 
 /** The tool run_errand. */
@@ -23,7 +23,7 @@ export const runErrandTool: Tool = async ({ jigri, m, wordless, errandCards, sta
   if (state.outside || history.some((h) => h.tainted)) {
     errandCards.push(req);
     jigri.store.audit('approval', 'hands: an errand asked for with outside text in view; a start card, no check by a model');
-    return 'Text he did not write is in view, so nothing is opened yet and nothing is filled in: the app shows him a card with the whole task, and it waits for his tap. Say only that the card waits for his tap; nothing has been done yet.';
+    return ERRAND_CARD_ANSWER;
   }
   const yes =
     checkable &&
@@ -36,7 +36,7 @@ export const runErrandTool: Tool = async ({ jigri, m, wordless, errandCards, sta
     // Text he did not write may have come into view while the check ran: then the card after all.
     if (state.outside || history.some((h) => h.tainted)) {
       errandCards.push(req);
-      return 'Text he did not write is in view, so nothing is opened yet and nothing is filled in: the app shows him a card with the whole task, and it waits for his tap. Say only that the card waits for his tap; nothing has been done yet.';
+      return ERRAND_CARD_ANSWER;
     }
     const line = jigri.beginErrand(req, m.channel, m.senderId, false);
     if (!line) throw new ToolRefused('Nothing was started: an errand is already running. He can end it with /stop.');
@@ -44,7 +44,7 @@ export const runErrandTool: Tool = async ({ jigri, m, wordless, errandCards, sta
     own.lines.push(line);
     // The facts as they stand at this moment (25 Dec: "I've filled in the fake pizza order" was said 17 s before the
     // browser had started). The answer says what has not happened yet, so the reply cannot claim it.
-    return `Started. Only started: a helper is starting a browser now. No page is open yet, nothing is filled in, nothing is found and nothing is done. If you say anything, say that it has started and is not done yet; never that something was opened, filled in, found or finished. The app shows him this line under your reply, so do not repeat it. It takes minutes; the app sends the result itself when it is done, and asks him before anything is submitted. Your run ends here, so he can keep chatting: ${line}`;
+    return `Started. Only started: a helper is starting a browser now. No page is open yet, nothing is filled in, nothing is found and nothing is done. If you say anything, say that it has started and is not done yet; never that something was opened, filled in, found or finished. The app shows him this line under your reply, so do not repeat it. It takes minutes; the app sends the result itself when it is done, and asks him before anything is submitted. ${ERRAND_NO_STEER} Your run ends here, so he can keep chatting: ${line}`;
   }
   jigri.store.audit('approval', 'hands: an errand was not found in his own words; nothing started');
   throw new ToolRefused('Nothing was started: the app did not find him asking for this errand in his own words. If he did ask in his last message, tell him in a few words to say it once more, with every detail. If he did not, say nothing about it.');
