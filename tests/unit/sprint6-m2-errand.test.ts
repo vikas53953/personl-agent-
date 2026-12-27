@@ -33,7 +33,7 @@ const SKIP = findBrowser() ? false : 'no browser on this machine';
 const T = { skip: SKIP, timeout: 400_000 } as const;
 const WAIT_MS = 90_000;
 /** Less than the minute after which the app gives up on a browser that cannot be ended: one that never goes still fails here. */
-const GONE_WAIT_MS = 45_000;
+const GONE_WAIT_MS = process.platform === 'win32' ? 45_000 : 8_000;
 /** The errand's browser is gone. An errand can be over for him first: on Windows its processes are ended by a program of its own. Never passes with it still open. */
 const browserGone = async (): Promise<void> => assert.ok(await until(() => !errandOpen(), GONE_WAIT_MS), 'the browser is still open');
 
