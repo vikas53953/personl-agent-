@@ -295,8 +295,12 @@ test('26 Dec: /brief on demand leaves the held questions for the morning', async
   const store = new Store(':memory:');
   addWaited(store, 'so how did the CIO thing go', T0);
   store.addMessage('telegram', { role: 'user', text: 'make me an infographic of BGP' }, new Date(T0.getTime() - 60_000));
-  const brain = new ScriptBrain('<text>t</text>');
-  await new Dashboard(store, brain, TZ, now).compose(undefined, { onDemand: true });
+  const brain = new ScriptBrain('<text>t</text><page><html></html></page>');
+  let drawn = 0;
+  const picture = async () => (drawn++, new Uint8Array([1]));
+  const d = await new Dashboard(store, brain, TZ, now, { picture }).compose(undefined, { onDemand: true });
+  assert.deepEqual([d?.text, d?.how, drawn], ['t', 'text', 0], 'answered as text, so nothing is drawn');
+  assert.doesNotMatch(brain.notes[0]!, /dashboard picture/);
   assert.doesNotMatch(brain.notes[0]!, /held back for this brief/);
   assert.match(brain.notes[0]!, /in his next brief: so how did the CIO thing go/);
   assert.equal(readWaited(store, T0).length, 1);
