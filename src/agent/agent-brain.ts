@@ -1,5 +1,6 @@
 import type { Extra } from '../extras.js';
 import { withoutNotes } from '../feel.js';
+import { runError } from '../plan-limit.js';
 import { randomBytes } from 'node:crypto';
 import { rmSync, writeFileSync } from 'node:fs';
 import { removeDir, workDir } from '../temp-sweep.js';
@@ -76,6 +77,49 @@ interface Lane {
   busy: boolean;
 }
 
+/**
+ * 27 Dec, his PC under load: Claude Code gives the tool server 30 s to connect, then goes on without it and says so only in
+ * its first line. The model had no tools and told him its look-up was down. Shown with the real Claude Code 2.1.358: a server
+ * that needs 45 s is "failed" and no tool is there; with this wait it is connected.
+ */
+const TOOLS_WAIT: NodeJS.ProcessEnv = { MCP_TIMEOUT: '90000' };
+
+/** What run() throws when the process had no tools. Nothing was done then, so the app asks once more, of another process. */
+export const NO_TOOLS = 'the tool server was not connected to this process';
+const NO_TOOLS_RESULT = JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, result: '' });
+
+/** True for the first line ("system", "init") of a process that was given the app's tool server and has none of its tools. */
+export function toolsMissing(line: string): boolean {
+  if (!line.includes('"mcp_servers"')) return false;
+  try {
+    const o = JSON.parse(line) as { type?: unknown; subtype?: unknown; mcp_servers?: unknown; tools?: unknown };
+    if (o.type !== 'system' || o.subtype !== 'init' || !Array.isArray(o.mcp_servers) || !Array.isArray(o.tools)) return false;
+    // "pending": it is still connecting and its tools may come; such a process is kept, as before.
+    return o.mcp_servers.some((s: { name?: unknown; status?: unknown } | null) => s?.name === HANDS_SERVER && s.status !== 'pending') && !o.tools.some((t) => typeof t === 'string' && t.startsWith(`mcp__${HANDS_SERVER}__`));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What run() throws when the model called tools and none of the calls reached the app. Claude Code answers a call to a name it
+ * does not know itself ("No such tool available: web_search": ours is mcp__hands__web_search), and the model then tells him that
+ * its look-up is down. Nothing was done, so the app asks once more.
+ */
+export const LOST_CALL = 'no tool call of this run reached the app';
+
+/** The name of the tool the model starts to call at this output line. Undefined for any other line. */
+export function toolCalled(line: string): string | undefined {
+  if (!line.includes('"content_block_start"') || !line.includes('"tool_use"')) return undefined;
+  try {
+    const o = JSON.parse(line) as { type?: unknown; parent_tool_use_id?: unknown; event?: { type?: unknown; content_block?: { type?: unknown; name?: unknown } } };
+    if (o.type !== 'stream_event' || o.parent_tool_use_id || o.event?.type !== 'content_block_start' || o.event.content_block?.type !== 'tool_use') return undefined;
+    return typeof o.event.content_block.name === 'string' ? o.event.content_block.name : '';
+  } catch {
+    return undefined;
+  }
+}
+
 /** Said to the brain on a message it writes on its own (check-in, morning brief): the same Jigri, tools off. */
 export const TEXT_ONLY_NOTE = 'For this message your tools are off: nothing can be sent, set, saved or looked up. Write only the words he will read.';
 
@@ -121,9 +165,9 @@ export class AgentBrain implements HandsRunner, Brain {
     for (let k = 0; k < Math.max(1, laneCount); k++) {
       this.lanes.push({
         host: new HandsHost(),
-        proc: new ClaudeProc(this.bin, () => this.spawn(this.effort, k), this.cwd, 'Claude Code', warm && k < lanesWarm),
-        deepProc: new ClaudeProc(this.bin, () => this.spawn(this.deepEffort, k), this.cwd, 'Claude Code', warm && k < deepWarm),
-        hardProc: new ClaudeProc(this.bin, () => this.spawn(hard, k), this.cwd, 'Claude Code', false),
+        proc: new ClaudeProc(this.bin, () => this.spawn(this.effort, k), this.cwd, 'Claude Code', warm && k < lanesWarm, 1, TOOLS_WAIT),
+        deepProc: new ClaudeProc(this.bin, () => this.spawn(this.deepEffort, k), this.cwd, 'Claude Code', warm && k < deepWarm, 1, TOOLS_WAIT),
+        hardProc: new ClaudeProc(this.bin, () => this.spawn(hard, k), this.cwd, 'Claude Code', false, 1, TOOLS_WAIT),
         busy: false,
       });
     }
@@ -260,7 +304,7 @@ export class AgentBrain implements HandsRunner, Brain {
     const parsed = resultOf(out);
     if (!parsed) throw new Error('claude -p returned something that is not JSON');
     const text = (parsed.result ?? '').trim();
-    if (parsed.is_error || !text) throw new Error(text ? `claude -p failed${whyFailed(parsed)}` : 'claude -p failed: empty reply'); // never carry model text into logs
+    if (parsed.is_error || !text) throw text ? runError(`claude -p failed${whyFailed(parsed)}`, parsed, out) : new Error('claude -p failed: empty reply'); // never carry model text into logs
     const r = this.asReply(parsed, text);
     if (!r.text) throw new Error('claude -p failed: nothing but a note');
     return r;
@@ -326,40 +370,60 @@ export class AgentBrain implements HandsRunner, Brain {
       let soFar = '';
       // 18 Dec (page v10, G5): the answer ends when the model's last message ends, not 2 to 4 s later at Claude Code's own closing line.
       const watch = this.earlyEnd ? new EndWatch() : undefined;
-      const onLine =
-        onStep || onText || watch
-          ? (line: string) => {
-              // Showing a step or the words so far is a nicety: neither may break the run, or the other.
-              try {
-                const step = onStep ? stepOf(line) : undefined;
-                if (step) onStep!(step);
-              } catch {
-                // nothing
-              }
-              try {
-                const t = onText ? textOf(line) : undefined;
-                if (t && 'start' in t) {
-                  soFar = '';
-                  onText!(''); // a new block: what was written before it is not the answer's end
-                } else if (t && soFar.length < 8192) {
-                  soFar += t.add;
-                  const seen = withoutNotes(soFar, false);
-                  // Nothing but a note so far: nothing to show yet ('' would say that a new block starts).
-                  if (seen.trim() !== '') onText!(seen);
-                }
-              } catch {
-                // nothing
-              }
-            }
-          : undefined;
+      const onLine = (line: string): void => {
+        // Showing a step or the words so far is a nicety: neither may break the run, or the other.
+        try {
+          const step = onStep ? stepOf(line) : undefined;
+          if (step) onStep!(step);
+        } catch {
+          // nothing
+        }
+        try {
+          const t = onText ? textOf(line) : undefined;
+          if (t && 'start' in t) {
+            soFar = '';
+            onText!(''); // a new block: what was written before it is not the answer's end
+          } else if (t && soFar.length < 8192) {
+            soFar += t.add;
+            const seen = withoutNotes(soFar, false);
+            // Nothing but a note so far: nothing to show yet ('' would say that a new block starts).
+            if (seen.trim() !== '') onText!(seen);
+          }
+        } catch {
+          // nothing
+        }
+      };
+      // A process whose tool server did not connect is ended at its first line, before the model can say that its look-ups are down.
+      let noTools = false;
+      let called = 0;
+      let reached = 0;
+      const endOf = (line: string): string | undefined => {
+        if (!noTools && toolsMissing(line)) {
+          noTools = true;
+          return NO_TOOLS_RESULT;
+        }
+        const name = toolCalled(line);
+        if (name !== undefined) {
+          called++;
+          // A name that is not one of ours is told in the log: letters and figures only, the model wrote it.
+          if (!name.startsWith(`mcp__${HANDS_SERVER}__`)) this.timing?.(`a tool that is not there was called: ${name.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}`);
+        }
+        return watch?.see(line);
+      };
       // From the moment the process is taken to end(), its tool calls, and no other process's, reach this run's `call`.
-      const bind = (token: string | undefined) => lane.host.begin(opts.call, token);
+      const call: ToolCall = (name, args) => {
+        reached++;
+        return opts.call(name, args);
+      };
+      const bind = (token: string | undefined) => lane.host.begin(call, token);
       const otherReady = !opts.deep && this.lanes.some((l) => l !== lane && !l.busy && (l.proc.spareAge() ?? 0) >= READY_AGE_MS);
-      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, watch ? (line) => watch.see(line) : undefined, opts.stall ? (otherReady ? STALL_OTHER_READY : STALL) : undefined);
+      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, endOf, opts.stall ? (otherReady ? STALL_OTHER_READY : STALL) : undefined);
+      if (noTools) throw new Error(NO_TOOLS);
       const parsed = resultOf(out);
       if (!parsed) throw new Error('claude -p returned something that is not JSON');
       // A run that used its tools and wrote no closing words is a complete answer (a picture, a reaction).
-      if (parsed.is_error) throw new Error(`claude -p failed${whyFailed(parsed)}`); // never carry model text into logs
+      if (parsed.is_error) throw runError(`claude -p failed${whyFailed(parsed)}`, parsed, out); // never carry model text into logs
+      if (called > 0 && reached === 0) throw new Error(LOST_CALL);
       const reply = this.asReply(parsed, (parsed.result ?? '').trim());
       // Words were written and all of them were a note: a failed try, so he gets a second one and not an empty answer.
       if (!reply.text && (parsed.result ?? '').trim()) throw new Error('claude -p failed: nothing but a note');

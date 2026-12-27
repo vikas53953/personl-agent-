@@ -416,13 +416,13 @@ const TIMES: Record<string, number> = { k: 1e3, m: 1e6, mn: 1e6, million: 1e6, b
 const FIGURE = /(?<![\p{L}\p{N}.:])([$\u20b9\u20ac\u00a3]?)(\d[\d,]*(?:\.\d+)?)\s?(%|percent\b|per cent\b|(?:million|billion|trillion|lakh|crore|mn|bn|cr|[kmbt])\b)?(?![\p{N}:])/giu;
 
 /** A figure and the size of its last written digit: "$1.7b" is 1.7e9 to the nearest 1e8. */
-interface Figure {
+export interface Figure {
   n: number;
   step: number;
 }
 
 /** The figures of a text that say something: money, shares, and numbers of three digits or more. Days, clock times and years do not. */
-function figuresOf(text: string): Figure[] {
+export function figuresOf(text: string): Figure[] {
   const out: Figure[] = [];
   for (const [, money, digits, unit = ''] of text.matchAll(FIGURE)) {
     const n = Number(digits!.replace(/,/g, ''));
@@ -435,11 +435,11 @@ function figuresOf(text: string): Figure[] {
 }
 
 /** Is `told` the page's figure? Rounded to the digits it is told with (19.35% told as 19%, 48,900 as $49k), or a hundredth away at most. */
-const sameFigure = (told: Figure, page: Figure): boolean => {
+export const sameFigure = (told: Figure, page: Figure): boolean => {
   const off = Math.abs(told.n - page.n);
   return off <= Math.max(Math.abs(told.n), Math.abs(page.n)) * 0.01 || (told.step > page.step && off <= (told.step / 2) * 1.000001);
 };
-const contentWords = (text: string): Set<string> => new Set(text.toLowerCase().split(/[^\p{L}]+/u).filter((w) => [...w].length >= 5).map((w) => w.replace(/(?:ing|ed|es|s)$/, '')));
+export const contentWords = (text: string): Set<string> => new Set(text.toLowerCase().split(/[^\p{L}]+/u).filter((w) => [...w].length >= 5).map((w) => w.replace(/(?:ing|ed|es|s)$/, '')));
 
 /** The reader's fact lines that have a page of their own, a link that may be shown. */
 function factsOf(readerText: string): { text: string; url: string }[] {
