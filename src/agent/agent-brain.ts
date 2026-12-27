@@ -94,9 +94,29 @@ export function toolsMissing(line: string): boolean {
   try {
     const o = JSON.parse(line) as { type?: unknown; subtype?: unknown; mcp_servers?: unknown; tools?: unknown };
     if (o.type !== 'system' || o.subtype !== 'init' || !Array.isArray(o.mcp_servers) || !Array.isArray(o.tools)) return false;
-    return o.mcp_servers.some((s: { name?: unknown } | null) => s?.name === HANDS_SERVER) && !o.tools.some((t) => typeof t === 'string' && t.startsWith(`mcp__${HANDS_SERVER}__`));
+    // "pending": it is still connecting and its tools may come; such a process is kept, as before.
+    return o.mcp_servers.some((s: { name?: unknown; status?: unknown } | null) => s?.name === HANDS_SERVER && s.status !== 'pending') && !o.tools.some((t) => typeof t === 'string' && t.startsWith(`mcp__${HANDS_SERVER}__`));
   } catch {
     return false;
+  }
+}
+
+/**
+ * What run() throws when the model called tools and none of the calls reached the app. Claude Code answers a call to a name it
+ * does not know itself ("No such tool available: web_search": ours is mcp__hands__web_search), and the model then tells him that
+ * its look-up is down. Nothing was done, so the app asks once more.
+ */
+export const LOST_CALL = 'no tool call of this run reached the app';
+
+/** The name of the tool the model starts to call at this output line. Undefined for any other line. */
+export function toolCalled(line: string): string | undefined {
+  if (!line.includes('"content_block_start"') || !line.includes('"tool_use"')) return undefined;
+  try {
+    const o = JSON.parse(line) as { type?: unknown; parent_tool_use_id?: unknown; event?: { type?: unknown; content_block?: { type?: unknown; name?: unknown } } };
+    if (o.type !== 'stream_event' || o.parent_tool_use_id || o.event?.type !== 'content_block_start' || o.event.content_block?.type !== 'tool_use') return undefined;
+    return typeof o.event.content_block.name === 'string' ? o.event.content_block.name : '';
+  } catch {
+    return undefined;
   }
 }
 
@@ -375,15 +395,27 @@ export class AgentBrain implements HandsRunner, Brain {
       };
       // A process whose tool server did not connect is ended at its first line, before the model can say that its look-ups are down.
       let noTools = false;
+      let called = 0;
+      let reached = 0;
       const endOf = (line: string): string | undefined => {
         if (!noTools && toolsMissing(line)) {
           noTools = true;
           return NO_TOOLS_RESULT;
         }
+        const name = toolCalled(line);
+        if (name !== undefined) {
+          called++;
+          // A name that is not one of ours is told in the log: letters and figures only, the model wrote it.
+          if (!name.startsWith(`mcp__${HANDS_SERVER}__`)) this.timing?.(`a tool that is not there was called: ${name.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}`);
+        }
         return watch?.see(line);
       };
       // From the moment the process is taken to end(), its tool calls, and no other process's, reach this run's `call`.
-      const bind = (token: string | undefined) => lane.host.begin(opts.call, token);
+      const call: ToolCall = (name, args) => {
+        reached++;
+        return opts.call(name, args);
+      };
+      const bind = (token: string | undefined) => lane.host.begin(call, token);
       const otherReady = !opts.deep && this.lanes.some((l) => l !== lane && !l.busy && (l.proc.spareAge() ?? 0) >= READY_AGE_MS);
       const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, endOf, opts.stall ? (otherReady ? STALL_OTHER_READY : STALL) : undefined);
       if (noTools) throw new Error(NO_TOOLS);
@@ -391,6 +423,7 @@ export class AgentBrain implements HandsRunner, Brain {
       if (!parsed) throw new Error('claude -p returned something that is not JSON');
       // A run that used its tools and wrote no closing words is a complete answer (a picture, a reaction).
       if (parsed.is_error) throw runError(`claude -p failed${whyFailed(parsed)}`, parsed, out); // never carry model text into logs
+      if (called > 0 && reached === 0) throw new Error(LOST_CALL);
       const reply = this.asReply(parsed, (parsed.result ?? '').trim());
       // Words were written and all of them were a note: a failed try, so he gets a second one and not an empty answer.
       if (!reply.text && (parsed.result ?? '').trim()) throw new Error('claude -p failed: nothing but a note');
