@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { findBrowser } from '../../src/picture.js';
 import { removeDir } from '../../src/temp-sweep.js';
 import { accountEntries } from '../../src/errand/driver.js';
-import { ErrandBrowser, ErrandBusy, errandOpen, type ErrandOptions, type LookResult, type TestPages } from '../../src/errand/session.js';
+import { ErrandBrowser, ErrandBusy, errandOpen, placeFree, type ErrandOptions, type LookResult, type TestPages } from '../../src/errand/session.js';
 import type { Item } from '../../src/errand/view.js';
 
 // Sprint 6, milestone 1 "the locked browser": docs/sprint6/spec.md S6-B1 to S6-B8 with the real browser
@@ -15,7 +15,8 @@ import type { Item } from '../../src/errand/view.js';
 
 const HAS_BROWSER = findBrowser() !== undefined;
 const SKIP = HAS_BROWSER ? false : 'no browser on this machine';
-const T = { skip: SKIP, timeout: 90_000 } as const;
+// Time to wait, not a bar: on his PC a browser can need a minute to go, and the next row waits for it (27 Dec).
+const T = { skip: SKIP, timeout: 200_000 } as const;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** A made-up web: address to page. Every request that reached it is logged (after the guard let it through). */
@@ -34,6 +35,8 @@ async function errand(pages: Parameters<typeof web>[0], extra: Partial<ErrandOpt
   const w = web(pages);
   const audit: string[] = [];
   const profileDir = mkdtempSync(join(tmpdir(), 'agent-spike-errand'));
+  // As the app does it (errandBrowser): the browser of the row before may still be closing. 27 Dec: nine rows were refused on his PC for that.
+  await placeFree();
   const b = await ErrandBrowser.start({ profileDir, resolver: async () => ['93.184.216.34'], audit: (l) => audit.push(l), testPages: w.serve, ...extra });
   const done = async () => {
     await b.close();
@@ -482,6 +485,7 @@ test('B7: the limits: actions, pages, working time (time waiting for him not cou
       assert.match(r.says, /The errand is over: it took more than 3 actions/);
       assert.equal((await b.look()).over, true);
       assert.equal((await b.click(1)).over, true);
+      if (process.platform === 'win32') await placeFree(); // there a program of its own ends it, after the errand is over
       assert.throws(() => process.kill(b.pid!, 0), 'the browser was closed');
     } finally {
       await done();
