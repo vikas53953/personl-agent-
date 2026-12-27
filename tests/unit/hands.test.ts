@@ -336,11 +336,11 @@ test('H-13: lines he sends while an answer is being made are each answered on th
   const counted = new Promise<void>((r) => (go = r));
   hands.steps.push(async () => (await counted, 'first answer'));
   for (const n of [2, 3, 4]) hands.steps.push(async (_call, history) => (await counted, `answer ${n} to: ${history.at(-1)!.text}`));
-  const first = app.enqueue(say('infographic i mean visual picture'));
+  const first = app.enqueue(say('infographic as in a proper picture'));
   await new Promise((r) => setTimeout(r, 10));
-  const a = app.enqueue(say('i cant have no'));
-  const b = app.enqueue(say('u cant tell me no'));
-  const c = app.enqueue(say('u have too'));
+  const a = app.enqueue(say('no is not an anser'));
+  const b = app.enqueue(say('dont say no to me'));
+  const c = app.enqueue(say('u must do it'));
   while (hands.runs.length < 3) await new Promise((r) => setTimeout(r, 2));
   await new Promise((r) => setTimeout(r, 5));
   // His choice of 16 Dec ("it should be live"): a line sent during a run no longer waits for that run to end.
