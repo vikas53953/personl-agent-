@@ -1127,8 +1127,10 @@ test('P-64c: a stop that still waits for more lines counts: the answer going out
     let answer = () => {};
     const door = new Promise<void>((r) => (answer = r));
     let both = 0;
-    k.hands.steps.push(async () => (both++, await over, ''));
-    k.hands.steps.push(async () => (both++, await door, "osi csv's in. the bgp states picture is still cooking"));
+    // Each run has used a tool by the time his next line comes, so that line has a run of its own (tests/unit/same-breath.test.ts).
+    const begin = (call: ToolCall): Promise<unknown> => call('recall', { query: 'x' }).catch(() => undefined);
+    k.hands.steps.push(async (call) => (await begin(call), both++, await over, ''));
+    k.hands.steps.push(async (call) => (await begin(call), both++, await door, "osi csv's in. the bgp states picture is still cooking"));
     k.hands.steps.push(async () => 'ok');
     const first = k.app.enqueue(say('make me an infographic of BGP states'));
     while (both < 1) await new Promise((r) => setTimeout(r, 5));

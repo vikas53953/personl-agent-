@@ -6,7 +6,7 @@ import { Gate } from './gate.js';
 import { SEEN, TYPING_EVERY_MS, leadReaction, leadSettled, strayLead, askAgain, wordsOf, asksForWords, tuckEmoji, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
 import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
-import { Burst } from './burst.js';
+import { BURST_MAX, Burst, plainTyped } from './burst.js';
 import { StatusLine, type StepOptions } from './status-line.js';
 import { looksLikeStop, saysStopped, stopSays, withoutStillGoing } from './stop-says.js';
 import { MOST_SOURCES, guardLinks, guardRawReply, onlySourced, readerLinks, sourcesBlock, sourcesFor, holdLinks } from './links.js';
@@ -266,6 +266,8 @@ export interface Turn {
   ownDone: string[];
   /** Its message is in the chat the model reads (a photo still downloading is not yet). */
   rowIn: boolean;
+  /** The id of that row. */
+  row?: number;
   /** Set while the turn may get a voice reply (S3 section T). */
   speech: Speech | undefined;
   /** Extra model note for this turn (S3: the owner's own voice note). */
@@ -317,10 +319,18 @@ export interface Job {
   kept: number[];
   /** He wrote a line of his own while it was being worked on: that line may correct what it keeps. */
   followed: boolean;
+  /** It has done, shown or finished something (a tool call, a preview, its whole reply). Until then it can be taken back unseen. */
+  begun: boolean;
 }
 
 /** How long a finished picture or file waits for the answer to a line he wrote just before: it may be "stop that". */
 const NEWER_LINE_MS = 12_000;
+
+/**
+ * A line of his that comes this soon after a run began is still the same breath: burstMs ends just before a line sent
+ * 2 seconds after the last one, so "plan my weekend", "i like hiking", "budget 5k" got two answers side by side (27 Dec 2026).
+ */
+const SAME_BREATH_MS = 4000;
 
 /** How much of his request another run is shown. */
 const JOB_SAYS_MAX = 300;
@@ -1145,8 +1155,31 @@ export class App implements JigriParts {
         arrived: (m) => (this.markOvertaken(m), this.markWaited(m), this.typingNow(m), this.instantReact(m)),
         line: (m) => this.line(m),
         dropped: () => this.store.audit('stop', 'queued message dropped'),
+        rejoin: (m) => this.takeBack(m),
       });
     }
+  }
+
+  /**
+   * His new line came in the same breath as the one being answered (SAME_BREATH_MS). That run ends unseen and its message goes back
+   * to wait with the new line, so both get one answer and a single line never waits longer for it. Only his own typed words, and only
+   * while the run has done and shown nothing. Later than that, or for a stop, each line has its own run (his choice, 15 Dec).
+   */
+  private takeBack(m: InboundMessage): InboundMessage | undefined {
+    if (!this.hands || m.forwarded || this.lined.size > 0 || looksLikeStop(m.text)) return undefined;
+    const t = [...this.open].sort((a, b) => a.seq - b.seq).at(-1);
+    const job = t?.job;
+    if (!t || !job || t.row === undefined || t.answered || t.firstOut || t.status?.showing) return undefined;
+    if (job.begun || job.cancelled || Date.now() - job.bornAt > SAME_BREATH_MS) return undefined;
+    const before = t.m;
+    if (before.channel !== m.channel || before.senderId !== m.senderId || before.forwarded || (before.joinedIds?.length ?? 0) + 2 >= BURST_MAX) return undefined;
+    if (!plainTyped(before, false) || before.text.startsWith(VOICE_PREFIX) || looksLikeStop(before.text)) return undefined;
+    this.endJob(job);
+    this.open.delete(t);
+    this.store.deleteRow(t.row);
+    if (before.messageId) this.waited.delete(before.messageId);
+    this.store.audit('job', `a line came ${Date.now() - job.bornAt} ms into a run that had shown nothing: read together, answered once`);
+    return before;
   }
 
   /** The state of the turn a message belongs to. A message that never got a turn of its own (/stop) gets an empty one. */
@@ -1305,6 +1338,7 @@ export class App implements JigriParts {
     this.sweepErased();
     this.store.addMessage(m.channel, { role: 'user', text: kept, ...(fwd ? { tainted: true } : {}) }, m.at);
     this.of(m).rowIn = true;
+    this.of(m).row = this.store.lastMessageId();
     // Hands (M8): one agent run with real tools answers the message. Everything above (who may write, commands, sign-in codes, file checks) is unchanged.
     if (this.hands) return this.handsTurn(m, epoch, taken);
     if (taken) return this.mediaTurn(m, epoch, taken.media, taken.again);
@@ -2291,7 +2325,7 @@ export class App implements JigriParts {
     const fwd = m.forwarded === true;
     const ownerText = m.text.trim();
     const what = fwd ? 'a message he forwarded' : ownerText ? `"${ownerText.replace(/\s+/g, ' ').slice(0, JOB_SAYS_MAX)}"` : 'a photo, a file or a voice note he sent';
-    const job: Job = { m, turn: t, what, startedAt: this.now(), step: undefined, flight: undefined, cancelled: false, set: [], peers: new Set(), beat: undefined, done: [], check: new AbortController(), bornAt: Date.now(), sent: [], kept: [], followed: false };
+    const job: Job = { m, turn: t, what, startedAt: this.now(), step: undefined, flight: undefined, cancelled: false, set: [], peers: new Set(), beat: undefined, done: [], check: new AbortController(), bornAt: Date.now(), sent: [], kept: [], followed: false, begun: false };
     if (media && !taken.again) {
       // Kept with the run they were sent to: while it goes on, a line he sends beside it does not get them (takeMedia).
       this.lastMedia = { at: this.now().getTime(), media, job };
@@ -2919,6 +2953,7 @@ export class App implements JigriParts {
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       const tool = TOOLS.get(name);
       if (!tool) throw new ToolRefused('There is no such tool.');
+      if (name !== 'react') job.begun = true;
       return tool(tools, a, name);
     };
 
@@ -2995,6 +3030,7 @@ export class App implements JigriParts {
     const onStep = (step: Step): void => {
       if (firstAt === 0) firstAt = Date.now();
       if (stopped()) return;
+      if (step.kind === 'tool' && !/(^|_)react$/.test(step.name)) job.begun = true;
       // The run has started to write a reminder or memory call: its own-words check is asked for now, not only when the whole call has arrived.
       if (step.kind === 'tool' && OWN_WORDS_TOOLS.has(step.name) && checkable) void askOwn();
       showStep(step);
@@ -3040,6 +3076,7 @@ export class App implements JigriParts {
     /** The preview calls, one after the other, so an older one cannot land on a newer one or on the answer. */
     let drafting: Promise<void> = Promise.resolve();
     const preview = (text: string): void => {
+      job.begun = true;
       const nth = ++asks;
       drafting = drafting
         .then(async () => {
@@ -3117,6 +3154,7 @@ export class App implements JigriParts {
     /** The first try called a tool by a name that does not exist: the second is told the full one. */
     let lostCall = false;
     for (let attempt = 1; attempt <= 2 && !reply; attempt++) {
+      if (stopped()) return void clearInterval(beat);
       const ctl = new AbortController();
       job.flight = ctl;
       state.asked = undefined;
@@ -3167,6 +3205,7 @@ export class App implements JigriParts {
       }
     }
     clearInterval(beat);
+    job.begun = true;
     // The second try failed: the first reply was complete, so he gets that one. Not when the second did something it could not tell of.
     if (!reply && strayed && !changed()) {
       reply = strayed;
