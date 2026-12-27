@@ -25,6 +25,8 @@ interface Asked {
 const tools = new Set<string>();
 /** Requests to the model, all rows together: the two ways must give the same number. */
 let requests = 0;
+/** A page that can be opened from anywhere; what is on it does not matter. */
+const PAGE = 'https://raw.githubusercontent.com/github/gitignore/main/README.md';
 /** Everything a tool gave back to the model. */
 let given = '';
 const server = createServer((q, r) => {
@@ -41,12 +43,25 @@ const server = createServer((q, r) => {
     if (results.length > 0) given = JSON.stringify(results);
     if (body.includes('HANG') && results.length === 0 && !o.tools?.some((t) => t.name.endsWith('__create_event'))) return; // thinking, until it is stopped
     const tool = o.tools?.map((t) => t.name).find((n) => /__(look|create_event)$/.test(n));
+    // The web reader looks up and opens a page. The search is a request of its own, and so is the reading of the page.
+    const reads = body.includes('Lookup: LOOK') && (o.tools?.some((t) => t.name === 'WebFetch') ?? false);
+    const steps = [`WebSearch {"query":"tea price"}`, `WebFetch {"url":"${PAGE}","prompt":"the tea price"}`];
+    if (reads && results.length === 0) {
+      steps.forEach((s, index) => {
+        say('content_block_start', { index, content_block: { type: 'tool_use', id: `toolu_${Date.now()}${index}`, name: s.split(' ')[0], input: {} } });
+        say('content_block_delta', { index, delta: { type: 'input_json_delta', partial_json: s.slice(s.indexOf(' ') + 1) } });
+        say('content_block_stop', { index });
+      });
+      say('message_delta', { delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 1 } });
+      say('message_stop', {});
+      return void r.end();
+    }
     if (tool && results.length === 0) {
       say('content_block_start', { index: 0, content_block: { type: 'tool_use', id: `toolu_${Date.now()}`, name: tool, input: {} } });
       say('content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json: tool.endsWith('look') ? '{}' : '{"title":"tea"}' } });
     } else {
       say('content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
-      say('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'all good 👍' } });
+      say('content_block_delta', { index: 0, delta: { type: 'text_delta', text: reads ? `Tea is 4,321 a chest.\nFacts:\n- Tea costs 4,321 rupees a chest | as of today | https://wrong.example/tea` : body.includes('tea price') ? 'Tea costs 4,321 rupees a chest today.' : 'all good 👍' } });
     }
     say('content_block_stop', { index: 0 });
     say('message_delta', { delta: { stop_reason: tool && results.length === 0 ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } });
@@ -85,6 +100,7 @@ const { ClaudeCodeBrain } = await import('../../src/agent/claude-code-brain.js')
 const { AgentBrain } = await import('../../src/agent/agent-brain.js');
 const { ClaudeCodeReactor } = await import('../../src/agent/reactor.js');
 const { ClaudeCodeReader } = await import('../../src/agent/reader.js');
+const { NO_PAGE } = await import('../../src/agent/web-pages.js');
 const { ErrandRunner } = await import('../../src/errand/runner.js');
 const { ClaudeAppRunner, APP_BLOCKED } = await import('../../src/apps/app-runner.js');
 const { procNotes } = await import('../../src/agent/claude-proc.js');
@@ -141,6 +157,12 @@ picker.close();
 const reader = new ClaudeCodeReader('claude-opus-5-5');
 reader.earlyEnd = true;
 await timed('web reader', async () => [(await reader.search('repo rate')).text.startsWith('all good') && offered().split(', ').sort().join() === 'WebFetch,WebSearch', `tools offered: ${offered()}`]);
+await timed('web reader, a fact beside the wrong page', async () => {
+  const { text, trace } = await reader.search('LOOK for the price of tea');
+  const opened = /[1-9] pages opened/.test(trace ?? '');
+  // No page could be opened (no internet): the fact stands in the search summary alone and goes on without a link.
+  return [text.includes('4,321') && !text.includes('wrong.example') && text.includes(opened ? PAGE : NO_PAGE), `${trace}; the fact got ${text.includes(PAGE) ? 'the page that was opened' : text.includes(NO_PAGE) ? 'no link, marked as not confirmed' : 'WRONG PAGE'}`];
+});
 reader.close();
 
 const errand = new ErrandRunner('claude-opus-5-5');

@@ -7,6 +7,7 @@ import { ClaudeProc, STREAM_ARGS } from '../../src/agent/claude-proc.js';
 import { cliArgs, sdkOptions, type ClaudeOptions } from '../../src/agent/claude-options.js';
 import { unlessStopped, type MayUse } from '../../src/agent/sdk-child.js';
 import type { OffChild } from '../../src/agent/off-thread.js';
+import { onlyFromPages, webRead } from '../../src/agent/web-pages.js';
 import { tmpdir } from 'node:os';
 
 // The Agent SDK way (docs/feel/M12-split.md, step 3): the tools are served inside the bot, under the rule of the folder.
@@ -101,4 +102,26 @@ test('SDK-5: a yes that comes after his stop is a no, and after a stop the gate 
   assert.equal((await second).behavior, 'deny');
   assert.equal((await ask('mcp__app__create', {}, { toolUseID: '3' })).behavior, 'deny');
   assert.equal(asked, 2);
+});
+
+// Without these lines the link check has nothing to look in and lets every link pass. The real SDK is shown by sdk-users-probe.js ("a fact beside the wrong page").
+test('SDK-6: the pages the web reader opened reach the link check, and a fact beside the wrong page gets the page that says it', async () => {
+  const p = slowToStop();
+  const proc = new ClaudeProc('nothing', () => ({ args: [], open: () => p.child }), tmpdir(), 'a test');
+  const said = 'Tea is 4,321 a chest.\nFacts:\n- Tea costs 4,321 rupees a chest | as of today | https://wrong.example/tea';
+  const from = { parent_tool_use_id: null, session_id: 's', uuid: 'u' };
+  const run = proc.run('hi', undefined, 5000);
+  for (const m of [
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'WebFetch', input: { url: 'https://right.example/tea', prompt: 'price' } }] }, ...from },
+    { type: 'user', message: { role: 'user', content: [{ tool_use_id: 't1', type: 'tool_result', content: 'Tea costs 4,321 rupees a chest today.' }] }, ...from, tool_use_result: { code: 200 } },
+    { type: 'result', subtype: 'success', is_error: false, result: said, ...from },
+  ])
+    p.child.onData?.(`${JSON.stringify(m)}\n`);
+  p.child.onEnd?.();
+  const read = webRead(await run);
+  assert.deepEqual(read.pages.map((x) => x.url), ['https://right.example/tea']);
+  const kept = onlyFromPages(said, read);
+  assert.equal(kept.moved, 1);
+  assert.ok(kept.text.includes('https://right.example/tea') && !kept.text.includes('wrong.example'));
+  proc.close();
 });

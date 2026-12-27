@@ -81,6 +81,8 @@ One bar missed: not live, the old way stays, the miss is looked into.
 - A brain that lost its tools (27 Dec) is found out both ways, by the same lines of Claude Code: a process whose first line names our tool server and
   shows none of its tools is not used, and an answer whose tool calls all missed the app is not taken; the app asks once more. Check: the last three rows of
   `node dist/tests/golden/sdk-probe.js --way cli --stand-in`, then `--way sdk --stand-in`, all "ok".
+- The link check of web answers (27 Dec) sees the pages the reader opened, both ways: SDK-6, and the row "a fact beside the wrong page" of `sdk-users-probe.js`.
+  It opens one page from the internet (a public README); with no internet the row shows the fact without a link.
 - His plan's limit is told in the same words both ways: the "limit used up" rows of `sdk-users-probe.js`, and chats 210 and 211 (no AI).
 - Before live, on real AI: the proof chats (194 holds the news, 135 the stop), then 142 (errand, Cancel), 81 (app look-up) and 84 (app card, Cancel), once each way.
 - Then: the old way, `hands-mcp.ts` as a process, `gate-mcp.ts` as a process and the question files leave the code, in a commit of their own.
