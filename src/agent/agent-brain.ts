@@ -10,6 +10,7 @@ import { findClaude } from './find-claude.js';
 import { ClaudeProc, resultOf, whyFailed, spareCounts, type Spawn, type Stall } from './claude-proc.js';
 import { escapeTags, mediaBlocks } from './claude-code-brain.js';
 import { agentPrompt, chatStyle } from './agent-prompt.js';
+import { languageLine } from './message-language.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
 import { cliArgs, sdkOn, sdkSpawn, type ClaudeOptions } from './claude-options.js';
 import { HANDS_SERVER, allowedToolNames, handTools, type HandTool } from './hands-tools.js';
@@ -420,7 +421,7 @@ export class AgentBrain implements HandsRunner, Brain {
         return opts.call(name, args);
       };
       const bind = (token: string | undefined) => lane.host.begin(call, token);
-      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, endOf, opts.stall ? STALL : undefined);
+      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note, false, this.style), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, endOf, opts.stall ? STALL : undefined);
       if (noTools) throw new Error(NO_TOOLS);
       const parsed = resultOf(out);
       if (!parsed) throw new Error('claude -p returned something that is not JSON');
@@ -462,12 +463,13 @@ export class AgentBrain implements HandsRunner, Brain {
 }
 
 /** One prompt holding the recent chat, as ClaudeCodeBrain renders it, with the ending for a brain that has tools. */
-export function renderForAgent(history: ChatTurn[], note?: string, textOnly = false): string {
+export function renderForAgent(history: ChatTurn[], note?: string, textOnly = false, style?: string): string {
   const lines = history.map((t) => {
     const tag = t.role === 'user' ? 'owner' : 'you';
     return `<${tag}>\n${escapeTags(t.text)}\n</${tag}>`;
   });
   const context = note ? `<context>\n${escapeTags(note, true)}\n</context>\n\n` : '';
   const ending = textOnly ? 'Write your next message to him now, as the notes in <context> ask. Write nothing but that message.' : 'Answer him now. Do what he asked with your tools; then your final message is what he reads as text. Write nothing but that message.';
-  return `${context}This is your text conversation with your owner so far, oldest first.\n\n${lines.join('\n')}\n\n${ending}`;
+  const language = style === 'd' && !textOnly ? languageLine(history.filter((t) => t.role === 'user').at(-1)?.text) : '';
+  return `${context}This is your text conversation with your owner so far, oldest first.\n\n${lines.join('\n')}\n\n${ending}${language}`;
 }
