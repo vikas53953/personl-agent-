@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { NewsFeedReader, feedAddress, feedQuery, feedText, parseFeed } from '../../src/news-feed.js';
+import { NewsFeedReader, feedAddress, feedQuery, feedText, headlines, parseFeed } from '../../src/news-feed.js';
 import { readerLinks } from '../../src/links.js';
 import type { WebReader } from '../../src/types.js';
 
@@ -242,9 +242,24 @@ test('NF-18 (second review): the real download stops at the cap, and a stop in t
 
 test('NF-7: off unless switched on, and the switch is read in one place', () => {
   const main = readFileSync(join(process.cwd(), 'src', 'main.ts'), 'utf8');
-  assert.match(main, /process\.env\.AGENT_NEWS_FEED\?\.trim\(\) === 'google'/);
+  assert.match(main, /const newsFeed = process\.env\.AGENT_NEWS_FEED\?\.trim\(\);/);
+  assert.match(main, /chatReader = newsFeed === 'google' \?/);
   assert.equal((main.match(/AGENT_NEWS_FEED/g) ?? []).length, 1);
-  // Only the chat gets it: the brief, the watchers and the dashboard keep the usual reader.
+  // The chat gets it with "google", the watchers with "google" or "watch"; the brief and the dashboard keep the usual reader.
+  assert.match(main, /watchFeed = newsFeed === 'google' \|\| newsFeed === 'watch';/);
   assert.equal((main.match(/\bchatReader\b/g) ?? []).length, 2);
   assert.match(readFileSync(join(process.cwd(), '.env.example'), 'utf8'), /AGENT_NEWS_FEED/);
+});
+
+test('NF-15: for a watcher, the headlines since he asked and of two days, newest first, each once with its earliest hour; nothing is asked for a lookup that is no news, and a failure gives none', async () => {
+  const asked: string[] = [];
+  const later = `<rss><channel>${item('Options worth $9B expire today', 'Market Daily', 'https://www.market.example', 'CBMiEEE', 'Fri, 25 Dec 2026 04:00:00 GMT')}</channel></rss>`;
+  const o = { tz: 'Asia/Kolkata', now: () => NOW, fetch: async (a: string) => (asked.push(new URL(a).searchParams.get('q')!), a.includes('2d') ? FEED : later) };
+  const got = await headlines('bitcoin news today', new Date(NOW.getTime() - 2.5 * 3_600_000), o);
+  assert.deepEqual(asked, ['bitcoin when:3h', 'bitcoin when:2d']);
+  assert.deepEqual(got!.map((i) => i.source), ['Market Daily', 'Wire One', 'Chain Post']);
+  assert.equal(got![0]!.at.toISOString(), '2026-12-25T02:40:00.000Z');
+  assert.equal(await headlines('price of iphone 17', NOW, o), undefined);
+  assert.equal(asked.length, 2);
+  assert.equal(await headlines('bitcoin news', NOW, { ...o, fetch: async () => Promise.reject(new Error('down')) }), undefined);
 });
