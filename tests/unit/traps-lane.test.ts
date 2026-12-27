@@ -305,6 +305,8 @@ test('26 Dec: /brief on demand leaves the held questions for the morning', async
   assert.doesNotMatch(brain.notes[0]!, /held back for this brief/);
   assert.match(brain.notes[0]!, /in his next brief: so how did the CIO thing go/);
   assert.equal(readWaited(store, T0).length, 1);
+  await new Dashboard(store, brain, TZ, now).compose();
+  assert.match(brain.notes[1]!, /The only questions in this brief are the ones held back for it, given above, each asked once/);
 });
 
 test('26 Dec: the evening brief is from this morning on, holds tomorrow, and an empty tomorrow sends nothing', async () => {
@@ -367,5 +369,6 @@ test('27 Dec: the brief knows how many reminders went off and that the chat it s
   assert.match(brain.notes[1]!, /only the end of it, there was more before/);
   assert.doesNotMatch(brain.notes[1]!, /first line of the day/);
   assert.match(brain.notes[1]!, /- 2 reminders went off since the last brief/);
+  assert.match(brain.notes[1]!, /No question is held for this brief, so it asks him nothing\. Any other question, from an earlier brief .* is not asked again/);
   assert.match(brain.notes[1]!, /What only you brought up .* is not his: never write that he owes it/);
 });
