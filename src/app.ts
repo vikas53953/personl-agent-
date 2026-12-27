@@ -48,7 +48,7 @@ import type { Vault } from './vault.js';
 import { WELCOME_ASK, WELCOME_NOTE, armNudge, capBubbles, dropNudge, welcomeText } from './welcome.js';
 import { showPrice, type PriceFeed, type Traps } from './traps.js';
 import { shownSymbol } from './price-feed.js';
-import { briefsOff, DEFAULT_EVENING, EVENING_TIME, newsTopics, offeredWaited, readWaited, validEveningTime } from './poll.js';
+import { briefsOff, defaultEvening, EVENING_TIME, newsTopics, offeredWaited, readWaited, validEveningTime } from './poll.js';
 import { LANES, LOST_CALL, LOST_CALL_NOTE, type HandsRunner } from './agent/agent-brain.js';
 import type { Step } from './agent/steps.js';
 import { statusText as stepWords } from './live-status.js';
@@ -3936,7 +3936,7 @@ export class App implements JigriParts {
 
   /** When his evening brief comes: "HH:MM", "off", or undefined where there is none (only the dashboard has one). */
   private eveningAt(): string | undefined {
-    return this.poll ? (this.store.getKv(EVENING_TIME) ?? DEFAULT_EVENING) : undefined;
+    return this.poll ? (this.store.getKv(EVENING_TIME) ?? defaultEvening()) : undefined;
   }
 
   /** After a change to one brief: how the other one stands, so the model never says that both changed. */
