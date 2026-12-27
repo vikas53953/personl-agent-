@@ -7,9 +7,12 @@ const SESSION = /^(CLAUDE|MCP_)/i;
 /** These are set by the owner of the computer, not by a session, and the live bot has them too: the program, his sign-in folder, bash on Windows. */
 const HIS = ['CLAUDE_BIN', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_GIT_BASH_PATH'];
 
-/** Takes the settings of a Claude session out of `env` and gives back their names, never a value. */
-export function dropSession(env: NodeJS.ProcessEnv = process.env): string[] {
-  const names = Object.keys(env).filter((k) => SESSION.test(k) && !HIS.includes(k.toUpperCase())).sort();
+/** A sign-in can be set for good under this name. The bot keeps it, or it would stop answering after a restart; the player drops an inherited one and adds its own. */
+export const SIGN_IN = 'CLAUDE_CODE_OAUTH_TOKEN';
+
+/** Takes the settings of a Claude session out of `env` and gives back their names, never a value. `keep`: names that stay as well. */
+export function dropSession(env: NodeJS.ProcessEnv = process.env, keep: string[] = []): string[] {
+  const names = Object.keys(env).filter((k) => SESSION.test(k) && ![...HIS, ...keep].includes(k.toUpperCase())).sort();
   for (const k of names) delete env[k];
   return names;
 }
