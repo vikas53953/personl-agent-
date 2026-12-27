@@ -69,6 +69,11 @@ export class Burst {
     return this.held?.lines.length ?? 0;
   }
 
+  /** The lines that wait now, in order. */
+  get lines(): readonly InboundMessage[] {
+    return this.held?.lines ?? [];
+  }
+
   /**
    * Looks at one arriving message. The owner's plain typed line joins the burst: the promise
    * returned resolves when the merged turn has finished. Anything else from the owner sends

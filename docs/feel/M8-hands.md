@@ -1,13 +1,13 @@
 # M8: Jigri as a real agent with hands
 
-Owner's words, 14 Dec 2026 night, after his second recording of the day: "again pretty bad and awful experience ... what the heck are you doing from last 22 days and it still the same. Take new approach or rethink and then fix it." He chose "Real agent with hands" on the card.
+On 14 Dec 2026 at night, after his second test of the day, the owner was unhappy with the chat and asked for a new approach instead of more fixes. He chose "Real agent with hands" on the card.
 
-## What the recording showed (chat 23:52 to 23:57 IST)
+## What the test showed
 
-- "can u create infographic on m365 outage?" got a wall of text with emoji squares and "paste it into your Canva template".
-- "infographic i mean visual picture" got "only text comes out of this chat".
-- His six short lines after that ("i cant have no", "u cant tell me no", "u have too", "create", ...) were each answered on their own, so the same refusal came about twelve times ("open copilot and paste", "which one do you have on your phone?").
-- Wrong reactions (praying hands on "what the fucj is ths").
+- An ask for an infographic about an outage got a wall of text with emoji squares and advice to paste it into another app.
+- A second ask, saying a real picture was meant, got the answer that only text can be sent.
+- His short lines after that were each answered on their own, so the same refusal came about twelve times.
+- Wrong reactions (praying hands on an angry line).
 
 ## Root cause
 

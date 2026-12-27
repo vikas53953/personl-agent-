@@ -14,7 +14,7 @@ import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../s
 import { FakeBrain } from './helpers.js';
 import { LiveChannel, Timings, answersFor, changedAt, drawn, finalText, firstSign, hanging, inkOf, sleep, statusLines, until, type Shown } from '../real-ai/live-kit.js';
 
-// M10 "live" (the owner's recording of 16 Dec 2026): runs side by side, at most 3 at a time.
+// M10 "live" (the owner's test of 16 Dec 2026): runs side by side, at most 3 at a time.
 // Scripted brains only: a pre-check under load. The proof is tests/real-ai/live.test.ts on his PC.
 //
 // Rows LS-1 and LS-2 hold on any design (one at a time or side by side): nothing lost, nothing twice.
@@ -522,7 +522,7 @@ test('LS-3 (M10): lines he sends during a long job are answered before the job d
   const job = r.fire('job', 'make a web page about the harbour bridge opening #J1');
   await until(() => r.hands.runs.length >= 1, 500);
   const lines: Fired[] = [];
-  for (const t of ['stll checking #L01', 'what is wrong with you #L02', 'i am waiting from last 5 mins #L03']) {
+  for (const t of ['stil on it ? #L01', 'what is going on with you #L02', 'its been 5 mins i am sitting here #L03']) {
     lines.push(r.fire('line', t));
     await sleep(40);
   }

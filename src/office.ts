@@ -2,7 +2,7 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import { constants, inflateRawSync } from 'node:zlib';
 
 /**
- * Word, Excel and PowerPoint files as plain text (his choice of 15 Dec: "any kind of file"). A .docx, .xlsx or .pptx is a zip of XML
+ * Word, Excel and PowerPoint files as plain text (his choice of 15 Dec: files of every kind). A .docx, .xlsx or .pptx is a zip of XML
  * parts, so what is written in it can be read here without a library and without Office: nothing in the file is run (no macro, no
  * formula, no link), pictures in it are counted and not read. What comes out is outside text like any file's, never his words.
  */
@@ -10,7 +10,7 @@ import { constants, inflateRawSync } from 'node:zlib';
 const MB = 1024 * 1024;
 /** One part of the file unpacked, and all parts of one file together. Of a longer part the start is read; one that hides its size is not (a "zip bomb"). */
 const PART_MAX = 12 * MB;
-const ALL_MAX = 24 * MB;
+const ALL_MAX = 48 * MB;
 /** The text given on is cut here, and says so. */
 export const OFFICE_TEXT_MAX = 180_000;
 
@@ -30,7 +30,7 @@ interface Entry {
 /** The parts of a zip by name, read through its list at the end. Undefined when it is no plain zip (locked, zip64, broken). */
 class Zip {
   private left = ALL_MAX;
-  /** A part was longer than PART_MAX: only its start was read. */
+  /** A part was longer than PART_MAX, or came after ALL_MAX: only its start was read, or nothing of it. */
   cut = false;
   private constructor(
     private b: Buffer,
@@ -69,7 +69,10 @@ class Zip {
     const from = e.at + 30 + this.b.readUInt16LE(e.at + 26) + this.b.readUInt16LE(e.at + 28);
     let packed = this.b.subarray(from, from + e.packed);
     const max = Math.min(PART_MAX, this.left);
-    if (max <= 0) throw new Error('unpacks to too much');
+    if (max <= 0) {
+      this.cut = true;
+      return '';
+    }
     if (e.method !== 0 && e.method !== 8) throw new Error('unknown packing');
     const long = e.size > max;
     if (long) {
@@ -136,10 +139,16 @@ function walk(xml: string, on: (tag: Tag | undefined, words: string) => boolean 
   }
 }
 
+const ATTR = new Map<string, RegExp>();
 const attr = (attrs: string, name: string): string | undefined => {
-  const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(attrs);
+  let re = ATTR.get(name);
+  if (!re) ATTR.set(name, (re = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)));
+  const m = re.exec(attrs);
   return m ? unescape(m[1] ?? m[2] ?? '') : undefined;
 };
+
+/** The id that points at another part: "r:id", whatever the program that wrote the file calls its "r". A plain "id" is something else. */
+const partId = (attrs: string): string => attr(attrs, 'r:id') ?? attr(attrs, '\\w+:id') ?? '';
 
 const GOES_ON = '[The file goes on from here. Only this much of it was read.]';
 
@@ -148,6 +157,10 @@ class Page {
   private out: string[] = [];
   private size = 0;
   full = false;
+  constructor(private max = OFFICE_TEXT_MAX) {}
+  get length(): number {
+    return this.size;
+  }
   /** The name of a part, with an empty line above it. */
   title(name: string): void {
     this.add('');
@@ -157,8 +170,9 @@ class Page {
     if (this.full) return;
     // One empty line at most between two others.
     if (line.trim() === '' && (this.out.at(-1) ?? '').trim() === '') return;
-    if (this.size + line.length + 1 > OFFICE_TEXT_MAX) {
-      this.out.push(line.slice(0, Math.max(0, OFFICE_TEXT_MAX - this.size)));
+    if (this.size + line.length + 1 > this.max) {
+      this.out.push(line.slice(0, Math.max(0, this.max - this.size)));
+      this.size = this.max;
       this.goesOn();
       return;
     }
@@ -175,53 +189,208 @@ class Page {
   }
 }
 
+/** Signs that Word keeps as a place in a symbol font instead of a letter: ticks and boxes in forms, degrees, limits. */
+const SIGNS: Record<string, Record<string, string>> = {
+  wingdings: { '6F': '☐', A8: '☐', FD: '☒', FE: '☑', FB: '✗', FC: '✓', E0: '→' },
+  symbol: { B0: '°', B1: '±', A3: '≤', B3: '≥', B4: '×', B9: '≠', AE: '→', B7: '•', '6D': 'µ', '57': 'Ω' },
+};
+const sign = (attrs: string): string => {
+  const font = (attr(attrs, 'w:font') ?? '').toLowerCase();
+  const code = (attr(attrs, 'w:char') ?? '').slice(-2).toUpperCase();
+  // Figures and signs like + have their usual place in the Symbol font.
+  const plain = font === 'symbol' && /^(?:2[0-9A-F]|3[0-9A-F])$/.test(code) ? String.fromCharCode(parseInt(code, 16)) : undefined;
+  return SIGNS[font]?.[code] ?? plain ?? '[sign]';
+};
+
+/** Small raised figures: 10 with a raised 6 is 10^6, never 106. */
+const raised = (words: string): string => (/^[-+\u2212]?\d/.test(words) ? `^${words}` : words);
+
+const isOn = (value: string | undefined): boolean => !/^(?:0|false|off|none|noStrike)$/.test(value ?? '');
+
+/** One paragraph while it is read. */
+interface Para {
+  line: string;
+  bullet: boolean;
+  style?: string;
+  num?: string;
+  level?: number;
+}
+/** What Word puts in front of a paragraph: "4.2 ", "- " or nothing. */
+type Label = (p: Para) => string;
+
 /** The paragraphs and tables of a Word part, or of a PowerPoint slide: both write words in "t" inside paragraphs "p", tables in "tr" and "tc". */
-function flow(xml: string, page: Page): void {
-  let line = '';
+function flow(xml: string, page: Page, label: Label = (p) => (p.bullet ? '- ' : '')): void {
+  let now: Para = { line: '', bullet: false };
+  /** Paragraphs that a text box stands in: the box has paragraphs of its own. */
+  const outer: Para[] = [];
   let words = false;
   let cells: string[] | undefined;
   let cell = '';
+  let wide = 1;
   let depth = 0;
-  let bullet = false;
-  /** Inside a part that is there twice (a text box for older programs) or that was moved away. */
+  /** Inside a part that is there twice (a text box for older programs), that was moved away, or that keeps how something looked before a change. */
   let skip = 0;
   let number = false;
   let hidden = false;
+  let struck = false;
+  let up = false;
   const end = (): void => {
+    const front = label(now);
+    const line = now.line.trim() ? front + now.line : now.line;
     if (depth > 0) cell += (cell && line.trim() ? ' / ' : '') + line.trim();
-    else page.add((bullet && line.trim() ? '- ' : '') + line);
-    line = '';
-    bullet = false;
+    else page.add(line);
+    now = outer.pop() ?? { line: '', bullet: false };
   };
   walk(xml, (tag, text) => {
     if (!tag) {
-      if (words && skip === 0 && !number) line += hidden ? `[hidden: ${unescape(text)}]` : unescape(text);
+      if (words && skip === 0 && !number) {
+        const said = up ? raised(unescape(text)) : unescape(text);
+        now.line += hidden ? `[hidden: ${said}]` : struck && said.trim() ? `[struck out: ${said}]` : said;
+      }
       return !page.full;
     }
-    const { name, open, close } = tag;
-    if (name === 'Fallback' || name === 'moveFrom') skip += open && !close ? 1 : close && !open ? -1 : 0;
+    const { name, open, close, attrs } = tag;
+    if (name === 'Fallback' || name === 'moveFrom' || name === 'rPrChange' || name === 'pPrChange') skip += open && !close ? 1 : close && !open ? -1 : 0;
     // The slide's own number is a field, not something written on it.
-    if (name === 'fld') number = open && !close && attr(tag.attrs, 'type') === 'slidenum';
+    if (name === 'fld') number = open && !close && attr(attrs, 'type') === 'slidenum';
     if (skip > 0) return !page.full;
     if (name === 't') words = open && !close;
-    else if (name === 'r' && open) hidden = false;
-    else if (name === 'vanish' && open) hidden = !/^(?:0|false|off)$/.test(attr(tag.attrs, 'w:val') ?? '');
-    else if (name === 'tab' && open && /^\s*$/.test(tag.attrs)) line += '\t';
-    else if ((name === 'br' || name === 'cr') && open) line += depth > 0 ? ' ' : '\n';
-    else if (name === 'numPr' && open) bullet = true;
-    else if (name === 'p' && close) end();
-    else if (name === 'tbl') depth += open && !close ? 1 : close && !open ? -1 : 0;
+    else if (name === 'r' && open) hidden = struck = up = false;
+    else if (name === 'rPr' && open) {
+      // PowerPoint writes these on the run itself.
+      up = Number(attr(attrs, 'baseline') ?? 0) > 0;
+      struck = attr(attrs, 'strike') !== undefined && isOn(attr(attrs, 'strike'));
+    } else if (name === 'vanish' && open) hidden = isOn(attr(attrs, 'w:val'));
+    else if ((name === 'strike' || name === 'dstrike') && open) struck = isOn(attr(attrs, 'w:val'));
+    else if (name === 'vertAlign' && open) up = attr(attrs, 'w:val') === 'superscript';
+    else if (name === 'noBreakHyphen' && open) now.line += '-';
+    else if (name === 'sym' && open && attr(attrs, 'w:char')) now.line += sign(attrs);
+    else if (name === 'tab' && open && /^\s*$/.test(attrs)) now.line += '\t';
+    else if ((name === 'br' || name === 'cr') && open) now.line += depth > 0 ? ' ' : '\n';
+    // A sum set as a formula: one half is (1)/(2), x with a raised 2 is x^(2).
+    else if (name === 'num' && !(open && close)) now.line += open ? '(' : ')';
+    else if (name === 'den' && !(open && close)) now.line += open ? '/(' : ')';
+    else if (name === 'sup' && !(open && close)) now.line += open ? '^(' : ')';
+    else if (name === 'pStyle' && open) now.style = attr(attrs, 'w:val');
+    else if (name === 'numPr' && open) now.bullet = true;
+    else if (name === 'numId' && open) now.num = attr(attrs, 'w:val');
+    else if (name === 'ilvl' && open) now.level = Number(attr(attrs, 'w:val'));
+    else if (name === 'p') {
+      if (open) {
+        outer.push(now);
+        now = { line: '', bullet: false };
+      }
+      if (close) end();
+    } else if (name === 'tbl') depth += open && !close ? 1 : close && !open ? -1 : 0;
     else if (name === 'tr' && open && !close && depth === 1) cells = [];
+    else if (name === 'gridBefore' && open && depth === 1) cells?.push(...Array<string>(Math.min(60, Number(attr(attrs, 'w:val')) || 0)).fill(''));
+    else if (name === 'gridSpan' && open && depth === 1) wide = Math.min(60, Number(attr(attrs, 'w:val')) || 1);
     else if (name === 'tc' && close && depth === 1) {
-      cells?.push(cell);
+      // A cell over two columns takes the place of two, so what stands after it stays under its heading.
+      cells?.push(cell, ...Array<string>(wide - 1).fill(''));
       cell = '';
+      wide = 1;
     } else if (name === 'tr' && close && depth === 1) {
       page.add((cells ?? []).join(' | '));
       cells = undefined;
     }
     return !page.full;
   });
-  if (line.trim()) end();
+  if (now.line.trim()) end();
+}
+
+interface Level {
+  start: number;
+  format: string;
+  text: string;
+  style?: string;
+}
+const ROMAN: [number, string][] = [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']];
+function counted(n: number, format: string): string {
+  let out = String(n);
+  if (/Letter$/.test(format) && n > 0) out = String.fromCharCode(97 + ((n - 1) % 26)).repeat(Math.min(20, Math.ceil(n / 26)));
+  else if (/Roman$/.test(format) && n > 0 && n < 4000) {
+    out = '';
+    for (const [value, letters] of ROMAN) for (; n >= value; n -= value) out += letters;
+  } else if (format === 'decimalZero') out = out.padStart(2, '0');
+  return format.startsWith('upper') ? out.toUpperCase() : out;
+}
+
+/**
+ * The numbers Word shows in front of headings, clauses and steps. They are not in the text: the file only says which list a paragraph
+ * is in, and Word counts. Without them "what does clause 4.2 say?" has no answer in the file.
+ */
+function numbers(zip: Zip, numbering: string | undefined, styles: string | undefined): Label {
+  const lists = new Map<string, Map<number, Level>>();
+  const nums = new Map<string, { list: string; starts: Map<number, number> }>();
+  const named = new Map<string, { num?: string; level?: number; from?: string }>();
+  if (numbering) {
+    let list = '';
+    let num = '';
+    let at = 0;
+    walk(zip.read(numbering), ({ name, open, attrs } = { name: '', open: false, close: false, attrs: '' }) => {
+      if (!open) {
+        if (name === 'abstractNum') list = '';
+        return;
+      }
+      const val = attr(attrs, 'w:val');
+      const level = lists.get(list)?.get(at);
+      if (name === 'abstractNum') lists.set((list = attr(attrs, 'w:abstractNumId') ?? ''), new Map());
+      else if (name === 'num') nums.set((num = attr(attrs, 'w:numId') ?? ''), { list: '', starts: new Map() });
+      else if (name === 'abstractNumId' && nums.has(num)) nums.get(num)!.list = val ?? '';
+      else if (name === 'lvl' || name === 'lvlOverride') {
+        at = Number(attr(attrs, 'w:ilvl'));
+        if (name === 'lvl' && list) lists.get(list)?.set(at, { start: 1, format: 'decimal', text: '' });
+      } else if (name === 'startOverride') nums.get(num)?.starts.set(at, Number(val));
+      else if (!list || !level) return;
+      else if (name === 'start') level.start = Number(val);
+      else if (name === 'numFmt') level.format = val ?? 'decimal';
+      else if (name === 'lvlText') level.text = val ?? '';
+      else if (name === 'pStyle') level.style = val;
+    });
+  }
+  if (styles && lists.size > 0) {
+    let style: { num?: string; level?: number; from?: string } = {};
+    walk(zip.read(styles), (tag) => {
+      if (!tag?.open) return;
+      if (tag.name === 'style') named.set(attr(tag.attrs, 'w:styleId') ?? '', (style = {}));
+      else if (tag.name === 'basedOn') style.from = attr(tag.attrs, 'w:val');
+      else if (tag.name === 'numId') style.num = attr(tag.attrs, 'w:val');
+      else if (tag.name === 'ilvl') style.level = Number(attr(tag.attrs, 'w:val'));
+    });
+  }
+  const counts = new Map<string, number[]>();
+  const begun = new Set<string>();
+  return (p) => {
+    let { num, level } = p;
+    // The style may name the list, or the style it is based on.
+    for (let s = p.style, n = 0; s !== undefined && num === undefined && n < 20; n++) {
+      const style = named.get(s);
+      num = style?.num;
+      if (num !== undefined) level ??= style?.level ?? [...(lists.get(nums.get(num)?.list ?? '') ?? [])].find(([, l]) => l.style === p.style)?.[0];
+      s = style?.from;
+    }
+    if (num === undefined || num === '0') return '';
+    const at = level ?? 0;
+    const list = nums.get(num);
+    const levels = lists.get(list?.list ?? '');
+    const own = levels?.get(at);
+    if (!list || !levels || !own) return '- ';
+    const count = counts.get(list.list) ?? [];
+    counts.set(list.list, count);
+    const again = list.starts.get(at);
+    if (again !== undefined && !begun.has(`${num} ${at}`)) count[at] = again;
+    else count[at] = count[at] === undefined ? own.start : count[at] + 1;
+    begun.add(`${num} ${at}`);
+    count.length = at + 1;
+    if (own.format === 'bullet') return '- ';
+    if (own.format === 'none') return '';
+    const front = own.text.replace(/%(\d)/g, (_, d: string) => {
+      const l = Number(d) - 1;
+      return counted((count[l] ??= levels.get(l)?.start ?? 1), levels.get(l)?.format ?? 'decimal');
+    });
+    return front.trim() ? `${front.trim()} ` : '';
+  };
 }
 
 /** rId to part name, from the ".rels" part beside `part`. */
@@ -244,8 +413,9 @@ function rels(zip: Zip, part: string): Map<string, { target: string; type: strin
 }
 
 function word(zip: Zip, main: string, page: Page): void {
-  flow(zip.read(main), page);
   const more = [...rels(zip, main).values()];
+  const other = (type: string): string | undefined => more.find((r) => r.type.endsWith(`/${type}`))?.target;
+  flow(zip.read(main), page, numbers(zip, other('numbering'), other('styles')));
   for (const [type, title] of [['header', 'Header'], ['footer', 'Footer'], ['footnotes', 'Footnotes'], ['endnotes', 'Endnotes'], ['comments', 'Comments']] as const) {
     const seen = new Set<string>();
     for (const r of more) {
@@ -264,7 +434,7 @@ function slides(zip: Zip, main: string, page: Page): void {
   let n = 0;
   walk(zip.read(main), (tag) => {
     if (tag?.name !== 'sldId' || !tag.open) return !page.full;
-    const part = parts.get(attr(tag.attrs, 'r:id') ?? '')?.target;
+    const part = parts.get(partId(tag.attrs))?.target;
     if (!part) return;
     const xml = zip.read(part);
     n++;
@@ -289,7 +459,8 @@ function slides(zip: Zip, main: string, page: Page): void {
   });
 }
 
-type Look = 'date' | 'time' | 'hours' | 'percent' | undefined;
+/** A number is how many figures are always shown: format 00000 shows 123 as 00123. */
+type Look = 'date' | 'time' | 'hours' | 'percent' | number | undefined;
 /** What kind of number a cell's format shows: a date is kept in Excel as a count of days. */
 function looks(zip: Zip, part: string | undefined): Look[] {
   const own = new Map<number, string>();
@@ -304,7 +475,8 @@ function looks(zip: Zip, part: string | undefined): Look[] {
       const id = Number(attr(tag.attrs, 'numFmtId') ?? 0);
       const code = (own.get(id) ?? '').replace(/"[^"]*"|\\.|\[(?!h|m|s)[^\]]*\]/gi, '');
       const built: Look = (id >= 14 && id <= 17) || id === 22 ? 'date' : id === 46 ? 'hours' : (id >= 18 && id <= 21) || id === 45 || id === 47 ? 'time' : id === 9 || id === 10 ? 'percent' : undefined;
-      out.push(built ?? (/%/.test(code) ? 'percent' : /\[(?:h+|m+|s+)\]/i.test(code) ? 'hours' : /[yd]|mmm/i.test(code) ? 'date' : /[hs]/i.test(code) ? 'time' : undefined));
+      const zeros = /^0{2,30}$/.test(code) ? code.length : undefined;
+      out.push(built ?? zeros ?? (/%/.test(code) ? 'percent' : /\[(?:h+|m+|s+)\]/i.test(code) ? 'hours' : /[yd]|mmm/i.test(code) ? 'date' : /[hs]/i.test(code) ? 'time' : undefined));
     }
   });
   return out;
@@ -328,9 +500,13 @@ function shown(raw: string, look: Look, from1904: boolean): string {
     if (look === 'time' && n < 1) return clock;
     return n % 1 === 0 ? iso.slice(0, 10) : `${iso.slice(0, 10)} ${clock}`;
   }
-  // 0.1 + 0.2 is kept as 0.30000000000000004; a person sees 0.3.
-  return Number.isInteger(n) ? raw : String(Number(n.toPrecision(12)));
+  if (typeof look === 'number' && Number.isInteger(n) && n >= 0) return raw.padStart(look, '0');
+  // 0.1 + 0.2 is kept as 0.30000000000000004; a person sees 0.3. Excel itself keeps 15 figures.
+  return Number.isInteger(n) ? raw : String(Number(n.toPrecision(15)));
 }
+
+/** 3 is column C. */
+const letter = (n: number): string => (n > 0 ? letter(Math.floor((n - 1) / 26)) + String.fromCharCode(65 + ((n - 1) % 26)) : '');
 
 function sheets(zip: Zip, main: string, page: Page): void {
   const parts = rels(zip, main);
@@ -341,8 +517,11 @@ function sheets(zip: Zip, main: string, page: Page): void {
     let now = '';
     let words = false;
     let hint = false;
+    let up = false;
     walk(zip.read(shared), (tag, text) => {
-      if (!tag) return void (words && !hint && (now += unescape(text)));
+      if (!tag) return void (words && !hint && (now += up ? raised(unescape(text)) : unescape(text)));
+      if (tag.name === 'r' && tag.open) up = false;
+      else if (tag.name === 'vertAlign' && tag.open) up = attr(tag.attrs, 'val') === 'superscript';
       if (tag.name === 't') words = tag.open && !tag.close;
       // Reading help over Japanese words is not part of the words.
       else if (tag.name === 'rPh') hint = tag.open && !tag.close;
@@ -355,12 +534,25 @@ function sheets(zip: Zip, main: string, page: Page): void {
   const look = looks(zip, other('styles'));
   const book = zip.read(main);
   const from1904 = /<(?:\w+:)?workbookPr\b[^>]*\bdate1904="(?:1|true)"/.test(book);
+  const all: { part: string; name: string; hidden: boolean }[] = [];
   walk(book, (tag) => {
-    if (tag?.name !== 'sheet' || !tag.open) return !page.full;
-    const part = parts.get(attr(tag.attrs, 'r:id') ?? '')?.target;
-    if (!part) return;
-    const hidden = /hidden/i.test(attr(tag.attrs, 'state') ?? '');
-    page.title(`Sheet "${attr(tag.attrs, 'name') ?? ''}"${hidden ? ', hidden' : ''}; each line: row number, then its cells`);
+    const part = tag?.name === 'sheet' && tag.open ? parts.get(partId(tag.attrs))?.target : undefined;
+    if (part) all.push({ part, name: attr(tag!.attrs, 'name') ?? '', hidden: /hidden/i.test(attr(tag!.attrs, 'state') ?? '') });
+  });
+  let size = 0;
+  all.forEach(({ part, name, hidden }, i) => {
+    // Each sheet has its share of the room: a long log on the first sheet must not push out the summary on the second.
+    const own = new Page(Math.floor((OFFICE_TEXT_MAX - size) / (all.length - i)));
+    zip.cut = false;
+    sheet(part, own);
+    if (zip.cut) own.goesOn();
+    size += own.length;
+    page.title(`Sheet "${name}"${hidden ? ', hidden' : ''}; each line: row number, then its cells`);
+    page.add(own.text() || '(nothing is written in its cells)');
+  });
+  zip.cut = false;
+
+  function sheet(part: string, page: Page): void {
     let row = '';
     let hiddenRow = false;
     let far = '';
@@ -373,6 +565,10 @@ function sheets(zip: Zip, main: string, page: Page): void {
     let sum = false;
     walk(zip.read(part), (t, text) => {
       if (!t) return void (words ? (value += unescape(text)) : sum && (formula += unescape(text)));
+      if (t.name === 'col' && t.open && /^(?:1|true)$/.test(attr(t.attrs, 'hidden') ?? '')) {
+        const [from, to] = [letter(Number(attr(t.attrs, 'min'))), letter(Number(attr(t.attrs, 'max')))];
+        page.add(`(hidden in Excel: column${from === to ? ` ${from}` : `s ${from} to ${to}`})`);
+      }
       if (t.name === 'row' && t.open) {
         row = attr(t.attrs, 'r') ?? String(Number(row || 0) + 1);
         cells = [];
@@ -393,15 +589,20 @@ function sheets(zip: Zip, main: string, page: Page): void {
       if (t.name === 'v' || t.name === 't') words = t.open && !t.close;
       if (t.name === 'f') sum = t.open && !t.close;
       if (t.name === 'c' && t.close) {
-        const v = type === 's' ? (strings[Number(value)] ?? '') : type === 'b' ? (value === '1' ? 'TRUE' : 'FALSE') : type === 'n' ? shown(value, look[style], from1904) : value;
+        const v = type === 's' ? (strings[Number(value)] ?? '[words not read]') : type === 'b' ? (value === '1' ? 'TRUE' : 'FALSE') : type === 'n' ? shown(value, look[style], from1904) : value;
         // A sum that no program has worked out yet has no value in the file: he sees the formula.
         const said = (v === '' && formula ? `=${formula}` : v).split('\n').map((l) => l.trim()).filter(Boolean).join(' / ');
         cells.push(said && far + said);
       }
       return !page.full;
     });
-    return !page.full;
-  });
+    for (const r of rels(zip, part).values()) {
+      if (!r.type.endsWith('/drawing')) continue;
+      const boxes = new Page();
+      flow(zip.read(r.target), boxes);
+      if (boxes.text()) page.add(`Text boxes on this sheet:\n${boxes.text()}`);
+    }
+  }
 }
 
 /** What is in the file and was not read, by name: without this line the model could say it isn't there. */
@@ -415,6 +616,7 @@ function notRead(kind: OfficeKind, parts: string[]): string {
     many(count(/\/diagrams\/data\d*\.xml$/i), 'SmartArt drawing'),
     // A chart keeps its numbers in a workbook of its own; that is no file he put in.
     many(Math.max(0, count(/\/embeddings\/[^/]+$/i) - charts), 'file inside it'),
+    many(count(/\.(?:mht|mhtml)$|\/afchunk[^/]*$/i), 'part in another format'),
     kind !== 'Word' && count(/\/(?:threaded)?comments?(?:\d*\.xml$|\/)/i) > 0 ? (kind === 'Excel' ? 'the comments on cells' : 'the comments on slides') : '',
   ].filter(Boolean);
   return left.length > 0 ? `[Not read in this file: ${left.join(', ')}.]` : '';

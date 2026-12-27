@@ -321,7 +321,7 @@ test('law 6: what the agent remembers about the owner is left out of a turn that
 
 test('commands: the @botname form works, and text that merely starts with a slash is chat', async () => {
   const s = await paired();
-  assert.equal(await s.say('/help@vikas_test_bot'), TEXT.help);
+  assert.equal(await s.say('/help@jigri_test_bot'), TEXT.help);
   assert.equal(await s.say('/REMINDERS@some_bot'), 'No reminders pending.');
   assert.equal(s.brain.calls.length, 0);
   assert.equal(await s.say('/ what is this'), 'echo: / what is this');
