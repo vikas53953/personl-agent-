@@ -1,7 +1,7 @@
 // Does a later look find a story that came out in the last hours, and does it stay silent about older ones?
 // Real web, real reader, real judge, the real watcher: only its start is set two hours back, as if he had asked then, so no hour has to be waited for.
 // For each subject the bare search words are looked up once too, to see what the look before this repair brought back.
-// Run: node dist/tests/traps/fresh-look-probe.js   (AGENT_MODEL sets the model). Passed: at least one story told, and each told one is from after the start by the page he is sent (open it).
+// Run: node dist/tests/traps/fresh-look-probe.js   (AGENT_MODEL sets the model). Passed: the state told, at least one story told, and each told one is from after the start by the page he is sent (open it).
 import { AgentBrain } from '../../src/agent/agent-brain.js';
 import { ClaudeCodeReader } from '../../src/agent/reader.js';
 import { Store } from '../../src/store.js';
@@ -13,9 +13,11 @@ const tz = process.env.AGENT_TIMEZONE?.trim() || 'Asia/Kolkata';
 const model = process.env.AGENT_MODEL?.trim() || undefined;
 const BACK_MS = 2 * 3_600_000;
 const created = new Date(Date.now() - BACK_MS);
-const subjects = [
+const subjects: { look: string; tellIf: string; state?: boolean }[] = [
   { look: 'bitcoin news', tellIf: 'A new bitcoin news story is out that was not there before' },
   { look: 'india top news', tellIf: 'A new top news story about India is out that was not there at the last check' },
+  // A state, already true: the words for later looks reach these watchers too, and it has to be told.
+  { look: 'bitcoin price now', tellIf: 'Bitcoin is above 20,000 dollars', state: true },
 ];
 
 const web = new ClaudeCodeReader(model, undefined, false, tz);
@@ -29,6 +31,7 @@ const reader: WebReader = {
   },
 };
 let told = 0;
+let state = false;
 try {
   console.log(`As if asked on ${formatWhen(created, tz)}. Now ${formatWhen(new Date(), tz)}.`);
   for (const s of subjects) {
@@ -45,12 +48,13 @@ try {
     const until = Date.now() + 300_000;
     while (Date.now() < until && store.getWatcher(id)?.lastTried === undefined) await new Promise((r) => setTimeout(r, 1000));
     await w.tick(new Date(), send);
-    if (sent.length > 0) told++;
+    if (sent.length > 0 && s.state) state = true;
+    else if (sent.length > 0) told++;
     console.log(`${sent.length > 0 ? `TOLD:\n${sent.join('\n')}` : 'SILENT'}\nWatcher now: ${JSON.stringify(store.getWatcher(id))}`);
   }
 } finally {
   brain.close();
   web.close();
 }
-console.log(`\n${told} of ${subjects.length} told a story. Open each page it was sent with: the story has to be from after ${formatWhen(created, tz)}.`);
-process.exitCode = told > 0 ? 0 : 1;
+console.log(`\n${told} of ${subjects.filter((s) => !s.state).length} told a story; the state was ${state ? 'told' : 'NOT told'}. Open each page it was sent with: the story has to be from after ${formatWhen(created, tz)}.`);
+process.exitCode = told > 0 && state ? 0 : 1;
