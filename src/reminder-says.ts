@@ -265,6 +265,10 @@ export class ReminderNews {
   wasSet(r: Told, id: number, line: string): void {
     this.set.push({ ...r, id, line });
   }
+  /** One not told yet that goes on repeating as the one it stands for. */
+  repeats(id: number, r: Told, line: string): void {
+    this.set = this.set.map((x) => (x.id === id ? { ...x, at: r.at, repeat: r.repeat, line } : x));
+  }
   wasCancelled(r: Told, line: string): void {
     this.gone.push({ ...r, line });
   }

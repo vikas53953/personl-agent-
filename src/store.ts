@@ -762,6 +762,11 @@ export class Store {
     this.db.prepare('UPDATE jobs SET due_at = ? WHERE id = ?').run(dueAt.toISOString(), id);
   }
 
+  /** A moved reminder goes on repeating as the old one did. */
+  setRepeat(id: number, repeat: Repeat, dueAt: Date): void {
+    this.db.prepare('UPDATE jobs SET repeat = ?, due_at = ? WHERE id = ?').run(repeat, dueAt.toISOString(), id);
+  }
+
   deleteJob(id: number): void {
     this.db.prepare('DELETE FROM jobs WHERE id = ?').run(id);
   }

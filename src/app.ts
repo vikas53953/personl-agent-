@@ -1,7 +1,7 @@
 import type { Extra } from './extras.js';
 import { RunState } from './hands/run-state.js';
 import type { Attachment, Brain, BrainReply, Channel, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, OutboundMessage, WebReader } from './types.js';
-import type { Fact, Store, Watcher } from './store.js';
+import type { Fact, Repeat, Store, Watcher } from './store.js';
 import { Gate } from './gate.js';
 import { SEEN, TYPING_EVERY_MS, leadReaction, leadSettled, strayLead, askAgain, wordsOf, asksForWords, tuckEmoji, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
@@ -13,7 +13,7 @@ import { MOST_SOURCES, guardLinks, guardRawReply, onlySourced, readerLinks, sour
 import { waitNote } from './job-notes.js';
 import { aboutKey, ReminderTaps } from './reminder-taps.js';
 import { Choices, SOMETHING_ELSE } from './choices.js';
-import { addAll, asksForListInScript, asksForReminderList, confirmation, extractReminders, listText, settingsNote, briefText, NOTE_MAX, sameDue, sameThing, type ReminderRequest } from './reminders.js';
+import { addAll, isWeekend, asksForListInScript, asksForReminderList, confirmation, extractReminders, listText, settingsNote, briefText, NOTE_MAX, nextDue, sameDue, sameThing, type ReminderRequest } from './reminders.js';
 import { asksToKeep, awayCountNote, ERASED_KV, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS } from './memory.js';
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
@@ -2611,6 +2611,7 @@ export class App implements JigriParts {
 
     /** M12: his message asks for another change that has not happened yet (the other half of a move, the second of two): it is told together. */
     const halfDone = (): boolean => {
+      if (state.moving) return true;
       // Without the CANCEL lines (src/app.ts OWN_CHANGES) the check cannot say whether an old one is still to go.
       if (checkSaid === undefined || (shownJobs.length > 0 && (!this.earlyCheck || m.viaTap === true || media !== undefined))) return true;
       if (checked === undefined && /\[\[REMIND\b/.test(checkSaid)) return true;
@@ -2649,6 +2650,20 @@ export class App implements JigriParts {
     const afterNews = (what: string): string => {
       const left = news!.rest.length > 0 ? `Your reply answers only the rest of his message: ${news!.rest.join('; ')}.` : 'If his message holds nothing else, your reply has no words.';
       return `${news!.told.length > 0 && !news!.waiting ? `Done, and the app has just texted him: ${JSON.stringify(news!.told.at(-1))}` : `Done: ${what}. The app texts him that itself, in one line`}. Never say it again in any form, no time, no day, no "done". ${left}`;
+    };
+    /** A reminder of this run goes on repeating as the one it stands for: in the store, and in every line that tells of it. */
+    const keepRepeat = async (id: number, repeat: Repeat): Promise<void> => {
+      const i = own.ids.indexOf(id);
+      const r = own.set[i];
+      if (!r) return;
+      const line = confirmation(r, this.tz);
+      // A weekday one never falls on a weekend.
+      const now: ReminderRequest = { ...r, repeat, at: repeat === 'weekdays' && isWeekend(r.at, this.tz) ? nextDue(r.at, repeat, this.tz, this.now()) : r.at };
+      this.store.setRepeat(id, repeat, now.at);
+      own.set[i] = now;
+      const said = confirmation(now, this.tz);
+      for (const lines of [own.lines, (await checked) ?? []]) if (lines.includes(line)) lines[lines.indexOf(line)] = said;
+      news?.repeats(id, now, said);
     };
     /** One reminder, memory change or follow-up, as the line the app's own checks already read. */
     const act = async (kind: 'REMIND' | 'REMEMBER' | 'FORGET', json: object, noCard = false): Promise<string> => {
@@ -2946,7 +2961,7 @@ export class App implements JigriParts {
         throw e;
       }
     };
-    const tools: ToolRun = { jigri: this, state, m, epoch, t, job, fwd, media, ownerText, appsRead, webTexts, searched, own, watchCards, watchStarted, watchesUsed, watchAsked, errandCards, news, shownFacts, diaryBefore, shownJobs, shownWatchers, shownTraps, trapsDone, stopped, history, meant, hisLines, others, shownErrand, checkable, tellNews, afterNews, cancelledOne, act, noLeak, lookupGate, wordless, ownYes, afterOutside, hisWords, askAlone, earlyLines, ownAsks, ownSays, ownSkill, tooLate, stillTyping, lineFor, tap, handOver };
+    const tools: ToolRun = { jigri: this, state, m, epoch, t, job, fwd, media, ownerText, appsRead, webTexts, searched, own, watchCards, watchStarted, watchesUsed, watchAsked, errandCards, news, shownFacts, diaryBefore, shownJobs, shownWatchers, shownTraps, trapsDone, stopped, history, meant, hisLines, others, shownErrand, checkable, tellNews, afterNews, cancelledOne, act, keepRepeat, noLeak, lookupGate, wordless, ownYes, afterOutside, hisWords, askAlone, earlyLines, ownAsks, ownSays, ownSkill, tooLate, stillTyping, lineFor, tap, handOver };
     const call = async (name: string, a: Record<string, unknown>): Promise<string> => {
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       const tool = TOOLS.get(name);
