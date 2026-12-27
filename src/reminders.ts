@@ -47,6 +47,20 @@ const SPAN_SLACK_MS = 150_000;
 
 const SMALL_WORDS = /^(?:this|that|these|those|from|with|about|have|will|your|mine|than|then|when|also|wala|wali|photo|picture|thing|remind|reminder|yaad)$/;
 
+/** Words that say nothing of what a reminder is about. */
+const FILLERS = /^(?:a|an|the|to|for|of|at|on|in|and|or|my|me|i|it|his|her|him|them|go|do|get|ka|ki|ke|ko|hai|karna|karo|wala|wali|remind|reminder|yaad|please)$/;
+
+/**
+ * Is one reminder's text the other said shorter ("gym", "go to the gym")? Stricter than sameThing: "call the dentist" is not
+ * "call the CA". On this a move drops the old one, so a doubt is a no.
+ */
+export function sameErrand(a: string, b: string): boolean {
+  const words = (t: string): Set<string> => new Set((t.toLowerCase().match(/[\p{L}\p{M}\d]+/gu) ?? []).filter((w) => !FILLERS.test(w)));
+  const [x, y] = [words(a), words(b)];
+  const within = (p: Set<string>, q: Set<string>): boolean => p.size > 0 && [...p].every((w) => q.has(w));
+  return a.trim().toLowerCase() === b.trim().toLowerCase() || within(x, y) || within(y, x);
+}
+
 /** Do two reminders' words speak of the same thing: the same text, or one word of four letters or more in both. */
 export function sameThing(a: string, b: string): boolean {
   const words = (t: string): string[] => (t.toLowerCase().match(/[\p{L}\p{M}\d]{4,}/gu) ?? []).filter((w) => !SMALL_WORDS.test(w));
@@ -96,7 +110,7 @@ function parseOne(json: string, tz: string, now: Date, asked: Date): ReminderReq
   return { at, repeat, text, urgent: o.urgent === true };
 }
 
-function isWeekend(date: Date, tz: string): boolean {
+export function isWeekend(date: Date, tz: string): boolean {
   const dow = wall(date, tz).dow;
   return dow === 0 || dow === 6;
 }
