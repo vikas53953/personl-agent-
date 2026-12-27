@@ -4684,7 +4684,7 @@ export class App {
     withMemory = true,
     attachments?: Attachment[],
     history?: ChatTurn[],
-    /** Hands: a check made beside the answer. When it fails nothing is said: the answer itself is on its way. */
+    /** Hands: a check made beside the answer. When it fails nothing is said: the answer itself is on its way. Without his notes it is one question of the app's, answered to the app alone. */
     quiet = false,
     /** Hands: ends the call when the run it was asked for is over. Nothing is said, logged or tried again then. */
     signal?: AbortSignal,
@@ -4703,7 +4703,7 @@ export class App {
     };
 
     const said = history ?? this.store.recentMessages(HISTORY_TURNS);
-    if (quiet) return this.askBeside(epoch, (own) => this.brain.reply(said, { note, signal: own, ...(attachments ? { attachments } : {}) }), signal);
+    if (quiet) return this.askBeside(epoch, (own) => this.brain.reply(said, { note, signal: own, ...(withMemory ? {} : { check: true }), ...(attachments ? { attachments } : {}) }), signal);
 
     for (let attempt = 1; attempt <= 2; attempt++) {
       if (signal?.aborted) return undefined; // nobody waits for this answer any more: no model call is started

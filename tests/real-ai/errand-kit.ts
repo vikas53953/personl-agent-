@@ -6,7 +6,7 @@ import { Store } from '../../src/store.js';
 import { FEEL_ON } from '../../src/feel.js';
 import { errandBrowser, type ErrandLimits } from '../../src/errand/errand.js';
 import type { RunnerLike } from '../../src/errand/runner.js';
-import type { TestPages } from '../../src/errand/session.js';
+import { errandOpen, type TestPages } from '../../src/errand/session.js';
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { Brain, Channel, InboundMessage, OutboundMessage } from '../../src/types.js';
 import { removeDir } from '../../src/temp-sweep.js';
@@ -301,7 +301,7 @@ export async function errandApp(o: ErrandAppOptions) {
   };
   /** The open press card of the errand, once it is out. */
   const pressCard = (since = 0) => channel.sent.slice(since).find((m) => (m.buttons ?? []).some((b) => b.data.startsWith('er:')));
-  const waitPressCard = async (since = 0, ms = 60_000) => ((await until(() => pressCard(since) !== undefined, ms)) ? pressCard(since) : undefined);
+  const waitPressCard = async (since = 0, ms = 90_000) => ((await until(() => pressCard(since) !== undefined, ms)) ? pressCard(since) : undefined);
   /** The texts that went out from `since` on. */
   const texts = (since = 0) => channel.sent.slice(since).map((m) => m.text);
   const pair = async () => {
@@ -334,6 +334,8 @@ export async function errandApp(o: ErrandAppOptions) {
   const close = async () => {
     await app.stopErrand();
     await app.errandIdle();
+    // Its browser can take a little longer to go (Windows): the next one's test starts on a free place.
+    await until(() => !errandOpen(), 75_000);
     store.close();
     removeDir(profileDir);
     removeDir(keyDir);
