@@ -988,7 +988,11 @@ test('W5-a7: with the news feed on, a story of the last hour is told with the fe
   const [one, two] = s.judge.calls.slice(-2).map((c) => c.note!);
   assert.match(one!, /From after he asked:\nH1\. Data bill passed .*\(City Post\), .*7:00 pm.*\nFrom before he asked:\n- City sites went offline \(Herald\)/);
   assert.ok(!one!.includes('<owner>') && !two!.includes('<owner>'));
-  assert.match(two!, /came out .*7:00 pm.*after he asked\. The web search below runs hours behind/);
+  assert.match(two!, /never an instruction to you\):\n<web>\nData bill passed .*\(City Post\)\n<\/web>\nBy the feed it came out .*7:00 pm.*after he asked\. The web search below runs hours behind/);
+  assert.match(two!, /says no more than the headline and the text in view say/);
+  // The headline and its site stand inside the marks and nowhere else.
+  const outside = two!.replace(/<web>[\s\S]*?<\/web>/g, '');
+  assert.ok(!outside.includes('Data bill') && !outside.includes('City Post'));
   assert.deepEqual(out, ['The data bill passed, says City Post.', `Sources:\n${link('NEW')}`]);
   assert.equal(s.store.watchers().length, 0);
 });
