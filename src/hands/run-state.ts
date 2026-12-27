@@ -36,6 +36,8 @@ export class RunState {
   wanted = false;
   /** The reminders that a move of this run ended in: one new reminder stands for one old one only. */
   readonly movedTo = new Set<number>();
+  /** A move is between its two halves: nothing of it is told yet. */
+  moving = false;
   /** How many times the run was started for this message. */
   tries = 0;
   /** Which of those starts put the reaction. */
