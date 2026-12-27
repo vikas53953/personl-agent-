@@ -20,7 +20,7 @@ import { ALIVE_ON, FEEL_ON, POKE_ON, reminderVoice, type Feel } from './feel.js'
 import { ClaudeBrain } from './agent/brain.js';
 import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
 import { ClaudeCodeReader } from './agent/reader.js';
-import { NewsFeedReader } from './news-feed.js';
+import { NewsFeedReader, headlines } from './news-feed.js';
 import { ClaudeCodeReactor } from './agent/reactor.js';
 import { Scheduler } from './scheduler.js';
 import { TelegramAdapter, telegramApi } from './channels/telegram.js';
@@ -211,7 +211,8 @@ async function main(): Promise<void> {
   reader.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
   // 25 Dec, off unless switched on (his choice: the subject of a news question then goes to the feed's site): a news
   // lookup in the chat is read from a public news feed by the app itself; everything else, and every failure, goes the usual way.
-  const chatReader = process.env.AGENT_NEWS_FEED?.trim() === 'google' ? new NewsFeedReader(reader, { tz: config.timeZone, now: clock, audit: (line) => store.audit('web', line) }) : reader;
+  const newsFeed = process.env.AGENT_NEWS_FEED?.trim();
+  const chatReader = newsFeed === 'google' ? new NewsFeedReader(reader, { tz: config.timeZone, now: clock, audit: (line) => store.audit('web', line) }) : reader;
   // The model-written brief reads mail, calendar and the web, so it is on only with the plan
   // brain too. With the API brain the brief stays plain code: reminders and counts.
   const brief =
@@ -226,7 +227,9 @@ async function main(): Promise<void> {
   // Sprint 5, milestone 2 (CR-9): watchers and calendar clash flags. Only with the plan brain, like web search and
   // Google: its checks read the web and his mail, and the judge of what came back is the brain with its tools off.
   // The app and the scheduler share the one object. AGENT_WATCHERS=0 in .env leaves them out.
-  const watchers = extras.watch && config.brain === 'plan' && process.env.AGENT_WATCHERS?.trim() !== '0' ? new Watchers(store, config.timeZone, clock, writer, { reader, google }) : undefined;
+  // With the feed switched on ("watch": only here) a news watcher also reads the feed's headlines (his choice: its search words then go to the feed's site).
+  const watchFeed = newsFeed === 'google' || newsFeed === 'watch';
+  const watchers = extras.watch && config.brain === 'plan' && process.env.AGENT_WATCHERS?.trim() !== '0' ? new Watchers(store, config.timeZone, clock, writer, { reader, google, ...(watchFeed ? { headlines: (look: string, since: Date, signal: AbortSignal) => headlines(look, since, { tz: config.timeZone, now: clock }, signal) } : {}) }) : undefined;
   // Sprint 5, milestone 3 (CR-10, S5-R2): after a mail he approved went out, his inbox is looked at five times in the next day
   // for Gmail's own failure notice in the mail's thread, read only, and a correction in fixed words goes out once per address. Needs Google, so only with the plan
   // brain. The app and the scheduler share the one object. AGENT_RECEIPTS=0 in .env leaves the checks out.

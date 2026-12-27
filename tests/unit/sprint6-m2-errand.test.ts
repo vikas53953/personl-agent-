@@ -35,7 +35,7 @@ const WAIT_MS = 90_000;
 /** Chat 230, 27 Dec: what the brain is told so that its reply does not steer him towards a button. */
 const NO_STEER = /name no button, and say nothing about how often he asked for this or what he tapped before\./;
 /** Less than the minute after which the app gives up on a browser that cannot be ended: one that never goes still fails here. */
-const GONE_WAIT_MS = 45_000;
+const GONE_WAIT_MS = process.platform === 'win32' ? 45_000 : 8_000;
 /** The errand's browser is gone. An errand can be over for him first: on Windows its processes are ended by a program of its own. Never passes with it still open. */
 const browserGone = async (): Promise<void> => assert.ok(await until(() => !errandOpen(), GONE_WAIT_MS), 'the browser is still open');
 

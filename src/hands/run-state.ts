@@ -20,6 +20,8 @@ export class RunState {
   recalledBesideOutside = false;
   /** What the last web search found. */
   webText: string | undefined;
+  /** The pages of the live prices he asked the source of: the app shows them under the answer. */
+  pricePages: string[] = [];
   /** Watchers started, or being asked about, through the full check. The early lines don't know of those, so they are not used beside them. */
   watchFull = 0;
   /** A mail or event to go on a card for his Approve. */

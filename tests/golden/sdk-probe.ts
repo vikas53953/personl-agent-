@@ -136,18 +136,6 @@ if (standIn) {
   await found('a call to a tool that is not there', 'LOST: what is in the news?', LOST_CALL);
   await found('a brain with all its tools', 'hello', 'taken: ok');
   await found('a process without tools', 'hello', NO_TOOLS, true);
-
-  // Style D: its own words, and the line that names the language of his newest message, reach the model.
-  const had = process.env.AGENT_STYLE;
-  process.env.AGENT_STYLE = 'd';
-  const d = new Brain('claude-opus-5-5', 'low', undefined, false);
-  if (had === undefined) delete process.env.AGENT_STYLE;
-  else process.env.AGENT_STYLE = had;
-  await d.run([{ role: 'user', text: 'policy kaise match hoti hai' }, { role: 'user', text: 'and in check point, same thing?' }], { call: async () => 'ok' });
-  d.close();
-  const seen = asked.map((a) => JSON.stringify(a)).find((a) => a.includes('in check point, same thing?')) ?? '';
-  const [words, language] = [seen.includes('How the two of you talk'), seen.includes('His newest message is in English')];
-  console.log(`${way} | style D: ${words && language ? 'ok' : 'WRONG'} (its words ${words ? 'there' : 'missing'}, the language line ${language ? 'there' : 'missing'})`);
   await allGone(10_000);
 }
 process.exit(0);

@@ -10,7 +10,6 @@ import { findClaude } from './find-claude.js';
 import { ClaudeProc, resultOf, whyFailed, spareCounts, type Spawn, type Stall } from './claude-proc.js';
 import { escapeTags, mediaBlocks } from './claude-code-brain.js';
 import { agentPrompt, chatStyle } from './agent-prompt.js';
-import { languageLine } from './message-language.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
 import { cliArgs, sdkOn, sdkSpawn, type ClaudeOptions } from './claude-options.js';
 import { HANDS_SERVER, allowedToolNames, handTools, type HandTool } from './hands-tools.js';
@@ -24,7 +23,14 @@ const DEEP_TIMEOUT_MS = 420_000;
 /** Read when a brain is made, not when this file loads: the settings file is read after the imports. */
 const hardEffort = (): string => process.env.AGENT_EFFORT_HARD?.trim() || 'high';
 /** A model that has not started by then is asked afresh, once: "15% of 800" waited 170.8 s for its start (chat 154, 25 Dec). Usual on his PC: 1 to 5 s after the first line. */
-const STALL: Stall = { lineMs: 45_000, modelMs: 25_000 };
+/** 35 s for the first line: one that came after 23.1 s was good (run 40), and a cold start in its place can take as long again. */
+const STALL: Stall = { lineMs: 35_000, modelMs: 25_000 };
+/**
+ * A process that says nothing at all (run 40, "good night": 45 s of silence, 73.3 s in all) is given up sooner when another lane has one
+ * past its slow start: that one takes the message over in a second or two. Without one the next is started cold, so it is waited for longer.
+ */
+const STALL_OTHER_READY: Stall = { ...STALL, lineMs: 12_000 };
+const READY_AGE_MS = 10_000;
 const TEXT_TIMEOUT_MS = 90_000;
 /** How many steps (a tool call and its result is one) the brain may take for one message. */
 export const MAX_STEPS = 14;
@@ -421,7 +427,8 @@ export class AgentBrain implements HandsRunner, Brain {
         return opts.call(name, args);
       };
       const bind = (token: string | undefined) => lane.host.begin(call, token);
-      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note, false, this.style), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, endOf, opts.stall ? STALL : undefined);
+      const otherReady = !opts.deep && this.lanes.some((l) => l !== lane && !l.busy && (l.proc.spareAge() ?? 0) >= READY_AGE_MS);
+      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, endOf, opts.stall ? (otherReady ? STALL_OTHER_READY : STALL) : undefined);
       if (noTools) throw new Error(NO_TOOLS);
       const parsed = resultOf(out);
       if (!parsed) throw new Error('claude -p returned something that is not JSON');
@@ -463,13 +470,12 @@ export class AgentBrain implements HandsRunner, Brain {
 }
 
 /** One prompt holding the recent chat, as ClaudeCodeBrain renders it, with the ending for a brain that has tools. */
-export function renderForAgent(history: ChatTurn[], note?: string, textOnly = false, style?: string): string {
+export function renderForAgent(history: ChatTurn[], note?: string, textOnly = false): string {
   const lines = history.map((t) => {
     const tag = t.role === 'user' ? 'owner' : 'you';
     return `<${tag}>\n${escapeTags(t.text)}\n</${tag}>`;
   });
   const context = note ? `<context>\n${escapeTags(note, true)}\n</context>\n\n` : '';
   const ending = textOnly ? 'Write your next message to him now, as the notes in <context> ask. Write nothing but that message.' : 'Answer him now. Do what he asked with your tools; then your final message is what he reads as text. Write nothing but that message.';
-  const language = style === 'd' && !textOnly ? languageLine(history.filter((t) => t.role === 'user').at(-1)?.text) : '';
-  return `${context}This is your text conversation with your owner so far, oldest first.\n\n${lines.join('\n')}\n\n${ending}${language}`;
+  return `${context}This is your text conversation with your owner so far, oldest first.\n\n${lines.join('\n')}\n\n${ending}`;
 }

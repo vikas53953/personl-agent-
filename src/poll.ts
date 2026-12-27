@@ -18,7 +18,11 @@ export interface Waited {
  * (the news he follows, the city, the questions that wait) is told in whichever comes first. The time is the app's pick.
  */
 export const EVENING_TIME = 'evening_time';
-export const DEFAULT_EVENING = '21:00';
+/**
+ * The time while he has set none. Off for now (27 Dec 2026): the evening brief goes live unsent until its last test chats
+ * are right. AGENT_EVENING_BRIEF=1 turns the default on. A time he asks for himself always counts.
+ */
+export const defaultEvening = (): string => (process.env.AGENT_EVENING_BRIEF?.trim() === '1' ? '21:00' : 'off');
 
 /** An evening brief's time, 24 hours: "16:00" to "23:00". Returns "HH:MM", or undefined. */
 export function validEveningTime(s: string): string | undefined {
@@ -29,7 +33,7 @@ export function validEveningTime(s: string): string | undefined {
 
 /** True when no brief comes at all, so a question that waits is asked in the chat instead. */
 export function briefsOff(store: Store): boolean {
-  return store.getKv('brief_time') === 'off' && store.getKv(EVENING_TIME) === 'off';
+  return store.getKv('brief_time') === 'off' && (store.getKv(EVENING_TIME) ?? defaultEvening()) === 'off';
 }
 
 const KEY = 'poll_waited';

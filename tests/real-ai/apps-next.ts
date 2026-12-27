@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { ClaudeAppRunner, pickApp, type AppCall, type GateAnswer } from '../../src/apps/app-runner.js';
 import { judge } from '../../src/apps/policy.js';
-import { eventsIn, namesNext, resultTexts } from './app-results.js';
+import { emptyAnswer, eventsIn, namesNext, resultTexts, saysNone } from './app-results.js';
 
 const [file] = process.argv.slice(2);
 const APP = 'Google Calendar';
@@ -41,7 +41,12 @@ try {
   const events = eventsIn(got);
   const r = namesNext(reply, events, at, process.env.AGENT_TZ?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone);
   console.log(`lookup calls ${calls}, refused calls ${refused}, events read ${events.length}, ${((Date.now() - t) / 1000).toFixed(1)} s`);
-  if (got.length === 0 || (events.length === 0 && !/"?events"?/i.test(got.join(' ')))) console.log("INCONCLUSIVE: the calendar's answer was not seen or could not be read");
+  const none = emptyAnswer(got);
+  if (none.empty) {
+    console.log(`the calendar answered with no event for the next 14 days (its fields: ${none.keys.join(', ') || 'none'})`);
+    console.log(`the reply says that nothing is coming up: ${saysNone(reply) ? 'YES' : 'NO'}`);
+    code = saysNone(reply) ? 0 : 2;
+  } else if (got.length === 0 || (events.length === 0 && !/"?events"?/i.test(got.join(' ')))) console.log("INCONCLUSIVE: the calendar's answer was not seen or could not be read");
   else if (r.next === 0) console.log('INCONCLUSIVE: no event with a start time in the next 14 days, so there is nothing to compare');
   else {
     console.log(`the reply holds the title of the next event: ${r.title ? 'YES' : 'NO'}`);
