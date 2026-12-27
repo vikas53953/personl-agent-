@@ -20,6 +20,7 @@ const WORDS: Record<string, string> = {
   read_calendar: 'checking your calendar',
   think_deeper: 'thinking it through',
   think_hard: 'thinking it through',
+  reminder: 'on your reminder',
   set_reminder: 'setting the reminder',
   propose_mail: 'drafting the mail',
   propose_event: 'drafting the event',
