@@ -50,7 +50,7 @@ const page = (price: string, more = '') =>
     .join('\n');
 
 const NO = (note = '54,999 on 16 Dec') => `HAPPENED: no\nNOTE: ${note}`;
-const YES = (line = 'Phone X dropped to 48,999 at Shop Example.', note = '48,999 on 16 Dec') => `HAPPENED: yes\nLINE: ${line}\nNOTE: ${note}`;
+const YES = (line = 'Phone X dropped to 48,999 at Shop Example.', note = '48,999 on 16 Dec') => `HAPPENED: yes\nLINE: ${line}\nNOTE: ${note}\nWAITS: state`;
 
 class FakeReader implements WebReader {
   queries: string[] = [];
