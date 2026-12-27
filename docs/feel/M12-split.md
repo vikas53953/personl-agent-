@@ -78,6 +78,8 @@ One bar missed: not live, the old way stays, the miss is looked into.
 - The app runner's gate: Claude Code asks the app itself (`canUseTool`), for every call. No gate process, no question files. No answer in time or one that cannot be read is a no.
 - A stop goes to the model (`interrupt()`). From that moment no tool call is carried out. "Stopped" is sent once the model has said that it stopped, at most a second later; then the process is ended.
 - Check: `node dist/tests/golden/sdk-users-probe.js --way cli`, then `--way sdk`: no AI, about 20 s each, every row "ok".
+  Each row says which requests it made; the sum is the same both ways (33 on 27 Dec). The list of his apps stands beside the sum: its process is ended at its
+  first line, and whether its one request, whose answer nobody reads, has left by then is a race.
 - A brain that lost its tools (27 Dec) is found out both ways, by the same lines of Claude Code: a process whose first line names our tool server and
   shows none of its tools is not used, and an answer whose tool calls all missed the app is not taken; the app asks once more. Check: the last three rows of
   `node dist/tests/golden/sdk-probe.js --way cli --stand-in`, then `--way sdk --stand-in`, all "ok".
