@@ -5,6 +5,9 @@ import { CLAUDE_OWN, judgeBars, judgeEmoji, judgeExpert, judgePair, reactionItem
 import { report, scorecard } from './score.js';
 import { loadDir, type Transcript } from './transcript.js';
 import type { Verdict } from '../real-ai/grader.js';
+import { dropSessionAloud } from './session-env.js';
+
+dropSessionAloud();
 
 // node dist/tests/golden/run.js <folder of recorded transcripts>
 // Reads real transcripts (app "jigri" and the reference apps), asks the real judge, writes scorecard.md and verdicts.json
