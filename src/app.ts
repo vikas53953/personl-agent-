@@ -48,7 +48,7 @@ import type { Vault } from './vault.js';
 import { WELCOME_ASK, WELCOME_NOTE, WELCOME_TEXT, armNudge, capBubbles, dropNudge, welcomeText } from './welcome.js';
 import { showPrice, TRAP_LIMITS, type PriceFeed, type Quote, type TrapSide, type Traps } from './traps.js';
 import { resolveSymbol, shownSymbol } from './price-feed.js';
-import { briefsOff, DEFAULT_EVENING, EVENING_TIME, NEWS_MAX, newsTopics, offeredWaited, readWaited, setNewsTopics, validEveningTime, validTopic } from './poll.js';
+import { briefsOff, defaultEvening, EVENING_TIME, NEWS_MAX, newsTopics, offeredWaited, readWaited, setNewsTopics, validEveningTime, validTopic } from './poll.js';
 import { LANES, LOST_CALL, LOST_CALL_NOTE, type HandsRunner } from './agent/agent-brain.js';
 import type { Step } from './agent/steps.js';
 import { statusText as stepWords } from './live-status.js';
@@ -5049,7 +5049,7 @@ export class App {
 
   /** When his evening brief comes: "HH:MM", "off", or undefined where there is none (only the dashboard has one). */
   private eveningAt(): string | undefined {
-    return this.poll ? (this.store.getKv(EVENING_TIME) ?? DEFAULT_EVENING) : undefined;
+    return this.poll ? (this.store.getKv(EVENING_TIME) ?? defaultEvening()) : undefined;
   }
 
   /** After a change to one brief: how the other one stands, so the model never says that both changed. */
