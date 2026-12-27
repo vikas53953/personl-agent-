@@ -169,7 +169,10 @@ const jigri = new AgentBrain('claude-opus-5-5');
 await timed('a line Jigri writes by himself', async () => [(await jigri.reply([{ role: 'user', text: 'hello' }])).text.startsWith('all good') && offered() === 'none', `tools offered: ${offered()}`]);
 jigri.close();
 
-const picker = new ClaudeCodeReactor('haiku');
+// As the app uses it: only ever with a process that waits ready. Started cold it is ended after 8 s, and a start alone took his PC longer.
+const picker = new ClaudeCodeReactor('haiku', undefined, true);
+picker.warmUp();
+await new Promise((r) => setTimeout(r, 20_000));
 await timed('reaction picker', async () => [(await picker.pick('hello', [])) === '👍' && offered() === 'none', `tools offered: ${offered()}`]);
 picker.close();
 
