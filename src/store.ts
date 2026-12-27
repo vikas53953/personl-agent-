@@ -722,6 +722,12 @@ export class Store {
     return rows.map((r) => ({ at: r.at, kind: r.kind, detail: r.detail }));
   }
 
+  /** How many log lines of one kind since then end with these words. */
+  auditCount(kind: string, end: string, since: Date): number {
+    const row = this.db.prepare('SELECT COUNT(*) AS n FROM audit WHERE kind = ? AND at >= ? AND substr(detail, -length(?)) = ?').get(kind, since.toISOString(), end, end) as unknown as { n: number };
+    return row.n;
+  }
+
   auditTail(limit: number): AuditRow[] {
     const rows = this.db
       .prepare('SELECT at, kind, detail FROM audit ORDER BY id DESC LIMIT ?')
