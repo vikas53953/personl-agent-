@@ -63,8 +63,8 @@ import { readerClock } from './agent/reader.js';
 import { BlankPicture, BrowserSlow, NoBrowser, pageText } from './picture.js';
 import { BlankPdf, PDF_MAX, PdfCut, PdfNotA4, PdfTooBig, pdfFits, unlinked, type Printer } from './pdf.js';
 import { ERASE_ASKED, NO_WORDS, alsoGone, eraseCopies, holdsMost, isSourceOf, leftOf, matterOf, names, namesNothing, sameEntries, type Matter } from './erase.js';
-import { answersHolding, carries, linesToForget, recallNote, recallWithAfter, withoutMatter } from './recall.js';
-import { asksToBringBack, asksToEraseIt, asksToForget, asksToPutAway, erasesFor, meantBy, holdsSecret, saysErased, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
+import { answersHolding, carries, linesToForget, recallKept, recallNote, recallWithAfter, withoutMatter } from './recall.js';
+import { asksToBringBack, asksToEraseIt, asksToForget, asksToPutAway, erasesFor, leavesItKept, meantBy, holdsSecret, saysErased, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
   OWN_VOICE_NOTE,
@@ -406,6 +406,10 @@ interface Job {
   bornAt: number;
   /** What of its work has gone out to him, or is going out now, in plain words ("osi-layers.csv", "the picture"): a stop comes too late for that. */
   sent: string[];
+  /** The notes its own-words check kept, by id. */
+  kept: number[];
+  /** He wrote a line of his own while it was being worked on: that line may correct what it keeps. */
+  followed: boolean;
 }
 
 /** How long a finished picture or file waits for the answer to a line he wrote just before: it may be "stop that". */
@@ -462,9 +466,17 @@ export const HANDS_AT_ONCE = LANES;
 /** How long /stop, and a new errand, wait at most for an errand's end (its fixed words, its browser closed). */
 const ERRAND_STOP_MS = 15_000;
 /** M11, live writing: an answer shorter than this just arrives; a longer one is shown while it is written. */
-export const DRAFT_MIN_CHARS = 80;
-/** M11, live writing: at least this long between two updates of the preview. */
-export const DRAFT_EVERY_MS = 1000;
+export const DRAFT_MIN_CHARS = 40;
+/**
+ * M11, live writing: at least this long between two updates of the preview. The first few follow quickly, since a news answer is written
+ * in about a second. Telegram takes at most 20 such calls in 5 seconds and 40 in 30, "typing" included (core.telegram.org/api/bots/ai).
+ */
+export const DRAFT_QUICK_MS = 350;
+export const DRAFT_QUICK = 8;
+export const DRAFT_EVERY_MS = 1200;
+/** Telegram counts per chat, not per answer: at most this many previews in 5 seconds and in 30, of all his work side by side. */
+const DRAFTS_IN_5S = 12;
+const draftsIn30s = (jobs: number): number => 38 - Math.max(1, jobs) * Math.ceil(30_000 / TYPING_EVERY_MS); // "typing" of each job counts too
 /** M11, live writing: the words so far as he may see them: no control lines of the app, no links, no block tags, no bold marks, no half-written tag at the end. */
 export function draftText(soFar: string): string {
   const words = soFar
@@ -628,6 +640,10 @@ export const STOPPED_NOTE = 'Stopped: the owner sent /stop before I answered the
 /** The same, when /stop halted more than one message being worked on at the same time. */
 export const STOPPED_MANY_NOTE = 'Stopped: the owner sent /stop. Every request above that I had not answered yet is cancelled.';
 /** Hands: said to the own-words check of a run that started while other runs were in flight. */
+/** Said to the look at notes that were kept from lines sent close together, each by its own run (settleNotes). */
+const SETTLE_NOTE = (numbers: string): string =>
+  `Do not answer him now, and carry out nothing he asks for. His last lines above came close together and were handled apart, so a note kept from one of them may hold something that another of these lines takes back or corrects ("wrong, it was 5,400"). Look only at the notes with these numbers in the list of what you know about him: ${numbers}. For each matter that a later line of his corrects, write [[FORGET {"n":number}]] for every one of these notes about it, and one [[REMEMBER {"fact":"..."}]] with what is right now, as one short full sentence. Two lines about different things are no correction. When nothing is corrected, reply NONE and nothing else.`;
+
 const APART_NOTE = 'Earlier messages of his above that show no answer are being handled apart right now. Carry out only what his last message asks.';
 
 /** Hands: said to a run that was started again because it asked for more thinking time. */
@@ -823,6 +839,8 @@ export class App {
   private wholes = new Set<Promise<void>>();
   /** oneReaction: the message whose answer has already put its emoji this turn. */
   private reactedTo: string | undefined;
+  /** Notes kept by runs that went on side by side, with his lines, until they are looked at together (settleNotes). */
+  private toSettle: { ids: Set<number>; lines: { text: string; seq: number }[]; due: boolean } = { ids: new Set(), lines: [], due: false };
   /** His messages in line, not taken yet. /stop drops them, and says so. */
   private lined = new Set<InboundMessage>();
   private feel: Feel;
@@ -868,6 +886,8 @@ export class App {
   private poll: boolean;
   /** Hands: the runs in flight, oldest first, at most HANDS_AT_ONCE. /stop ends them all. */
   private jobs = new Set<Job>();
+  /** Live writing: when previews went out in the last 30 seconds, of all his work together. */
+  private draftCalls: number[] = [];
   /** Hands: a message that waits for one of those runs to end before its own starts. It holds the line, so there is at most one. */
   private slotWaiters: (() => void)[] = [];
   /** Every lookup, download and model call going on now, of every turn. /stop ends them all. */
@@ -1984,6 +2004,12 @@ export class App {
       if (!away) mem.hide.splice(0, mem.hide.length, ...mem.hide.filter((w) => !mem.wipe.includes(w)));
       this.store.audit('memory', `nothing erased: his message did not ask for it${away ? ', put away only' : ''}`);
     }
+    // "do not erase it", "is that saved?": he asks for nothing to go, so nothing is put away either. A correction still replaces.
+    if (mem.remember.length === 0 && mem.forget.length + mem.hide.length > 0 && leavesItKept(meant)) {
+      mem.forget.length = 0;
+      mem.hide.length = 0;
+      this.store.audit('memory', 'nothing put away: his message did not ask for it');
+    }
     // "Erase it for good" with the note only named as forgotten: his words decide.
     if (erases === 'all' && mem.remember.length === 0) mem.erase.push(...mem.forget.splice(0).filter((f) => !mem.erase.includes(f)));
     /** His own lines this step put away that he asked to have erased. */
@@ -2138,7 +2164,13 @@ export class App {
     // Law 4: only his own typed words, never a forwarded message, and never while the chat holds outside text.
     // Not a tapped button (the model wrote its text) and not a voice note (the transcript is the engine's wording).
     const said = !typed || forwarded || this.historyTainted() ? undefined : saidFor(ownerText);
-    for (const f of saved) this.store.addFact(f, now, said);
+    // A thing noticed a few lines later is kept beside the line of his it is from, not beside the one he sent last ("fair").
+    const from = (fact: string): string | undefined => {
+      if (said === undefined || carries(said, fact)) return said;
+      const lines = linesToForget(this.store, fact, askId, 3);
+      return lines.length === 1 && isSourceOf(lines[0]!.text, fact) ? saidFor(lines[0]!.text) : said;
+    };
+    for (const f of saved) this.store.addFact(f, now, from(f));
     if (saved.length + mem.forget.length > 0) {
       this.store.audit('memory', `saved ${saved.length}, forgot ${mem.forget.length}`);
     }
@@ -2430,7 +2462,7 @@ export class App {
     const fwd = m.forwarded === true;
     const ownerText = m.text.trim();
     const what = fwd ? 'a message he forwarded' : ownerText ? `"${ownerText.replace(/\s+/g, ' ').slice(0, JOB_SAYS_MAX)}"` : 'a photo, a file or a voice note he sent';
-    const job: Job = { m, turn: t, what, startedAt: this.now(), step: undefined, flight: undefined, cancelled: false, set: [], peers: new Set(), beat: undefined, done: [], check: new AbortController(), bornAt: Date.now(), sent: [] };
+    const job: Job = { m, turn: t, what, startedAt: this.now(), step: undefined, flight: undefined, cancelled: false, set: [], peers: new Set(), beat: undefined, done: [], check: new AbortController(), bornAt: Date.now(), sent: [], kept: [], followed: false };
     if (media && !taken.again) {
       // Kept with the run they were sent to: while it goes on, a line he sends beside it does not get them (takeMedia).
       this.lastMedia = { at: this.now().getTime(), media, job };
@@ -2441,6 +2473,7 @@ export class App {
     for (const j of this.jobs) {
       j.peers.add(job);
       job.peers.add(j);
+      if (!fwd && ownerText && m.viaTap !== true) j.followed = true;
     }
     this.jobs.add(job);
     t.job = job;
@@ -2454,12 +2487,61 @@ export class App {
       // The run is over, however it ended. An own-words check nothing asked for is ended here and leaves nothing behind.
       job.check.abort();
       this.jobs.delete(job);
+      if (job.peers.size > 0) {
+        job.kept.forEach((id) => this.toSettle.ids.add(id));
+        if (job.followed && job.kept.length > 0) this.toSettle.due = true;
+        if (ownerText && !fwd) this.toSettle.lines.push({ text: ownerText, seq: t.seq });
+      }
       this.eyesOff(m);
       job.flight = undefined;
       clearInterval(job.beat);
       t.job = undefined;
       this.slotWaiters.shift()?.();
     }
+    await this.settleNotes(m, epoch);
+  }
+
+  /**
+   * Lines he sends close together each have a run of their own, and none of them sees what another one keeps. So a correction sent
+   * while the first line is still worked on finds no note to replace, and the old value stays (repeated in code, 27 Dec 2026). Once
+   * all of them are over, the text-only brain is shown his own typed lines and those notes, and says which one is out of date. It can
+   * replace only notes kept by these runs, and only with a corrected one in their place. A call that fails is made again after his
+   * next message.
+   */
+  private async settleNotes(m: InboundMessage, epoch: number): Promise<void> {
+    if (this.jobs.size > 0 || epoch !== this.epoch) return;
+    const group = this.toSettle;
+    if (!group.due) {
+      this.toSettle = { ids: new Set(), lines: [], due: false };
+      return;
+    }
+    const shown = this.store.facts();
+    const numbers = shown.flatMap((f, i) => (group.ids.has(f.id) ? [i + 1] : []));
+    this.toSettle = { ids: new Set(), lines: [], due: false };
+    if (numbers.length === 0) return;
+    const reply = await this.ask(m, epoch, SETTLE_NOTE(numbers.join(', ')), true, undefined, this.hisLinesOnly(), true).catch(() => undefined);
+    if (!reply || epoch !== this.epoch) {
+      // Not looked at: with what came in meanwhile, it waits for the next quiet moment.
+      group.ids.forEach((id) => this.toSettle.ids.add(id));
+      this.toSettle.lines.unshift(...group.lines);
+      this.toSettle.due = true;
+      return;
+    }
+    this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
+    const asked = extractMemory(reply.text, shown);
+    const old = asked.forget.filter((f) => group.ids.has(f.id));
+    const right = asked.remember.filter((f) => !holdsSecret(f)).slice(0, old.length);
+    if (old.length === 0 || right.length === 0) return;
+    const now = this.store.facts();
+    const at = old.map((f) => now.findIndex((x) => x.id === f.id) + 1).filter((n) => n > 0);
+    if (at.length !== old.length) return; // he had one of them dropped or corrected meanwhile: that stands
+    // The line that corrects is kept beside the new note: the newest that holds a word of it the old ones do not have.
+    const words = (x: string): string[] => x.toLowerCase().split(/[^\p{L}\p{N},.]+/u).map((w) => w.replace(/^[,.]+|[,.]+$/g, '')).filter(Boolean);
+    const had = new Set(old.flatMap((f) => words(f.fact)));
+    const lines = [...group.lines].sort((a, b) => a.seq - b.seq).map((l) => l.text);
+    const by = lines.filter((l) => words(l).some((w) => !had.has(w) && right.some((f) => words(f).includes(w)))).at(-1) ?? lines.at(-1);
+    this.applyOwnDirectives([...at.map((n) => `[[FORGET {"n":${n}}]]`), ...right.map((f) => `[[REMEMBER ${JSON.stringify({ fact: f })}]]`)].join('\n'), false, by, true, true);
+    this.store.audit('memory', `lines sent close together: ${old.length} note(s) replaced by ${right.length}`);
   }
 
   /** One hands run, from the note the model is given to the last message out. See handsTurn. */
@@ -2668,7 +2750,9 @@ export class App {
           .map((x) => (saidYes ? x.raw : sameFact(x.d, x.raw)))
           .join('\n');
         if (!lines) return [];
+        const before = new Set(this.store.facts().map((f) => f.id));
         const r = this.applyOwnDirectives(lines, false, ownerText, typed, true, history, job.startedAt, meant);
+        job.kept.push(...this.store.facts().filter((f) => !before.has(f.id)).map((f) => f.id));
         // "It is erased" is true only once the erase is on the disk.
         const isErase = (l: string): boolean => l.startsWith('Erased for good: ') || l.startsWith(NOT_ALL_GONE);
         if (r.lines.some(isErase) && !(await this.store.saved(SAVED_MS))) {
@@ -3142,12 +3226,9 @@ export class App {
           if (this.historyTainted()) recalledBesideOutside = true;
           const found = recallWithAfter(this.store, queries, diaryBefore);
           this.store.audit('memory', `diary look-up: ${found.length} line(s) found`);
-          // What was found stays in the chat the model reads (never shown to him), so its next answer still knows where this
-          // one came from (rerun of 25 Dec 2026: a right answer was taken back one message later as "made up").
-          // Only lines that say something: a stray "ok" or "back" that a weak match found is not worth keeping.
-          const worth = found.filter((l) => l.text.split(/\s+/).filter(Boolean).length >= 3);
-          if (worth.length > 0 && !own.lines.some((l) => LOOKED_UP.test(l)))
-            own.lines.push(`${LOOKED_UP_HEAD}${worth.slice(-4).map((l) => JSON.stringify(l.text.length > 160 ? `${l.text.slice(0, 160)}...` : l.text)).join(' | ')}`);
+          // What was found stays in the chat the model reads (never shown to him).
+          const kept = recallKept(found);
+          if (kept && !own.lines.some((l) => LOOKED_UP.test(l))) own.lines.push(`${LOOKED_UP_HEAD}${kept}`);
           return recallNote(found, this.tz);
         }
         case 'live_price': {
@@ -3597,6 +3678,7 @@ export class App {
         case 'remember':
           return act('REMEMBER', a.quiet === true ? { fact: a.fact, quiet: true } : { fact: a.fact });
         case 'forget': {
+          if (leavesItKept(meant) && !asksToPutAway(ownerText)) throw new ToolRefused('Nothing was forgotten: this message of his does not ask for that. It is still kept. Answer what he asked.');
           if (typeof a.about === 'string' && a.about.trim() && typeof a.n !== 'number') return act('FORGET', { lines: s(a.about, 200) });
           const fact = typeof a.n === 'number' ? shownFacts[a.n - 1] : undefined;
           const now = fact ? this.store.facts().findIndex((f) => f.id === fact.id) : -1;
@@ -4112,14 +4194,21 @@ export class App {
     let shown = false;
     /** For the log: how many previews the chat app took, how many it did not, and when the first one went out. */
     const drafts = { sent: 0, not: 0, first: 0 };
+    /** How many previews were asked for, and the newest one: an older one still waiting its turn is skipped. */
+    let asks = 0;
+    /** For the log: when the block being written began, when it last grew, and how long it is. */
+    const block = { at: 0, last: 0, chars: 0 };
     const maySayStillGoing = others.length > 0 || shownErrand !== undefined;
     /** The preview calls, one after the other, so an older one cannot land on a newer one or on the answer. */
     let drafting: Promise<void> = Promise.resolve();
     const preview = (text: string): void => {
+      const nth = ++asks;
       drafting = drafting
         .then(async () => {
-          // One that waited behind another is not sent any more once the run is over or he said stop.
-          if (stopped()) return;
+          // One that waited behind another is not sent any more once a newer one is there, the run is over or he said stop.
+          // After one the chat app did not take none follows: a refusal for too many calls would hold up the answer itself.
+          if (nth !== asks || !open || stopped() || drafts.not > 0) return;
+          this.draftCalls.push(Date.now());
           const took = await this.channel.draft!(m.senderId, draftId, text, m.channel);
           if (took === false) return void drafts.not++;
           drafts.first ||= Date.now();
@@ -4140,7 +4229,11 @@ export class App {
               shown = false;
               return;
             }
-            if (!open || stopped() || Date.now() - draftAt < DRAFT_EVERY_MS) return;
+            const at = Date.now();
+            const quick = asks < DRAFT_QUICK && this.jobs.size <= 1;
+            if (!open || stopped() || drafts.not > 0 || at - draftAt < (quick ? DRAFT_QUICK_MS : DRAFT_EVERY_MS)) return;
+            this.draftCalls = this.draftCalls.filter((t) => at - t < 30_000);
+            if (this.draftCalls.length >= draftsIn30s(this.jobs.size) || this.draftCalls.filter((t) => at - t < 5000).length >= DRAFTS_IN_5S) return;
             let text = draftText(soFar);
             // Beside other work only whole sentences are shown, without those that call it still going on: it may be stopped while he reads.
             if (maySayStillGoing) text = withoutStillGoing(text.slice(0, Math.max(text.lastIndexOf('\n'), ...['. ', '! ', '? '].map((end) => text.lastIndexOf(end) + 1), 0)), true);
@@ -4158,6 +4251,12 @@ export class App {
       lead || onDraft
         ? (soFar: string): void => {
             if (firstAt === 0 && soFar !== '') firstAt = Date.now();
+            if (soFar === '') block.at = 0;
+            else {
+              block.last = Date.now();
+              block.at ||= block.last;
+              block.chars = soFar.length;
+            }
             const first = lead && soFar !== '' ? leadReaction(soFar, false) : undefined;
             if (first && !reacted && open && !stopped() && m.channel === 'telegram' && TELEGRAM_REACTIONS.has(first.emoji)) tap(first.emoji);
             // Nothing is previewed before it is known where the answer starts: a line written before the emoji line is never shown.
@@ -4244,7 +4343,7 @@ export class App {
     open = false;
     // M11: a preview still on its way lands before the answer, never after it. Not waited for long.
     if (onText) await Promise.race([drafting, new Promise<void>((r) => setTimeout(r, 1500).unref())]);
-    if (drafts.sent + drafts.not > 0) this.store.audit('job', `live writing: ${drafts.sent} preview(s) shown, ${drafts.not} not taken${drafts.first ? `, the first ${Date.now() - drafts.first} ms before the answer was complete` : ''}`);
+    if (drafts.sent + drafts.not > 0) this.store.audit('job', `live writing: ${drafts.sent} preview(s) shown, ${drafts.not} not taken${drafts.first ? `, the first ${Date.now() - drafts.first} ms before the answer was complete` : ''}; ${block.chars} characters written in ${block.last - (block.at || block.last)} ms`);
     // Its own-words check, if nothing asked for it, is ended now and not when the answer has gone out.
     job.check.abort();
     t.status?.settle();

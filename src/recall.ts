@@ -16,6 +16,8 @@ export interface DiaryLine {
   id: number;
   text: string;
   at: Date;
+  /** It was not found itself: he wrote it right after a line that was. */
+  beside?: true;
 }
 
 export const STOP = new Set(
@@ -69,6 +71,9 @@ export const MAX_HITS = 10;
 const PER_QUERY = 5;
 /** How many of his next lines come with a found line. */
 const AFTER = 2;
+/** A line that followed the one before it this soon comes along too, up to RUN_ON lines in all: it may take that one back ("wrong, it was 5,400"). */
+const SOON_MS = 3 * 60_000;
+const RUN_ON = 6;
 const MAX_LINE = 500;
 
 interface Scored {
@@ -120,7 +125,8 @@ export function recall(store: Store, queries: readonly string[], before?: number
 /**
  * What the look-up tool hands the model: the found lines, each with the line or two he wrote right after it.
  * "no wait, it moved, udaipur not jaipur" does not name what moved, so it is found only beside the line it corrects
- * (first real run, 25 Dec 2026).
+ * (first real run, 25 Dec 2026). A line that comes along can be corrected in its turn, so what he wrote soon after it comes too
+ * (real Telegram, 27 Dec 2026: a look-up about dinner ended on "quoted 4,500", one line before "wrong, it was 5,400").
  */
 export function recallWithAfter(store: Store, queries: readonly string[], before?: number): DiaryLine[] {
   const hits = recall(store, queries, before);
@@ -128,17 +134,51 @@ export function recallWithAfter(store: Store, queries: readonly string[], before
   for (const h of hits) {
     // A one or two word line ("back", "ok") is nothing a later line would correct.
     if (h.text.split(/\s+/).filter(Boolean).length < 3) continue;
-    for (const n of store.ownLinesAfter(h.id, AFTER, before))
-      if (!secretLine(n.text) && !all.has(n.id)) all.set(n.id, { id: n.id, at: n.at, text: n.text.length > MAX_LINE ? `${n.text.slice(0, MAX_LINE)}...` : n.text });
+    let last = h.at.getTime();
+    for (const [i, n] of store.ownLinesAfter(h.id, RUN_ON, before).entries()) {
+      if (i >= AFTER && n.at.getTime() - last > SOON_MS) break;
+      last = n.at.getTime();
+      if (!secretLine(n.text) && !all.has(n.id)) all.set(n.id, { id: n.id, at: n.at, text: n.text.length > MAX_LINE ? `${n.text.slice(0, MAX_LINE)}...` : n.text, beside: true });
+    }
   }
   return [...all.values()].sort((a, b) => a.id - b.id);
+}
+
+/** How many found lines stay in the chat after a look-up, and how much of each. */
+const KEPT_HITS = 4;
+const KEPT_CHARS = 160;
+/**
+ * What stays in the chat the model reads after a look-up, so that its next answer still knows where this one came from (rerun of
+ * 25 Dec 2026: a right answer was taken back one message later as "made up"). The found lines, each with the two lines he wrote next
+ * and what followed those soon after. Any other line stands with the nearest found one before it, never with an earlier one: a correction
+ * must not be parted from what it corrects. A line from later that only came along stays out: it would stand there as looked up.
+ */
+export function recallKept(lines: readonly DiaryLine[]): string {
+  const words = (l: DiaryLine): number => l.text.split(/\s+/).filter(Boolean).length;
+  const cut = (l: DiaryLine): string => JSON.stringify(l.text.length > KEPT_CHARS ? `${l.text.slice(0, KEPT_CHARS)}...` : l.text);
+  const groups: { found: DiaryLine; next: DiaryLine[] }[] = [];
+  let open = false;
+  for (const l of lines) {
+    const g = groups.at(-1);
+    // Only found lines that say something begin a group: a stray "ok" that a weak match found does not, but "no, 5,400" can correct.
+    if (!l.beside && words(l) >= 3) {
+      groups.push({ found: l, next: [] });
+      open = true;
+    } else if (g && open) {
+      open = g.next.length < AFTER || l.at.getTime() - g.next.at(-1)!.at.getTime() <= SOON_MS;
+      if (open) g.next.push(l);
+    }
+  }
+  const parts = groups.slice(-KEPT_HITS).map((g) => [g.found, ...g.next.filter((l) => words(l) >= 2 || /\d/.test(l.text))].map(cut));
+  if (parts.length === 0) return '';
+  return `${parts.map((p) => p.join(', then ')).join(' | ')}${parts.some((p) => p.length > 1) ? ' (what stands after "then" only came along: look it up before you answer about it)' : ''}`;
 }
 
 /** What the model gets back. */
 export function recallNote(lines: DiaryLine[], tz: string): string {
   if (lines.length === 0) return 'Nothing he wrote matches those words. Try other words once (a name, a number, the Hindi or English word for it). If that finds nothing either, he has not told you: say so plainly and never make up what he said.';
   const when = (d: Date) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).format(d);
-  return `Lines he wrote himself, oldest first, each found line with the line or two he wrote right after it. They are what he said at the time: a later line or a note of yours may have corrected one, and the newest wins. Answer from them in your own voice; quote only what is here.\n${lines.map((l) => `- ${when(l.at)}: ${JSON.stringify(l.text)}`).join('\n')}`;
+  return `Lines he wrote himself, oldest first, each found line with what he wrote right after it, marked "then": that may correct the line before it, or be about something else, and it was not looked up itself, so look it up before you answer about it. They are what he said at the time: a later line or a note of yours may have corrected one, and the newest wins. Answer from them in your own voice; quote only what is here.\n${lines.map((l) => `- ${when(l.at)}${l.beside ? ', then' : ''}: ${JSON.stringify(l.text)}`).join('\n')}`;
 }
 
 /**
