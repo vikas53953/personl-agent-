@@ -4,6 +4,7 @@
 // Run: node dist/tests/traps/fresh-look-probe.js   (AGENT_MODEL sets the model). Passed: the state told, at least one story told, and each told one is from after the start by the page he is sent (open it).
 import { AgentBrain } from '../../src/agent/agent-brain.js';
 import { ClaudeCodeReader } from '../../src/agent/reader.js';
+import { headlines } from '../../src/news-feed.js';
 import { Store } from '../../src/store.js';
 import { formatWhen } from '../../src/time.js';
 import type { WebReader } from '../../src/types.js';
@@ -20,6 +21,8 @@ const subjects: { look: string; tellIf: string; state?: boolean }[] = [
   { look: 'bitcoin price now', tellIf: 'Bitcoin is above 20,000 dollars', state: true },
 ];
 
+/** AGENT_NEWS_FEED=watch: the headlines of the news feed too, as in the bot. */
+const feedOn = process.env.AGENT_NEWS_FEED?.trim() === 'watch';
 const web = new ClaudeCodeReader(model, undefined, false, tz);
 const brain = new AgentBrain(model);
 const reader: WebReader = {
@@ -33,6 +36,7 @@ const reader: WebReader = {
 let told = 0;
 let state = false;
 try {
+  console.log(`News feed ${feedOn ? 'on' : 'off'}.`);
   console.log(`As if asked on ${formatWhen(created, tz)}. Now ${formatWhen(new Date(), tz)}.`);
   for (const s of subjects) {
     console.log(`\n===== ${s.tellIf}\nBefore the repair, the bare words:`);
@@ -40,7 +44,19 @@ try {
     console.log(`\nWith the repair (${laterLook(s.look, created, new Date(), tz).length} characters):`);
     const store = new Store(':memory:');
     const id = store.addWatcher({ kind: 'web', look: [s.look], tellIf: s.tellIf, everyHours: 1, until: new Date(Date.now() + 86_400_000), created, outside: false, lastChecked: created });
-    const w = new Watchers(store, tz, () => new Date(), brain, { reader });
+    const w = new Watchers(store, tz, () => new Date(), brain, {
+      reader,
+      ...(feedOn
+        ? {
+            headlines: async (look: string, since: Date, signal: AbortSignal) => {
+              const got = await headlines(look, since, { tz }, signal);
+              const fresh = got?.filter((i) => i.at > since) ?? [];
+              console.log(`\n--- news feed for "${look}": ${got ? `${got.length} headlines, ${fresh.length} from after the start\n${fresh.map((i) => `${formatWhen(i.at, tz)}: ${i.title} (${i.source})`).join('\n')}` : 'not used'}\n---`);
+              return got;
+            },
+          }
+        : {}),
+    });
     const sent: string[] = [];
     // As the bot does it: one tick starts the look, a later one sends what is ready. A failed look is made once here, not again.
     const send = async (text: string): Promise<void> => void sent.push(text);
