@@ -178,7 +178,7 @@ test('P-5c: a refused save still tells him: the "not saved" line is never hidden
 test('P-6: an answer right under its own message is not quoted; one he has written past is', async () => {
   const { app, hands, out } = await paired();
   hands.delays.push(80, 1);
-  hands.steps.push(async () => 'page is up');
+  hands.steps.push(async () => 'the page is there');
   hands.steps.push(async () => 'all good');
   const first = say('make me a page on rag');
   const second = say('u there?');
@@ -187,7 +187,7 @@ test('P-6: an answer right under its own message is not quoted; one he has writt
   const b = app.enqueue(second);
   await Promise.all([a, b]);
   const quick = out().find((m) => m.text === 'all good')!;
-  const late = out().find((m) => m.text === 'page is up')!;
+  const late = out().find((m) => m.text === 'the page is there')!;
   assert.equal(quick.replyTo, undefined, 'his newest message: the answer sits right under it');
   assert.equal(late.replyTo, first.messageId, 'he wrote again since: the late answer says which message it is for');
 });
@@ -195,7 +195,7 @@ test('P-6: an answer right under its own message is not quoted; one he has writt
 test('P-6b: with the look before M11 the same quick answer is quoted', async () => {
   const { app, hands, out } = await paired({ ...FEEL_ON, burstMs: 0, bubbleMs: 0 });
   hands.delays.push(80, 1);
-  hands.steps.push(async () => 'page is up');
+  hands.steps.push(async () => 'the page is there');
   hands.steps.push(async () => 'all good');
   const a = app.enqueue(say('make me a page on rag'));
   await new Promise((r) => setTimeout(r, 15));
@@ -243,8 +243,8 @@ test('P-8: saysTime is strict: one clock time in digits, the right half of the d
 test('P-8c: with the time it is now, a bare 12 hour time counts when it is the next one; a "not" on another line is about something else', () => {
   const at = (iso: string) => new Date(`${iso}:00+05:30`);
   // The two replies of the real chat of 25 Dec that got the time a second time.
-  assert.equal(saysTime('done, 5:25 pe phir se pani wala ping aayega', at('2026-12-25T17:25'), TZ, at('2026-12-25T17:23')), true);
-  assert.equal(saysTime('done, 11:50 pm, stretch time\nand after that you actually sleep, not "one last scroll"', at('2026-12-25T23:50'), TZ, at('2026-12-25T17:23')), true);
+  assert.equal(saysTime('ho gaya, 5:25 pe dobara paani yaad dila dunga', at('2026-12-25T17:25'), TZ, at('2026-12-25T17:23')), true);
+  assert.equal(saysTime('done, 11:50 pm, stretch time\nthen straight to bed, not "one more episode"', at('2026-12-25T23:50'), TZ, at('2026-12-25T17:23')), true);
   assert.equal(saysTime('done, 05:25', at('2026-12-25T17:25'), TZ, at('2026-12-25T17:23')), false, '05:25 is 24 hour writing');
   // The real run of 25 Dec on Opus 5.5.
   assert.equal(saysTime('done, 11:50 tonight', at('2026-12-25T23:50'), TZ, at('2026-12-25T10:00')), true);

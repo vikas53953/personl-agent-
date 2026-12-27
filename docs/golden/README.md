@@ -4,7 +4,7 @@ The owner's approved page (version 10) defines the goal, the constraints and wha
 chats turn that page into something measured on the real bot.
 
 - `tests/golden/chats.ts`: the 30 golden chats, the bars each must meet and the goal lines it checks.
-  Chats marked `reference` are also sent to the reference apps; the others hold his private world and never leave.
+  Chats marked `reference` are also sent to the reference apps; the others are played on the bot only. Every line is made up.
 - `tests/golden/transcript.ts`: the recording format. One JSON file per app and chat: every bubble, reaction and
   status line with its time since his first message. Transcripts are recorded from the real apps only.
 - `tests/golden/judge.ts`: the blind judge. Bars per chat, a blind A/B pick against each reference app, and the

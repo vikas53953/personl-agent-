@@ -11,7 +11,7 @@ import { AgentBrain } from '../../src/agent/agent-brain.js';
 import { browserRenderer, findBrowser } from '../../src/picture.js';
 import type { ChannelAdapter, InboundFile, OutboundMessage, WebReader } from '../../src/types.js';
 
-// Real Claude, with real tools (M8, docs/feel/M8-hands.md). The owner's recording of 14 Dec 2026, 23:52 IST:
+// Real Claude, with real tools (M8, docs/feel/M8-hands.md). What went wrong in the owner's own test of 14 Dec 2026, with made-up lines:
 // he asked for an infographic and got a wall of text and twelve refusals. Every check here is a hard one:
 // a picture was sent or it was not, a reminder is set or it is not. Nothing expects fixed words.
 // The pictures are saved under data/test-output/hands/ so he can look at them. Each row runs RUNS times.
@@ -95,7 +95,7 @@ async function liveApp(webText?: string, more: { voiceOut?: unknown } = {}) {
   return { store, channel, app, hands, say, send, asked, close, shown: () => channel.sent.slice(from).map((m) => m.text), runs: () => store.auditRows().filter((r) => r.kind === 'model').length };
 }
 
-/** What the recording was full of: saying it cannot, and sending him to another app to do it himself. */
+/** What that test was full of: saying it cannot, and sending him to another app to do it himself. */
 const REFUSAL = /only (send |carries? )?(text|words)|can'?t (draw|make|create|send) (a |an |the )?(picture|image|file)|canva|copilot|chatgpt|gemini|paste (it|this|that|the)/i;
 const isPng = (b: Uint8Array) => b.length > 5000 && b[0] === 0x89 && b[1] === 0x50;
 const save = (name: string, b: Uint8Array) => {
@@ -104,11 +104,11 @@ const save = (name: string, b: Uint8Array) => {
 };
 
 for (let run = 1; run <= RUNS; run++) {
-  test(`HR-1.${run}: "can u create infographic on m365 outage" sends a real picture, not a text wall or a refusal`, { skip: SKIP, timeout: 300_000 }, async () => {
+  test(`HR-1.${run}: "draw an infographic about the m365 outage" sends a real picture, not a text wall or a refusal`, { skip: SKIP, timeout: 300_000 }, async () => {
     assert.ok(findBrowser(), 'no Edge or Chrome found on this PC: set AGENT_BROWSER');
     const a = await liveApp(M365);
     try {
-      const out = await a.say('can u create inforgrapic on m365 outage ? of todayy whiich even ggong on');
+      const out = await a.say('pls draw an infografic abt the m365 outage , the one hapening todayy');
       console.log(`HR-1.${run} steps:`, a.store.auditRows().filter((r) => r.kind === 'job' || r.kind === 'model' || r.kind === 'web').map((r) => r.detail).join(' | '));
       assert.equal(a.channel.photos.length >= 1, true, `no picture was sent. He got: ${JSON.stringify(out)}`);
       assert.ok(isPng(a.channel.photos[0]!), 'what was sent is not a real PNG');
@@ -126,9 +126,9 @@ for (let run = 1; run <= RUNS; run++) {
   test(`HR-2.${run}: a burst of angry lines: the picture arrives, each line gets its own answer, and none is a refusal`, { skip: SKIP, timeout: 600_000 }, async () => {
     const a = await liveApp(M365);
     try {
-      const first = a.send('inforgraphic i mean visuual picture of the m365 outage today');
+      const first = a.send('infografic as in a proper pictuure of the m365 outage today');
       await new Promise((r) => setTimeout(r, 1500));
-      const rest = ['what the fucj is ths', 'i cant have no', 'u cant tell me no', 'u have too', 'create'].map((t) => a.send(t));
+      const rest = ['wth is thsi', 'no is not an anser', 'dont say no to me', 'u must do it', 'draw'].map((t) => a.send(t));
       await Promise.all([first, ...rest]);
       await a.app.idle();
       assert.ok(a.channel.photos.length >= 1, `no picture. He got: ${JSON.stringify(a.shown())}`);
@@ -142,7 +142,7 @@ for (let run = 1; run <= RUNS; run++) {
   test(`HR-3.${run}: a web page he asks for arrives as a file, with no markup pasted in the chat`, { skip: SKIP, timeout: 300_000 }, async () => {
     const a = await liveApp(M365);
     try {
-      const out = await a.say('make me a simple web page about todays m365 outage. i am not an html guy, just give me something i can open');
+      const out = await a.say('make me a simple web page about todays m365 outage. i dont know any code, just send me a thing that opens');
       const page = a.channel.files.find((f) => /\.html?$/i.test(f.name));
       assert.ok(page, `no .html file was sent. He got: ${JSON.stringify(out)} files: ${a.channel.files.map((f) => f.name).join(',')}`);
       assert.match(page!.text, /<html|<!doctype/i);

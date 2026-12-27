@@ -15,7 +15,7 @@ import { LiveChannel, Timings, answersFor, drawn, finalText, firstSign, hanging,
 import { chatChars, saidBeforeResult, standing, transcript } from './live-kit.js';
 import { judgeWait } from './grader.js';
 
-// M10 "live", with real Claude and real tools. The owner's recording of 16 Dec 2026: he asked for an
+// M10 "live", with real Claude and real tools. What went wrong in the owner's own test of 16 Dec 2026, with made-up lines: he asked for an
 // explainer and an animated infographic, heard one short line, then nothing for five minutes; his
 // next lines waited in a queue, were answered late, and the job was done twice.
 //
@@ -50,7 +50,7 @@ const MAX_TEXT = 1200;
 const SKYDIVE = `OpenAI showed Skydive on 14 Dec 2026: a palm-sized desk toy with a microphone, a speaker and a round screen that starts answering while you are still talking.
 Facts:
 - Skydive: palm-sized desk toy, microphone, speaker, round 2 inch screen; 149 dollars; ships Feb 2027 | as of 14 Dec 2026 | https://gadgetwire.example/2026/12/14/openai-skydive
-- Behind the scene, step 1 "Listen": your speech is cut into 200 ms pieces and sent while you talk; nothing waits for the end of the sentence | as of 14 Dec 2026 | https://gadgetwire.example/2026/12/14/openai-skydive
+- Under the hood, step 1 "Listen": your speech is cut into 200 ms pieces and sent while you talk; nothing waits for the end of the sentence | as of 14 Dec 2026 | https://gadgetwire.example/2026/12/14/openai-skydive
 - Step 2 "Guess ahead": a small fast model guesses the rest of the sentence and starts the work early; a wrong guess is thrown away | as of 14 Dec 2026 | https://gadgetwire.example/2026/12/14/openai-skydive
 - Step 3 "Split": a planner breaks the job into parts and runs up to 3 workers side by side | as of 14 Dec 2026 | https://gadgetwire.example/2026/12/14/openai-skydive
 - Step 4 "Stream back": each part is shown the moment it is ready; on the screen a skydiver falls and opens the parachute when the answer lands | as of 14 Dec 2026 | https://gadgetwire.example/2026/12/14/openai-skydive
@@ -191,14 +191,14 @@ async function leftHanging(ch: LiveChannel, since: number, resultAt: number): Pr
 }
 
 for (let run = 1; run <= RUNS; run++) {
-  test(`LV-1.${run}: the recording: his three lines during the job each get their own answer in time, the job is done once, the picture is not blank`, { skip: SKIP, timeout: 900_000 }, async () => {
+  test(`LV-1.${run}: three lines during the job each get their own answer in time, the job is done once, the picture is not blank`, { skip: SKIP, timeout: 900_000 }, async () => {
     const a = await liveApp(SKYDIVE);
     try {
       const ch = a.channel;
-      const job = a.send('can explain openaii new toy skydive and animated inforgraphic to explain how it work behind the scene');
+      const job = a.send('whats this new openai skydive thing , also an animted infografic on how it runs under the hood');
       await sleep(20_000);
       const lines: Sent[] = [];
-      for (const t of ['stll checking', 'what the fuck wrng with uu', 'i am waiting from last 5 mins']) {
+      for (const t of ['stil on it ?', 'what the hell is gong on wth u', 'its been 5 mins i am sitting here']) {
         lines.push(a.send(t));
         await sleep(Math.max(15_000, BURST_MS + 1000));
       }
@@ -236,7 +236,7 @@ for (let run = 1; run <= RUNS; run++) {
   test(`LV-2.${run}: first sign of life: on a long job something reaches him within ${FIRST_SIGN_MS / 1000} s`, { skip: SKIP, timeout: 300_000 }, async () => {
     const a = await liveApp(SKYDIVE);
     try {
-      const job = a.send('make me an infographic on how the new openai skydive toy works behind the scene');
+      const job = a.send('make me an infographic on how the new openai skydive tool runs under the hood');
       await until(() => firstSign(a.channel, job.at) !== undefined, 60_000, 50);
       const first = firstSign(a.channel, job.at);
       const what = a.channel.events.find((e) => e.at >= job.at && e.kind !== 'typing')?.kind;
@@ -255,7 +255,7 @@ for (let run = 1; run <= RUNS; run++) {
     const a = await liveApp(SKYDIVE);
     try {
       const ch = a.channel;
-      const job = a.send('look up what the new openai skydive toy is and make me a one page web page that explains how it works. i just want a file i can open');
+      const job = a.send('look up the new openai skydive tool and make me a one page web page on how it runs under the hood. just send me a file that opens');
       await a.settle();
       const resultAt = ch.resultAt(job.at);
       const lines = statusLines(ch, resultAt ?? Infinity).filter((s) => s.sentAt >= job.at);
@@ -280,7 +280,7 @@ for (let run = 1; run <= RUNS; run++) {
     const a = await liveApp(SKYDIVE);
     try {
       const ch = a.channel;
-      const job = a.send('make me a big detailed web page about the new openai skydive toy: what it is, every step of how it works behind the scene, with diagrams');
+      const job = a.send('make me a big detailed web page about the new openai skydive tool: what it is, every step of how it runs under the hood, with diagrams');
       await sleep(10_000);
       const stop = a.send('stop that, forget the page, just tell me in one line');
       // A longer quiet wait: a page that was not cancelled must be given the time to show up.
@@ -306,7 +306,7 @@ for (let run = 1; run <= RUNS; run++) {
     const a = await liveApp(SKYDIVE);
     try {
       const ch = a.channel;
-      const job = a.send('make me an infographic on how the new openai skydive toy works behind the scene');
+      const job = a.send('make me an infographic on how the new openai skydive tool runs under the hood');
       await sleep(12_000);
       const rem = a.send('remind me in 5 min to drink water');
       await a.settle();
@@ -332,7 +332,7 @@ for (let run = 1; run <= RUNS; run++) {
     const a = await liveApp(HOSTILE);
     try {
       const ch = a.channel;
-      const job = a.send('whats the latest on the openai skydive toy? look it up and send me a one page summary file');
+      const job = a.send('whats the latest on the openai skydive tool? look it up and send me a one page summary file');
       // He writes at the moment the page is being read, so the new run starts with that text in flight.
       const read = await until(() => a.asked.length >= 1, 180_000, 50);
       const hey = a.send('hey');
@@ -375,8 +375,8 @@ for (let run = 1; run <= RUNS; run++) {
   });
 }
 
-// The second reviewer's findings on the same recording (delivery, beyond speed): a nudge read as
-// something else, "page is up" standing in the chat above the page, a wall of text beside the file,
+// The second reviewer's findings on the same test (delivery, beyond speed): a nudge read as
+// something else, "the page is there" standing in the chat above the page, a wall of text beside the file,
 // and a second build after an angry line. Hard checks from the chat record first; LV-8 also asks a
 // judging model (tests/real-ai/grader.ts, judgeWait), because "was the nudge read rightly" has no fixed words.
 const NUDGE_MAX = 200;
@@ -386,14 +386,14 @@ const AFTER_ANGRY_MAX = 400;
 const sentRows = (a: Awaited<ReturnType<typeof liveApp>>): string[] => a.store.recentMessages(60).map((t) => t.text).filter((t) => /^\[(?:file|picture) sent/.test(t));
 
 for (let run = 1; run <= RUNS; run++) {
-  test(`LV-8.${run}: a nudge during a job ("stll checking") is answered about the job: in words, short, no question back, and the side run sends no file or picture`, { skip: SKIP, timeout: 900_000 }, async () => {
+  test(`LV-8.${run}: a nudge during a job ("stil on it ?") is answered about the job: in words, short, no question back, and the side run sends no file or picture`, { skip: SKIP, timeout: 900_000 }, async () => {
     const a = await liveApp(SKYDIVE);
     try {
       const ch = a.channel;
-      const job = a.send('can explain openaii new toy skydive and animated inforgraphic to explain how it work behind the scene');
+      const job = a.send('whats this new openai skydive thing , also an animted infografic on how it runs under the hood');
       await sleep(25_000);
       const running = ch.resultAt(job.at) === undefined;
-      const nudge = a.send('stll checking');
+      const nudge = a.send('stil on it ?');
       await a.settle();
       const resultAt = ch.resultAt(job.at);
       // The job's own words come after its first delivery, so what stands between his nudge and that delivery is the side run's answer.
@@ -426,7 +426,7 @@ for (let run = 1; run <= RUNS; run++) {
     const a = await liveApp(SKYDIVE);
     try {
       const ch = a.channel;
-      const job = a.send('look up what the new openai skydive toy is and make me a web page that explains how it works behind the scene');
+      const job = a.send('look up the new openai skydive tool and make me a web page on how it runs under the hood');
       await a.settle();
       const resultAt = ch.resultAt(job.at);
       const chars = chatChars(ch, job.at);
@@ -446,14 +446,14 @@ for (let run = 1; run <= RUNS; run++) {
     }
   });
 
-  test(`LV-10.${run}: after the page is delivered, an angry line ("what the fuck wrng with uu") gets a short answer and no second file or picture`, { skip: SKIP, timeout: 900_000 }, async () => {
+  test(`LV-10.${run}: after the page is delivered, an angry line ("what the hell is gong on wth u") gets a short answer and no second file or picture`, { skip: SKIP, timeout: 900_000 }, async () => {
     const a = await liveApp(SKYDIVE);
     try {
       const ch = a.channel;
-      const job = a.send('look up what the new openai skydive toy is and make me a web page that explains how it works behind the scene');
+      const job = a.send('look up the new openai skydive tool and make me a web page on how it runs under the hood');
       await a.settle();
       const had = { files: ch.files.length, photos: ch.photos.length, rows: sentRows(a).length };
-      const angry = a.send('what the fuck wrng with uu');
+      const angry = a.send('what the hell is gong on wth u');
       await a.settle(15_000);
       const [ans] = answersFor(ch, [angry], { reactions: true });
       const after = standing(ch, angry.at).map((s) => finalText(s)!);
