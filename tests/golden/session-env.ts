@@ -1,10 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { dropSession } from '../../src/session-env.js';
+import { dropSession, sessionLine } from '../../src/session-env.js';
 
-/** The same, and says it on the error output, so that every log shows what was taken out. */
+/** Says it on the error output, so that every log shows what was taken out and what stayed. */
 export function dropSessionAloud(): void {
-  const names = dropSession();
-  console.error(`settings of a Claude session taken out: ${names.length ? names.join(', ') : 'none'}`);
+  console.error(sessionLine(dropSession()) ?? 'settings of a Claude session taken out: none');
 }
 
 /**
