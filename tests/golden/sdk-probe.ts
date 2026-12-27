@@ -9,7 +9,8 @@ import { join } from 'node:path';
  *
  *   node dist/tests/golden/sdk-probe.js --way cli|sdk             5 short questions to the real model, on his plan
  *   node dist/tests/golden/sdk-probe.js --way cli|sdk --stand-in  no AI: a small server on this PC takes the model's place and
- *                                                                 the request itself is looked at (tools offered, his CLAUDE.md)
+ *                                                                 the request itself is looked at (tools offered, his CLAUDE.md),
+ *                                                                 and a brain that lost its tools must be found out
  */
 const way = process.argv[process.argv.indexOf('--way') + 1] === 'sdk' ? 'sdk' : 'cli';
 const standIn = process.argv.includes('--stand-in');
@@ -33,8 +34,18 @@ if (standIn) {
       r.writeHead(200, { 'content-type': 'text/event-stream' });
       say('message_start', { message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'stand-in', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } });
       if (body.includes('COUNT')) return; // still thinking, until it is stopped
+      // The model leaves our prefix out of the tool's name, as on his PC on 27 Dec, and then says that its look-up is down.
+      const lost = body.includes('LOST');
+      if (lost && !body.includes('"tool_result"')) {
+        say('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'toolu_1', name: 'web_search', input: {} } });
+        say('content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json: '{"queries":["tea"]}' } });
+        say('content_block_stop', { index: 0 });
+        say('message_delta', { delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 1 } });
+        say('message_stop', {});
+        return void r.end();
+      }
       say('content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
-      say('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'ok' } });
+      say('content_block_delta', { index: 0, delta: { type: 'text_delta', text: lost ? "my lookup's down" : 'ok' } });
       say('content_block_stop', { index: 0 });
       say('message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } });
       say('message_stop', {});
@@ -105,5 +116,23 @@ if (standIn) {
   const lines = existsSync(file) ? readFileSync(file, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l.length > 20) : [];
   const sent = lines.filter((l) => raw.includes(JSON.stringify(l).slice(1, -1))).length;
   console.log(`${way} | lines of his own CLAUDE.md that were sent: ${sent} of ${lines.length}`);
+
+  // The two checks for a brain that lost its tools: such an answer is not taken, and the app asks once more.
+  const { AgentBrain: Brain, LOST_CALL, NO_TOOLS } = await import('../../src/agent/agent-brain.js');
+  const found = async (name: string, text: string, want: string, without = false): Promise<void> => {
+    // Without tools: the helper that serves them cannot start, or (SDK) the server inside this program has none to offer.
+    const b = new Brain('claude-opus-5-5', 'low', undefined, false, without ? join(homedir(), 'no-such-server.js') : undefined);
+    if (without) Object.assign(b, { tools: () => [] });
+    b.earlyEnd = true;
+    b.timing = (l) => console.log(`${way} | ${l}`);
+    const before = asked.length;
+    const got = await b.run([{ role: 'user', text }], { call: async () => 'ok' }).then((r) => `taken: ${r.text}`, (e: Error) => e.message);
+    console.log(`${way} | ${name}: ${got === want ? 'ok' : 'WRONG'} (${got}), ${asked.length - before} request(s)`);
+    b.close();
+  };
+  await found('a call to a tool that is not there', 'LOST: what is in the news?', LOST_CALL);
+  await found('a brain with all its tools', 'hello', 'taken: ok');
+  await found('a process without tools', 'hello', NO_TOOLS, true);
+  await allGone(10_000);
 }
 process.exit(0);

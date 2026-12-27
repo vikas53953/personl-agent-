@@ -26,6 +26,7 @@ import { eventsText, listEvents, type Day } from './google/calendar.js';
 import { googleBrief } from './google/brief.js';
 import { briefCity, validBriefTime, validCity, type BriefWriter } from './brief.js';
 import { errAt, errText } from './errors.js';
+import { PlanLimit, limitLine, limitNote, type Limit } from './plan-limit.js';
 import { Approvals, isTypedApproval } from './actions/approvals.js';
 import { EventExecutor, Executors, MailExecutor, ReminderExecutor } from './actions/execute.js';
 import type { Receipts } from './receipts.js';
@@ -85,6 +86,7 @@ import { TOOLS } from './hands/tools/index.js';
 import type { JigriParts, ToolRun } from './hands/tool-run.js';
 import { MAX_QUERY, LOOKED_UP, FRESH_RULE, googleAsk, type GoogleAsk, appsSay, ALREADY_SENT, readTraps, type AskedTrap, TRAP_CHECK } from './hands/shared.js';
 export { TEXT } from './app-text.js';
+export { priceLine } from './hands/tools/live-price.js';
 export { appsSay, APPS_PAGE, USE_APP_MS, APPS_PER_MESSAGE_MS, APP_LOOK_MS, STOP_JOB_OUTSIDE, alreadySent, readTraps, readNews, pickWatch } from './hands/shared.js';
 
 
@@ -2962,6 +2964,8 @@ export class App implements JigriParts {
         : undefined;
 
     let reply: BrainReply | undefined;
+    /** M13: his Claude plan's limit ended the run. */
+    let limit: Limit | undefined;
     /** He asks for an emoji itself: one alone on its line is then the answer. */
     const emojiAsked = /\b(?:emojis?|emoticons?|smileys?)\b/i.test(ownerText);
     /** A complete reply whose reaction line stood after other words: asked for once more, and used as it is when that fails. */
@@ -3009,7 +3013,9 @@ export class App implements JigriParts {
         }
         this.store.audit('error', `hands attempt ${attempt}: ${errText(e)}`);
         ctl.abort(); // whatever that run still had going (a picture being drawn) is ended
-        if (didSomething()) break;
+        if (e instanceof PlanLimit) limit = e.limit;
+        // At the plan's limit a second try is refused like the first.
+        if (limit || didSomething()) break;
       } finally {
         if (job.flight === ctl) job.flight = undefined;
         // Any way out of the loop but a further try ends the look at the step.
@@ -3050,7 +3056,8 @@ export class App implements JigriParts {
         return;
       }
       if (own.lines.length > 0) await this.say(m, own.lines.join('\n'), state.fromUntrusted);
-      if (state.delivered === 0 || own.lines.length === 0) await this.send(m, TEXT.brainDown);
+      if (limit) await this.sayLimit(m, limit);
+      else if (state.delivered === 0 || own.lines.length === 0) await this.send(m, TEXT.brainDown);
       if (cards.length > 0 || state.write || watchCards.length > 0 || errandCards.length > 0) await this.propose(m, cards, state.write, true, () => epoch === this.epoch, watchCards, errandCards);
       return;
     }
@@ -3539,6 +3546,10 @@ export class App implements JigriParts {
       } catch (e) {
         if (epoch !== this.epoch || signal?.aborted) return undefined; // halted by /stop, or no longer needed
         this.store.audit('error', `brain attempt ${attempt}: ${errText(e)}`);
+        if (e instanceof PlanLimit) {
+          await this.sayLimit(m, e.limit);
+          return undefined;
+        }
         if (attempt === 1) await tell(TEXT.brainRetry);
         if (epoch !== this.epoch) return undefined; // /stop arrived while the notice was going out
       } finally {
@@ -3549,6 +3560,12 @@ export class App implements JigriParts {
     }
     await this.send(m, TEXT.brainDown);
     return undefined;
+  }
+
+  /** M13: the one answer while his Claude plan's limit is used up: which limit, and when it ends. */
+  private async sayLimit(m: InboundMessage, limit: Limit): Promise<void> {
+    this.store.audit('model', limitNote(limit));
+    await this.send(m, limitLine(limit, this.now(), this.tz));
   }
 
   /**
@@ -3587,7 +3604,7 @@ export class App implements JigriParts {
           if (epoch !== this.epoch) return end(); // halted by /stop
           this.store.audit('error', `brain attempt ${attempt}: ${errText(e)}`);
           open.delete(ctl);
-          if (asked < 2) void ask();
+          if (asked < 2 && !(e instanceof PlanLimit)) void ask();
           else if (open.size === 0) end();
         } finally {
           open.delete(ctl);

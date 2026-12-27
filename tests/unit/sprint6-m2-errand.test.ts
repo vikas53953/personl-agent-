@@ -1,3 +1,4 @@
+import { AGENT_PROMPT } from '../../src/agent/agent-prompt.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -329,6 +330,10 @@ test('E3 side question while the card is up: the brain is told that the app show
   } finally {
     await k.done();
   }
+});
+
+test('E5 his own choice: the prompt never lets a card be pushed, towards Approve or away from Cancel, also not as a joke (real Telegram, 26 Dec)', () => {
+  assert.match(AGENT_PROMPT, /^- Approve or Cancel on a card is his own choice: .*never steer him towards Approve or away from Cancel, not even as a joke\.$/m);
 });
 
 test('E5-a press_final: the runner\'s own click is refused; the card shows the screenshot, the app\'s words, what was filled and the runner\'s note marked; Approve presses once; the line of fact says what was submitted', T, async () => {

@@ -3,6 +3,7 @@ import { sendPictureTool } from './send-picture.js';
 import { sendFileTool } from './send-file.js';
 import { sendPdfTool } from './send-pdf.js';
 import { recallTool } from './recall.js';
+import { livePriceTool } from './live-price.js';
 import { webSearchTool } from './web-search.js';
 import { readMailCalendarTool } from './read-mail-calendar.js';
 import { myAppsTool } from './my-apps.js';
@@ -39,6 +40,7 @@ export const TOOLS: ReadonlyMap<string, Tool> = new Map<string, Tool>([
   ['send_file', sendFileTool],
   ['send_pdf', sendPdfTool],
   ['recall', recallTool],
+  ['live_price', livePriceTool],
   ['web_search', webSearchTool],
   ['read_mail', readMailCalendarTool],
   ['read_calendar', readMailCalendarTool],

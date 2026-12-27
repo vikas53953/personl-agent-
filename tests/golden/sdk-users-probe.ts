@@ -180,6 +180,26 @@ await timed('app runner, a rule of his own says no', async () => {
   return [made() === before && said !== 'answered', `${said === APP_BLOCKED ? 'blocked' : said}, calls that ran: ${made() - before}`];
 });
 apps.close();
+
+// His plan's limit is used up: whoever asked gets the limit's name and its end, not a plain failure (docs/feel/M13-plan-limit.md).
+const { LimitServer } = await import('./limit-server.js');
+const { PlanLimit } = await import('../../src/plan-limit.js');
+const plan = new LimitServer();
+Object.assign(process.env, await plan.start());
+plan.take('@limit:five_hour:90');
+const refused = async (run: (signal: AbortSignal) => Promise<unknown>): Promise<[boolean, string]> => {
+  const before = plan.refused;
+  const e: unknown = await run(live).then(() => undefined, (x: unknown) => x);
+  const left = e instanceof PlanLimit && e.limit.ends ? Math.round((e.limit.ends.getTime() - Date.now()) / 60_000) : -1;
+  return [e instanceof PlanLimit && e.limit.type === 'five_hour' && left >= 89 && left <= 90, `${e instanceof PlanLimit ? `limit ${e.limit.type}, ends in ${left} min` : failed(e)}, ${plan.refused - before} request(s) refused`];
+};
+const full = [new AgentBrain('claude-opus-5-5'), new ClaudeCodeBrain('claude-opus-5-5')] as const;
+await timed('limit used up: an answer with tools', () => refused(() => full[0].run([{ role: 'user', text: 'hello' }], { call: async () => 'ok' })));
+await timed('limit used up: a line Jigri writes by himself', () => refused(() => full[0].reply([{ role: 'user', text: 'hello' }])));
+await timed('limit used up: check of his own words', () => refused(() => full[1].reply([{ role: 'user', text: 'hello' }])));
+await timed('limit used up: errand runner', () => refused((signal) => errand.run('look at the page', undefined, async () => ({ text: 'ok' }), signal, 60_000)));
+for (const b of full) b.close();
+plan.stop();
 await allGone(10_000);
 rmSync(dir, { recursive: true, force: true });
 console.log(`${way} | ${requests} requests to the model`);

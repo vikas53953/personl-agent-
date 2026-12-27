@@ -78,6 +78,10 @@ One bar missed: not live, the old way stays, the miss is looked into.
 - The app runner's gate: Claude Code asks the app itself (`canUseTool`), for every call. No gate process, no question files. No answer in time or one that cannot be read is a no.
 - A stop goes to the model (`interrupt()`). From that moment no tool call is carried out. "Stopped" is sent once the model has said that it stopped, at most a second later; then the process is ended.
 - Check: `node dist/tests/golden/sdk-users-probe.js --way cli`, then `--way sdk`: no AI, about 20 s each, every row "ok".
+- A brain that lost its tools (27 Dec) is found out both ways, by the same lines of Claude Code: a process whose first line names our tool server and
+  shows none of its tools is not used, and an answer whose tool calls all missed the app is not taken; the app asks once more. Check: the last three rows of
+  `node dist/tests/golden/sdk-probe.js --way cli --stand-in`, then `--way sdk --stand-in`, all "ok".
+- His plan's limit is told in the same words both ways: the "limit used up" rows of `sdk-users-probe.js`, and chats 210 and 211 (no AI).
 - Before live, on real AI: the proof chats (194 holds the news, 135 the stop), then 142 (errand, Cancel), 81 (app look-up) and 84 (app card, Cancel), once each way.
 - Then: the old way, `hands-mcp.ts` as a process, `gate-mcp.ts` as a process and the question files leave the code, in a commit of their own.
 
@@ -101,6 +105,6 @@ Scripts: `/mnt/project-files/harness-split/1-run-state.mjs`, then `2-tools.mjs`.
 ## Choices taken (each can be undone)
 
 - Tools that shared one piece of code still share it: read_mail and read_calendar, think_deeper and think_hard, bring_back and
-  erase, propose_mail and propose_event. 36 names, 32 files.
+  erase, propose_mail and propose_event. 36 names, 32 files. With live_price (27 Dec): 37 and 33.
 - The parts of the app a tool may touch are listed in `JigriParts`. They are no longer marked `private` on `App`.
 - Words of the app (`TEXT`) are in `src/app-text.ts`. `app.ts` still passes on every name that tests and other files take from it.

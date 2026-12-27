@@ -3,7 +3,7 @@
 Source: Anthropic, "Writing tools for agents" and the tool definition page. "Consolidate related operations into fewer tools",
 with an `action`; names that say what they are for; answers that hold only what the model needs next.
 
-From 36 names to 23. What the live setup offers today (28) becomes 19.
+From 36 names to 23. What the live setup offers today (28) becomes 19. live_price came later (27 Dec) and stays as it is: one more on each side.
 
 | Now | Then | Check that must stay as it is for each action |
 | --- | --- | --- |
