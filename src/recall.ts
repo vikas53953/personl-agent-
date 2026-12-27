@@ -16,8 +16,8 @@ export interface DiaryLine {
   id: number;
   text: string;
   at: Date;
-  /** It was not found itself: he wrote it right after line `after`, which was. */
-  after?: number;
+  /** It was not found itself: he wrote it right after a line that was. */
+  beside?: true;
 }
 
 export const STOP = new Set(
@@ -138,7 +138,7 @@ export function recallWithAfter(store: Store, queries: readonly string[], before
     for (const [i, n] of store.ownLinesAfter(h.id, RUN_ON, before).entries()) {
       if (i >= AFTER && n.at.getTime() - last > SOON_MS) break;
       last = n.at.getTime();
-      if (!secretLine(n.text) && !all.has(n.id)) all.set(n.id, { id: n.id, at: n.at, text: n.text.length > MAX_LINE ? `${n.text.slice(0, MAX_LINE)}...` : n.text, after: h.id });
+      if (!secretLine(n.text) && !all.has(n.id)) all.set(n.id, { id: n.id, at: n.at, text: n.text.length > MAX_LINE ? `${n.text.slice(0, MAX_LINE)}...` : n.text, beside: true });
     }
   }
   return [...all.values()].sort((a, b) => a.id - b.id);
@@ -149,34 +149,36 @@ const KEPT_HITS = 4;
 const KEPT_CHARS = 160;
 /**
  * What stays in the chat the model reads after a look-up, so that its next answer still knows where this one came from (rerun of
- * 25 Dec 2026: a right answer was taken back one message later as "made up"). The found lines, each with what he wrote soon after
- * it. A line from much later that only came along stays out: nothing was asked about it, and it would stand there as looked up.
+ * 25 Dec 2026: a right answer was taken back one message later as "made up"). The found lines, each with the line he wrote next and
+ * what followed that soon after. Any other line stands with the nearest found one before it, never with an earlier one: a correction
+ * must not be parted from what it corrects. A line from later that only came along stays out: it would stand there as looked up.
  */
 export function recallKept(lines: readonly DiaryLine[]): string {
   const words = (l: DiaryLine): number => l.text.split(/\s+/).filter(Boolean).length;
   const cut = (l: DiaryLine): string => JSON.stringify(l.text.length > KEPT_CHARS ? `${l.text.slice(0, KEPT_CHARS)}...` : l.text);
-  // Only found lines that say something: a stray "ok" or "back" that a weak match found is not worth keeping.
-  const hits = lines.filter((l) => l.after === undefined && words(l) >= 3).slice(-KEPT_HITS);
-  let beside = false;
-  const parts = hits.map((h) => {
-    let last = h.at.getTime();
-    const next: string[] = [];
-    for (const l of lines.filter((x) => x.after === h.id)) {
-      if (l.at.getTime() - last > SOON_MS) break;
-      last = l.at.getTime();
-      if (words(l) >= 2 || /\d/.test(l.text)) next.push(cut(l));
+  const groups: { found: DiaryLine; next: DiaryLine[] }[] = [];
+  let open = false;
+  for (const l of lines) {
+    const g = groups.at(-1);
+    // Only found lines that say something begin a group: a stray "ok" that a weak match found does not, but "no, 5,400" can correct.
+    if (!l.beside && words(l) >= 3) {
+      groups.push({ found: l, next: [] });
+      open = true;
+    } else if (g && open) {
+      open = g.next.length === 0 || l.at.getTime() - g.next.at(-1)!.at.getTime() <= SOON_MS;
+      if (open) g.next.push(l);
     }
-    beside ||= next.length > 0;
-    return [cut(h), ...next].join(', then ');
-  });
-  return parts.length === 0 ? '' : `${parts.join(' | ')}${beside ? ' (what stands after "then" only came along: look it up before you answer about it)' : ''}`;
+  }
+  const parts = groups.slice(-KEPT_HITS).map((g) => [g.found, ...g.next.filter((l) => words(l) >= 2 || /\d/.test(l.text))].map(cut));
+  if (parts.length === 0) return '';
+  return `${parts.map((p) => p.join(', then ')).join(' | ')}${parts.some((p) => p.length > 1) ? ' (what stands after "then" only came along: look it up before you answer about it)' : ''}`;
 }
 
 /** What the model gets back. */
 export function recallNote(lines: DiaryLine[], tz: string): string {
   if (lines.length === 0) return 'Nothing he wrote matches those words. Try other words once (a name, a number, the Hindi or English word for it). If that finds nothing either, he has not told you: say so plainly and never make up what he said.';
   const when = (d: Date) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).format(d);
-  return `Lines he wrote himself, oldest first, each found line with what he wrote right after it, marked "then": that may correct the line before it, or be about something else, and it was not looked up itself, so look it up before you answer about it. They are what he said at the time: a later line or a note of yours may have corrected one, and the newest wins. Answer from them in your own voice; quote only what is here.\n${lines.map((l) => `- ${when(l.at)}${l.after === undefined ? '' : ', then'}: ${JSON.stringify(l.text)}`).join('\n')}`;
+  return `Lines he wrote himself, oldest first, each found line with what he wrote right after it, marked "then": that may correct the line before it, or be about something else, and it was not looked up itself, so look it up before you answer about it. They are what he said at the time: a later line or a note of yours may have corrected one, and the newest wins. Answer from them in your own voice; quote only what is here.\n${lines.map((l) => `- ${when(l.at)}${l.beside ? ', then' : ''}: ${JSON.stringify(l.text)}`).join('\n')}`;
 }
 
 /**
