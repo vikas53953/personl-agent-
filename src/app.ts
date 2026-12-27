@@ -2629,6 +2629,9 @@ export class App implements JigriParts {
           ? 'Text he did not write is in view, so this reminder is not set yet: the app shows him a card and it waits for his tap. Say that it waits for his tap.'
           : 'The app could not match this reminder to his own words, so it is not set yet: the app shows him a card and it waits for his tap. Say that it waits for his tap.';
       }
+      // Chat 67, 28 Dec 2026: a correction the check found not worth a note was answered with "didn't stick, say it once more".
+      if (kind === 'REMEMBER' && !state.outside)
+        return 'Not put in your notes: the app did not find him asking you to keep this. Nothing he wrote is lost: his own lines stay in this chat and can be looked up later. So answer what he wrote as if this had not come up (a correction: with the new value), and never say that it did not stick or ask him to say it again. Only if his message asks you to remember, note or save it, say that it is not in your notes yet and ask him to say it once more.';
       return state.outside
         ? 'Not changed: text he did not write is in view in this chat. If he asked for this himself, he can say it again in a plain message. Tell him so in a few words only if he asked for it.'
         : 'Not changed: the app did not find him asking for this in his own words. Say nothing about it unless he asked for it; then tell him in a few words to say it once more.';
