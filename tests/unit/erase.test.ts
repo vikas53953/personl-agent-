@@ -611,6 +611,55 @@ test('BACK-2: "erase it for good" and "forget it" are told apart by his words', 
   assert.equal(erasesFor('forget the offsite, and erase the job thing for good'), 'some');
 });
 
+// ---- 26 Dec 2026, after the long recall run (chat 19) and the checker's small point on 7273361. -------------------------
+
+test('KEEP-1: a message that only asks about a note, or asks to leave it, puts nothing away', async () => {
+  for (const t of ['is that saved?', 'did you erase it?', 'do not erase it', "don't delete that", "don't forget that", 'usko mat mitana', 'delete mat karna', 'ok is it gone?'])
+    for (const calls of [[['forget', { n: 1 }]], [['forget', { about: 'sister pune' }]], [['remember', { fact: 'x' }]]] as [string, Record<string, unknown>][][]) {
+      const k = await paired();
+      noted(k, 'Sister lives in Pune.', 'my sister lives in pune');
+      await turn(k, t, calls, '[[FORGET {"n":1}]]\n[[FORGET {"lines":"sister lives pune"}]]');
+      assert.deepEqual([k.store.facts().length, k.store.awayFacts().length], [1, 0], `${t} (${calls[0]![0]})`);
+    }
+});
+
+test('KEEP-2: every real ask to forget is still carried out, also one in words the app does not know', async () => {
+  for (const t of ['forget that', 'forget it but do not erase it', 'is that saved? forget it', "don't keep that, delete it", 'is it possible to forget that?', 'can you forget that', 'if possible forget what i said', 'please drop that from your memory', 'woh baat bhool ja', 'pretend i never told you', 'scratch that', "don't remember that", 'forget it, do not remind me', 'did i say pune? forget that',
+    // The checker, 26 Dec: a question and then an ask in other words; "na" here is "please do".
+    'is that saved? scratch that', 'is it stored? i dont want that', 'is that still saved? it should not be', 'did you forget it yet? do it now', 'hata na yaar', 'mita na bhai', 'delete na', 'hata do na'])
+    {
+      const k = await paired();
+      noted(k, 'Sister lives in Pune.', 'my sister lives in pune');
+      await turn(k, t, [['forget', { n: 1 }]], '[[FORGET {"n":1}]]');
+      assert.deepEqual([k.store.facts().length, k.store.awayFacts().length], [0, 1], t);
+    }
+});
+
+test('KEEP-3: a correction beside such words still replaces the old value', async () => {
+  const k = await paired();
+  noted(k, 'Sister lives in Pune.', 'my sister lives in pune');
+  await turn(k, 'is that saved? she is in delhi now', [['forget', { n: 1 }], ['remember', { fact: 'x' }]], '[[FORGET {"n":1}]]\n[[REMEMBER {"fact":"Sister lives in Delhi.","quiet":true}]]');
+  assert.deepEqual(inUse(k), ['Sister lives in Delhi.']);
+});
+
+test('FROM-1: a thing noticed a few lines later is kept beside the line it is from', async () => {
+  const k = await paired();
+  const line = 'need coffee. btw harleen di lands from vancouver on the 27th so the house will be a zoo';
+  await turn(k, line);
+  await turn(k, 'fair', [['remember', { fact: 'x' }]], '[[REMEMBER {"fact":"Sister Harleen lands from Vancouver on the 27th.","quiet":true}]]');
+  assert.equal(k.store.facts()[0]!.said, line);
+});
+
+test('FROM-2: no line of his is guessed at: with two that fit alike, or none, it stays as it was', async () => {
+  const k = await paired();
+  await turn(k, 'harleen di lands from vancouver on the 27th');
+  await turn(k, 'arre harleen lands from vancouver 27th na');
+  await turn(k, 'fair', [['remember', { fact: 'x' }]], '[[REMEMBER {"fact":"Harleen lands from Vancouver on the 27th.","quiet":true}]]');
+  assert.equal(k.store.facts()[0]!.said, 'fair');
+  await turn(k, 'yes remember that', [['remember', { fact: 'y' }]], '[[REMEMBER {"fact":"Likes filter coffee."}]]');
+  assert.equal(k.store.facts()[1]!.said, 'yes remember that');
+});
+
 test('ERASE-Q: his bare question about it is no copy left; one that says the matter is told (real Telegram, 26 Dec)', async () => {
   const NOTED = 'Car service is due on 14 March 2027.';
   for (const [question, told] of [
@@ -688,3 +737,52 @@ test('ERASE-R: in the talk, an answer that shares only the date with it stays at
 
 for (const t of ['erase the locker code for good', 'delete my door code permanently']) test(`CODE: "${t}" is an ask to erase`, () => assert.equal(erasesFor(t), 'all'));
 for (const t of ['erase the code you wrote', 'delete that code for good']) test(`CODE: "${t}" is none`, () => assert.equal(erasesFor(t), 'none'));
+
+// ---- 26 Dec 2026, after the long recall run (chat 19) and the checker's small point on 7273361. -------------------------
+
+test('KEEP-1: a message that only asks about a note, or asks to leave it, puts nothing away', async () => {
+  for (const t of ['is that saved?', 'did you erase it?', 'do not erase it', "don't delete that", "don't forget that", 'usko mat mitana', 'delete mat karna', 'ok is it gone?'])
+    for (const calls of [[['forget', { n: 1 }]], [['forget', { about: 'sister pune' }]], [['remember', { fact: 'x' }]]] as [string, Record<string, unknown>][][]) {
+      const k = await paired();
+      noted(k, 'Sister lives in Pune.', 'my sister lives in pune');
+      await turn(k, t, calls, '[[FORGET {"n":1}]]\n[[FORGET {"lines":"sister lives pune"}]]');
+      assert.deepEqual([k.store.facts().length, k.store.awayFacts().length], [1, 0], `${t} (${calls[0]![0]})`);
+    }
+});
+
+test('KEEP-2: every real ask to forget is still carried out, also one in words the app does not know', async () => {
+  for (const t of ['forget that', 'forget it but do not erase it', 'is that saved? forget it', "don't keep that, delete it", 'is it possible to forget that?', 'can you forget that', 'if possible forget what i said', 'please drop that from your memory', 'woh baat bhool ja', 'pretend i never told you', 'scratch that', "don't remember that", 'forget it, do not remind me', 'did i say pune? forget that',
+    // The checker, 26 Dec: a question and then an ask in other words; "na" here is "please do".
+    'is that saved? scratch that', 'is it stored? i dont want that', 'is that still saved? it should not be', 'did you forget it yet? do it now', 'hata na yaar', 'mita na bhai', 'delete na', 'hata do na'])
+    {
+      const k = await paired();
+      noted(k, 'Sister lives in Pune.', 'my sister lives in pune');
+      await turn(k, t, [['forget', { n: 1 }]], '[[FORGET {"n":1}]]');
+      assert.deepEqual([k.store.facts().length, k.store.awayFacts().length], [0, 1], t);
+    }
+});
+
+test('KEEP-3: a correction beside such words still replaces the old value', async () => {
+  const k = await paired();
+  noted(k, 'Sister lives in Pune.', 'my sister lives in pune');
+  await turn(k, 'is that saved? she is in delhi now', [['forget', { n: 1 }], ['remember', { fact: 'x' }]], '[[FORGET {"n":1}]]\n[[REMEMBER {"fact":"Sister lives in Delhi.","quiet":true}]]');
+  assert.deepEqual(inUse(k), ['Sister lives in Delhi.']);
+});
+
+test('FROM-1: a thing noticed a few lines later is kept beside the line it is from', async () => {
+  const k = await paired();
+  const line = 'need coffee. btw harleen di lands from vancouver on the 27th so the house will be a zoo';
+  await turn(k, line);
+  await turn(k, 'fair', [['remember', { fact: 'x' }]], '[[REMEMBER {"fact":"Sister Harleen lands from Vancouver on the 27th.","quiet":true}]]');
+  assert.equal(k.store.facts()[0]!.said, line);
+});
+
+test('FROM-2: no line of his is guessed at: with two that fit alike, or none, it stays as it was', async () => {
+  const k = await paired();
+  await turn(k, 'harleen di lands from vancouver on the 27th');
+  await turn(k, 'arre harleen lands from vancouver 27th na');
+  await turn(k, 'fair', [['remember', { fact: 'x' }]], '[[REMEMBER {"fact":"Harleen lands from Vancouver on the 27th.","quiet":true}]]');
+  assert.equal(k.store.facts()[0]!.said, 'fair');
+  await turn(k, 'yes remember that', [['remember', { fact: 'y' }]], '[[REMEMBER {"fact":"Likes filter coffee."}]]');
+  assert.equal(k.store.facts()[1]!.said, 'yes remember that');
+});
