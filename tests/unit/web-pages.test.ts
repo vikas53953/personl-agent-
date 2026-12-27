@@ -114,3 +114,17 @@ test('WP-12: when no page says anything the facts of the summary go on, marked a
   const told = RESULT.replaceAll(LIST, 'only in the search summary').replace(/\nSources:.*$/, '');
   assert.match(onlyFromPages(told, read([])).text, new RegExp(NO_PAGE));
 });
+
+test('WP-13: "no score yet, starts at 19:00" keeps its page (27 Dec: the match of the day was dropped)', () => {
+  const page = { url: LIST, text: 'Third T20I, India v Sri Lanka, Pune, 27 December. The page shows no score yet and lists the match as "Starts at 19:00 local time".' };
+  const told = (fact: string): string => `Not started yet.\n\nFacts:\n- ${fact} | as of 27 Dec 2026 | ${LIST}\nSources: List (${LIST})`;
+  for (const f of ['3rd T20I vs Sri Lanka, Pune: no score shown, "Starts at 19:00 local time"', 'India v Sri Lanka in Pune starts at 19:00 local time']) assert.equal(onlyFromPages(told(f), read([page], 'x')).text, told(f), f);
+});
+
+test('WP-14: when the reader links nothing, because no opened page has the answer, each fact goes on as it stands', () => {
+  const told = `The forecast is only in the summary.\n\nFacts:\n- Delhi today: high 22, low 9, morning fog likely | as of 27 Dec 2026 | only in the search summary\n- Bitcoin topped $50,000 for the first time in two weeks | as of 25 Dec 2026 | only in the search summary`;
+  const r = onlyFromPages(told, read([TOP], 'Delhi today: high 22, low 9 with morning fog likely.'));
+  assert.equal(r.dropped, 0);
+  assert.match(r.text, new RegExp(`fog likely .* ${NO_PAGE}`));
+  assert.deepEqual([...new Set(readerLinks(r.text))], [LIST]);
+});
