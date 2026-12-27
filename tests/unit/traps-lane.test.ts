@@ -370,6 +370,8 @@ test('27 Dec: the brief knows how many reminders went off and that the chat it s
   assert.doesNotMatch(brain.notes[1]!, /first line of the day/);
   assert.match(brain.notes[1]!, /- 2 reminders went off since the last brief/);
   assert.match(brain.notes[1]!, /No question is held for this brief, so it asks him nothing\. Any other question, from an earlier brief .* is not asked again/);
-  assert.match(brain.notes[1]!, /never write that he did it or got ready for it unless his own line says so\. A reminder that is still to come stands only where the reminders are listed/);
+  assert.match(brain.notes[1]!, /never write that he did it or got ready for it unless his own line says so\./);
+  assert.match(brain.notes[1]!, /things made, decided, finished\)\. Not a transcript\. A reminder set or moved that is still to come is not named here/);
+  assert.doesNotMatch(brain.notes[1]!, /decided, set\)/);
   assert.match(brain.notes[1]!, /What only you brought up .* is not his: never write that he owes it/);
 });

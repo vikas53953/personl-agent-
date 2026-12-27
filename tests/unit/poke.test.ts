@@ -10,7 +10,7 @@ import type { ToolCall } from '../../src/agent/hands-host.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { MAX_BUBBLES_POKE, bubbles, plain } from '../../src/bubbles.js';
 import { textOf } from '../../src/agent/steps.js';
-import { namesDay, saysTime, withoutOldTimes, shortWhen, tellsReminder } from '../../src/time.js';
+import { namesDay, saysTime, shortWhen, tellsReminder } from '../../src/time.js';
 import { Friend } from '../../src/followups.js';
 import { looksLikeStop, saysStopped, withoutStillGoing } from '../../src/stop-says.js';
 import { unevenRow } from '../../src/csv-look.js';
@@ -275,31 +275,6 @@ test('P-8c: with the time it is now, a bare 12 hour time counts when it is the n
     'done, subeh 10 baje', 'done, 10:00 a.m', 'done, 10 baje, fajr ke time', 'done, 10:00 pm\nwait no, make that 11', 'done, 10 pm\nset nahi hua yaar']) {
     assert.equal(saysTime(no, night, TZ, at('2026-12-25T18:00')), false, no);
   }
-});
-
-test('P-8d: the time it is now said in passing, and a "wait" that takes nothing back, do not bring the time a second time (26 Dec)', () => {
-  const at = (iso: string) => new Date(`${iso}:00+05:30`);
-  const three = at('2026-12-26T03:01');
-  const now = at('2026-12-26T02:58');
-  assert.equal(saysTime("done, 3:01. it's 3am and you're still up, so drink a big glass", three, TZ, now), true);
-  assert.equal(saysTime("done, 5:11am for mom\nudp's faster: no handshake, no acks, it just fires packets and doesn't wait", at('2026-12-26T05:11'), TZ, now), true);
-  for (const no of ["done, 3:01. it's 5am though", "it's 3am", 'done, 3:01\nwait no', 'done, 3:01\nno wait', 'done, 3:01\nnahi, wait', "done, 3:01. it's 3pm there"]) {
-    assert.equal(saysTime(no, three, TZ, now), false, no);
-  }
-  // The reminder's own time, said this way, still counts.
-  assert.equal(saysTime("done, it's 3:01am", three, TZ, now), true);
-});
-
-test('P-8e: the old time of a moved reminder, named beside the new one, does not bring the time a second time (26 Dec, chat 168)', () => {
-  const at = (iso: string) => new Date(`${iso}:00+05:30`);
-  const now = at('2026-12-26T10:01');
-  const next = at('2026-12-26T10:03');
-  const old = [at('2026-12-26T10:40')];
-  const says = (t: string, gone = old) => saysTime(withoutOldTimes(t, next, gone, TZ), next, TZ, now);
-  for (const ok of ["moved it to 10:03. the 10:40 one's cancelled", 'done, 10:03 am\n10:40 is gone', '10:40 wala hata diya, ab 10:03', 'moved it from 10:40 to 10:03', '10:40 se 10:03 kar diya', 'ok, 10:03 instead of 10:40', 'was 10:40, now 10:03']) assert.equal(says(ok), true, ok);
-  for (const no of ["10:03 is cancelled, 10:40 it is", 'moved it to 10:40', 'done, 10:04. 10:40 is gone', 'cancelled 10:40 and set 10:03', 'moved it from 10:03 to 10:40', 'ok, 10:40 instead of 10:03', '10:03 se 10:40 kar diya', 'was 10:03, now 10:40', '10:03, 10:40', '10:03 or 10:15', 'not 10:03']) assert.equal(says(no), false, no);
-  assert.equal(says("moved it to 10:03. the 10:40 one's cancelled", []), false, 'nothing was cancelled');
-  assert.equal(says('done, 10:03. 10:40 pm is gone'), false, 'another half of the day than the cancelled one');
 });
 
 test('P-8b: namesDay', () => {

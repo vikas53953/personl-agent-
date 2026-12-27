@@ -3,7 +3,8 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from '../agent/find-claude.js';
-import { ClaudeProc, STREAM_ARGS, resultOf, whyFailed } from '../agent/claude-proc.js';
+import { ClaudeProc, resultOf, whyFailed, type Spawn } from '../agent/claude-proc.js';
+import { cliArgs, sdkOn, sdkSpawn, type ClaudeOptions } from '../agent/claude-options.js';
 import { runError } from '../plan-limit.js';
 import { HandsHost, type HostCall } from '../agent/hands-host.js';
 import { removeDir, workDir } from '../temp-sweep.js';
@@ -96,34 +97,37 @@ export class ErrandRunner implements RunnerLike {
 
   /** The arguments the runner is started with, given its settings file. The same for every errand. */
   args(config: string, mail = false): string[] {
-    const a = [
-      '-p',
+    return cliArgs(this.limits(mail), { mcpConfig: config });
+  }
+
+  private limits(mail: boolean): ClaudeOptions {
+    return {
       // None of Claude Code's own tools: no shell, no files, no web fetch.
-      '--tools', '',
-      '--mcp-config', config,
-      '--strict-mcp-config',
-      '--allowedTools', ...errandTools({ mail }).map((t) => `mcp__${ERRAND_SERVER}__${t.name}`),
-      '--setting-sources', 'project',
-      '--disable-slash-commands',
-      '--no-session-persistence',
-      '--permission-prompts', 'none',
-      '--max-turns', String(RUNNER_MAX_TURNS),
-      '--effort', this.effort,
-      '--system-prompt', runnerPrompt(mail),
-      ...STREAM_ARGS,
-    ];
-    if (this.model) a.push('--model', this.model);
-    return a;
+      tools: [],
+      allowedTools: errandTools({ mail }).map((t) => `mcp__${ERRAND_SERVER}__${t.name}`),
+      strictMcpConfig: true,
+      settingSources: ['project'],
+      permissionPrompts: 'none',
+      maxTurns: RUNNER_MAX_TURNS,
+      effort: this.effort,
+      systemPrompt: runnerPrompt(mail),
+      model: this.model,
+    };
   }
 
   async run(task: string, site: string | undefined, call: HostCall, signal: AbortSignal, timeoutMs: number, more: RunnerMore = {}): Promise<string> {
     const cwd = workDir('agent-errand-');
     const host = new HandsHost();
     const token = randomBytes(24).toString('hex');
-    const config = join(cwd, 'errand.json');
-    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, HANDS_TOOLS: more.mailTools ? 'errand-mail' : 'errand', HANDS_CALL_MS: String(RUNNER_CALL_MS) } };
-    writeFileSync(config, JSON.stringify({ mcpServers: { [ERRAND_SERVER]: server } }), { mode: 0o600 });
-    const proc = new ClaudeProc(this.bin, () => ({ args: [...this.pre, ...this.args(config, more.mailTools === true)], tag: token, ended: () => rmSync(config, { force: true }) }), cwd, 'the errand runner', false, 1, { MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS) }, () => runnerEnv());
+    const mail = more.mailTools === true;
+    const start = (): Spawn => {
+      if (sdkOn()) return sdkSpawn(this.bin, this.limits(mail), { tag: token, server: { name: ERRAND_SERVER, tools: errandTools({ mail }), forward: (name, args) => host.callFrom(token, name, args), callMs: RUNNER_CALL_MS } });
+      const config = join(cwd, 'errand.json');
+      const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, HANDS_TOOLS: mail ? 'errand-mail' : 'errand', HANDS_CALL_MS: String(RUNNER_CALL_MS) } };
+      writeFileSync(config, JSON.stringify({ mcpServers: { [ERRAND_SERVER]: server } }), { mode: 0o600 });
+      return { args: [...this.pre, ...this.args(config, mail)], tag: token, ended: () => rmSync(config, { force: true }) };
+    };
+    const proc = new ClaudeProc(this.bin, start, cwd, 'the errand runner', false, 1, { MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS) }, () => runnerEnv());
     try {
       const out = await proc.run(this.input(task, site, more.mail), signal, timeoutMs, [], undefined, (tag) => host.begin(call, tag));
       const parsed = resultOf(out);

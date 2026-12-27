@@ -346,3 +346,12 @@ export function lineNote(task: string, outside: boolean, done: boolean, report: 
     'Write one or two short sentences to him about the result, in the language and script he uses. Say only what the report says; if something is missing, say what. Name a site in words, never its address. No link, no list. A confirmation or booking number the report gives may be quoted as it is. Never ask him for a code, a PIN or a password. Do not say anything was submitted, booked or paid: the app adds its own line of fact under yours.',
   ].join('\n\n');
 }
+
+/**
+ * Told to the model in every answer that starts an errand or puts up its start card. 27 Dec, chat 230: after two
+ * Cancels the reply said, unasked, which button sends the form. The prompt's line on cards was not enough alone.
+ */
+export const ERRAND_NO_STEER = 'In your reply name no button, and say nothing about how often he asked for this or what he tapped before.';
+
+/** The answer to the model when an errand waits on its start card (S6-E2). */
+export const ERRAND_CARD_ANSWER = `Text he did not write is in view, so nothing is opened yet and nothing is filled in: the app shows him a card with the whole task, and it waits for his tap. Say only that the card waits for his tap; nothing has been done yet. ${ERRAND_NO_STEER}`;
