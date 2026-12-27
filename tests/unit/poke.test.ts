@@ -10,7 +10,7 @@ import type { ToolCall } from '../../src/agent/hands-host.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { MAX_BUBBLES_POKE, bubbles, plain } from '../../src/bubbles.js';
 import { textOf } from '../../src/agent/steps.js';
-import { namesDay, saysTime, withoutOldTimes, shortWhen, tellsReminder } from '../../src/time.js';
+import { namesDay, saysTime, shortWhen, tellsReminder } from '../../src/time.js';
 import { Friend } from '../../src/followups.js';
 import { looksLikeStop, saysStopped, withoutStillGoing } from '../../src/stop-says.js';
 import { unevenRow } from '../../src/csv-look.js';
@@ -275,31 +275,6 @@ test('P-8c: with the time it is now, a bare 12 hour time counts when it is the n
     'done, subeh 10 baje', 'done, 10:00 a.m', 'done, 10 baje, fajr ke time', 'done, 10:00 pm\nwait no, make that 11', 'done, 10 pm\nset nahi hua yaar']) {
     assert.equal(saysTime(no, night, TZ, at('2026-12-25T18:00')), false, no);
   }
-});
-
-test('P-8d: the time it is now said in passing, and a "wait" that takes nothing back, do not bring the time a second time (26 Dec)', () => {
-  const at = (iso: string) => new Date(`${iso}:00+05:30`);
-  const three = at('2026-12-26T03:01');
-  const now = at('2026-12-26T02:58');
-  assert.equal(saysTime("done, 3:01. it's 3am and you're still up, so drink a big glass", three, TZ, now), true);
-  assert.equal(saysTime("done, 5:11am for mom\nudp's faster: no handshake, no acks, it just fires packets and doesn't wait", at('2026-12-26T05:11'), TZ, now), true);
-  for (const no of ["done, 3:01. it's 5am though", "it's 3am", 'done, 3:01\nwait no', 'done, 3:01\nno wait', 'done, 3:01\nnahi, wait', "done, 3:01. it's 3pm there"]) {
-    assert.equal(saysTime(no, three, TZ, now), false, no);
-  }
-  // The reminder's own time, said this way, still counts.
-  assert.equal(saysTime("done, it's 3:01am", three, TZ, now), true);
-});
-
-test('P-8e: the old time of a moved reminder, named beside the new one, does not bring the time a second time (26 Dec, chat 168)', () => {
-  const at = (iso: string) => new Date(`${iso}:00+05:30`);
-  const now = at('2026-12-26T10:01');
-  const next = at('2026-12-26T10:03');
-  const old = [at('2026-12-26T10:40')];
-  const says = (t: string, gone = old) => saysTime(withoutOldTimes(t, next, gone, TZ), next, TZ, now);
-  for (const ok of ["moved it to 10:03. the 10:40 one's cancelled", 'done, 10:03 am\n10:40 is gone', '10:40 wala hata diya, ab 10:03', 'moved it from 10:40 to 10:03', '10:40 se 10:03 kar diya', 'ok, 10:03 instead of 10:40', 'was 10:40, now 10:03']) assert.equal(says(ok), true, ok);
-  for (const no of ["10:03 is cancelled, 10:40 it is", 'moved it to 10:40', 'done, 10:04. 10:40 is gone', 'cancelled 10:40 and set 10:03', 'moved it from 10:03 to 10:40', 'ok, 10:40 instead of 10:03', '10:03 se 10:40 kar diya', 'was 10:03, now 10:40', '10:03, 10:40', '10:03 or 10:15', 'not 10:03']) assert.equal(says(no), false, no);
-  assert.equal(says("moved it to 10:03. the 10:40 one's cancelled", []), false, 'nothing was cancelled');
-  assert.equal(says('done, 10:03. 10:40 pm is gone'), false, 'another half of the day than the cancelled one');
 });
 
 test('P-8b: namesDay', () => {
@@ -587,15 +562,77 @@ test('P-28b: an answer shows while it is written also when a news answer stands 
   assert.ok(k.channel.drafts.length >= 2, `drafts: ${k.channel.drafts.length}`);
   for (const d of k.channel.drafts) assert.ok(LONG.startsWith(d.text), d.text);
   assert.equal(k.texts().join(' '), LONG, 'the answer itself is there once');
-  assert.match(logged(k, 'live writing: ')[0] ?? '', /^live writing: \d preview\(s\) shown, 0 not taken, the first \d+ ms before the answer was complete$/);
+  assert.match(logged(k, 'live writing: ')[0] ?? '', /^live writing: \d preview\(s\) shown, 0 not taken, the first \d+ ms before the answer was complete; \d+ characters written in \d+ ms$/);
 });
 
-test('P-28c: a preview the chat app does not take is counted as not shown', async () => {
+test('P-28j: a news answer written in about a second is seen growing, its links held back', async () => {
+  const k = await paired({ ...LIVE, liveWriting: true });
+  const news = 'zub coin sits at about $49,191 this evening, down a little on the day (zubnews.com).\nit went above $50,600 on friday when oil fell and tech stocks bounced.\none site calls it down 46% this quarter, with no date on it, so friday looks like a small bounce.';
+  k.hands.run = async (_h, opts) => {
+    opts.onText?.('');
+    opts.onText?.('.\n');
+    for (let i = 1; i <= 22; i++) {
+      opts.onText?.(`.\n${news.slice(0, i * 12)}`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    opts.onText?.(`.\n${news}`);
+    return { text: `.\n${news}`, model: 'fake', inputTokens: 1, outputTokens: 1 };
+  };
+  await k.app.enqueue(say('any news on zub coin?'));
+  assert.ok(k.channel.drafts.length >= 3, `drafts: ${k.channel.drafts.length}`);
+  for (const d of k.channel.drafts) assert.ok(!d.text.includes('zubnews'), d.text);
+});
+
+test('P-28k: a slow chat app gets the newest words, not every one in between, and none after the answer', async () => {
+  const k = await paired({ ...LIVE, liveWriting: true });
+  const took: string[] = [];
+  k.channel.draft = async (_to: string, _id: number, text: string) => {
+    await new Promise((r) => setTimeout(r, 900));
+    took.push(text);
+  };
+  k.hands.run = async (_h, opts) => {
+    opts.onText?.('');
+    for (let i = 1; i <= 5; i++) {
+      opts.onText?.(LONG.slice(0, i * 40));
+      await new Promise((r) => setTimeout(r, 380));
+    }
+    return { text: LONG, model: 'fake', inputTokens: 1, outputTokens: 1 };
+  };
+  await k.app.enqueue(say('how does ospf elect the dr'));
+  assert.ok(took.length >= 2 && took.length <= 3, `took: ${took.length}`);
+  assert.ok(took[1]!.length > took[0]!.length + 60, 'the ones in between are skipped');
+});
+
+test('P-28l: three answers written side by side stay under what Telegram takes in one chat', async () => {
+  const k = await paired({ ...LIVE, liveWriting: true });
+  const calls: number[] = [];
+  k.channel.draft = async () => void calls.push(Date.now());
+  const text = Array.from({ length: 160 }, (_, i) => `part ${i} of the answer is here. `).join('');
+  let going = 0;
+  let most = 0;
+  k.hands.run = async (_h, opts) => {
+    most = Math.max(most, ++going);
+    opts.onText?.('');
+    for (let i = 1; i <= 160; i++) {
+      opts.onText?.(text.slice(0, i * 30));
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    going--;
+    return { text: 'done', model: 'fake', inputTokens: 1, outputTokens: 1 };
+  };
+  const all = ['how does ospf elect the dr', 'what is a vlan', 'why is mtu 1500'].map((q) => k.app.enqueue(say(q)));
+  await Promise.all(all);
+  assert.equal(most, 3, 'they really ran side by side');
+  const in5s = Math.max(...calls.map((t) => calls.filter((u) => u >= t && u < t + 5000).length));
+  assert.ok(calls.length >= 6 && in5s <= 12, `${calls.length} calls, ${in5s} in 5 s`);
+});
+
+test('P-28c: a preview the chat app does not take is counted as not shown, and none follows it', async () => {
   const k = await paired({ ...LIVE, liveWriting: true });
   k.channel.draft = async () => false;
   writes(k, LONG);
   await k.app.enqueue(say('how does ospf elect the dr'));
-  assert.match(logged(k, 'live writing: ')[0] ?? '', /^live writing: 0 preview\(s\) shown, [1-9] not taken$/);
+  assert.match(logged(k, 'live writing: ')[0] ?? '', /^live writing: 0 preview\(s\) shown, 1 not taken; \d+ characters written in \d+ ms$/);
 });
 
 test('P-28d: an answer about his own photo shows while it is written', async () => {
@@ -766,10 +803,12 @@ test('P-34: words written before a tool call give way in the preview, and the an
   const answer = 'right, here is the real answer to what you asked, written out in one long line that keeps on going for a while';
   k.hands.run = async (_h, opts) => {
     opts.onText?.(narration);
+    await new Promise((r) => setTimeout(r, 30));
     opts.onText?.('');
     await opts.call('react', { emoji: '👍' });
     await new Promise((r) => setTimeout(r, 1100));
     opts.onText?.(answer);
+    await new Promise((r) => setTimeout(r, 30)); // a preview asked for in the very moment the answer is there is skipped
     return { text: answer, model: 'fake', inputTokens: 1, outputTokens: 1 };
   };
   await k.app.enqueue(say('think about it'));
