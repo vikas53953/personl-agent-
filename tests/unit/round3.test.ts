@@ -100,7 +100,7 @@ test('process: after close() no new request starts, and a cancelled request spen
 
 test('web reader: fewer turns, and the lookup carries the date but nothing else', () => {
   const args = new ClaudeCodeReader(undefined, 'x').args();
-  assert.equal(args[args.indexOf('--max-turns') + 1], '4');
+  assert.equal(args[args.indexOf('--max-turns') + 1], '6');
   assert.equal(args[args.indexOf('--tools') + 1], 'WebSearch,WebFetch');
   assert.equal(args[args.indexOf('--setting-sources') + 1], 'project');
   assert.ok(args.includes('--disable-slash-commands'));

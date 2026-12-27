@@ -3,7 +3,7 @@
 //
 //   AGENT_MODEL=claude-opus-5-5 node --disable-warning=ExperimentalWarning dist/tests/real-ai/reader-probe.js <out folder> "<lookup>" ["<lookup>" ...]
 //
-// Per lookup: <n>-result.txt (the reader's words) and <n>-given.txt (every tool call and all the text it got back), and one printed line
+// Per lookup: <n>-final.txt (what the app takes), <n>-result.txt (the reader's words) and <n>-given.txt (every tool call and all the text it got back), and one printed line
 // for each figure of a fact line: is it in the text given back at all, and is that page's address in it?
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { claudeEnv, resultOf, whyFailed } from '../../src/agent/claude-proc.js';
 import { ClaudeCodeReader, readerClock } from '../../src/agent/reader.js';
+import { onlyFromPages, webRead } from '../../src/agent/web-pages.js';
+import { onlySourced } from '../../src/links.js';
 import { findClaude } from '../../src/agent/find-claude.js';
 
 const [folder, ...lookups] = process.argv.slice(2);
@@ -63,9 +65,15 @@ for (const [i, lookup] of lookups.entries()) {
   const all = results.join('\n');
   for (const fact of text.split('\n').filter((l) => /\|\s*as of/i.test(l))) {
     const url = /https?:\/\/\S+/.exec(fact)?.[0] ?? '';
-    const figures = [...new Set(fact.split('|')[0]!.match(/\d[\d,]*(?:\.\d+)?/g) ?? [])];
+    const figures = [...new Set(fact.split('|')[0]!.match(/\d+(?:,\d+)*(?:\.\d+)?/g) ?? [])];
     console.log(`   ${fact.trim()}`);
     console.log(`     address given back: ${url !== '' && all.includes(url) ? 'yes' : 'NO'}; figures: ${figures.map((f) => `${f} ${all.includes(f) ? 'given' : 'NOT GIVEN'}`).join(', ') || 'none'}`);
   }
+  const read = webRead(r.stdout ?? '');
+  const kept = onlyFromPages(text, read);
+  const final = onlySourced(kept.text);
+  writeFileSync(join(folder, `${i + 1}-final.txt`), final);
+  console.log(`   pages opened: ${read.pages.map((p) => `${p.url} (${p.text.length})`).join(', ') || 'none'}; facts moved ${kept.moved}, left out ${kept.dropped}`);
+  console.log(`   WHAT THE APP TAKES:\n${final.replace(/^/gm, '     ')}`);
 }
 rmSync(cwd, { recursive: true, force: true });
