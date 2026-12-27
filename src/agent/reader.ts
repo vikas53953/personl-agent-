@@ -24,6 +24,7 @@ Sources: <site name> (<URL>), <site name> (<URL>)
 Rules for the shape:
 - One to four fact lines, the most important first. One to three sources, the best first.
 - "as of" is the date, and the time when the page gives one, that the page itself ties to the fact: "as of 4 Dec 2026", "as of 2:30 pm IST, 13 Dec 2026". It is not the time of this lookup. If the page gives no date, write "as of: date not given". Never guess a date and never write "today" unless the page's own date is the date in the input.
+- A price from a page's ticker is a fact line of its own, never in the line of a dated story; with no time beside it write as of: date not given.
 - If the newest figure you found is older than the date in the input, say so in the answer line ("latest available is from 4 Dec").
 - Weather: now, condition, today's high and low, chance of rain, and the observation or update time of the reading.
 - Air quality: the AQI number, its scale or station, and the time of the reading, when the source has them. If it gives only a category, say that no number was given.
