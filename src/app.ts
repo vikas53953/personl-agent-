@@ -49,7 +49,7 @@ import { WELCOME_ASK, WELCOME_NOTE, WELCOME_TEXT, armNudge, capBubbles, dropNudg
 import { showPrice, TRAP_LIMITS, type PriceFeed, type Quote, type TrapSide, type Traps } from './traps.js';
 import { resolveSymbol, shownSymbol } from './price-feed.js';
 import { briefsOff, DEFAULT_EVENING, EVENING_TIME, NEWS_MAX, newsTopics, offeredWaited, readWaited, setNewsTopics, validEveningTime, validTopic } from './poll.js';
-import { LANES, type HandsRunner } from './agent/agent-brain.js';
+import { LANES, LOST_CALL, LOST_CALL_NOTE, type HandsRunner } from './agent/agent-brain.js';
 import type { Step } from './agent/steps.js';
 import { statusText as stepWords } from './live-status.js';
 import { ToolRefused } from './agent/hands-host.js';
@@ -4177,6 +4177,8 @@ export class App {
     /** A run that already sent, set or looked up something is not started again: it would do it twice. */
     const changed = (): boolean => sending || delivered > 0 || acted || own.lines.length > 0 || cards.length > 0 || watchCards.length > 0 || errandCards.length > 0 || !!write;
     const didSomething = (): boolean => changed() || lookedUp || !!wanted;
+    /** The first try called a tool by a name that does not exist: the second is told the full one. */
+    let lostCall = false;
     for (let attempt = 1; attempt <= 2 && !reply; attempt++) {
       const ctl = new AbortController();
       job.flight = ctl;
@@ -4185,7 +4187,7 @@ export class App {
       tries++;
       drafted = 0;
       // A run started again for more thinking time is told so: it does not ask for it, or react, a second time.
-      const noteNow = [note, deep ? `${DEEP_NOTE}${reacted ? ` ${DEEP_REACTED_NOTE}` : ''}` : '', strayed ? STRAY_NOTE + (outside ? '' : strayWords(wordsOf(strayed.text))) : ''].filter(Boolean).join('\n\n');
+      const noteNow = [note, deep ? `${DEEP_NOTE}${reacted ? ` ${DEEP_REACTED_NOTE}` : ''}` : '', strayed ? STRAY_NOTE + (outside ? '' : strayWords(wordsOf(strayed.text))) : '', lostCall ? LOST_CALL_NOTE : ''].filter(Boolean).join('\n\n');
       runAt = Date.now();
       firstAt = 0;
       try {
@@ -4212,6 +4214,7 @@ export class App {
           continue;
         }
         this.store.audit('error', `hands attempt ${attempt}: ${errText(e)}`);
+        lostCall = e instanceof Error && e.message === LOST_CALL;
         ctl.abort(); // whatever that run still had going (a picture being drawn) is ended
         if (e instanceof PlanLimit) limit = e.limit;
         // At the plan's limit a second try is refused like the first.

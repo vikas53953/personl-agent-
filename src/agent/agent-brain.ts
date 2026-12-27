@@ -107,6 +107,7 @@ export function toolsMissing(line: string): boolean {
  * its look-up is down. Nothing was done, so the app asks once more.
  */
 export const LOST_CALL = 'no tool call of this run reached the app';
+export const LOST_CALL_NOTE = 'The names of your tools in full, as they have to be called, start with mcp__hands__: mcp__hands__web_search, mcp__hands__live_price and so on. A name without that does not exist. Nothing has been looked up or done yet for this message.';
 
 /** The name of the tool the model starts to call at this output line. Undefined for any other line. */
 export function toolCalled(line: string): string | undefined {
