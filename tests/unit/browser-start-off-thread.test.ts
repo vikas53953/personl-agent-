@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,14 +11,30 @@ import { browserOnce, findBrowser } from '../../src/picture.js';
 import { WarmBrowser } from '../../src/warm-browser.js';
 import { startBrowser } from '../../src/browser-proc.js';
 import { allGone } from '../../src/agent/off-thread.js';
+import { removeDir } from '../../src/temp-sweep.js';
 
 // 25 Dec (card JIG-117): in a test on his PC the whole bot stood still for 10.1 s from the moment an errand started. Starting
 // a program is done in one go by the thread that asks for it, and his virus scanner looks at the program first. Here every
 // start asked for on the bot's own thread takes 1.5 s, as on his PC; one on another thread is not slowed by this.
 
 const bin = findBrowser();
-const SKIP = { skip: bin ? false : 'no browser on this machine', timeout: 60_000 };
+const WIN = process.platform === 'win32';
+const SKIP = { skip: bin ? false : 'no browser on this machine', timeout: WIN ? 240_000 : 60_000 };
+/** Time for a browser and its folder to go. On Windows a program of its own ends it, which took up to a minute on his PC (27 Dec); one that never goes still fails. */
+const GONE_WAIT_MS = WIN ? 90_000 : 12_000;
 const SLOW_MS = 1500;
+
+async function until(ok: () => boolean, ms = GONE_WAIT_MS): Promise<void> {
+  for (const end = Date.now() + ms; !ok() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 100));
+}
+
+/** The temp folder is `temp` until the returned call: Windows reads TEMP, the others TMPDIR. */
+function tempIs(temp: string): () => void {
+  const names = ['TMPDIR', 'TEMP', 'TMP'];
+  const before = names.map((n) => process.env[n]);
+  for (const n of names) process.env[n] = temp;
+  return () => names.forEach((n, i) => (before[i] === undefined ? delete process.env[n] : (process.env[n] = before[i])));
+}
 
 /** Runs `work` with slow starts on this thread; gives the longest time this thread could do nothing else. */
 async function longestHold(work: () => Promise<unknown>): Promise<number> {
@@ -55,10 +71,11 @@ test('OT-1: the bot keeps moving while an errand\'s browser starts and ends', SK
       await b.end('done');
     });
     assert.ok(held < 700, `held for ${Math.round(held)} ms`);
+    if (WIN) await until(() => readdirSync(dir).length === 0);
     assert.deepEqual(readdirSync(dir), []);
     assert.match(log[0]!, /^errand: the browser is ready after \d+ ms \(system start \d+ ms, first answer \d+ ms\)$/, 'the log says where the time of a start went');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -109,7 +126,8 @@ async function slowCopy(ms: number): Promise<{ dir: string; load: (file: string)
 }
 
 test('OT-5: an errand stopped while the system still starts its browser: he waits no longer, and its place and folder are kept until that browser is gone', SKIP, async () => {
-  const copy = await slowCopy(7_000);
+  // An end he waits for takes 6.5 s at most (Driver.close); the start takes longer, so the two can be told apart.
+  const copy = await slowCopy(12_000);
   const dir = mkdtempSync(join(tmpdir(), 'ot-'));
   try {
     const { ErrandBrowser: Slow, errandOpen, ErrandBusy } = await copy.load('errand/session.js');
@@ -117,16 +135,16 @@ test('OT-5: an errand stopped while the system still starts its browser: he wait
     const at = Date.now();
     setTimeout(() => ctl.abort(), 300);
     await assert.rejects(Slow.start({ profileDir: dir, bin, signal: ctl.signal }), /did not start/);
-    assert.ok(Date.now() - at < 6_900, `${Date.now() - at} ms`);
+    assert.ok(Date.now() - at < 10_000, `${Date.now() - at} ms`);
     assert.equal(errandOpen(), true, 'the place is still taken');
     await assert.rejects(Slow.start({ profileDir: dir, bin }), (e: unknown) => e instanceof ErrandBusy);
-    for (let i = 0; i < 100 && (errandOpen() || readdirSync(dir).length); i++) await new Promise((r) => setTimeout(r, 100));
+    await until(() => !errandOpen() && readdirSync(dir).length === 0, 12_000 + GONE_WAIT_MS);
     assert.equal(errandOpen(), false);
     await new Promise((r) => setTimeout(r, 500));
     assert.deepEqual(readdirSync(dir), [], 'nothing comes back');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
-    rmSync(copy.dir, { recursive: true, force: true });
+    removeDir(dir);
+    removeDir(copy.dir);
   }
 });
 
@@ -134,7 +152,8 @@ test('OT-5: an errand stopped while the system still starts its browser: he wait
 async function slowEndCopy(ms: number): Promise<{ dir: string; load: (file: string) => Promise<any> }> { // eslint-disable-line @typescript-eslint/no-explicit-any
   const copy = await slowCopy(0);
   for (const [file, from, to] of [
-    ['browser-proc.js', 'child.kill();', `setTimeout(() => child.kill('SIGKILL'), ${ms}); return;`],
+    // On Windows the program that ends the tree is started late, and the thread that starts it stands still meanwhile, as with a virus scanner.
+    WIN ? ['browser-proc.js', 'treeUnderWay = true;', `treeUnderWay = true; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms});`] : ['browser-proc.js', 'child.kill();', `setTimeout(() => child.kill('SIGKILL'), ${ms}); return;`],
     ['errand/driver.js', "this.send('Browser.close'", "this.send('Browser.getVersion'"],
   ] as const) {
     const was = readFileSync(join(copy.dir, file), 'utf8');
@@ -145,7 +164,7 @@ async function slowEndCopy(ms: number): Promise<{ dir: string; load: (file: stri
   return copy;
 }
 
-test('OT-11: the browser of an errand that is over takes 9 s to go, as on his PC: the next errand waits for it and starts, it is not refused; his stop ends the wait; one still at work is not waited for', { ...SKIP, skip: SKIP.skip || (process.platform === 'win32' ? 'the slow end is made on Linux' : false), timeout: 120_000 }, async () => {
+test('OT-11: the browser of an errand that is over takes 9 s to go, as on his PC: the next errand waits for it and starts, it is not refused; his stop ends the wait; one still at work is not waited for', { ...SKIP, timeout: WIN ? 300_000 : 120_000 }, async () => {
   const copy = await slowEndCopy(9_000);
   const dir = mkdtempSync(join(tmpdir(), 'ot-'));
   const log: string[] = [];
@@ -169,20 +188,55 @@ test('OT-11: the browser of an errand that is over takes 9 s to go, as on his PC
     assert.throws(() => process.kill(first.pid, 0), 'never two at once');
     assert.ok(log.some((l) => /^errand: its browser was gone after \d+ ms$/.test(l)), JSON.stringify(log));
     await second.end('done');
-    for (let i = 0; i < 200 && (errandOpen() || readdirSync(dir).length); i++) await new Promise((r) => setTimeout(r, 100));
+    await until(() => !errandOpen() && readdirSync(dir).length === 0, 9_000 + GONE_WAIT_MS);
     assert.equal(errandOpen(), false);
     assert.deepEqual(readdirSync(dir), []);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
-    rmSync(copy.dir, { recursive: true, force: true });
+    removeDir(dir);
+    removeDir(copy.dir);
+  }
+});
+
+test('OT-12: the program that ends a browser on Windows hangs: the browser is ended all the same, and that program too', SKIP, async () => {
+  const copy = await slowCopy(0);
+  const temp = mkdtempSync(join(tmpdir(), 'ot-'));
+  try {
+    const f = join(copy.dir, 'browser-proc.js');
+    const was = readFileSync(f, 'utf8');
+    const note = join(temp, 'its-pid');
+    const hangs = `require('fs').writeFileSync(${JSON.stringify(note)}, String(process.pid)); setTimeout(() => {}, 300000)`;
+    const now = was.replace("process.platform !== 'win32'", 'false').replace("spawn('taskkill', ['/pid', String(child.pid), '/T', '/F']", () => `spawn(process.execPath, ['-e', ${JSON.stringify(hangs)}]`);
+    assert.ok(now.includes('its-pid') && !now.includes("process.platform !== 'win32'"));
+    writeFileSync(f, now);
+    const { startBrowser: start } = await copy.load('browser-proc.js');
+    const b = start(bin, ['--headless=new', ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--remote-debugging-pipe', `--user-data-dir=${join(temp, 'profile')}`, 'about:blank'], { pipes: true });
+    await b.started;
+    const at = Date.now();
+    assert.equal(await b.end(), false, 'nobody waits for it longer than before');
+    await b.whenGone();
+    assert.equal(b.gone, true, 'the browser stayed open');
+    assert.ok(Date.now() - at < 20_000, `gone after ${Date.now() - at} ms`);
+    const gone = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    };
+    await until(() => gone(b.pid) && gone(Number(readFileSync(note, 'utf8'))));
+    assert.ok(gone(b.pid));
+    assert.ok(gone(Number(readFileSync(note, 'utf8'))), 'the program that hangs is ended too');
+  } finally {
+    removeDir(temp);
+    removeDir(copy.dir);
   }
 });
 
 test('OT-6: a drawing stopped while the system still starts its browser leaves no folder behind', SKIP, async () => {
   const copy = await slowCopy(7_000);
   const temp = mkdtempSync(join(tmpdir(), 'ot-'));
-  const before = process.env.TMPDIR;
-  process.env.TMPDIR = temp;
+  const tempBack = tempIs(temp);
   try {
     const { browserOnce: slowOnce } = await copy.load('picture.js');
     const ctl = new AbortController();
@@ -190,14 +244,13 @@ test('OT-6: a drawing stopped while the system still starts its browser leaves n
     await assert.rejects(slowOnce(bin, { name: 'page.html', text: 'x' }, 'page.pdf', (_p: string, _m: string, profile: string) => ['--headless=new', '--no-sandbox', `--user-data-dir=${profile}`, 'about:blank'], ctl.signal), /stopped/);
     assert.ok(readdirSync(temp).some((n) => n.startsWith('agent-picture-')), 'its folder waits for it');
     const mine = (): string[] => readdirSync(temp).filter((n) => n.startsWith('agent-picture-'));
-    for (let i = 0; i < 100 && mine().length; i++) await new Promise((r) => setTimeout(r, 100));
+    await until(() => mine().length === 0, 7_000 + GONE_WAIT_MS);
     await new Promise((r) => setTimeout(r, 500));
     assert.deepEqual(mine(), []);
   } finally {
-    if (before === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = before;
-    rmSync(temp, { recursive: true, force: true });
-    rmSync(copy.dir, { recursive: true, force: true });
+    tempBack();
+    removeDir(temp);
+    removeDir(copy.dir);
   }
 });
 
@@ -226,16 +279,15 @@ test('OT-8: the second try of an errand waits until the first browser is gone, a
     assert.equal(tries, 2, JSON.stringify(log));
     assert.equal(ran, true, 'the errand went on with the second browser');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
-    rmSync(copy.dir, { recursive: true, force: true });
+    removeDir(dir);
+    removeDir(copy.dir);
   }
 });
 
 test('OT-9: a picture stopped while the system still starts its browser: the caller goes on at once, and no folder comes back', SKIP, async () => {
   const copy = await slowCopy(3_000);
   const temp = mkdtempSync(join(tmpdir(), 'ot-'));
-  const before = process.env.TMPDIR;
-  process.env.TMPDIR = temp;
+  const tempBack = tempIs(temp);
   try {
     const { browserRenderer } = await copy.load('picture.js');
     const { WarmBrowser: Warm } = await copy.load('warm-browser.js');
@@ -250,14 +302,13 @@ test('OT-9: a picture stopped while the system still starts its browser: the cal
     }
     assert.ok(mine().length >= 2, 'the folders wait for their browsers');
     warm.close();
-    for (let i = 0; i < 120 && mine().length; i++) await new Promise((r) => setTimeout(r, 100));
+    await until(() => mine().length === 0);
     await new Promise((r) => setTimeout(r, 500));
     assert.deepEqual(mine(), []);
   } finally {
-    if (before === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = before;
-    rmSync(temp, { recursive: true, force: true });
-    rmSync(copy.dir, { recursive: true, force: true });
+    tempBack();
+    removeDir(temp);
+    removeDir(copy.dir);
   }
 });
 
@@ -273,12 +324,13 @@ test('OT-10: a kept browser whose first picture was stopped while it was startin
     const ctl = new AbortController();
     setTimeout(() => ctl.abort(), 200);
     await assert.rejects(warm.shot('data:text/html,x', { width: 200, height: 100 }, ctl.signal), /stopped/);
-    const child = warm.child as { whenGone: () => Promise<unknown>; pid: number | undefined };
-    const gone = await Promise.race([child.whenGone().then(() => true), new Promise((r) => setTimeout(() => r(false), 12_000).unref())]);
+    const child = warm.child as { gone: boolean };
+    await until(() => child.gone);
+    const gone = child.gone;
     warm.close();
     assert.equal(gone, true, 'the browser stayed open');
   } finally {
-    rmSync(copy.dir, { recursive: true, force: true });
+    removeDir(copy.dir);
   }
 });
 
@@ -300,6 +352,6 @@ test('OT-7: leaving the bot is not held by a thread stuck inside the system\'s o
     assert.ok(Date.now() - at < 6_000, `left after ${Date.now() - at} ms`);
     assert.match(r.stdout, /exit steps done/);
   } finally {
-    rmSync(copy.dir, { recursive: true, force: true });
+    removeDir(copy.dir);
   }
 });

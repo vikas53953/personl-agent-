@@ -45,6 +45,11 @@ export interface BrowserProc {
 const KILL_MS = 5000;
 /** The longest anything is kept back for a browser that was told to end. */
 const GONE_MS = 60_000;
+/**
+ * How long the program that ends the tree on Windows (taskkill) may take. One that hangs would leave the browser open for
+ * good: on 27 Dec an Edge still stood 7 minutes after its test on the owner's PC.
+ */
+const TREE_MS = 10_000;
 
 interface Start {
   browserProc: true;
@@ -217,7 +222,9 @@ function runWorker(start: Start): void {
     }
     // On Windows the launcher's children hold the profile folder; the whole tree is ended, and that is waited for too.
     treeUnderWay = true;
+    let late: NodeJS.Timeout | undefined;
     const told = (): void => {
+      clearTimeout(late);
       if (!treeUnderWay) return;
       treeUnderWay = false;
       send({ t: 'treeGone' });
@@ -228,6 +235,11 @@ function runWorker(start: Start): void {
       const kill = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
       kill.once('error', told);
       kill.once('exit', told);
+      late = setTimeout(() => {
+        // That program first: it goes by the browser's number, which can belong to another program once the browser is gone.
+        kill.kill();
+        told();
+      }, TREE_MS);
     } catch {
       told();
     }
