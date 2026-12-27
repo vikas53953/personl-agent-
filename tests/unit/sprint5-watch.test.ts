@@ -17,6 +17,7 @@ import { handTools } from '../../src/agent/hands-tools.js';
 import { AGENT_PROMPT, persona } from '../../src/agent/agent-prompt.js';
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
+import { NO_PAGE } from '../../src/agent/web-pages.js';
 import type { Brain, BrainOptions, BrainReply, ChatTurn, InboundFile, InboundMessage, WebReader, WebResult } from '../../src/types.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 import { FakeGoogle, searchFinds, type FakeMail } from './google-fake.js';
@@ -925,6 +926,31 @@ test('W5-a4: the first line goes to the second judging as marked web text, and t
   assert.equal(out.length, 2);
   assert.match(out[1]!, /herald\.example\.com\/bill/);
   assert.ok(!out[1]!.includes('digest.example.com'));
+});
+
+test('W5-a5: a fact that stands on no opened page never sets off a message; the watcher looks again at its next time', async () => {
+  const marked = `Phone X costs Rs 48,999.\nFacts:\n- Phone X price Rs 48,999 | as of 16 Dec 2026 | ${NO_PAGE}`;
+  const s = await setup();
+  await s.watch();
+  const note = s.store.watchers()[0]!.note;
+  // The first search opened no page: the judge is not even asked.
+  const asked = s.judge.calls.length;
+  s.reader.results.push(marked);
+  s.judge.script.push(YES());
+  assert.deepEqual(await s.tickAt(new Date(T0.getTime() + 3 * HOUR)), []);
+  assert.equal(s.judge.calls.length, asked);
+  assert.equal(s.store.watchers()[0]!.fails, 0);
+  // The search for the first date opened none, or found nothing: held back, and the note does not call it old.
+  for (const [i, born] of [marked, 'Nothing reliable found.'].entries()) {
+    s.judge.script = ['HAPPENED: yes\nLINE: The data bill passed.\nNOTE: bill passed\nWAITS: new'];
+    s.reader.results.push(page('54,999'), born);
+    assert.deepEqual(await s.tickAt(new Date(T0.getTime() + (6 + 3 * i) * HOUR)), []);
+    assert.equal(s.store.watchers()[0]!.note, note);
+  }
+  // At its next time, with a page that says it, he is told.
+  s.judge.script = [YES()];
+  s.reader.results.push(page('48,999'));
+  assert.equal((await s.tickAt(new Date(T0.getTime() + 12 * HOUR + 6 * HOUR)))[0], 'Phone X dropped to 48,999 at Shop Example.');
 });
 
 test('W5-a3: when the first date cannot be looked up nothing is told, and the check is made again', async () => {

@@ -1,3 +1,4 @@
+import { NO_PAGE } from './agent/web-pages.js';
 import { createHash } from 'node:crypto';
 import type { Brain, WebReader } from './types.js';
 import type { Proposal, Store, Watcher } from './store.js';
@@ -658,24 +659,29 @@ export class Watchers {
     this.flights.add(ctl);
     this.checking = id;
     try {
-      const read = w.kind === 'mail' ? await this.readMail(w, started, ctl.signal) : await this.readWeb(w, ctl.signal);
+      // The first look at the web only takes stock (the note), so a later check can see a change.
+      const first = w.kind === 'web' && w.lastChecked === undefined;
+      const read = w.kind === 'mail' ? await this.readMail(w, started, ctl.signal) : await this.readWeb(w, first, ctl.signal);
       // WB7: "last checked" is when this check was made, whatever the time of the mail it found.
       const worked = { lastChecked: started, lastTried: started, fails: 0, failTold: false };
       const moved = read.mail ? { mail: JSON.stringify(read.mail.next) } : {};
       // No new mail: nothing to judge, and no model call is spent on it.
-      if (read.found === undefined) this.store.audit('job', `watcher ${id} (${w.kind}): looked, nothing new came in`);
+      if (read.found === undefined) this.store.audit('job', `watcher ${id} (${w.kind}): ${w.kind === 'mail' ? 'looked, nothing new came in' : 'looked, only a search summary and no opened page, nothing decided'}`);
       if (read.found === undefined) return void this.store.changeWatcher(id, { ...worked, ...moved }, 'active');
-      // The first look at the web only takes stock (the note), so a later check can see a change.
-      const first = w.kind === 'web' && w.lastChecked === undefined;
       let verdict = await this.judge(w, first, read.found, started, ctl.signal);
       // 26 Dec 2026, real run: a story of the day before came back in a digest page of today and was told as new. Before
       // anything that has to be new is told, its own first date is looked up, and the judge decides again with that in view.
       if (w.kind === 'web' && !first && verdict?.happened && !verdict.state) {
         const story = verdict.line || w.tellIf;
         const born = await this.readBorn(story, ctl.signal);
+        // No opened page has it: nothing is told on the word of a search summary. The note stays as it was, so it can still be new at the next look.
+        if (born.includes(NO_PAGE) || pickSources('', [born]).length === 0) {
+          this.store.audit('job', `watcher ${id} (web): looked up when it first came out, no opened page has it, held back until the next look`);
+          return void this.store.changeWatcher(id, worked, 'active');
+        }
         verdict = await this.judge(w, first, read.found, started, ctl.signal, { story, text: born });
-        // The link he gets is a page that dates the story. The pages of the first search stand in only when that search named none.
-        if (pickSources('', [born]).length > 0) read.texts = [born];
+        // The link he gets is a page that dates the story, never one of the first search alone.
+        read.texts = [born];
         this.store.audit('job', `watcher ${id} (web): looked up when it first came out, ${verdict?.happened ? 'it is new' : 'not new'}`);
       }
       // By its number and never its words, so a watcher that stays silent can be explained.
@@ -749,8 +755,12 @@ export class Watchers {
     return { found: fresh.length === 0 ? undefined : `<mail>\n${escapeTags(mailText(fresh, this.tz))}\n</mail>`, texts: [], mail: { was, next } };
   }
 
-  /** His one or two web searches, through the app's reader. Fails only when none of them came back. */
-  private async readWeb(w: Watcher, signal: AbortSignal): Promise<Read> {
+  /**
+   * His one or two web searches, through the app's reader. Fails only when none of them came back.
+   * A result whose facts stand on no opened page (NO_PAGE) is good for taking stock, never for deciding that something happened:
+   * after the first look it is left out, and with nothing else `found` is undefined.
+   */
+  private async readWeb(w: Watcher, first: boolean, signal: AbortSignal): Promise<Read> {
     const reader = this.reader;
     if (!reader) throw new Error('no web reader');
     // Choice 18: a search that names a fixed address is never run on a timer, also one kept by an earlier version.
@@ -767,7 +777,9 @@ export class Watchers {
     });
     if (texts.length === 0) throw new Error('web search failed');
     this.store.audit('web', `watcher: ${texts.length} search(es) done`);
-    return { found: parts.join('\n\n'), texts };
+    const opened = texts.map((t) => first || !t.includes(NO_PAGE));
+    if (!opened.includes(true)) return { found: undefined, texts: [] };
+    return { found: parts.filter((_, i) => opened[i]).join('\n\n'), texts: texts.filter((_, i) => opened[i]) };
   }
 
   /** One more search, for the first date of what is about to be told. The line comes from web text, so nothing of his is in it, and no address goes into a search. Throws when it fails: the check then counts as failed and is made again. */
