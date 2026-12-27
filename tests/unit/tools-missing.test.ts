@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AgentBrain, LOST_CALL, NO_TOOLS, toolCalled, toolsMissing } from '../../src/agent/agent-brain.js';
+import { AgentBrain, LOST_CALL, LOST_CALL_NOTE, NO_TOOLS, toolCalled, toolsMissing, type HandsRunner } from '../../src/agent/agent-brain.js';
+import type { ToolCall } from '../../src/agent/hands-host.js';
+import { App } from '../../src/app.js';
+import { FEEL_ON } from '../../src/feel.js';
+import { Store } from '../../src/store.js';
+import type { BrainOptions, BrainReply, ChatTurn } from '../../src/types.js';
+import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
 // 27 Dec, golden chat 194 on his PC: a news question got "my lookup's down" and no search was made. Claude Code can go on without
 // the app's tool server, which it says only in its first line (TM-1, TM-2). In that chat the server was connected, and the
@@ -71,5 +77,26 @@ test('TM-3: a call to a tool that is not there never reaches the app: that answe
   } finally {
     brain.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('TM-4: the try after a lost call is told the full names, a try after another failure is not', async () => {
+  for (const [why, told] of [[LOST_CALL, true], ['claude -p failed', false]] as const) {
+    const notes: string[] = [];
+    const hands: HandsRunner = {
+      async run(_h: ChatTurn[], opts: BrainOptions & { call: ToolCall }): Promise<BrainReply> {
+        notes.push(opts.note ?? '');
+        if (notes.length === 1) throw new Error(why);
+        return { text: 'here you go', model: 'fake', inputTokens: 1, outputTokens: 1 };
+      },
+    };
+    const channel = new FakeChannel();
+    const app = new App(new Store(':memory:'), new FakeBrain(), channel, () => new Date('2026-12-27T01:00:00Z'), { timeZone: 'Asia/Kolkata', hands, feel: { ...FEEL_ON, burstMs: 0, bubbleMs: 0 } });
+    const code = app.gate.newPairingCode();
+    await app.enqueue(msg('1001', '/start'));
+    await app.enqueue(msg('1001', code));
+    await app.enqueue({ ...msg('1001', 'bitcoin news today?'), messageId: '101' });
+    assert.equal(channel.sent.at(-1)?.text, 'here you go');
+    assert.deepEqual(notes.map((n) => n.includes(LOST_CALL_NOTE)), [false, told], why);
   }
 });

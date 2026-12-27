@@ -56,17 +56,19 @@ const DENIES = new RegExp(
     String.raw`|\b(?:no|without|nothing)\s+(?:\w+\s+){0,2}(?:mention|information|data|reference|detail|figure|sign|evidence|about)\w*`,
   'i',
 );
-export function withoutDenials(text: string): string {
+const ABOUT_PAGE = /\b(?:page|article|content|text|source|snapshot|excerpt)s?\s+(?:\w+\s+)?(?:(?:do|does|did)(?: not|n['\u2019]t)|never|cannot|can['\u2019]?t)\s+(?:\w+\s+)?(?:mention|includ|contain|stat|say|list|giv|report|cover|confirm|provid|show)\w*/i;
+export function withoutDenials(text: string, denies: RegExp = DENIES): string {
   return text
     .split(/(?<=[.!?;])\s+|\n|[()]|,?\s+(?:but|though|although|however|while|whereas)\b,?\s*|\s+and\s+(?=(?:it |the page )?(?:lists?|shows?|says|gives|reports|states|puts|names|only|starts?)\b)/i)
-    .filter((c) => !DENIES.test(c))
+    .filter((c) => !denies.test(c))
     .join('\n');
 }
 
 /** Does the text say the fact? All its figures are there, and enough of its longer words: half of them, a third beside a figure. */
 function says(given: string, fact: string): boolean {
   // A fact that says itself what is missing ("no score yet, starts at 19:00") is looked for in all of the text.
-  const text = /\b(?:not|no|none|never|without)\b|n['\u2019]t\b/i.test(fact) ? given : withoutDenials(given);
+  // But a clause that is about the page ("the page doesn't mention ...") denies, whatever the fact says.
+  const text = /\b(?:not|no|none|never|without)\b|n['\u2019]t\b/i.test(fact) ? withoutDenials(given, ABOUT_PAGE) : withoutDenials(given);
   const figures = figuresOf(fact);
   const there = figuresOf(text);
   if (!figures.every((f) => there.some((t) => sameFigure(f, t)))) return false;
