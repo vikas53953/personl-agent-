@@ -172,6 +172,8 @@ export interface BrainReply {
 }
 
 export interface BrainOptions {
+  /** The note is one question of the app's own about his lines: the answer goes to the app, never to him. */
+  check?: boolean;
   /** Extra system text for this turn only, such as the current time. */
   note?: string;
   /** Aborting it must stop the model call. */
