@@ -16,6 +16,9 @@ const siteOf = (url: string): string => (/^https?:\/\/([^/?#]*)/i.exec(url)?.[1]
 /** One page under its usual spellings: with or without "www.", a closing slash or a mark after "#". */
 const same = (url: string): string => url.replace(/^https?:\/\/(?:www\.)?/i, '').replace(/#.*$/, '').replace(/\/$/, '');
 
+/** What comes back, as an ordinary result, for a page that did not open or that only points to another address. */
+const REFUSED = /^\s*(?:the server returned HTTP \d{3}|redirect detected|(?:claude code is )?unable to fetch|error\b)/i;
+
 /** Reads the output of the reader's process: each tool call and what came back for it. */
 export function webRead(stdout: string): WebRead {
   const calls = new Map<string, { name: string; url: string }>();
@@ -36,14 +39,33 @@ export function webRead(stdout: string): WebRead {
       if (c.type !== 'tool_result' || c.is_error === true || typeof c.tool_use_id !== 'string') continue;
       const call = calls.get(c.tool_use_id);
       if (call?.name === 'WebSearch') searched.push(textOf(c.content));
-      if (call?.name === 'WebFetch' && call.url) pages.push({ url: call.url, text: textOf(c.content) });
+      const got = textOf(c.content);
+      if (call?.name === 'WebFetch' && call.url && !REFUSED.test(got)) pages.push({ url: call.url, text: got });
     }
   }
   return { pages, searched: searched.join('\n') };
 }
 
+/**
+ * What came back for a page is a small model's own words, and those also say what is NOT on it: "the page doesn't mention that bitcoin
+ * fell 46.1%". Such a clause holds the very words of the fact it denies, so it is taken out before anything is looked for.
+ */
+const DENIES = new RegExp(
+  String.raw`\b(?:page|article|content|text|site|source|snapshot|excerpt|summary|result)s?\b.*\b(?:not|no|none|never|without|lacks?|omits?|cannot|\w+n['\u2019]t)\b` +
+    String.raw`|\b(?:(?:do|does|did|is|are|was|were|can|could|has|have) ?not|cannot|\w+n['\u2019]t)\s+(?:\w+\s+){0,2}(?:mention|includ|contain|show|provid|stat|say|said|list|giv|specif|appear|available|find|found|see|report|cover|confirm|present|refer)\w*` +
+    String.raw`|\b(?:no|without|nothing)\s+(?:\w+\s+){0,2}(?:mention|information|data|reference|detail|figure|sign|evidence|about)\w*`,
+  'i',
+);
+export function withoutDenials(text: string): string {
+  return text
+    .split(/(?<=[.!?;])\s+|\n|[()]|,?\s+(?:but|though|although|however|while|whereas)\b,?\s*/i)
+    .filter((c) => !DENIES.test(c))
+    .join('\n');
+}
+
 /** Does the text say the fact? All its figures are there, and enough of its longer words: half of them, a third beside a figure. */
-function says(text: string, fact: string): boolean {
+function says(given: string, fact: string): boolean {
+  const text = withoutDenials(given);
   const figures = figuresOf(fact);
   const there = figuresOf(text);
   if (!figures.every((f) => there.some((t) => sameFigure(f, t)))) return false;
@@ -59,61 +81,101 @@ function summarySays(searched: string, url: string, fact: string): boolean {
   const letters = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
   return (
     [...name].length >= 3 &&
-    searched
+    summaryOf(searched)
       .split('\n')
-      .filter((l) => !/^\s*(?:Links:|Web search results)/i.test(l))
       .some((l) => letters(l).includes(letters(name)) && says(l, fact))
   );
 }
 
+const summaryOf = (searched: string): string => searched.split('\n').filter((l) => !/^\s*(?:Links:|Web search results)/i.test(l)).join('\n');
 const FACT = /^(.*?)(\|\s*as of\b[^|]*\|)([^|]*)$/i;
+const FACTS = /^[\s*_#>-]*facts\b[\s*_]*:/i;
+/** Beside a fact when no page could be opened at all: it goes on without a link, and he is told so. */
+export const NO_PAGE = 'only in the search summary, no page opened';
+const NOTHING = 'Nothing reliable found.';
 const SOURCES = /^[\s*_#>-]*sources?\b[\s*_]*:/i;
+
+const factOf = (m: RegExpExecArray): string => m[1]!.replace(/^\s*(?:[-*\u2022\u2013]|\d+[.)])\s*/, '');
+const linkOf = (m: RegExpExecArray): string => /https?:\/\/[^\s<>)\]]+/.exec(m[3]!)?.[0] ?? '';
+
+/** The page a fact line stands on: its own when that says it, else an opened page that does. */
+function pageOf(m: RegExpExecArray, read: WebRead): string | undefined {
+  const fact = factOf(m);
+  const url = linkOf(m);
+  if (url !== '' && (read.pages.some((p) => same(p.url) === same(url) && says(p.text, fact)) || summarySays(read.searched, url, fact))) return url;
+  return read.pages.find((p) => isPlainLink(p.url) && says(p.text, fact))?.url;
+}
 
 /**
  * The reader's result with every fact beside a page that says it. A fact whose own page does not say it gets the opened page that does;
  * a fact on no page is left out, with the sentences above that tell it and the sources nothing stands on any more.
- * A result with no fact lines, or a run whose tool results can't be read, is left as it is.
+ * When no fact has a page (the sites refused), the facts the search summary says go on marked NO_PAGE, with no link.
+ * With no fact line under "Facts:" nothing was found. A result in another shape, or a run whose tool results can't be read, is left as it is.
  */
 export function onlyFromPages(text: string, read: WebRead): { text: string; moved: number; dropped: number } {
   const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
-  if ((read.pages.length === 0 && read.searched === '') || !lines.some((l) => FACT.test(l))) return { text, moved: 0, dropped: 0 };
+  if (read.pages.length === 0 && read.searched === '') return { text, moved: 0, dropped: 0 };
+  // "Facts: - None. The search summary mentioned ..." with "Nothing reliable found." under it told headlines no page was opened for.
+  if (!lines.some((l) => FACT.test(l))) {
+    const none = lines.some((l) => FACTS.test(l)) || /nothing reliable found/i.test(text);
+    return { text: none ? NOTHING : text, moved: 0, dropped: 0 };
+  }
+  const summary = summaryOf(read.searched);
+  const paged = lines.some((l) => {
+    const m = FACT.exec(l);
+    return m !== null && pageOf(m, read) !== undefined;
+  });
   const kept: string[] = [];
   const gone: string[] = [];
   const urls = new Set<string>();
   let moved = 0;
+  let loose = 0;
+  let inFacts = false;
   const body = lines.flatMap((line) => {
     const m = FACT.exec(line);
-    if (!m) return [line];
-    const fact = m[1]!.replace(/^\s*(?:[-*\u2022\u2013]|\d+[.)])\s*/, '');
-    const url = /https?:\/\/[^\s<>)\]]+/.exec(m[3]!)?.[0] ?? '';
-    const own = read.pages.filter((p) => same(p.url) === same(url));
-    let page = url !== '' && (own.some((p) => says(p.text, fact)) || summarySays(read.searched, url, fact)) ? url : undefined;
-    if (page === undefined) {
-      page = read.pages.find((p) => isPlainLink(p.url) && says(p.text, fact))?.url;
-      if (page !== undefined) moved++;
+    if (FACTS.test(line)) inFacts = true;
+    else if (SOURCES.test(line)) inFacts = false;
+    if (!m) {
+      // An item among the facts with no date and no page is no fact.
+      if (!inFacts || !/^\s*(?:[-*\u2022\u2013]|\d+[.)])\s/.test(line)) return [line];
+      loose++;
+      return [];
     }
+    const fact = factOf(m);
+    if (!paged) {
+      if (!says(summary, fact)) {
+        gone.push(fact);
+        return [];
+      }
+      kept.push(fact);
+      return [`${m[1]}${m[2]} ${NO_PAGE}`];
+    }
+    const page = pageOf(m, read);
     if (page === undefined) {
       gone.push(fact);
       return [];
     }
     kept.push(fact);
     urls.add(page);
-    return [page === url ? line : `${m[1]}${m[2]} ${page}`];
+    if (page === linkOf(m)) return [line];
+    moved++;
+    return [`${m[1]}${m[2]} ${page}`];
   });
-  if (kept.length === 0) return { text: 'Nothing reliable found.', moved: 0, dropped: gone.length };
-  if (moved + gone.length === 0) return { text, moved, dropped: 0 };
+  if (kept.length === 0) return { text: NOTHING, moved: 0, dropped: gone.length + loose };
+  if (paged && moved + gone.length === 0) return { text: loose > 0 ? body.join('\n') : text, moved, dropped: loose };
   const share = (sentence: Set<string>, fact: string): number => [...contentWords(fact)].filter((w) => sentence.has(w)).length;
   const tellsGone = (sentence: string): boolean => {
     const words = contentWords(sentence);
     const most = (facts: string[]): number => Math.max(0, ...facts.map((f) => share(words, f)));
     return gone.length > 0 && most(gone) >= 2 && most(gone) > most(kept);
   };
-  const head = body.findIndex((l) => /^[\s*_#>-]*facts\b[\s*_]*:/i.test(l));
+  const head = body.findIndex((l) => FACTS.test(l));
   const top = body.slice(0, Math.max(0, head)).flatMap((l) => {
     const left = l.split(/(?<=[.!?;])\s+/).filter((s) => !tellsGone(s)).join(' ');
     return left === '' && l.trim() !== '' ? [] : [left];
   });
   const rest = body.slice(Math.max(0, head)).filter((l) => !SOURCES.test(l) && !/^\s*(?:[-*\u2022]\s*)?(?:[^|]{0,60}\()?https?:\/\/\S+\)?,?\s*$/.test(l));
   while (rest.at(-1)?.trim() === '') rest.pop();
-  return { text: [...top, ...rest, `Sources: ${[...urls].map((u) => `${siteOf(u)} (${u})`).join(', ')}`].join('\n'), moved, dropped: gone.length };
+  if (!paged) return { text: [...top, ...rest].join('\n'), moved, dropped: gone.length + loose };
+  return { text: [...top, ...rest, `Sources: ${[...urls].map((u) => `${siteOf(u)} (${u})`).join(', ')}`].join('\n'), moved, dropped: gone.length + loose };
 }

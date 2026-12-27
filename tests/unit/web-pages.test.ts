@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { onlyFromPages, webRead, type WebRead } from '../../src/agent/web-pages.js';
+import { NO_PAGE, onlyFromPages, webRead, withoutDenials, type WebRead } from '../../src/agent/web-pages.js';
 import { READER_PROMPT } from '../../src/agent/reader.js';
 import { readerLinks } from '../../src/links.js';
 
@@ -72,4 +72,45 @@ test('WP-6: nothing left to stand on is said so; no fact lines or no tool result
 test('WP-7: the reader is told to open the pages it cites', () => {
   assert.match(READER_PROMPT, /open the one to three pages you will cite/);
   assert.match(READER_PROMPT, /all in one step/);
+});
+
+test('WP-8: "Facts: none" with headlines from the summary beside it tells nothing', () => {
+  const told = 'I could not open any news page.\n\nFacts:\n- None. The summary mentioned an avalanche and a cab accident.\n\nNothing reliable found.';
+  assert.equal(onlyFromPages(told, read([TOP])).text, 'Nothing reliable found.');
+});
+
+test('WP-9: an item among the facts without a date and a page is left out, the rest stays word for word', () => {
+  const r = onlyFromPages(RESULT.replace('Sources:', '- I found no match dated December.\nSources:'), read([{ url: LIST, text: `${TOP.text} ${QUARTER.text}` }]));
+  assert.equal(r.dropped, 1);
+  assert.equal(r.text, RESULT);
+});
+
+test('WP-10: a page that refused or only points elsewhere is no page, also when it comes back as an ordinary result', () => {
+  const r = webRead(['The server returned HTTP 403 Forbidden.\n46.1%', 'REDIRECT DETECTED: The URL redirects to a different host.'].flatMap((t, i) => [call(`${i}`, 'WebFetch', { url: STORY }), back(`${i}`, t)]).join('\n'));
+  assert.deepEqual(r.pages, []);
+});
+
+test('WP-11: a page that denies a fact does not say it', () => {
+  const denies = [
+    "The page doesn't mention that bitcoin fell 46.1% in the fourth quarter, its worst quarter since 2022.",
+    'There is no mention of bitcoin falling 46.1% in the fourth quarter, the worst quarter since 2022.',
+    'The article does not state whether bitcoin fell 46.1% in the fourth quarter, the worst quarter since 2022.',
+    'I could not find that bitcoin fell 46.1% in the fourth quarter, the worst quarter since 2022.',
+  ];
+  for (const d of denies) assert.equal(onlyFromPages(RESULT, read([{ url: LIST, text: `${TOP.text} ${d}` }])).dropped, 1, d);
+  // What stands beside a denial stays: a price "with no time given", a story before a "but".
+  assert.match(withoutDenials('Bitcoin is at $49,309 (no timestamp is given), but the page does not show the volume.'), /49,309/);
+  assert.doesNotMatch(withoutDenials("It doesn't include any ETF flow data."), /ETF/);
+});
+
+test('WP-12: when no page says anything the facts of the summary go on, marked and without a link', () => {
+  for (const pages of [[], [{ url: LIST, text: "I can't list any stories because the page is cut off." }]]) {
+    const r = onlyFromPages(RESULT, read(pages));
+    assert.equal(r.text.split(NO_PAGE).length - 1, 1);
+    assert.match(r.text, new RegExp(`46\\.1% in the fourth quarter.* ${NO_PAGE}`));
+    assert.doesNotMatch(r.text, /50,000 for the first time|https:|Sources:/);
+    assert.deepEqual(readerLinks(r.text), []);
+  }
+  const told = RESULT.replaceAll(LIST, 'only in the search summary').replace(/\nSources:.*$/, '');
+  assert.match(onlyFromPages(told, read([])).text, new RegExp(NO_PAGE));
 });
