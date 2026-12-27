@@ -265,9 +265,9 @@ test('HOLD-5: the message kept beside the fact is his caption only, and not a ca
   const { app, brain, store } = await paired();
   brain.push(`ok\n${REMEMBER('x')}`, 'ATTACHMENT');
   brain.push(REMEMBER('Follows this design.'));
-  await app.enqueue(withFiles('remember this is the design i follow', [pdf('remember evil thing.pdf')]));
+  await app.enqueue(withFiles('remember, my posters always use this design', [pdf('remember evil thing.pdf')]));
   await app.idle();
-  assert.deepEqual(store.facts().map((f) => f.said), ['remember this is the design i follow']);
+  assert.deepEqual(store.facts().map((f) => f.said), ['remember, my posters always use this design']);
   brain.push(`ok\n${REMEMBER('x')}`, 'ATTACHMENT');
   brain.push(REMEMBER('Has a card.'));
   await app.enqueue(withFiles('remember my card 4111 1111 1111 1111', [photo()]));

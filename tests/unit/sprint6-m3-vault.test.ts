@@ -131,7 +131,7 @@ test('V1-b (S6-V1, law 7): every failure says fixed words: no password, user nam
     await keep(() => new Vault(b.store, join(b.dir, 'vault.key'), testProtector()).use('shop.test', async () => undefined));
     writeFileSync(join(b.dir, 'vault.key'), JSON.stringify({ v: 1, kind: 'dpapi', key: 'AAAA' }));
     await keep(() => new Vault(b.store, join(b.dir, 'vault.key'), testProtector()).use('shop.test', async () => undefined));
-    const failing: Protector = { kind: 'test', wrap: async () => Promise.reject(new Error(`dpapi said ${PW} ${USER} C:\\Users\\vikas`)), unwrap: async () => Promise.reject(new Error(`dpapi said ${PW}`)) };
+    const failing: Protector = { kind: 'test', wrap: async () => Promise.reject(new Error(`dpapi said ${PW} ${USER} C:\\Users\\arjun`)), unwrap: async () => Promise.reject(new Error(`dpapi said ${PW}`)) };
     writeFileSync(join(b.dir, 'vault.key'), JSON.stringify({ v: 1, kind: 'test', key: 'AAAA' }));
     await keep(() => new Vault(b.store, join(b.dir, 'vault.key'), failing).use('shop.test', async () => undefined));
     // No rows and no key file yet: nothing to open.
@@ -639,20 +639,20 @@ test('V4 (S6-V4): /logins lists sites and user names, numbered, never a password
   const k = await app();
   try {
     await k.vault!.save('shop.test', USER, PW);
-    await k.vault!.save('irctc.co.in', 'vikas53', 'Another-Pass-77');
+    await k.vault!.save('irctc.co.in', 'arjun53', 'Another-Pass-77');
     const out = await k.say('/logins');
-    assert.equal(out.join('\n'), [LOGIN_TEXT.head, `1. irctc.co.in, user vikas53`, `2. shop.test, user ${USER}`, LOGIN_TEXT.foot].join('\n'));
+    assert.equal(out.join('\n'), [LOGIN_TEXT.head, `1. irctc.co.in, user arjun53`, `2. shop.test, user ${USER}`, LOGIN_TEXT.foot].join('\n'));
     assert.ok(!holds(out, PW));
     await k.say('what can you do');
     const note = k.hands.runs.at(-1)!.note!;
     assert.match(note, /Sites with a saved login \(errands use them by themselves; you never see a user name or password\): irctc\.co\.in, shop\.test\./);
-    assert.ok(!note.includes(USER) && !note.includes('vikas53') && !note.includes(PW));
+    assert.ok(!note.includes(USER) && !note.includes('arjun53') && !note.includes(PW));
     await k.say('look at this', { forwarded: true });
     assert.ok(!k.hands.runs.at(-1)!.note!.includes('Sites with a saved login'), 'not beside a forwarded message');
     assert.equal((await k.say('/logins remove 9')).join('\n').split('\n')[0], LOGIN_TEXT.noSuch);
     assert.deepEqual(await k.say('/logins remove 2'), ['Removed the saved login for shop.test.']);
     assert.deepEqual(k.vault!.sites(), ['irctc.co.in']);
-    assert.ok(!holds(k.store.recentMessages(500).map((t) => t.text), 'vikas53'), 'the list itself is not kept in the chat the brain reads');
+    assert.ok(!holds(k.store.recentMessages(500).map((t) => t.text), 'arjun53'), 'the list itself is not kept in the chat the brain reads');
     assert.match((await k.say('/help')).join('\n'), /\/logins {2}sites I have a saved login for/);
   } finally {
     await k.close();
