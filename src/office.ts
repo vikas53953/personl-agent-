@@ -2,7 +2,7 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import { constants, inflateRawSync } from 'node:zlib';
 
 /**
- * Word, Excel and PowerPoint files as plain text (his choice of 15 Dec: "any kind of file"). A .docx, .xlsx or .pptx is a zip of XML
+ * Word, Excel and PowerPoint files as plain text (his choice of 15 Dec: files of every kind). A .docx, .xlsx or .pptx is a zip of XML
  * parts, so what is written in it can be read here without a library and without Office: nothing in the file is run (no macro, no
  * formula, no link), pictures in it are counted and not read. What comes out is outside text like any file's, never his words.
  */
