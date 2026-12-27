@@ -56,7 +56,7 @@ export class ClaudeCodeBrain implements Brain {
 
   async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
     const watch = this.earlyEnd ? new EndWatch() : undefined;
-    const out = await this.proc.run(renderConversation(history, opts.note), opts.signal, TIMEOUT_MS, mediaBlocks(opts.attachments), watch ? () => undefined : undefined, undefined, watch ? (line) => watch.see(line) : undefined);
+    const out = await this.proc.run(renderConversation(history, opts.note, opts.check), opts.signal, TIMEOUT_MS, mediaBlocks(opts.attachments), watch ? () => undefined : undefined, undefined, watch ? (line) => watch.see(line) : undefined);
     const parsed = resultOf(out);
     if (!parsed) throw new Error('claude -p returned something that is not JSON');
     const text = (parsed.result ?? '').trim();
@@ -81,14 +81,20 @@ export class ClaudeCodeBrain implements Brain {
   }
 }
 
-/** One prompt holding the recent chat. The owner's lines are data to answer, in order. */
-export function renderConversation(history: ChatTurn[], note?: string): string {
+/**
+ * One prompt holding the recent chat. The owner's lines are data to answer, in order. `check`: the app asks its own question
+ * about those lines ("answer YES or NO"), so the prompt ends with that question and not with a request for a message to him:
+ * with both, the model could write to him instead ("I can't browse"), which the app reads as a no.
+ */
+export function renderConversation(history: ChatTurn[], note?: string, check = false): string {
   const lines = history.map((t) => {
     const tag = t.role === 'user' ? 'owner' : 'you';
     return `<${tag}>\n${escapeTags(t.text)}\n</${tag}>`;
   });
   const context = note ? `<context>\n${escapeTags(note, true)}\n</context>\n\n` : '';
-  return `${context}This is your text conversation with your owner so far, oldest first.\n\n${lines.join('\n')}\n\nWrite your next message to the owner, with any directive lines, ending with your REACT line, and nothing else.`;
+  const chat = `${context}This is your text conversation with your owner so far, oldest first.\n\n${lines.join('\n')}\n\n`;
+  if (check) return `${chat}Now answer the app's check in <context>, in exactly the form it asks for, and nothing else. Your answer goes to the app, not to the owner: no message to him and no REACT line.`;
+  return `${chat}Write your next message to the owner, with any directive lines, ending with your REACT line, and nothing else.`;
 }
 
 /**

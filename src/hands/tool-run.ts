@@ -90,6 +90,8 @@ export interface JigriParts {
   dropReminder: (id: number) => void;
   /** Where /brief and set_brief keep the brief setting. `at` is a checked "HH:MM" or "off"; `city` a checked city or "off". */
   storeBrief: (at?: string, city?: string) => void;
+  /** After a change to one brief: how the other one stands. */
+  otherBrief: (evening: boolean) => string;
 }
 
 /** What a tool is given besides its own arguments: one object for the whole run. Only `state` changes while the run works. */

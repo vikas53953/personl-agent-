@@ -67,7 +67,7 @@ export const TEXT = {
     '/connect google  link Gmail and Calendar. /disconnect google unlinks',
     '/memory  what I remember about you, forget with /memory forget 1',
     '/reminders  see reminders, cancel with /reminders cancel 2',
-    '/brief  morning brief: /brief 07:30 or /brief off. /brief city Delhi adds the weather',
+    '/brief  morning brief: /brief 07:30 or /brief off; evening brief: /brief evening 21:00 or /brief evening off. /brief city Delhi adds the weather',
     '/followups  what I plan to ask you about later. /followups off stops follow-ups and check-ins',
     '/watchers  what I am watching for you. /watchers cancel 1 stops one, /watchers off stops them all and the calendar clash flags',
     '/pending  cards waiting for your tap',

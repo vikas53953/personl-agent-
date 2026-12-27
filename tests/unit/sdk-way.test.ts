@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { HandsHost } from '../../src/agent/hands-host.js';
+import { ClaudeCodeBrain } from '../../src/agent/claude-code-brain.js';
 import { AgentBrain } from '../../src/agent/agent-brain.js';
 import { ClaudeProc, STREAM_ARGS } from '../../src/agent/claude-proc.js';
 import { cliArgs, sdkOptions, type ClaudeOptions } from '../../src/agent/claude-options.js';
@@ -124,4 +125,25 @@ test('SDK-6: the pages the web reader opened reach the link check, and a fact be
   assert.equal(kept.moved, 1);
   assert.ok(kept.text.includes('https://right.example/tea') && !kept.text.includes('wrong.example'));
   proc.close();
+});
+
+// The real SDK is shown by sdk-users-probe.js ("a yes or no question of the app's own").
+test("SDK-7: one question of the app's own ends with that question when the process is the SDK's, and a turn for him does not", async () => {
+  for (const check of [true, false]) {
+    const p = slowToStop();
+    let given = '';
+    p.child.end = (input) => {
+      given = input;
+      p.child.onData?.('{"type":"result","subtype":"success","is_error":false,"result":"YES"}\n');
+      p.child.onEnd?.();
+    };
+    const brain = new ClaudeCodeBrain(undefined, 'low', 'nothing');
+    brain.close();
+    const proc = new ClaudeProc('nothing', () => ({ args: [], open: () => p.child }), tmpdir(), 'a test');
+    Object.assign(brain, { proc });
+    assert.equal((await brain.reply([{ role: 'user', text: 'fill in the form' }], { note: 'YES or NO?', check })).text, 'YES');
+    assert.equal(given.includes("Now answer the app's check in <context>"), check);
+    assert.equal(given.includes('Write your next message to the owner'), !check);
+    proc.close();
+  }
 });

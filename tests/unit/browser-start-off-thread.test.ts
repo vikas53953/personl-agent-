@@ -130,6 +130,54 @@ test('OT-5: an errand stopped while the system still starts its browser: he wait
   }
 });
 
+/** The app's own code where the end of a browser takes as on a busy Windows PC: it does not go when asked, and the program that ends its tree needs `ms`. */
+async function slowEndCopy(ms: number): Promise<{ dir: string; load: (file: string) => Promise<any> }> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const copy = await slowCopy(0);
+  for (const [file, from, to] of [
+    ['browser-proc.js', 'child.kill();', `setTimeout(() => child.kill('SIGKILL'), ${ms}); return;`],
+    ['errand/driver.js', "this.send('Browser.close'", "this.send('Browser.getVersion'"],
+  ] as const) {
+    const was = readFileSync(join(copy.dir, file), 'utf8');
+    const now = was.replace(from, to);
+    assert.notEqual(now, was, file);
+    writeFileSync(join(copy.dir, file), now);
+  }
+  return copy;
+}
+
+test('OT-11: the browser of an errand that is over takes 9 s to go, as on his PC: the next errand waits for it and starts, it is not refused; his stop ends the wait; one still at work is not waited for', { ...SKIP, skip: SKIP.skip || (process.platform === 'win32' ? 'the slow end is made on Linux' : false), timeout: 120_000 }, async () => {
+  const copy = await slowEndCopy(9_000);
+  const dir = mkdtempSync(join(tmpdir(), 'ot-'));
+  const log: string[] = [];
+  try {
+    const { errandOpen, ErrandBusy } = await copy.load('errand/session.js');
+    const { errandBrowser } = await copy.load('errand/errand.js');
+    const open = errandBrowser({ profileDir: dir, bin });
+    const first = await open((l: string) => log.push(l));
+    const at = Date.now();
+    await assert.rejects(open(() => undefined), (e: unknown) => e instanceof ErrandBusy);
+    assert.ok(Date.now() - at < 2_000, 'the first is at work: refused at once');
+    await first.end('done');
+    assert.equal(errandOpen(), true, 'the errand is over, its browser is not gone yet');
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(), 200);
+    const stopAt = Date.now();
+    await assert.rejects(open(() => undefined, ctl.signal));
+    assert.ok(Date.now() - stopAt < 1_500, 'his stop ends the wait');
+    assert.equal(errandOpen(), true);
+    const second = await open((l: string) => log.push(l));
+    assert.throws(() => process.kill(first.pid, 0), 'never two at once');
+    assert.ok(log.some((l) => /^errand: its browser was gone after \d+ ms$/.test(l)), JSON.stringify(log));
+    await second.end('done');
+    for (let i = 0; i < 200 && (errandOpen() || readdirSync(dir).length); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(errandOpen(), false);
+    assert.deepEqual(readdirSync(dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(copy.dir, { recursive: true, force: true });
+  }
+});
+
 test('OT-6: a drawing stopped while the system still starts its browser leaves no folder behind', SKIP, async () => {
   const copy = await slowCopy(7_000);
   const temp = mkdtempSync(join(tmpdir(), 'ot-'));

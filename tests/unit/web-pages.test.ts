@@ -128,3 +128,9 @@ test('WP-14: when the reader links nothing, because no opened page has the answe
   assert.match(r.text, new RegExp(`fog likely .* ${NO_PAGE}`));
   assert.deepEqual([...new Set(readerLinks(r.text))], [LIST]);
 });
+
+test('WP-15: a fact with a "not" in it is not said by a page that denies it', () => {
+  const told = `x\n\nFacts:\n- Bitcoin had a fall not seen since 2022, down 46.1% in the fourth quarter | as of 25 Dec 2026 | ${LIST}\n- Bitcoin topped $50,000 for the first time in two weeks | as of 25 Dec 2026 | ${LIST}`;
+  assert.equal(onlyFromPages(told, read([{ url: LIST, text: `${TOP.text} The page doesn't mention a fall not seen since 2022, or bitcoin being down 46.1% in the fourth quarter.` }])).dropped, 1);
+  assert.equal(onlyFromPages(told, read([{ url: LIST, text: `${TOP.text} Bitcoin is down 46.1% in the fourth quarter, a fall not seen since 2022.` }])).dropped, 0);
+});

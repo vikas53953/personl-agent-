@@ -27,6 +27,8 @@ const tools = new Set<string>();
 let requests = 0;
 /** A page that can be opened from anywhere; what is on it does not matter. */
 const PAGE = 'https://raw.githubusercontent.com/github/gitignore/main/README.md';
+/** The words of the last request. */
+let asked = '';
 /** Everything a tool gave back to the model. */
 let given = '';
 const server = createServer((q, r) => {
@@ -35,6 +37,7 @@ const server = createServer((q, r) => {
     if (!q.url?.startsWith('/v1/messages') || q.url.includes('count_tokens')) return void r.writeHead(200, { 'content-type': 'application/json' }).end('{"input_tokens":1}');
     const o = JSON.parse(body) as Asked;
     requests++;
+    asked = JSON.stringify(o.messages);
     for (const t of o.tools ?? []) tools.add(t.name);
     const say = (type: string, more: object): void => void r.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...more })}\n\n`);
     r.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -143,6 +146,13 @@ const stopped = async (run: (signal: AbortSignal) => Promise<unknown>, ms: numbe
 const words = new ClaudeCodeBrain('claude-opus-5-5');
 words.earlyEnd = true;
 await timed('check of his own words', async () => [(await words.reply([{ role: 'user', text: 'hello' }])).text.startsWith('all good') && offered() === 'none', `tools offered: ${offered()}`]);
+// One question of the app's own must not end with a request for a message to him: the model then writes to him, and an errand he asked for gets a no.
+for (const check of [true, false])
+  await timed(check ? "a yes or no question of the app's own" : 'a turn for him, for comparison', async () => {
+    await words.reply([{ role: 'user', text: 'fill in the form' }], { note: 'YES or NO: do his lines ask for this errand?', check });
+    const [own, his] = [asked.includes("Now answer the app's check in <context>"), asked.includes('Write your next message to the owner')];
+    return [own === check && his === !check, `the model was asked for ${[own && 'an answer to the check', his && 'a message to him'].filter(Boolean).join(' and ') || 'neither'}`];
+  });
 await timed('the same, stopped', () => stopped((signal) => words.reply([{ role: 'user', text: 'HANG' }], { signal }), 2500));
 words.close();
 
