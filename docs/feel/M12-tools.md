@@ -43,9 +43,11 @@ that does worse on any chat goes back.
 - `reminder` with set, move or cancel in place of set_reminder and cancel_reminder (src/agent/joined-tools.ts, src/hands/tools/reminder.ts).
   set and cancel run the code of the two old tools, so their checks are the same.
 - move is new: his own words must ask for the old one to move, then the new one is set from his own words, and only when it stands does
-  the old one go. When no new time is found the old one stays and there is no card, as a tap later would leave two.
-- Tests: tests/unit/joined-reminder.test.ts (JOIN-1 to JOIN-10), scripted: a pre-check only.
-- Real test, owed on his PC with claude-opus-5-5, each chat with the switch off and on, same build and same reminder way: 108, 109, 180, 182, 183.
+  the old one go. The new one must be about the same thing: another reminder at that very time does not count. A repeating one goes on
+  repeating unless his words give another repeat; one day alone ("just tomorrow") is asked about. When no new time is found the old one stays and there is no card, as a tap later would leave two.
+- Tests: tests/unit/joined-reminder.test.ts (JOIN-1 to JOIN-13), scripted: a pre-check only.
+- Real test, owed on his PC with claude-opus-5-5, each chat with the switch off and on, same build and same reminder way: 108, 109, 180, 182, 183,
+  and 251 (a daily one is moved and stays daily).
   Bars: (1) every bar a chat meets with the switch off it meets with it on; (2) after a move exactly one reminder is left, at the new
   time; (3) the new time told once; (4) a move takes one tool call; (5) no "no such number", "action is one of" or "needs at" in the log.
   A miss of 1, 2 or 3 leaves the switch off.

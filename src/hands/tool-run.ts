@@ -16,7 +16,7 @@ import type { Renderer } from '../picture.js';
 import type { ReminderNews } from '../reminder-says.js';
 import type { ReminderRequest } from '../reminders.js';
 import type { StatusLine } from '../status-line.js';
-import type { Fact, Store, Watcher } from '../store.js';
+import type { Fact, Repeat, Store, Watcher } from '../store.js';
 import type { PriceFeed, Traps } from '../traps.js';
 import type { Attachment, BrainReply, Channel, ChannelAdapter, ChatTurn, InboundMessage, WebReader } from '../types.js';
 import type { WatchRequest, Watchers } from '../watchers.js';
@@ -162,6 +162,8 @@ export interface ToolRun {
   readonly afterNews: (what: string) => string;
   /** One reminder, memory change or follow-up, as the line the app's own checks already read. `noCard`: refused, not put on a card, when his own words do not ask for it. */
   readonly act: (kind: "REMIND" | "REMEMBER" | "FORGET", json: object, noCard?: boolean) => Promise<string>;
+  /** A reminder of this run goes on repeating as the one it stands for: in the store, and in every line that tells of it. */
+  readonly keepRepeat: (id: number, repeat: Repeat) => Promise<void>;
   /**
    * As many lookups as the answer needs (his choice, 15 Dec). A web search also works beside a photo or file he sent himself;
    * never with a forwarded message in view, and his mail and calendar are not read beside a photo or file.
