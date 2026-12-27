@@ -548,7 +548,10 @@ test('B8: the audit: one line per address opened (host and path, no query), per 
   } finally {
     await done();
   }
-  assert.ok(audit.at(-1)!.startsWith('errand: ended (closed)'));
+  // After its end only the app's own words on how long the browser took to go (27 Dec, for the PC).
+  const ended = audit.findIndex((l) => l.startsWith('errand: ended (closed)'));
+  assert.ok(ended > 0 && audit.length > ended + 1, audit.join('\n'));
+  for (const l of audit.slice(ended + 1)) assert.match(l, /^errand: its browser (was gone after \d+ ms|was given up after \d+ ms|or its folder is still in use; cleared later)$/);
 });
 
 test('B1-e: a browser that dies under the errand ends it; the next errand can start', T, async () => {
