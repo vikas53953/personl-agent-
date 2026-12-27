@@ -16,6 +16,7 @@ import { askChoiceTool } from './ask-choice.js';
 import { sayTool } from './say.js';
 import { thinkMoreTool } from './think-more.js';
 import { stopJobTool } from './stop-job.js';
+import { reminderTool } from './reminder.js';
 import { setReminderTool } from './set-reminder.js';
 import { rememberTool } from './remember.js';
 import { forgetTool } from './forget.js';
@@ -55,6 +56,7 @@ export const TOOLS: ReadonlyMap<string, Tool> = new Map<string, Tool>([
   ['think_deeper', thinkMoreTool],
   ['think_hard', thinkMoreTool],
   ['stop_job', stopJobTool],
+  ['reminder', reminderTool],
   ['set_reminder', setReminderTool],
   ['remember', rememberTool],
   ['forget', forgetTool],

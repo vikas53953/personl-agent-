@@ -160,8 +160,8 @@ export interface ToolRun {
   readonly tellNews: (last?: boolean) => Promise<boolean>;
   /** What the brain is told after such a change. */
   readonly afterNews: (what: string) => string;
-  /** One reminder, memory change or follow-up, as the line the app's own checks already read. */
-  readonly act: (kind: "REMIND" | "REMEMBER" | "FORGET", json: object) => Promise<string>;
+  /** One reminder, memory change or follow-up, as the line the app's own checks already read. `noCard`: refused, not put on a card, when his own words do not ask for it. */
+  readonly act: (kind: "REMIND" | "REMEMBER" | "FORGET", json: object, noCard?: boolean) => Promise<string>;
   /**
    * As many lookups as the answer needs (his choice, 15 Dec). A web search also works beside a photo or file he sent himself;
    * never with a forwarded message in view, and his mail and calendar are not read beside a photo or file.
