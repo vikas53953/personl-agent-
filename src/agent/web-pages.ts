@@ -58,14 +58,15 @@ const DENIES = new RegExp(
 );
 export function withoutDenials(text: string): string {
   return text
-    .split(/(?<=[.!?;])\s+|\n|[()]|,?\s+(?:but|though|although|however|while|whereas)\b,?\s*/i)
+    .split(/(?<=[.!?;])\s+|\n|[()]|,?\s+(?:but|though|although|however|while|whereas)\b,?\s*|\s+and\s+(?=(?:it |the page )?(?:lists?|shows?|says|gives|reports|states|puts|names|only|starts?)\b)/i)
     .filter((c) => !DENIES.test(c))
     .join('\n');
 }
 
 /** Does the text say the fact? All its figures are there, and enough of its longer words: half of them, a third beside a figure. */
 function says(given: string, fact: string): boolean {
-  const text = withoutDenials(given);
+  // A fact that says itself what is missing ("no score yet, starts at 19:00") is looked for in all of the text.
+  const text = /\b(?:not|no|none|never|without)\b|n['\u2019]t\b/i.test(fact) ? given : withoutDenials(given);
   const figures = figuresOf(fact);
   const there = figuresOf(text);
   if (!figures.every((f) => there.some((t) => sameFigure(f, t)))) return false;
@@ -109,7 +110,7 @@ function pageOf(m: RegExpExecArray, read: WebRead): string | undefined {
 /**
  * The reader's result with every fact beside a page that says it. A fact whose own page does not say it gets the opened page that does;
  * a fact on no page is left out, with the sentences above that tell it and the sources nothing stands on any more.
- * When no fact has a page (the sites refused), the facts the search summary says go on marked NO_PAGE, with no link.
+ * When no linked fact has a page (the sites refused, or none that opened has the answer), the facts the search summary says go on marked NO_PAGE, with no link.
  * With no fact line under "Facts:" nothing was found. A result in another shape, or a run whose tool results can't be read, is left as it is.
  */
 export function onlyFromPages(text: string, read: WebRead): { text: string; moved: number; dropped: number } {
@@ -123,7 +124,7 @@ export function onlyFromPages(text: string, read: WebRead): { text: string; move
   const summary = summaryOf(read.searched);
   const paged = lines.some((l) => {
     const m = FACT.exec(l);
-    return m !== null && pageOf(m, read) !== undefined;
+    return m !== null && linkOf(m) !== '' && pageOf(m, read) !== undefined;
   });
   const kept: string[] = [];
   const gone: string[] = [];
@@ -142,15 +143,11 @@ export function onlyFromPages(text: string, read: WebRead): { text: string; move
       return [];
     }
     const fact = factOf(m);
-    if (!paged) {
-      if (!says(summary, fact)) {
-        gone.push(fact);
-        return [];
-      }
+    const page = pageOf(m, read);
+    if (page === undefined && !paged && says(summary, fact)) {
       kept.push(fact);
       return [`${m[1]}${m[2]} ${NO_PAGE}`];
     }
-    const page = pageOf(m, read);
     if (page === undefined) {
       gone.push(fact);
       return [];
@@ -176,6 +173,6 @@ export function onlyFromPages(text: string, read: WebRead): { text: string; move
   });
   const rest = body.slice(Math.max(0, head)).filter((l) => !SOURCES.test(l) && !/^\s*(?:[-*\u2022]\s*)?(?:[^|]{0,60}\()?https?:\/\/\S+\)?,?\s*$/.test(l));
   while (rest.at(-1)?.trim() === '') rest.pop();
-  if (!paged) return { text: [...top, ...rest].join('\n'), moved, dropped: gone.length + loose };
+  if (urls.size === 0) return { text: [...top, ...rest].join('\n'), moved, dropped: gone.length + loose };
   return { text: [...top, ...rest, `Sources: ${[...urls].map((u) => `${siteOf(u)} (${u})`).join(', ')}`].join('\n'), moved, dropped: gone.length + loose };
 }
