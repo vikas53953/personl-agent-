@@ -38,7 +38,7 @@ const REPLIED = 'Sharma ji replied about the invoice: payment goes out Friday.';
 const page = (price: string) =>
   [`Phone X costs Rs ${price} at Shop Example today.`, 'Facts:', `- Phone X price Rs ${price} | as of 16 Dec 2026 | https://shop.example.com/phone-x`, 'Sources: Shop Example (https://shop.example.com/phone-x)'].join('\n');
 const NO = (note = '54,999 on 16 Dec') => `HAPPENED: no\nNOTE: ${note}`;
-const YES = (line = 'Phone X dropped to 48,999 at Shop Example.', note = '48,999 on 16 Dec') => `HAPPENED: yes\nLINE: ${line}\nNOTE: ${note}`;
+const YES = (line = 'Phone X dropped to 48,999 at Shop Example.', note = '48,999 on 16 Dec') => `HAPPENED: yes\nLINE: ${line}\nNOTE: ${note}\nWAITS: state`;
 const mail = (id: string, at: Date, subject = 'Re: Invoice 1182', snippet = 'Payment goes out Friday.'): FakeMail => ({ id, from: 'Sharma <sharma@example.test>', subject, at: at.toISOString(), snippet });
 const event = (id: string, title: string, start: string, end: string, more: Record<string, unknown> = {}) => ({ id, summary: title, start: { dateTime: `${start}:00+05:30` }, end: { dateTime: `${end}:00+05:30` }, ...more });
 
