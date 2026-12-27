@@ -8,6 +8,7 @@
 
 import type { ReminderVoice } from '../feel.js';
 import type { Extra } from '../extras.js';
+import { joinTools, type Joined } from './joined-tools.js';
 
 export interface HandTool {
   name: string;
@@ -78,7 +79,7 @@ export function skillTools(): HandTool[] {
  * `apps`: his connected apps ('only': without the tools of the old Google link). `skills`: what he taught it once.
  * The second value is `poke` itself, or the settings as one object.
  */
-export function handTools(reactions: readonly string[], how: boolean | { poke?: boolean; lead?: boolean; reminderVoice?: ReminderVoice | undefined; jigri?: boolean; without?: readonly Extra[]; apps?: boolean | 'only'; skills?: boolean } = false, leadToo = false): HandTool[] {
+export function handTools(reactions: readonly string[], how: boolean | { poke?: boolean; lead?: boolean; reminderVoice?: ReminderVoice | undefined; joined?: readonly Joined[]; jigri?: boolean; without?: readonly Extra[]; apps?: boolean | 'only'; skills?: boolean } = false, leadToo = false): HandTool[] {
   const o = typeof how === 'object' ? how : { poke: how, lead: leadToo };
   const poke = o.poke === true;
   const lead = o.lead === true;
@@ -349,7 +350,8 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
       const schema = JSON.parse(JSON.stringify(t.inputSchema).replace('The answers, the likeliest first, each', 'The answers, each')) as HandTool['inputSchema'];
       return { ...t, description, inputSchema: schema };
     });
-  return [...kept, ...(apps ? appTools() : []), ...(skills ? skillTools() : [])];
+  const offered = [...kept, ...(apps ? appTools() : []), ...(skills ? skillTools() : [])];
+  return typeof how === 'object' && how.joined?.length ? joinTools(offered, how.joined, voice, poke) : offered;
 }
 
 /** The names as Claude Code shows them to the model. */

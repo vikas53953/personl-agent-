@@ -14,6 +14,7 @@ import { languageLine } from './message-language.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
 import { cliArgs, sdkOn, sdkSpawn, type ClaudeOptions } from './claude-options.js';
 import { HANDS_SERVER, allowedToolNames, handTools, type HandTool } from './hands-tools.js';
+import type { Joined } from './joined-tools.js';
 import { EndWatch, stepOf, type Step, textOf } from './steps.js';
 import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
 import type { Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
@@ -192,6 +193,8 @@ export class AgentBrain implements HandsRunner, Brain {
   sdk = sdkOn();
   /** M12: who tells him about a reminder (src/feel.ts reminderVoice). Set before the first message, like `poke`. */
   reminderVoice: ReminderVoice | undefined;
+  /** M12, step 4: the groups of tools joined into one (src/agent/joined-tools.ts). Set before the first message, like `poke`. */
+  joined: readonly Joined[] = [];
   /** 24 Dec 2026: the chat style he picked. None (AGENT_STYLE=0): the prompt as the live bot had it that day. */
   style: string | undefined = chatStyle();
   /** 25 Dec 2026: every reply opens with the reaction line, an emoji or a dot (run 33). AGENT_LEAD_DOT=0: the prompt as the live bot had it before. */
@@ -258,14 +261,14 @@ export class AgentBrain implements HandsRunner, Brain {
   }
 
   private tools(): HandTool[] {
-    return handTools([...TELEGRAM_REACTIONS], { jigri: this.jigri, poke: this.poke, lead: this.lead, reminderVoice: this.reminderVoice, without: this.without, apps: this.appsNow?.() ?? this.apps, skills: this.skills });
+    return handTools([...TELEGRAM_REACTIONS], { jigri: this.jigri, poke: this.poke, lead: this.lead, reminderVoice: this.reminderVoice, joined: this.joined, without: this.without, apps: this.appsNow?.() ?? this.apps, skills: this.skills });
   }
 
   /** Writes a settings file for one process: where its tool server is, which folder it shares with the app, and its token. */
   private settings(lane: number, token: string): string {
     const host = (this.lanes[lane] ?? this.lanes[0]!).host;
     const config = join(this.cwd, `hands-${lane}-${++this.spawned}.json`);
-    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.jigri ? { HANDS_TOOLS: 'jigri' } : {}), ...(this.poke ? { HANDS_POKE: '1' } : {}), ...(this.lead ? { HANDS_LEAD: '1' } : {}), ...(this.reminderVoice ? { HANDS_REMINDER_VOICE: this.reminderVoice } : {}), ...(this.without.length ? { HANDS_WITHOUT: this.without.join(',') } : {}), ...((apps) => (apps ? { HANDS_APPS: apps === 'only' ? 'only' : '1' } : {}))(this.appsNow?.() ?? this.apps), ...(this.skills ? { HANDS_SKILLS: '1' } : {}) } };
+    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.jigri ? { HANDS_TOOLS: 'jigri' } : {}), ...(this.poke ? { HANDS_POKE: '1' } : {}), ...(this.lead ? { HANDS_LEAD: '1' } : {}), ...(this.reminderVoice ? { HANDS_REMINDER_VOICE: this.reminderVoice } : {}), ...(this.joined.length ? { HANDS_JOINED: this.joined.join(',') } : {}), ...(this.without.length ? { HANDS_WITHOUT: this.without.join(',') } : {}), ...((apps) => (apps ? { HANDS_APPS: apps === 'only' ? 'only' : '1' } : {}))(this.appsNow?.() ?? this.apps), ...(this.skills ? { HANDS_SKILLS: '1' } : {}) } };
     writeFileSync(config, JSON.stringify({ mcpServers: { [HANDS_SERVER]: server } }), { mode: 0o600 });
     return config;
   }

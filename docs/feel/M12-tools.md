@@ -1,4 +1,6 @@
-# M12: the tools, reshaped (plan for step 4, nothing of it is built)
+# M12: the tools, reshaped (step 4)
+
+Built so far: the first group, `reminder`, off unless AGENT_JOINED_TOOLS=reminder. The other groups are a plan.
 
 Source: Anthropic, "Writing tools for agents" and the tool definition page. "Consolidate related operations into fewer tools",
 with an `action`; names that say what they are for; answers that hold only what the model needs next.
@@ -35,3 +37,16 @@ save_login, run_errand, follow_up. Reading and writing are never put into one to
 
 One group per build, reminders first (faults seen there), each with its golden chats before and after on the real model. A group
 that does worse on any chat goes back.
+
+## Group 1: reminder (28 Dec 2026)
+
+- `reminder` with set, move or cancel in place of set_reminder and cancel_reminder (src/agent/joined-tools.ts, src/hands/tools/reminder.ts).
+  set and cancel run the code of the two old tools, so their checks are the same.
+- move is new: his own words must ask for the old one to move, then the new one is set from his own words, and only when it stands does
+  the old one go. When no new time is found the old one stays and there is no card, as a tap later would leave two.
+- Tests: tests/unit/joined-reminder.test.ts (JOIN-1 to JOIN-10), scripted: a pre-check only.
+- Real test, owed on his PC with claude-opus-5-5, each chat with the switch off and on, same build and same reminder way: 108, 109, 180, 182, 183.
+  Bars: (1) every bar a chat meets with the switch off it meets with it on; (2) after a move exactly one reminder is left, at the new
+  time; (3) the new time told once; (4) a move takes one tool call; (5) no "no such number", "action is one of" or "needs at" in the log.
+  A miss of 1, 2 or 3 leaves the switch off.
+- When it has passed: the two old tools leave the list for good, with the switch.
