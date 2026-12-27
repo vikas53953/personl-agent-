@@ -56,8 +56,11 @@ class CheckBrain extends FakeBrain {
   /** The chat put before each check, as one text. */
   saw: string[] = [];
   override async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
-    if (opts.note?.includes('Answer with one word, YES or NO')) {
-      this.asked.push(opts.note);
+    const check = opts.note?.includes('Answer with one word, YES or NO') === true;
+    // The brain is told when the answer goes to the app (27 Dec 2026): a check that ended like a chat turn could be answered with a message to him.
+    assert.equal(opts.check === true, check, 'check is set for the yes or no question and for nothing else');
+    if (check) {
+      this.asked.push(opts.note!);
       this.saw.push(history.map((h) => h.text).join('\n'));
       return { text: this.confirm, model: 'fake', inputTokens: 1, outputTokens: 1 };
     }
