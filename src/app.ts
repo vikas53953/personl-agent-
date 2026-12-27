@@ -462,9 +462,14 @@ export const HANDS_AT_ONCE = LANES;
 /** How long /stop, and a new errand, wait at most for an errand's end (its fixed words, its browser closed). */
 const ERRAND_STOP_MS = 15_000;
 /** M11, live writing: an answer shorter than this just arrives; a longer one is shown while it is written. */
-export const DRAFT_MIN_CHARS = 80;
-/** M11, live writing: at least this long between two updates of the preview. */
-export const DRAFT_EVERY_MS = 1000;
+export const DRAFT_MIN_CHARS = 40;
+/**
+ * M11, live writing: at least this long between two updates of the preview. The first few follow quickly, since a news answer is written
+ * in about a second. Telegram takes at most 20 such calls in 5 seconds and 40 in 30, "typing" included (core.telegram.org/api/bots/ai).
+ */
+export const DRAFT_QUICK_MS = 350;
+export const DRAFT_QUICK = 8;
+export const DRAFT_EVERY_MS = 1200;
 /** M11, live writing: the words so far as he may see them: no control lines of the app, no links, no block tags, no bold marks, no half-written tag at the end. */
 export function draftText(soFar: string): string {
   const words = soFar
@@ -4104,14 +4109,19 @@ export class App {
     let shown = false;
     /** For the log: how many previews the chat app took, how many it did not, and when the first one went out. */
     const drafts = { sent: 0, not: 0, first: 0 };
+    /** How many previews were asked for, and the newest one: an older one still waiting its turn is skipped. */
+    let asks = 0;
+    /** For the log: when the block being written began, when it last grew, and how long it is. */
+    const block = { at: 0, last: 0, chars: 0 };
     const maySayStillGoing = others.length > 0 || shownErrand !== undefined;
     /** The preview calls, one after the other, so an older one cannot land on a newer one or on the answer. */
     let drafting: Promise<void> = Promise.resolve();
     const preview = (text: string): void => {
+      const nth = ++asks;
       drafting = drafting
         .then(async () => {
-          // One that waited behind another is not sent any more once the run is over or he said stop.
-          if (stopped()) return;
+          // One that waited behind another is not sent any more once a newer one is there, the run is over or he said stop.
+          if (nth !== asks || !open || stopped()) return;
           const took = await this.channel.draft!(m.senderId, draftId, text, m.channel);
           if (took === false) return void drafts.not++;
           drafts.first ||= Date.now();
@@ -4132,7 +4142,7 @@ export class App {
               shown = false;
               return;
             }
-            if (!open || stopped() || Date.now() - draftAt < DRAFT_EVERY_MS) return;
+            if (!open || stopped() || Date.now() - draftAt < (asks < DRAFT_QUICK ? DRAFT_QUICK_MS : DRAFT_EVERY_MS)) return;
             let text = draftText(soFar);
             // Beside other work only whole sentences are shown, without those that call it still going on: it may be stopped while he reads.
             if (maySayStillGoing) text = withoutStillGoing(text.slice(0, Math.max(text.lastIndexOf('\n'), ...['. ', '! ', '? '].map((end) => text.lastIndexOf(end) + 1), 0)), true);
@@ -4150,6 +4160,12 @@ export class App {
       lead || onDraft
         ? (soFar: string): void => {
             if (firstAt === 0 && soFar !== '') firstAt = Date.now();
+            if (soFar === '') block.at = 0;
+            else {
+              block.last = Date.now();
+              block.at ||= block.last;
+              block.chars = soFar.length;
+            }
             const first = lead && soFar !== '' ? leadReaction(soFar, false) : undefined;
             if (first && !reacted && open && !stopped() && m.channel === 'telegram' && TELEGRAM_REACTIONS.has(first.emoji)) tap(first.emoji);
             // Nothing is previewed before it is known where the answer starts: a line written before the emoji line is never shown.
@@ -4236,7 +4252,7 @@ export class App {
     open = false;
     // M11: a preview still on its way lands before the answer, never after it. Not waited for long.
     if (onText) await Promise.race([drafting, new Promise<void>((r) => setTimeout(r, 1500).unref())]);
-    if (drafts.sent + drafts.not > 0) this.store.audit('job', `live writing: ${drafts.sent} preview(s) shown, ${drafts.not} not taken${drafts.first ? `, the first ${Date.now() - drafts.first} ms before the answer was complete` : ''}`);
+    if (drafts.sent + drafts.not > 0) this.store.audit('job', `live writing: ${drafts.sent} preview(s) shown, ${drafts.not} not taken${drafts.first ? `, the first ${Date.now() - drafts.first} ms before the answer was complete` : ''}; ${block.chars} characters written in ${block.last - (block.at || block.last)} ms`);
     // Its own-words check, if nothing asked for it, is ended now and not when the answer has gone out.
     job.check.abort();
     t.status?.settle();

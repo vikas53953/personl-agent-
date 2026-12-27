@@ -587,7 +587,45 @@ test('P-28b: an answer shows while it is written also when a news answer stands 
   assert.ok(k.channel.drafts.length >= 2, `drafts: ${k.channel.drafts.length}`);
   for (const d of k.channel.drafts) assert.ok(LONG.startsWith(d.text), d.text);
   assert.equal(k.texts().join(' '), LONG, 'the answer itself is there once');
-  assert.match(logged(k, 'live writing: ')[0] ?? '', /^live writing: \d preview\(s\) shown, 0 not taken, the first \d+ ms before the answer was complete$/);
+  assert.match(logged(k, 'live writing: ')[0] ?? '', /^live writing: \d preview\(s\) shown, 0 not taken, the first \d+ ms before the answer was complete; \d+ characters written in \d+ ms$/);
+});
+
+test('P-28j: a news answer written in about a second is seen growing, its links held back', async () => {
+  const k = await paired({ ...LIVE, liveWriting: true });
+  const news = 'zub coin sits at about $49,191 this evening, down a little on the day (zubnews.com).\nit went above $50,600 on friday when oil fell and tech stocks bounced.\none site calls it down 46% this quarter, with no date on it, so friday looks like a small bounce.';
+  k.hands.run = async (_h, opts) => {
+    opts.onText?.('');
+    opts.onText?.('.\n');
+    for (let i = 1; i <= 22; i++) {
+      opts.onText?.(`.\n${news.slice(0, i * 12)}`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    opts.onText?.(`.\n${news}`);
+    return { text: `.\n${news}`, model: 'fake', inputTokens: 1, outputTokens: 1 };
+  };
+  await k.app.enqueue(say('any news on zub coin?'));
+  assert.ok(k.channel.drafts.length >= 3, `drafts: ${k.channel.drafts.length}`);
+  for (const d of k.channel.drafts) assert.ok(!d.text.includes('zubnews'), d.text);
+});
+
+test('P-28k: a slow chat app gets the newest words, not every one in between, and none after the answer', async () => {
+  const k = await paired({ ...LIVE, liveWriting: true });
+  const took: string[] = [];
+  k.channel.draft = async (_to: string, _id: number, text: string) => {
+    await new Promise((r) => setTimeout(r, 900));
+    took.push(text);
+  };
+  k.hands.run = async (_h, opts) => {
+    opts.onText?.('');
+    for (let i = 1; i <= 5; i++) {
+      opts.onText?.(LONG.slice(0, i * 40));
+      await new Promise((r) => setTimeout(r, 380));
+    }
+    return { text: LONG, model: 'fake', inputTokens: 1, outputTokens: 1 };
+  };
+  await k.app.enqueue(say('how does ospf elect the dr'));
+  assert.ok(took.length >= 2 && took.length <= 3, `took: ${took.length}`);
+  assert.ok(took[1]!.length > took[0]!.length + 60, 'the ones in between are skipped');
 });
 
 test('P-28c: a preview the chat app does not take is counted as not shown', async () => {
@@ -595,7 +633,7 @@ test('P-28c: a preview the chat app does not take is counted as not shown', asyn
   k.channel.draft = async () => false;
   writes(k, LONG);
   await k.app.enqueue(say('how does ospf elect the dr'));
-  assert.match(logged(k, 'live writing: ')[0] ?? '', /^live writing: 0 preview\(s\) shown, [1-9] not taken$/);
+  assert.match(logged(k, 'live writing: ')[0] ?? '', /^live writing: 0 preview\(s\) shown, [1-9] not taken; \d+ characters written in \d+ ms$/);
 });
 
 test('P-28d: an answer about his own photo shows while it is written', async () => {
@@ -766,10 +804,12 @@ test('P-34: words written before a tool call give way in the preview, and the an
   const answer = 'right, here is the real answer to what you asked, written out in one long line that keeps on going for a while';
   k.hands.run = async (_h, opts) => {
     opts.onText?.(narration);
+    await new Promise((r) => setTimeout(r, 30));
     opts.onText?.('');
     await opts.call('react', { emoji: '👍' });
     await new Promise((r) => setTimeout(r, 1100));
     opts.onText?.(answer);
+    await new Promise((r) => setTimeout(r, 30)); // a preview asked for in the very moment the answer is there is skipped
     return { text: answer, model: 'fake', inputTokens: 1, outputTokens: 1 };
   };
   await k.app.enqueue(say('think about it'));
