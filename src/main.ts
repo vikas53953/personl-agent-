@@ -4,6 +4,7 @@ import { FileFeed, FreeFeed, shownSymbol } from './price-feed.js';
 import { TrapWatch } from './trap-watch.js';
 import { Dashboard } from './dashboard.js';
 import { allGone, leave } from './agent/off-thread.js';
+import { sdkOn } from './agent/claude-options.js';
 import { procNotes, spareCounts, stopWarming } from './agent/claude-proc.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -207,6 +208,7 @@ async function main(): Promise<void> {
   if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
   folderNotes.note = (line) => store.audit('job', line);
   procNotes.note = (line) => store.audit('job', `process: ${line}`);
+  store.audit('job', `start: Claude runs through ${sdkOn() ? "Anthropic's Agent SDK" : 'claude -p'}`);
   // A bot that cannot move (its own work, or the PC holding it) shows him nothing and reads no answer. Said in the log, numbers only.
   let working = (): number => 0;
   watchHolds((line) => store.audit('job', line), undefined, () => working());
