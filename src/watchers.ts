@@ -134,6 +134,11 @@ export const WATCH_CARD = {
 
 /** What the brain is shown in place of the words of a watcher that was made with text he did not write in view (on his yes, or from a card). */
 export const OUTSIDE_WATCHER = '(started while text he did not write was in view; its words are not shown here)';
+/** The kv row that holds, for each watcher made on his own ask with outside text in view, the chat row of that ask. */
+const ASKED_ROWS = 'watch_asked_rows';
+/** The same with the line of his own that asked for it (28 Dec 2026: "i can't see what it's watching" about his own ask, because of an older web answer in the chat). */
+export const outsideWatcher = (typed: string | undefined): string =>
+  typed?.trim() ? `he asked for it with his own line ${JSON.stringify(escapeTags(typed.replace(/\s+/g, ' ').trim().slice(0, 300)))}. Go by that line when you tell him what it watches` : OUTSIDE_WATCHER;
 
 /** A watcher as asked for, checked. Also what a card stores. */
 export interface WatchRequest {
@@ -577,7 +582,7 @@ export class Watchers {
    * Starts a watcher from a checked request. The caller has already made sure it may (law 4: his own words,
    * or his tap on the card). A mail watcher starts from this moment; a web watcher's first check takes the note.
    */
-  add(r: WatchRequest, outside: boolean): Watcher {
+  add(r: WatchRequest, outside: boolean, askedRow?: number): Watcher {
     const created = this.now();
     const id = this.store.addWatcher({
       kind: r.kind,
@@ -590,9 +595,29 @@ export class Watchers {
       ...(r.kind === 'mail' ? { lastChecked: created } : {}),
     });
     if (r.kind === 'mail') this.store.changeWatcher(id, { lastTried: created });
+    if (outside && askedRow) {
+      // Only the number of the chat row: what he puts away or erases there is gone here too. Those of watchers that are gone are dropped.
+      const kept = Object.entries(this.askedRows()).filter(([w]) => this.store.getWatcher(Number(w)));
+      this.store.setKv(ASKED_ROWS, JSON.stringify({ ...Object.fromEntries(kept), [id]: askedRow }));
+    }
     this.store.audit('job', `watcher started (${r.kind}, ${everyWords(r.everyHours)}, ${r.days} days${outside ? ', with text he did not write in view' : ''})`); // never its words
     this.poke();
     return this.store.getWatcher(id)!;
+  }
+
+  private askedRows(): Record<string, unknown> {
+    try {
+      const v: unknown = JSON.parse(this.store.getKv(ASKED_ROWS) ?? '{}');
+      return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  /** The line of his own he asked for this watcher with, while it is still in the chat. */
+  private askedWith(id: number): string | undefined {
+    const row = this.askedRows()[id];
+    return typeof row === 'number' ? this.store.ownLine(row) : undefined;
   }
 
   /** S5-W2: the app's own line for a new watcher. */
@@ -612,7 +637,7 @@ export class Watchers {
   /**
    * S5-W7: his watchers as the brain with tools is shown them, numbered: kind, the sentence, how often,
    * until when, last checked. Never the note of a check, which is outside text, and never the words of a
-   * watcher that was made with text he did not write in view (WA1). `shown` is the list the run goes by for
+   * watcher that was made with text he did not write in view (WA1): of that one, the line he asked for it with. `shown` is the list the run goes by for
    * stop_watch; with watchers switched off it is empty and no number is shown (WA4).
    */
   note(shown: Watcher[]): string {
@@ -623,7 +648,7 @@ export class Watchers {
       'His watchers (the app checks each one by itself and texts him only if it happens; stop one with stop_watch and its number):',
       ...shown.map(
         (w, i) =>
-          `${i + 1}. On ${w.kind === 'mail' ? 'his mail' : 'the web'}, ${everyWords(w.everyHours)} until ${dayOf(w.until, this.tz)}, last checked ${w.lastChecked ? formatWhen(w.lastChecked, this.tz) : 'not yet'}: ${w.outside ? OUTSIDE_WATCHER : escapeTags(w.tellIf)}`,
+          `${i + 1}. On ${w.kind === 'mail' ? 'his mail' : 'the web'}, ${everyWords(w.everyHours)} until ${dayOf(w.until, this.tz)}, last checked ${w.lastChecked ? formatWhen(w.lastChecked, this.tz) : 'not yet'}: ${w.outside ? outsideWatcher(this.askedWith(w.id)) : escapeTags(w.tellIf)}`,
       ),
     ].join('\n');
   }
