@@ -42,7 +42,7 @@ import { Receipts, forgetReceipts } from './receipts.js';
 import { folderNotes, sweepFolders, sweepTempOff } from './temp-sweep.js';
 import { PROFILE_PREFIX } from './errand/session.js';
 import { AgentBrain } from './agent/agent-brain.js';
-import { browserRenderer, findBrowser } from './picture.js';
+import { browserRenderer, findBrowser, otherBrowser } from './picture.js';
 import { browserPrinter } from './pdf.js';
 import { errandBrowser } from './errand/errand.js';
 import { ErrandRunner } from './errand/runner.js';
@@ -310,7 +310,7 @@ async function main(): Promise<void> {
     reactor,
     friend,
     hands,
-    picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`)) : undefined,
+    picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`), { other: otherBrowser(browser) }) : undefined,
     apps,
     appsLookOnly: appsMode === 'look',
     skills,
@@ -347,7 +347,7 @@ async function main(): Promise<void> {
   });
   const deadman = new DeadMan(config.deadmanUrl);
   // Through the app's own way out, so a reminder that comes due while a job runs is known to sit below that job's status line.
-  const dashboard = trapsOn ? new Dashboard(store, writer, config.timeZone, clock, { reader, google, traps, shown: shownSymbol, picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`)) : undefined }) : undefined;
+  const dashboard = trapsOn ? new Dashboard(store, writer, config.timeZone, clock, { reader, google, traps, shown: shownSymbol, picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`), { other: otherBrowser(browser) }) : undefined }) : undefined;
   app.dashboard = dashboard;
   const scheduler = new Scheduler(
     store,
