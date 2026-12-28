@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../../src/store.js';
-import { linesToForget, recall, recallKept, recallNote, recallWithAfter, searchTerms, stem } from '../../src/recall.js';
+import { linesToForget, recall, recallKept, recallNote, recallWithAfter, searchTerms, secretAbout, secretOn, stem } from '../../src/recall.js';
 import { extractMemory, memoryNote } from '../../src/memory.js';
 
 const at = (n: number) => new Date(Date.UTC(2026, 11, 1, 10, n));
@@ -184,4 +184,54 @@ test('THEN-8: a correction two lines later stays beside the old value after a pa
   assert.match(recallKept(recallWithAfter(ok, ['plumber'])), FIXED);
   const hmm = told([['the plumber quoted 4,500 for the geyser', 0], ['hmm wait', 1], ['no it is 5,400', 9]]);
   assert.match(recallKept(recallWithAfter(hmm, ['plumber'])), /4,500 for the geyser", then "hmm wait", then "no it is 5,400"/);
+});
+
+const WIFI = 'the wifi password at the bakery is literally "bun4567", who does that';
+test('SEC-1: a line with a password: the note says what it was about, never the password, and not "he has not told you" (chat 60)', () => {
+  const s = diary([WIFI, 'the plumber quoted 4,500 for the geyser', 'which place had that silly wifi password?']);
+  const q = ['wifi password place'];
+  const found = recallWithAfter(s, q, s.lastMessageId());
+  assert.equal(found.length, 0);
+  const about = secretOn(s, q, s.lastMessageId());
+  assert.deepEqual(about, ['the wifi password at the bakery']);
+  const note = recallNote(found, 'Asia/Kolkata', about);
+  assert.match(note, /at the bakery/);
+  assert.doesNotMatch(note, /he has not told you|bun4567|literally/);
+});
+
+test('SEC-2: what a line is about is told only when it is plain where the value begins', () => {
+  assert.equal(secretAbout('my locker pin is 4321'), 'my locker pin');
+  assert.equal(secretAbout('gym wifi password: sunshine'), 'gym wifi password');
+  assert.equal(secretAbout('bakery ka wifi password hai sunshine'), 'bakery ka wifi password');
+  for (const no of [
+    'the password sunshine is what the bakery uses',
+    'sunshine password is for the bakery wifi',
+    'sunshine is the wifi password at the bakery',
+    'wifi password sunshine at the bakery',
+    'wifi password at the bakery, sunshine',
+    '4321 pin is old',
+    'my "sunshine" password is dead',
+    'account 1234567890 is the one',
+  ])
+    assert.equal(secretAbout(no), undefined, no);
+});
+
+test('SEC-3: lines that were found still stand under it, and a line that cannot be cut is only said to be there', () => {
+  const s = diary(['wifi password sunshine at the bakery', 'the bakery wifi is so slow today']);
+  const q = ['bakery wifi'];
+  const note = recallNote(recallWithAfter(s, q), 'Asia/Kolkata', secretOn(s, q));
+  assert.match(note, /^He also wrote a line that fits these words[\s\S]*Lines he wrote himself[\s\S]*so slow today/);
+  assert.doesNotMatch(note, /sunshine/);
+});
+
+test('SEC-4: no such note for another matter, one shared word, a line of the agent, or a line he had put away', () => {
+  const s = diary([WIFI, { text: 'your bank pin is 4321', role: 'assistant' }]);
+  assert.deepEqual(secretOn(s, ['plumber quote']), []);
+  assert.deepEqual(secretOn(s, ['bakery opening hours']), []);
+  assert.deepEqual(secretOn(s, ['bank pin']), []);
+  const id = linesToForget(s, 'bakery wifi password').map((l) => l.id);
+  assert.equal(id.length, 1);
+  s.addFact('The wifi password at the bakery.', at(5));
+  s.hideLine(s.facts()[0]!.id, id[0]!);
+  assert.deepEqual(secretOn(s, ['bakery wifi password']), []);
 });
