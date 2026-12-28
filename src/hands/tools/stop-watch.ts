@@ -9,12 +9,15 @@ const words = (text: string): string[] => text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? 
 
 /**
  * A watcher whose sentence was written while text he did not write was in view: only those of its words that he typed himself
- * may stand in front of the own-words check, so a stranger's words never do. '' when none of them says which watcher it is.
+ * may stand in front of the own-words check, so a stranger's words never do. '' when they do not tell it from his `others`:
+ * the check could then not notice that the run picked the wrong number.
  */
-export function inHisWords(tellIf: string, hisLines: string[]): string {
-  const his = new Set(hisLines.flatMap(words).map((w) => w.toLowerCase()));
+export function inHisWords(tellIf: string, hisLines: string[], others: string[]): string {
+  const low = (texts: string[]): Set<string> => new Set(texts.flatMap(words).map((w) => w.toLowerCase()));
+  const his = low(hisLines);
+  const theirs = low(others);
   const kept = words(tellIf).filter((w) => his.has(w.toLowerCase()));
-  return kept.some((w) => !SMALL.has(w.toLowerCase())) ? kept.join(' ') : '';
+  return kept.some((w) => !SMALL.has(w.toLowerCase()) && !theirs.has(w.toLowerCase())) ? kept.join(' ') : '';
 }
 
 const typedByHim = (run: ToolRun): string[] => [...run.history.filter((h) => h.role === 'user' && !h.tainted).map((h) => h.text), run.ownerText];
@@ -37,8 +40,9 @@ export const stopWatchTool: Tool = async (run, a) => {
   // 28 Dec 2026, in his real Telegram: a news answer hours earlier in the chat made "drop that india news one" a refusal. As for
   // cancel_reminder since 25 Dec, an earlier answer written from the web is no reason to refuse what he types now: the check
   // reads his own typed lines alone, goes by his last message, and only its plain yes stops anything.
-  const named = w.outside ? inHisWords(w.tellIf, typedByHim(run)) : w.tellIf;
-  if (!named && shownWatchers.length > 1) throw new ToolRefused(`Nothing was changed: he has more than one watcher and the app cannot tell from his own words which one he means. Tell him in a few words to send ${cmd}, which always works.`);
+  const others = shownWatchers.filter((o) => o.id !== w.id && jigri.store.getWatcher(o.id)?.status === 'active').map((o) => o.tellIf);
+  const named = w.outside ? inHisWords(w.tellIf, typedByHim(run), others) : w.tellIf;
+  if (!named && others.length > 0) throw new ToolRefused(`Nothing was changed: he has more than one watcher and the app cannot tell from his own words which one he means. Tell him in a few words to send ${cmd}, which always works.`);
   const yes =
     checkable &&
     (await ownYes(`stop the watcher ${named ? `${JSON.stringify(named)} ` : ''}that checks ${w.kind === 'mail' ? 'his mail' : 'the web'} every ${w.everyHours} hour(s) until ${formatWhen(w.until, jigri.tz).split(',')[0]}?`, afterOutside()));

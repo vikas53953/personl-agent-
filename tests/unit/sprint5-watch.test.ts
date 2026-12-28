@@ -652,6 +652,36 @@ test('W3-i: two watchers of which he typed no word: nothing is stopped and the c
   assert.equal(s.store.watchers().length, 0);
 });
 
+test('W3-j: his words must tell the watcher from his others: a wrong number is refused before the check, the right one goes through', async () => {
+  const s = await setup();
+  s.store.addMessage('telegram', { role: 'assistant', text: 'from a page', tainted: true }, T0);
+  await s.watch({ kind: 'web', look: ['bitcoin news'], tell_if: 'A new bitcoin news story is published', every_hours: 1 }, 'ping me when something new is out');
+  await s.watch({ kind: 'web', look: ['india news'], tell_if: 'A new top news story about India is published', every_hours: 1 }, 'ping me when there is a new top news story about india');
+  assert.deepEqual(s.store.watchers().map((w) => w.outside), [true, true]);
+  const asked = s.brain.asked.length;
+  // The run picks the bitcoin one. All it could say of it in his words is "A new news story is", which fits both.
+  const wrong = await s.toolRun('drop that news one', 'stop_watch', { n: 1 });
+  assert.match(wrong.out, /^REFUSED: Nothing was changed: he has more than one watcher/);
+  assert.equal(s.brain.asked.length, asked, 'the check is not asked');
+  assert.equal(s.store.watchers().length, 2);
+  // India stands in his own last line.
+  const right = await s.toolRun('drop that india news one', 'stop_watch', { n: 2 });
+  assert.match(right.out, /^Stopped\./, right.out);
+  assert.deepEqual(s.store.watchers().map((w) => w.tellIf), ['A new bitcoin news story is published']);
+});
+
+test('W3-k: "drop that india news one" long after he set them: the word in that line alone tells which one', async () => {
+  const s = await setup();
+  s.store.addMessage('telegram', { role: 'assistant', text: 'from a page', tainted: true }, T0);
+  await s.watch({ kind: 'web', look: ['bitcoin news'], tell_if: 'A new bitcoin news story is published', every_hours: 1 }, 'ping me when a new bitcoin news story is out');
+  await s.watch({ kind: 'web', look: ['india news'], tell_if: 'A new top news story about India is published', every_hours: 1 }, 'ping me when there is a new top news story about india');
+  for (let i = 0; i < 25; i++) s.store.addMessage('telegram', { role: i % 2 ? 'assistant' : 'user', text: `chat ${i}` }, T0);
+  const r = await s.toolRun('drop that india news one', 'stop_watch', { n: 2 });
+  assert.match(r.out, /^Stopped\./, r.out);
+  assert.match(s.brain.asked.at(-1)!.note, /stop the watcher "news India" that checks/);
+  assert.equal(s.store.watchers().length, 1);
+});
+
 test('W3-g (WA1, law 4): a watcher made on his yes while a web page was read in the same run is kept as not in his own words; its lines are kept marked', async () => {
   const s = await setup();
   s.reader.fail = false;
