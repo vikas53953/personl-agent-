@@ -326,7 +326,8 @@ test('D-10: the workings part says how words and deliveries reach him, stays sho
   // 26 Dec: a price question goes to live_price, 61 characters in the look-up line (a web page gave him a rate an hour and a half old).
   // 26 Dec (errands, a joke that leaned on him not to cancel): the one line that a card is his own choice, 162 characters with its line end.
   // 27 Dec: the brain called "web_search" without its prefix, which Claude Code does not know (194, both plays): 119 characters.
-  assert.ok(AGENT_PROMPT.length <= 12_040 + 650 + 280 + 156 + 136 + 244 + 112 + 264 + 229 + 147 + 200 + 110 + 61 + 162 + 119, `the prompt is now ${AGENT_PROMPT.length} characters`);
+  // 28 Dec: "source?" after a web answer got "the link is in the message above" (250): 85 characters.
+  assert.ok(AGENT_PROMPT.length <= 12_040 + 650 + 280 + 156 + 136 + 244 + 112 + 264 + 229 + 147 + 200 + 110 + 61 + 162 + 119 + 85, `the prompt is now ${AGENT_PROMPT.length} characters`);
   // Nothing from his chat is wired in as a phrase to avoid.
   assert.ok(!/take your time|page is ready|broken on your side|one word|stil on/i.test(workings));
   // No "never say" list of its own: the only one is in his part.

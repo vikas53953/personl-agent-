@@ -144,3 +144,18 @@ test('COR-6: lines one after the other, or side by side with nothing kept, cost 
   await beside(k, 'hello', 'you there?', 'second', async () => 'ok');
   assert.equal(k.brain.settled.length, 0);
 });
+
+test('COR-7: a correction the check keeps no note of is answered with the new value, not with "say it once more" (chat 67)', async () => {
+  const k = await paired();
+  let told = '';
+  k.hands.steps.push(async (call) => {
+    told = await call('remember', { fact: 'Plumber quoted 5,400 for the geyser.' });
+    return '5,400, got it';
+  });
+  await k.app.enqueue(msg(OWNER, 'that plumber price i told you is wrong btw, it is 5,400'));
+  await k.app.idle();
+  assert.deepEqual(notes(k), []);
+  assert.match(told, /^Not put in your notes/);
+  assert.match(told, /never say that it did not stick or ask him to say it again/);
+  assert.match(told, /Only if his message asks you to remember/);
+});
