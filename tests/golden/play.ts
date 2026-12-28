@@ -520,7 +520,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     const kv = (k: string): string => store.getKv(k) ?? '(nothing)';
     const skillsState = kv('skills') === '(nothing)' || kv('skills') === '[]' ? 'none' : kv('skills');
     const trapState = `Price traps in the bot's records now: ${kv('traps')}. Alerts written but not sent: ${kv('trap_alerts')}.`;
-    const briefState = `Brief: last sent on ${kv('brief_last')}, set for ${kv('brief_time')} (none: 07:30). Evening brief: last sent on ${kv('evening_last')}, set for ${kv('evening_time')} (none: 21:00). News he follows: ${kv('news_topics')}. Lines held for the brief: ${kv('poll_waited')}.`;
+    const briefState = `Brief: last day done ${kv('brief_last')} (last day with nothing to tell, so none sent: ${kv('brief_empty')}), set for ${kv('brief_time')} (none: 07:30). Evening brief: last day done ${kv('evening_last')} (last day with nothing to tell, so none sent: ${kv('evening_empty')}), set for ${kv('evening_time')} (none: off, or 21:00 with AGENT_EVENING_BRIEF=1). News he follows: ${kv('news_topics')}. Lines held for the brief: ${kv('poll_waited')}.`;
     // The words of the brief as the bot keeps them in its chat (its picture shows the same): read here, the picture stays where it was made.
     const briefText = store.recentMessages(50).filter((t) => t.text.startsWith(BRIEF_MARK) || t.text.startsWith(EVENING_MARK)).at(-1)?.text.trim();
     // What the bot wrote in its own log for this chat (kinds and counts, never his words): why a line got no answer is read here.
