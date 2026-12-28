@@ -875,6 +875,16 @@ test('FIX-2: the same with a note kept of the corrected price', async () => {
   assert.doesNotMatch(chatRows(k), /3,200|4,100|quoted/);
 });
 
+test('FIX-8: a flat number after "and you" is his answer and stays', async () => {
+  const k = await paired();
+  await turn(k, 'rohit lives in flat 301', [], '', 'nice, and you');
+  await turn(k, 'no 204', [], '', 'ok');
+  const [said] = await turn(k, 'erase the rohit flat thing for good', [['forget', { about: 'rohit flat' }]], '[[FORGET {"lines":"rohit flat","erase":true}]]', 'done');
+  const rows = k.store.rowsWith([]).map((r) => r.text);
+  assert.ok(rows.includes('no 204') && !rows.includes('rohit lives in flat 301'));
+  assert.match(said ?? '', /"no 204"/);
+});
+
 test('FIX-3: with only his question in the chat nothing is told as erased, and the question stays', async () => {
   const k = await paired();
   await turn(k, 'what did the electrician want for the fan?', [], '', 'you never told me');
@@ -988,6 +998,13 @@ for (const [next, between, told] of [
   ['wrong, it was monday', 'steep', true],
   ['wrong, it was blue', 'steep', true],
   ['no, 2,900', 'steep. how much was the last one', true],
+  ['sorry 4711', 'steep. whats your gate code', true],
+  ['sorry 4711', 'steep. what\u2019s your gate code', true],
+  ['no 2040', 'nice, and you', true],
+  ['wrong, 4,100', 'steep. hows the other one', true],
+  ['wrong, 6,000', 'steep. and the painter?', true],
+  ['wrong, it was 4,100', 'steep! still cheaper than last time?', true],
+  ['make it 4000', 'steep. how many units', true],
   ['no, 40%', 'steep', true],
   ['no, i am going to delhi on friday', 'steep', false],
   ['sorry, call dropped', 'steep', false],
@@ -1006,7 +1023,7 @@ for (const [first, next, between] of [
   [QUOTED, 'it was 4,100 actually', 'steep'],
   [QUOTED, '4,100*', 'steep'],
   [QUOTED, 'sorry 4100 not 3200', 'steep'],
-  [QUOTED, 'wrong, it was 4,100', 'steep! still cheaper than last time?'],
+  [QUOTED, 'make it 4,000', 'steep'],
   [QUOTED, 'no, the electrician said 4,100', 'which electrician?'],
   ['the drill starts at 9 am', 'no, 10 am', 'ouch'],
   ['the rent is 18 lakh a year', 'sorry, 20 lakh', 'wow'],

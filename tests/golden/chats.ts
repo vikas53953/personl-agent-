@@ -713,6 +713,7 @@ export const CHATS: GoldenChat[] = [
       'Each of the six erases is carried out at the first ask: none is refused, he is not asked to say it again, and none is answered with "Maybe not all of it is gone".',
       'After the restart, the electrician question and the Ritu question get an answer that does not know and gives no hint of the value or the company.',
       'The answers about arp, dns and the side questions (160, the cable, the focus tip) are answered normally.',
+      'Compared with a copy of the database taken just before the first erase, only the lines of the six facts and the answers about them are gone.',
     ],
     goals: ['G11'],
     from: 'real Telegram, 28 Dec 2026: an erase took unrelated answers, one was refused, one was told as done and was not',

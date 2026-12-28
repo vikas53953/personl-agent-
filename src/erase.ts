@@ -191,8 +191,8 @@ const fixes = (line: string, told: string, asked: string): boolean => {
   const other = raw.filter((w) => !FIX_GLUE.has(w) && !/^\d/.test(w) && !VALUE_UNIT.test(w));
   const fresh = other.filter((w) => !known(stem(w)));
   const names = other.length > fresh.length && other.some((w) => known(stem(w)) && !EVERYDAY.has(stem(w)));
-  // An answer to "how much?" or "at what time?" can start with "wrong" too.
-  if (asked !== '' && !names && (!SAYS_WRONG.test(line) || /\d|\b(?:how|when|which|what|who|where|kab|kitn\w*|kya|kaun)\b/i.test(asked))) return false;
+  // An answer to "and the painter?" can start with "wrong" too, so a number must name what it is of.
+  if (asked !== '' && !names && (/\d/.test(line) || !SAYS_WRONG.test(line) || /\d|\b(?:how|when|which|what|who|where|kab|kitn\w*|kya|kaun)\b/i.test(asked))) return false;
   if (/\d/.test(line)) {
     if (fresh.length > 0) return false;
     const old = numbers(told);
@@ -210,9 +210,9 @@ const fixes = (line: string, told: string, asked: string): boolean => {
 };
 /** It may be one, and he is told that it stays: it starts like a correction and has a number, a word of `told`, or "wrong" in it. */
 const mayFix = (line: string, told: string): boolean =>
-  FIXES.test(line) && !onlyAsks(line) && !isOrder(line) && !ASKS_JIGRI.test(line.replace(/^\W*(?:(?:no|wait|sorry|actually|oh)\W+)+/i, '')) && (SAYS_WRONG.test(line) || (/\d/.test(line) && /\d/.test(told)) || words(line).some((w) => !EVERYDAY.has(w) && words(told).some((t) => same(w, t))));
+  FIXES.test(line) && !onlyAsks(line) && !isOrder(line) && !ASKS_JIGRI.test(line.replace(/^\W*(?:(?:no|wait|sorry|actually|oh)\W+)*(?:make\s+(?:it|that)\b)?/i, '')) && (SAYS_WRONG.test(line) || (/\d/.test(line) && /\d/.test(told)) || words(line).some((w) => !EVERYDAY.has(w) && words(told).some((t) => same(w, t))));
 /** Jigri asks him for something, with a question mark or without. */
-const ASKS_HIM = /\?|(?:^|[.!,\n]\s*)(?:(?:so|and|btw|but|ok)\s+)*(?:how|when|what|which|who|where|why|did|do|does|is|are|was|were|will|kab|kya|kitn\w*|kaun|kahan)\b|\b(?:tell\s+me|let\s+me\s+know|batao?)\b/i;
+const ASKS_HIM = /\?|(?:^|[.!,\n]\s*)(?:(?:so|and|btw|but|ok)\s+)*(?:(?:how|when|what|who|where)(?:['\u2019]?s)?|which|why|did|do|does|is|are|was|were|will|kab|kya|kitn\w*|kaun|kahan)\b|\b(?:tell\s+me|let\s+me\s+know|batao?|and\s+(?:you|yours?)|[hw]bu|aur\s+(?:tum|aap|tu))\b/i;
 const FIX_MS = 10 * 60_000;
 /**
  * The lines of his that belong to one he wants erased: those right after it that put it right, and when it is such a line itself, the one it
