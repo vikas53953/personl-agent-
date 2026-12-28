@@ -73,3 +73,14 @@ test('CUT-4: a page that is not cut is drawn as before: badges, bars, charts, a 
   }
   assert.match(wrapHtml('<p>x</p>', size), /min-height:min-content/);
 });
+
+test('CUT-5: the log says what the look below the edge found, sizes only', { skip: !bin, timeout: 120_000 }, async () => {
+  const said: string[] = [];
+  const draw = browserRenderer(bin, undefined, (line) => said.push(line));
+  await draw(`<style>${LOOK}</style><div class=b>short</div>`, 1080, 1350);
+  await draw(`<style>${LOOK}</style>${'<div class=b><h3>Head</h3><p>line</p></div>'.repeat(9)}`, 1080, 1350);
+  const looks = said.filter((l) => /below/.test(l));
+  assert.equal(looks.length, 2);
+  assert.equal(looks[0], 'no more of the page found below 1080x1350');
+  assert.match(looks[1]!, /^the page goes on below its edge: drawn 1080x\d+ in place of 1080x1350$/);
+});

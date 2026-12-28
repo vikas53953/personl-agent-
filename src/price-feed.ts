@@ -88,6 +88,13 @@ export function shownSymbol(symbol: string): string {
   return y?.shown ?? key.replace(/\.NS$/, '');
 }
 
+/** The page he can open for a price: the app's own fixed addresses, with only the symbol filled in. */
+const PAGE = {
+  binance: (pair: string) => ({ name: 'Binance', page: `https://www.binance.com/en/trade/${encodeURIComponent(pair.replace(/USDT$/, '_USDT'))}` }),
+  yahoo: (sym: string) => ({ name: 'Yahoo Finance', page: `https://finance.yahoo.com/quote/${encodeURIComponent(sym)}/` }),
+  nse: () => ({ name: 'NSE', page: 'https://www.nseindia.com/market-data/live-market-indices' }),
+};
+
 type Fetch = typeof fetch;
 
 export class FreeFeed implements PriceFeed {
@@ -144,7 +151,7 @@ export class FreeFeed implements PriceFeed {
       try {
         const [{ body }, recent] = await Promise.all([this.json(`${host}/api/v3/ticker/price?symbol=${encodeURIComponent(pair)}`, {}, signal), this.seconds(host, pair, signal, since)]);
         const price = Number((body as { price?: unknown }).price);
-        if (Number.isFinite(price) && price > 0) return { price, at: this.now(), ...(recent.length ? { recent } : {}) };
+        if (Number.isFinite(price) && price > 0) return { price, at: this.now(), from: PAGE.binance(pair), ...(recent.length ? { recent } : {}) };
         last = new Error('no price in the answer');
       } catch (e) {
         last = e;
@@ -173,7 +180,7 @@ export class FreeFeed implements PriceFeed {
     const price = Number(meta?.regularMarketPrice);
     const t = Number(meta?.regularMarketTime);
     if (!Number.isFinite(price) || price <= 0) throw new Error('no price in the answer');
-    return { price, at: Number.isFinite(t) && t > 0 ? new Date(t * 1000) : this.now() };
+    return { price, at: Number.isFinite(t) && t > 0 ? new Date(t * 1000) : this.now(), from: PAGE.yahoo(sym) };
   }
 
   /**
@@ -199,7 +206,7 @@ export class FreeFeed implements PriceFeed {
     }
     const price = all.rows.get(index);
     if (price === undefined) throw new Error('index not in the answer');
-    return { price, at: all.at };
+    return { price, at: all.at, from: PAGE.nse() };
   }
 
   private async nseAll(signal?: AbortSignal): Promise<{ rows: Map<string, number>; at: Date }> {

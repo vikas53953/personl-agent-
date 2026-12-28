@@ -1,7 +1,8 @@
 import { removeDir, workDir } from '../temp-sweep.js';
 import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
-import { ClaudeProc, STREAM_ARGS, resultOf, whyFailed } from './claude-proc.js';
+import { cliArgs, plainSpawn, type ClaudeOptions } from './claude-options.js';
+import { ClaudeProc, resultOf, whyFailed } from './claude-proc.js';
 import { EndWatch } from './steps.js';
 import { runError } from '../plan-limit.js';
 import type { Attachment, Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
@@ -30,28 +31,27 @@ export class ClaudeCodeBrain implements Brain {
     /** 18 Dec (page v10, G5): started processes kept waiting. Two: the check of his own words and a second check seconds later both find one ready. */
     keep = 1,
   ) {
-    this.proc = new ClaudeProc(this.bin, () => this.args(), this.cwd, 'Claude Code', warm, keep);
+    this.proc = new ClaudeProc(this.bin, () => plainSpawn(this.bin, this), this.cwd, 'Claude Code', warm, keep);
   }
 
   args(): string[] {
-    const a = [
-      '-p',
-      '--tools', '',
-      '--disallowedTools', 'mcp__*',
-      '--strict-mcp-config',
+    return cliArgs(this.limits());
+  }
+
+  limits(): ClaudeOptions {
+    return {
+      tools: [],
+      disallowedTools: ['mcp__*'],
+      strictMcpConfig: true,
       // Only settings from the empty working folder: the owner's own plugins and hooks stay out.
-      '--setting-sources', 'project',
-      '--disable-slash-commands',
-      '--no-session-persistence',
-      '--permission-prompts', 'none',
-      '--max-turns', '1',
-      '--effort', this.effort,
-      '--system-prompt', SYSTEM_PROMPT,
-      ...STREAM_ARGS,
-    ];
-    if (this.earlyEnd) a.push('--include-partial-messages');
-    if (this.model) a.push('--model', this.model);
-    return a;
+      settingSources: ['project'],
+      permissionPrompts: 'none',
+      maxTurns: 1,
+      effort: this.effort,
+      systemPrompt: SYSTEM_PROMPT,
+      includePartialMessages: this.earlyEnd,
+      model: this.model,
+    };
   }
 
   async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {

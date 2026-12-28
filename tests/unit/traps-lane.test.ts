@@ -8,6 +8,7 @@ import { FreeFeed, nseTime, resolveSymbol, shownSymbol } from '../../src/price-f
 import { addWaited, clearWaited, newsTopics, readWaited, setNewsTopics, validTopic } from '../../src/poll.js';
 import { BRIEF_MARK, Dashboard, EVENING_MARK } from '../../src/dashboard.js';
 
+const BTC_PAGE = { name: 'Binance', page: 'https://www.binance.com/en/trade/BTC_USDT' };
 const FreeFeedOpen = (symbol: string, iso: string): boolean => new FreeFeed().open(symbol, new Date(iso));
 import { readNews, readTrap, readTraps } from '../../src/app.js';
 import type { Brain, BrainReply, ChatTurn } from '../../src/types.js';
@@ -51,6 +52,8 @@ test('L2 the free feed reads each page shape, and falls back from NSE to Yahoo f
   nseUp = false;
   clock += 10_000; // past the few seconds one NSE read is shared for
   const y = await feed.quote('nse:NIFTY 50');
+  // Each price says who gave it: when NSE is down the page is Yahoo's, never NSE's.
+  assert.deepEqual([n.from, y.from], [{ name: 'NSE', page: 'https://www.nseindia.com/market-data/live-market-indices' }, { name: 'Yahoo Finance', page: 'https://finance.yahoo.com/quote/%5ENSEI/' }]);
   assert.equal(y.price, 24010.5);
   assert.ok(seen.some((u) => u.includes('%5ENSEI')));
   // NSE is left alone for five minutes after a failure: the next read goes straight to Yahoo.
@@ -268,11 +271,11 @@ test('25 Dec: a coin is read with the seconds before it; without them, or when t
   }) as typeof fetch;
   const at = new Date('2026-12-25T15:00:00Z');
   const feed = new FreeFeed(get, () => at);
-  assert.deepEqual(await feed.quote('binance:BTCUSDT', undefined, 1000), { price: 10.8, at, recent: [{ at: 1000, high: 10.5, low: 9.5 }, { at: 2000, high: 11, low: 10 }] });
+  assert.deepEqual(await feed.quote('binance:BTCUSDT', undefined, 1000), { price: 10.8, at, from: BTC_PAGE, recent: [{ at: 1000, high: 10.5, low: 9.5 }, { at: 2000, high: 11, low: 10 }] });
   bars = { code: -1 };
-  assert.deepEqual(await feed.quote('binance:BTCUSDT'), { price: 10.8, at });
+  assert.deepEqual(await feed.quote('binance:BTCUSDT'), { price: 10.8, at, from: BTC_PAGE });
   ok = false;
-  assert.deepEqual(await feed.quote('binance:BTCUSDT'), { price: 10.8, at });
+  assert.deepEqual(await feed.quote('binance:BTCUSDT'), { price: 10.8, at, from: BTC_PAGE });
 });
 
 test('26 Dec: a reminder for a later day alone is no reason for a brief; beside small talk the model may still say NOTHING', async () => {
@@ -370,5 +373,28 @@ test('27 Dec: the brief knows how many reminders went off and that the chat it s
   assert.doesNotMatch(brain.notes[1]!, /first line of the day/);
   assert.match(brain.notes[1]!, /- 2 reminders went off since the last brief/);
   assert.match(brain.notes[1]!, /No question is held for this brief, so it asks him nothing\. Any other question, from an earlier brief .* is not asked again/);
+  assert.match(brain.notes[1]!, /never write that he did it or got ready for it unless his own line says so\./);
+  assert.match(brain.notes[1]!, /things made, decided, finished\)\. Not a transcript\. A reminder set or moved that is still to come is not named here/);
+  assert.doesNotMatch(brain.notes[1]!, /decided, set\)/);
   assert.match(brain.notes[1]!, /What only you brought up .* is not his: never write that he owes it/);
+});
+
+test('28 Dec: the brief is told which cards he can still answer; one that ran out or was answered is not listed', async () => {
+  const store = new Store(':memory:');
+  const brain = new ScriptBrain('<caption>c</caption><text>t</text>');
+  const board = new Dashboard(store, brain, TZ, () => T0);
+  const card = (id: string, min: number, status: 'pending' | 'cancelled') =>
+    store.addProposal({ id, kind: 'errand', payload: '{}', hash: id, tainted: true, created: new Date(T0.getTime() + (min - 15) * 60_000), expires: new Date(T0.getTime() + min * 60_000), status, channel: 'telegram', chat: '1', turn: id, card: 'the words of the card' });
+  store.addJob(new Date(T0.getTime() + 3_600_000), 'none', 'call mom', false);
+  store.addMessage('telegram', { role: 'user', text: 'fill in the form for me' }, new Date(T0.getTime() - 600 * 60_000));
+  card('ranout', -585, 'pending');
+  card('answered', 5, 'cancelled');
+  await board.compose();
+  assert.match(brain.notes[0]!, /Cards with Approve and Cancel \(one lasts 15 minutes\):\n- none can be answered any more/);
+  assert.match(brain.notes[0]!, /What a run-out card was for did not happen: tell it in part 1 as not done, or leave it out, and never in part 2/);
+  assert.match(brain.notes[0]!, /2\. Pending: .*things he left unfinished \(not a card that ran out\)/);
+  card('open', 5, 'pending');
+  await board.compose();
+  assert.match(brain.notes[1]!, /\n- he can still answer: an errand, until 10:35/);
+  assert.doesNotMatch(brain.notes[1]!, /none can be answered|the words of the card/);
 });

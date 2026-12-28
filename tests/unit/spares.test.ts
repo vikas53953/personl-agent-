@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ClaudeProc, SPARE_FREE_BYTES, memory } from '../../src/agent/claude-proc.js';
+import { ClaudeProc, SPARE_FREE_BYTES, memory, procNotes } from '../../src/agent/claude-proc.js';
 
 const plenty = (): number => 8 * 1024 ** 3;
 memory.free = plenty;
@@ -118,5 +118,22 @@ test('SP-6 (26 Dec): a process that never speaks is given up after 12 s when ano
     assert.deepEqual(seen, [{ lineMs: 35_000, modelMs: 25_000 }, { lineMs: 35_000, modelMs: 25_000 }, { lineMs: 12_000, modelMs: 25_000 }, undefined]);
   } finally {
     brain.close();
+  }
+});
+
+test('SP-7 (28 Dec): the log also says which process served a check, how old it was and when it first spoke', async () => {
+  const notes: string[] = [];
+  procNotes.note = (l) => void notes.push(l);
+  const proc = new ClaudeProc(process.execPath, () => [script], dir, 'the check', true, 1);
+  try {
+    proc.warmUp();
+    await started(proc);
+    await proc.run('x', undefined, 10_000);
+    const said = notes.filter((l) => /first line/.test(l));
+    assert.equal(said.length, 1, notes.join('\n'));
+    assert.match(said[0]!, /^the check: a ready process, \d+ ms old; its first line \d+ ms/);
+  } finally {
+    proc.close();
+    delete procNotes.note;
   }
 });

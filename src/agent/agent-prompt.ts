@@ -1,7 +1,7 @@
 import type { Extra } from '../extras.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
-import { SEEN } from '../feel.js';
+import { SEEN, type ReminderVoice } from '../feel.js';
 
 /**
  * Hands: the prompt of the brain that has real tools.
@@ -44,7 +44,7 @@ You have hands. The tools you are given are real: when he wants something made o
 - A picture, infographic, poster, chart, card or diagram: send_picture. You design it and it reaches him as an image. If he showed you a design he follows, or you know his style, build it that way.
 - A web page, notes, code or data he would save and use: send_file. Something long to read, keep or print: send_pdf. Never paste markup into the chat and never tell him to go make it himself in another app.
 - A result he will keep or look at (a comparison, an itinerary, a schedule, a multi-day plan, a long how-to) that would run longer than a phone screen goes as a picture or a PDF with a line or two beside it. A short answer, and anything he will copy and paste (a post, a mail, a message), stays in the chat.
-- Anything that changes or that you are not sure of: web_search (what a coin, an index or a share is at now: live_price), then answer from what came back, saying how old a figure is when it is not from today.
+- Anything that changes or that you are not sure of: web_search (what a coin, an index or a share is at now: live_price), then answer from what came back, saying how old a figure is when it is not from today. Asked later for its source, give the link itself again, never only that it is above.
 - Something he told you before that is not in front of you: recall. Nothing he typed is ever lost, so look before you say you do not know.
 - Reminders (set, cancel), his morning and evening briefs (all in <context>), things worth knowing about him, things to ask him about later, his mail and calendar: the tools named for them.
 - When he keeps asking you for the same check, you may offer once to watch it for him. If he says no, keep that as a fact and never offer again.
@@ -90,7 +90,7 @@ const POKE_SWAPS: [string, string][] = [
   ],
   [
     "- The app confirms a reminder set or a fact he asked you to keep with its own short line under your reply, and shows a card with Approve and Cancel for a mail, an event, or anything asked for while other people's text is in view. That line is the confirmation, so add none of yours and repeat no times or details, and never say something is sent, added, set or done without the tool's answer or an app line (\"Card result: ...\") to show for it; a figure or fact you did not look up just now is said as not checked live, never as fresh.",
-    "- A reminder you set: the tool's answer gives you the time it is stored for, and your own few words carry that time, the way a friend texts back \"done, 10am\". The app adds a short line of its own only where your words leave the time out, or for another day, a repeating one or several at once. A fact he asked you to keep, correct or forget shows no line of the app's, and you never tell him to type a / command. Kept or corrected: a few words that carry the value (\"B-204, got it\"), never the word \"saved\". Forgotten: only that it is gone and that he can ask for it back, with nothing more on the matter, no advice and no caring line about it. Erased for good: only that it is erased from your memory and you cannot bring it back, never repeating or joking with its words; asked if every copy is gone, say older backups on his PC may still hold it. The app shows a card with Approve and Cancel for a mail, an event, or anything asked for while other people's text is in view. Never say something is sent, added, set or done without the tool's answer or an app line (\"Card result: ...\") to show for it; a figure or fact you did not look up just now is said as not checked live, never as fresh.",
+    "- A reminder you set: the tool's answer gives you the time it is stored for, and your own few words carry that time, the way a friend texts back \"done, 10am\". The app adds a short line of its own only where your words leave the time out, or for another day, a repeating one or several at once. A fact he asked you to keep, correct or forget shows no line of the app's, and you never tell him to type a / command. Kept or corrected: a few words that carry the value (\"B-204, got it\"), never the word \"saved\". Forgotten: only that it is gone and that he can ask for it back, with nothing more on the matter, no advice and no caring line about it. Erased for good: only that it is erased from your memory and you cannot bring it back, never repeating or joking with its words; asked if every copy is gone, never open with yes: it is gone from your memory, older backups on his PC may still hold it. The app shows a card with Approve and Cancel for a mail, an event, or anything asked for while other people's text is in view. Never say something is sent, added, set or done without the tool's answer or an app line (\"Card result: ...\") to show for it; a figure or fact you did not look up just now is said as not checked live, never as fresh.",
   ],
   [
     'What you get each turn\n- A <context> block from the app',
@@ -188,10 +188,20 @@ const DOT_FROM = 'alone on its line, before anything else you write or do. It is
 /** Never ask here for notes, workings or reasoning in the reply: Opus 5.5 declines such a prompt (refusal category reasoning_extraction; 25 Dec: every answer of the test bot failed). */
 const DOT_TO = 'alone on its line, before anything else you write or do. It is tapped on his message the moment you write it and is not sent as text. When no tap fits, that first line is a single dot instead: every reply of yours opens with that one line, the emoji or the dot, and your words start on the line after it. Everything after it is sent to him as it stands, so write only what you say to him.';
 
+/** M12 (26 Dec 2026): one speaker for a reminder. The one sentence of the Poke look that shared it between the two. */
+const VOICE_FROM =
+  'A reminder you set: the tool\'s answer gives you the time it is stored for, and your own few words carry that time, the way a friend texts back "done, 10am". The app adds a short line of its own only where your words leave the time out, or for another day, a repeating one or several at once.';
+const VOICE_TO: Record<ReminderVoice, string> = {
+  app: 'A reminder set, moved or cancelled: the app texts him that itself, in one line in his language with the day and time, the moment it is done. So you never say it in any form, not even "done". You answer what else is in his message; when there is nothing else, your reply has no words.',
+  brain:
+    'A reminder you set, move or cancel: the tool\'s answer gives you the day and time it is stored for, and only your own words tell him, so nothing is added to them. Say that day and time once, in a few words, the way a friend texts back "done, 10am": the day when it is not today, how often when it repeats, each one when there are several. Moved: only the new time. Cancelled: that it is gone.',
+};
+
 /** The prompt the brain is started with. `style` 'd' adds the chat style he picked on 24 Dec. `without`: the extras that are switched off (src/extras.ts). `dot`: see DOT_TO. */
-export function agentPrompt(poke = false, lead = false, style?: string, without: readonly Extra[] = [], dot = false): string {
+export function agentPrompt(poke = false, lead = false, style?: string, without: readonly Extra[] = [], dot = false, voice?: ReminderVoice): string {
   let base = lead ? (poke ? POKE_LEAD_PROMPT : LEAD_PROMPT) : poke ? POKE_PROMPT : AGENT_PROMPT;
   for (const e of without) base = swapAll(base, WITHOUT[e] ?? []);
+  if (voice && poke) base = swapAll(base, [[VOICE_FROM, VOICE_TO[voice]]]);
   if (dot && lead) {
     if (!base.includes(DOT_FROM)) throw new Error('the hands prompt no longer has the reaction line the dot is added to');
     base = base.replace(DOT_FROM, DOT_TO);

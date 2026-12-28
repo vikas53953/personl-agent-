@@ -118,7 +118,7 @@ export function resultOf(stdout: string): ClaudeResult | undefined {
  * process (the hands brain gives each process a token of its own); the request that takes the
  * process is told it. `ended` is called once the process is gone.
  */
-export type Spawn = string[] | { args: string[]; tag: string; ended?: () => void };
+export type Spawn = string[] | { args: string[]; tag?: string | undefined; ended?: () => void; /** M12: started this way in place of `bin` with `args` (sdk-child.ts). */ open?: (how: { cwd: string; env: NodeJS.ProcessEnv; killWaitMs: number }) => OffChild };
 
 /**
  * The environment every Claude Code process of the agent gets. Claude Code reads instruction
@@ -352,7 +352,7 @@ export class ClaudeProc {
     let modelAt = -1;
     let watch: NodeJS.Timeout | undefined;
     let stalled = (): void => undefined;
-    if (this.timing || stall) {
+    if (this.timing || procNotes.note || stall) {
       const inner = onLine;
       onLine = (line) => {
         if (sentAt) {
@@ -383,11 +383,8 @@ export class ClaudeProc {
         signal?.removeEventListener('abort', onAbort);
         running.onLine = undefined; // nothing more is given out once the request is over
         // A process that printed its answer but does not exit is ended here.
-        try {
-          this.timing?.(`${cold ? 'a process started for it' : `a ready process, ${age} ms old`}; its first line ${firstLine} ms and the model's start ${modelAt} ms after the message went in${err ? '; ended with an error' : ''}`);
-        } catch {
-          // a note only
-        }
+        if (this.timing || procNotes.note)
+          this.say(`${cold ? 'a process started for it' : `a ready process, ${age} ms old`}; its first line ${firstLine} ms and the model's start ${modelAt} ms after the message went in${err ? '; ended with an error' : ''}`);
         if (err || !running.ended) this.kill(running.child);
         // The next spare is started once this answer is in, not beside it: on his PC a process being started slowed the one
         // that was answering (run 17: the ready process's first line came up to 7 s late while two others started).
@@ -395,7 +392,18 @@ export class ClaudeProc {
         if (err) reject(err);
         else resolve(running.stdout);
       };
-      const onAbort = () => finish(new Error('stopped'));
+      const onAbort = () => {
+        const child = running.child;
+        if (done || running.ended || !child.stop) return finish(new Error('stopped'));
+        // The request is over for the caller only once the model has stopped: "stopped" is never said before it is true.
+        running.onLine = undefined;
+        running.onEnd = undefined;
+        const asked = Date.now();
+        void child.stop().then((how) => {
+          this.say(`stopped after ${Date.now() - asked} ms, ${how === 'said so' ? 'it said so itself' : 'its process was ended'}`);
+          finish(new Error('stopped'));
+        });
+      };
       const timer = setTimeout(() => finish(new Error(`${this.label} timed out`)), timeoutMs);
       stalled = () => finish(new Error(`the model had not started ${Date.now() - sentAt} ms after the message went in`));
       const settle = () => (running.ended instanceof Error && !running.hasResult ? finish(running.ended) : finish());
@@ -420,7 +428,8 @@ export class ClaudeProc {
     const t1 = Date.now();
     const [argv, tag, gone] = Array.isArray(how) ? [how, undefined, undefined] : [how.args, how.tag, how.ended];
     // No shell: arguments are passed as-is, so chat text can never become a command.
-    const child = spawnOff(this.bin, argv, { cwd: this.cwd, env: claudeEnv({ ...(this.baseEnv ? this.baseEnv() : process.env), ...this.extraEnv }), killWaitMs: KILL_WAIT_MS });
+    const where = { cwd: this.cwd, env: claudeEnv({ ...(this.baseEnv ? this.baseEnv() : process.env), ...this.extraEnv }), killWaitMs: KILL_WAIT_MS };
+    const child: OffChild = !Array.isArray(how) && how.open ? how.open(where) : spawnOff(this.bin, argv, where);
     child.onSlow = (what, ms) => this.slow(what === 'start' ? 'starting a process, off the bot\'s own thread,' : 'ending a process tree, off the bot\'s own thread,', ms);
     this.slow(`handing a process start over (its settings ${t1 - t0} ms)`, Date.now() - t0);
     const r: Running = { child, tag, stdout: '', startedAt: Date.now(), marked: false, hasResult: false, ended: undefined, onEnd: undefined, onLine: undefined, fed: 0 };

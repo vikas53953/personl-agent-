@@ -32,8 +32,10 @@ const SKIP = findBrowser() ? false : 'no browser on this machine';
 // Time to wait, not a bar: on his Windows PC a browser's start and end take seconds each (27 Dec, 13 of 21 rows ran out of it).
 const T = { skip: SKIP, timeout: 400_000 } as const;
 const WAIT_MS = 90_000;
+/** Chat 230, 27 Dec: what the brain is told so that its reply does not steer him towards a button. */
+const NO_STEER = /name no button, and say nothing about how often he asked for this or what he tapped before\./;
 /** Less than the minute after which the app gives up on a browser that cannot be ended: one that never goes still fails here. */
-const GONE_WAIT_MS = 45_000;
+const GONE_WAIT_MS = process.platform === 'win32' ? 45_000 : 8_000;
 /** The errand's browser is gone. An errand can be over for him first: on Windows its processes are ended by a program of its own. Never passes with it still open. */
 const browserGone = async (): Promise<void> => assert.ok(await until(() => !errandOpen(), GONE_WAIT_MS), 'the browser is still open');
 
@@ -146,6 +148,7 @@ test('E1-a run_errand: a task over 1,500 characters, an empty one and a site tha
     assert.equal(k.brain.asked.length, 0, 'nothing was put to the own-words check');
     const first = await k.ask('find the price of phone x on shop.test', { task: 'Find the price of Phone X on shop.test', site: 'shop.test' });
     assert.match(first.answer, /^Started\./);
+    assert.match(first.answer, NO_STEER);
     const second = await k.ask('and book me a table too', { task: BOOK_TASK });
     assert.match(second.answer, /^REFUSED: One errand at a time: "Find the price of Phone X on shop\.test" is still running\. Nothing new was started\./);
     await k.app.errandIdle();
@@ -204,6 +207,7 @@ test('E2-c outside text in view: always a card of kind "errand" with the whole t
     const since = k.channel.sent.length;
     const r = await k.ask('ok do that', { task: long }, {}, false);
     assert.match(r.answer, /the app shows him a card with the whole task, and it waits for his tap/);
+    assert.match(r.answer, NO_STEER);
     assert.equal(k.brain.asked.length, 0, 'no model was asked');
     assert.ok(!k.texts().some((t) => t.startsWith('On it:')), 'nothing started before his tap');
     const card = k.channel.sent.slice(since).find((m) => m.buttons?.some((b) => b.data.startsWith('ap:')));

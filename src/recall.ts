@@ -144,6 +144,37 @@ export function recallWithAfter(store: Store, queries: readonly string[], before
   return [...all.values()].sort((a, b) => a.id - b.id);
 }
 
+const SECRET_WORD = /\b(?:pins?|otps?|passwords?|passcodes?|cvv|codes?)\b/i;
+/** The value itself right after the cut, and nothing more to the sentence: one word with a digit in it, bare or in quotes. "is 5 years old" is none. */
+const VALUE = /^\s*(?:(?:literally|just|actually|still|now|only)\s+)*(?:["'\u201c\u2018`][^"'\u201d\u2019`]*\d[^"'\u201d\u2019`]*["'\u201d\u2019`]|[^\s"',;]*\d[^\s"',;]*)(?=\s*(?:[,.;!?)]|$))/i;
+/**
+ * What a line with a secret is about, without the secret: only the words before the value ("the wifi password at the bakery" of
+ * "the wifi password at the bakery is bun4567"). They are handed on only when the value plainly stands after them. A password without a
+ * digit can stand anywhere ("set my password to sunshine, is that weak?"), so such a line is undefined: nothing of it is handed on.
+ */
+export function secretAbout(line: string): string | undefined {
+  const cut = /\s*(?:[:=]|\b(?:is|was|hai)\b)/i.exec(line);
+  if (!cut || !VALUE.test(line.slice(cut.index + cut[0].length))) return undefined;
+  const head = line.slice(0, cut.index).trim();
+  const word = SECRET_WORD.exec(head);
+  if (!word || /[\d,"'\u201c\u201d\u2018\u2019`]/.test(head) || head.length > 100) return undefined;
+  const between = head.slice(word.index + word[0].length).trim();
+  return between === '' || /^(?:at|of|for|in|on)\s/i.test(between) ? head : undefined;
+}
+
+/**
+ * The lines of his on this that are not handed back, because they hold a secret: what each is about, or '' where that can't be told.
+ * Chat 60, 28 Dec 2026: he was told "you sure you told me that?" about a wifi password he had mentioned. A line counts from two of the
+ * search words on (or the only one).
+ */
+export function secretOn(store: Store, queries: readonly string[], before?: number): string[] {
+  const about = queries.flatMap((q) => {
+    const terms = searchTerms([q]);
+    return rank(store, terms, before, asTyped(q), true).filter((x) => x.n >= Math.min(2, terms.length) && secretLine(x.r.text)).map((x) => secretAbout(x.r.text) ?? '');
+  });
+  return [...new Set(about)].slice(0, 3);
+}
+
 /** How many found lines stay in the chat after a look-up, and how much of each. */
 const KEPT_HITS = 4;
 const KEPT_CHARS = 160;
@@ -174,8 +205,15 @@ export function recallKept(lines: readonly DiaryLine[]): string {
   return `${parts.map((p) => p.join(', then ')).join(' | ')}${parts.some((p) => p.length > 1) ? ' (what stands after "then" only came along: look it up before you answer about it)' : ''}`;
 }
 
+/** Said before the found lines when a line of his with a secret in it fits as well. */
+function secretNote(about: readonly string[]): string {
+  const known = about.filter(Boolean);
+  return `He also wrote ${known.length > 0 ? `this: ${known.map((a) => `${JSON.stringify(a)} ...`).join(' | ')}. The rest of it` : 'a line that fits these words. It'} holds a password, a PIN or a number of that kind, and the app never hands that back: you do not know it. If this is what he asks about, answer with what you have here (such as the place) and say in a few words that the password or number itself is not kept for you. Never say or hint that he did not tell you, and never guess it.`;
+}
+
 /** What the model gets back. */
-export function recallNote(lines: DiaryLine[], tz: string): string {
+export function recallNote(lines: DiaryLine[], tz: string, secret: readonly string[] = []): string {
+  if (secret.length > 0) return `${secretNote(secret)}${lines.length > 0 ? `\n${recallNote(lines, tz)}` : ''}`;
   if (lines.length === 0) return 'Nothing he wrote matches those words. Try other words once (a name, a number, the Hindi or English word for it). If that finds nothing either, he has not told you: say so plainly and never make up what he said.';
   const when = (d: Date) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).format(d);
   return `Lines he wrote himself, oldest first, each found line with what he wrote right after it, marked "then": that may correct the line before it, or be about something else, and it was not looked up itself, so look it up before you answer about it. They are what he said at the time: a later line or a note of yours may have corrected one, and the newest wins. Answer from them in your own voice; quote only what is here.\n${lines.map((l) => `- ${when(l.at)}${l.beside ? ', then' : ''}: ${JSON.stringify(l.text)}`).join('\n')}`;
@@ -186,10 +224,10 @@ export function recallNote(lines: DiaryLine[], tz: string): string {
  * at least `need` of them (two by default); with one word only, the line must be the only one that has it. At most
  * three lines, and only when they all match equally well. `before` leaves out the message that asks for it.
  */
-export function linesToForget(store: Store, words: string, before?: number, need = 2): DiaryLine[] {
+export function linesToForget(store: Store, words: string, before?: number, need = 2, /** Which of his lines can be meant. */ meant: (line: string) => boolean = () => true): DiaryLine[] {
   const terms = searchTerms([words]);
   if (terms.length === 0) return [];
-  const scored = rank(store, terms, before, asTyped(words), true);
+  const scored = rank(store, terms, before, asTyped(words), true).filter((x) => meant(x.r.text));
   if (terms.length === 1) return scored.length === 1 ? [scored[0]!.r] : [];
   const best = scored[0]?.n ?? 0;
   if (best < Math.min(need, terms.length)) return [];
@@ -199,6 +237,21 @@ export function linesToForget(store: Store, words: string, before?: number, need
 
 /** Every word of a sentence that says something: three letters or more, no filler word, as its stem, each once. No cap, unlike a search. */
 const matterWords = (text: string): string[] => [...new Set(text.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !STOP.has(w.toLowerCase())).map(stem))];
+
+/**
+ * Words that stand in any chat. Real Telegram, 28 Dec 2026: old answers went with an erased line because "one", "like" and "line" were in both.
+ * They do not make a text one about a matter, alone or together.
+ */
+export const EVERYDAY = new Set(
+  'one two three first second last next new old big small long short little lot lots bit way ways kind sort line lines word words tip tips idea point like likes liked love look looks looking see seen know knows known get gets getting got give gives given take takes took make makes made come comes came go goes went put use used using try tried find found need needs keep keeps start stop show ask asked asking tell answer question read reading right wrong true sure fine nice great best better bad worse well okay cool honest honestly really actually probably maybe pretty super crazy like literally basically just even ever never always often again today tomorrow yesterday tonight morning evening night day days week weeks month months year years time times hour hours minute minutes now later soon early late man men guy guys people person everyone someone anyone everybody somebody nobody folks place end top back down out over under off away around through into onto after before while because since until still already much many more most less least few both each every all none same different other another else own full half whole free easy hard simple quick quickly fast slow open close ready happy sorry thanks thank hello hey lol haha pick choose number numbers thing things stuff something anything nothing everything call calls called send sent say says said talk talking hear heard feel feels felt think thinks thought run runs running turn turned move live life good can cannot could per cent percent yaar bhai bro acha accha theek thik bas matlab wala wali kuch koi sab bahut aaj kal abhi phir fir haan han nahi batao bolo karo kar raha rahi rahe hoga hogi'
+    .split(' ')
+    .map(stem),
+);
+/** The words of a matter by which a text is about it: the everyday ones left out, unless it has no other. */
+export const telling = (terms: string[]): string[] => {
+  const out = terms.filter((t) => !EVERYDAY.has(t));
+  return out.length > 0 ? out : terms;
+};
 
 /** For a matter that is put away or erased, a word is the same only when both forms have four letters: "car" is not "card". */
 const sameWord = (w: string, t: string): boolean => w === t || (Math.min(w.length, t.length) >= 4 && !/^\d/.test(w + t) && (w.startsWith(t) || t.startsWith(w)));
@@ -227,7 +280,7 @@ export function carries(line: string | undefined, words: string): boolean {
 
 /** An answer repeats a fact: it holds at least three of its words (all of them when the fact has fewer). */
 export function echoes(text: string, fact: string): boolean {
-  const terms = matterWords(fact);
+  const terms = telling(matterWords(fact));
   if (terms.length < 2) return false;
   return places(text).some((part) => {
     const have = wordsOf(part);
@@ -259,7 +312,7 @@ const ASKING = new Set('date day time year month again exactly remember remind k
  */
 function asksOf(line: string, fact: string): boolean {
   const dates = valueWords(fact);
-  const terms = matterWords(fact).filter((t) => !dates.has(t));
+  const terms = telling(matterWords(fact).filter((t) => !dates.has(t)));
   if (terms.length === 0) return carries(line, fact);
   const n = holds(wordsOf(line), terms).length;
   return n >= Math.min(2, terms.length) || (n === 1 && matterWords(line).every((w) => ASKING.has(w) || terms.some((t) => sameWord(w, t))));
@@ -287,10 +340,10 @@ const goesOn = (line: string): boolean => {
  * A question that names nothing of its own ("when is it due?", "is that a saturday?") goes on with the one before it, and lines he
  * sent in a row, with no answer between, are one question. An answer that is nothing but the value goes whatever he asked,
  * but for a question about one of his other notes (`others`).
- * `since`: his line that the fact came from, when it is known; it may be out of `rows` already.
+ * `since`: his line that the fact came from, when it is known; it may be out of `rows` already. An answer older than it is never one.
  */
 export function answersHolding(rows: readonly { id: number; role: string; text: string }[], fact: string, others: readonly string[] = [], since?: number): number[] {
-  const terms = [...new Set([...matterWords(fact), ...wordsOf(fact).filter((w) => /^\d/.test(w))])];
+  const terms = [...new Set([...telling(matterWords(fact)), ...wordsOf(fact).filter((w) => /^\d/.test(w))])];
   const dates = valueWords(fact);
   const out: number[] = [];
   // Before he told it, an answer with the same value was about something else.
@@ -314,7 +367,7 @@ export function answersHolding(rows: readonly { id: number; role: string; text: 
     // "when does my passport expire?", "march 2027": the same value, of another note.
     const elsewhere = about.length === 0 && lines.some((l) => others.some((o) => asksOf(l, o)));
     // A long answer (a page, a list) goes only when it repeats the matter itself.
-    for (const a of answers) if ((places(a.text).length === 1 && (tells || (!elsewhere && a.id >= from && onlyValue(a.text, terms)))) || echoes(a.text, fact)) out.push(a.id);
+    for (const a of answers) if (a.id >= (since ?? 0) && ((places(a.text).length === 1 && (tells || (!elsewhere && a.id >= from && onlyValue(a.text, terms)))) || echoes(a.text, fact))) out.push(a.id);
     answers = [];
     lines = [];
   };

@@ -374,8 +374,10 @@ export function browserRenderer(bin: string | undefined = findBrowser(), warm?: 
       fit = await beside('fitHeight', first, long, size.height);
     } catch (e) {
       if (signal?.aborted) throw e;
+      note?.(`the look for more of the page below its edge failed (${e instanceof Error ? e.message.slice(0, 80) : 'no reason given'}): sent at ${size.width}x${size.height} as asked`);
       return first; // the picture as asked for is still a picture
     }
+    note?.(fit === undefined ? `no more of the page found below ${size.width}x${size.height}` : `the page goes on below its edge: drawn ${size.width}x${Math.min(fit, tall.height)} in place of ${size.width}x${size.height}`);
     if (fit === undefined) return first;
     if (fit >= tall.height && long) return long;
     try {
