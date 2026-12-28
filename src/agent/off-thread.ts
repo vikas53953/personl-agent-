@@ -122,6 +122,8 @@ export function spawnOff(bin: string, argv: string[], opts: { cwd: string; env: 
   let gone = false;
   let code: number | null = null;
   let worker: Worker | undefined;
+  /** Asked to end once. A second ask would start taskkill a second time: on his PC each start of it holds this thread for up to 10 s. */
+  let asked = false;
   const child: OffPipe = {
     get pid() {
       return pid;
@@ -143,7 +145,9 @@ export function spawnOff(bin: string, argv: string[], opts: { cwd: string; env: 
       if (!gone) worker?.postMessage({ t: 'in', d: input } satisfies Down);
     },
     kill() {
-      if (!gone) worker?.postMessage({ t: 'kill' } satisfies Down);
+      if (gone || asked) return;
+      asked = true;
+      worker?.postMessage({ t: 'kill' } satisfies Down);
     },
     killNow() {
       if (!gone) endNow(pid);
