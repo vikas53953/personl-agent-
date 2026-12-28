@@ -224,10 +224,10 @@ export function recallNote(lines: DiaryLine[], tz: string, secret: readonly stri
  * at least `need` of them (two by default); with one word only, the line must be the only one that has it. At most
  * three lines, and only when they all match equally well. `before` leaves out the message that asks for it.
  */
-export function linesToForget(store: Store, words: string, before?: number, need = 2): DiaryLine[] {
+export function linesToForget(store: Store, words: string, before?: number, need = 2, /** Which of his lines can be meant. */ meant: (line: string) => boolean = () => true): DiaryLine[] {
   const terms = searchTerms([words]);
   if (terms.length === 0) return [];
-  const scored = rank(store, terms, before, asTyped(words), true);
+  const scored = rank(store, terms, before, asTyped(words), true).filter((x) => meant(x.r.text));
   if (terms.length === 1) return scored.length === 1 ? [scored[0]!.r] : [];
   const best = scored[0]?.n ?? 0;
   if (best < Math.min(need, terms.length)) return [];
@@ -237,6 +237,21 @@ export function linesToForget(store: Store, words: string, before?: number, need
 
 /** Every word of a sentence that says something: three letters or more, no filler word, as its stem, each once. No cap, unlike a search. */
 const matterWords = (text: string): string[] => [...new Set(text.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !STOP.has(w.toLowerCase())).map(stem))];
+
+/**
+ * Words that stand in any chat. Real Telegram, 28 Dec 2026: old answers went with an erased line because "one", "like" and "line" were in both.
+ * They do not make a text one about a matter, alone or together.
+ */
+export const EVERYDAY = new Set(
+  'one two three first second last next new old big small long short little lot lots bit way ways kind sort line lines word words tip tips idea point like likes liked love look looks looking see seen know knows known get gets getting got give gives given take takes took make makes made come comes came go goes went put use used using try tried find found need needs keep keeps start stop show ask asked asking tell answer question read reading right wrong true sure fine nice great best better bad worse well okay cool honest honestly really actually probably maybe pretty super crazy like literally basically just even ever never always often again today tomorrow yesterday tonight morning evening night day days week weeks month months year years time times hour hours minute minutes now later soon early late man men guy guys people person everyone someone anyone everybody somebody nobody folks place end top back down out over under off away around through into onto after before while because since until still already much many more most less least few both each every all none same different other another else own full half whole free easy hard simple quick quickly fast slow open close ready happy sorry thanks thank hello hey lol haha pick choose number numbers thing things stuff something anything nothing everything call calls called send sent say says said talk talking hear heard feel feels felt think thinks thought run runs running turn turned move live life good can cannot could per cent percent yaar bhai bro acha accha theek thik bas matlab wala wali kuch koi sab bahut aaj kal abhi phir fir haan han nahi batao bolo karo kar raha rahi rahe hoga hogi'
+    .split(' ')
+    .map(stem),
+);
+/** The words of a matter by which a text is about it: the everyday ones left out, unless it has no other. */
+export const telling = (terms: string[]): string[] => {
+  const out = terms.filter((t) => !EVERYDAY.has(t));
+  return out.length > 0 ? out : terms;
+};
 
 /** For a matter that is put away or erased, a word is the same only when both forms have four letters: "car" is not "card". */
 const sameWord = (w: string, t: string): boolean => w === t || (Math.min(w.length, t.length) >= 4 && !/^\d/.test(w + t) && (w.startsWith(t) || t.startsWith(w)));
@@ -265,7 +280,7 @@ export function carries(line: string | undefined, words: string): boolean {
 
 /** An answer repeats a fact: it holds at least three of its words (all of them when the fact has fewer). */
 export function echoes(text: string, fact: string): boolean {
-  const terms = matterWords(fact);
+  const terms = telling(matterWords(fact));
   if (terms.length < 2) return false;
   return places(text).some((part) => {
     const have = wordsOf(part);
@@ -297,7 +312,7 @@ const ASKING = new Set('date day time year month again exactly remember remind k
  */
 function asksOf(line: string, fact: string): boolean {
   const dates = valueWords(fact);
-  const terms = matterWords(fact).filter((t) => !dates.has(t));
+  const terms = telling(matterWords(fact).filter((t) => !dates.has(t)));
   if (terms.length === 0) return carries(line, fact);
   const n = holds(wordsOf(line), terms).length;
   return n >= Math.min(2, terms.length) || (n === 1 && matterWords(line).every((w) => ASKING.has(w) || terms.some((t) => sameWord(w, t))));
@@ -325,10 +340,10 @@ const goesOn = (line: string): boolean => {
  * A question that names nothing of its own ("when is it due?", "is that a saturday?") goes on with the one before it, and lines he
  * sent in a row, with no answer between, are one question. An answer that is nothing but the value goes whatever he asked,
  * but for a question about one of his other notes (`others`).
- * `since`: his line that the fact came from, when it is known; it may be out of `rows` already.
+ * `since`: his line that the fact came from, when it is known; it may be out of `rows` already. An answer older than it is never one.
  */
 export function answersHolding(rows: readonly { id: number; role: string; text: string }[], fact: string, others: readonly string[] = [], since?: number): number[] {
-  const terms = [...new Set([...matterWords(fact), ...wordsOf(fact).filter((w) => /^\d/.test(w))])];
+  const terms = [...new Set([...telling(matterWords(fact)), ...wordsOf(fact).filter((w) => /^\d/.test(w))])];
   const dates = valueWords(fact);
   const out: number[] = [];
   // Before he told it, an answer with the same value was about something else.
@@ -352,7 +367,7 @@ export function answersHolding(rows: readonly { id: number; role: string; text: 
     // "when does my passport expire?", "march 2027": the same value, of another note.
     const elsewhere = about.length === 0 && lines.some((l) => others.some((o) => asksOf(l, o)));
     // A long answer (a page, a list) goes only when it repeats the matter itself.
-    for (const a of answers) if ((places(a.text).length === 1 && (tells || (!elsewhere && a.id >= from && onlyValue(a.text, terms)))) || echoes(a.text, fact)) out.push(a.id);
+    for (const a of answers) if (a.id >= (since ?? 0) && ((places(a.text).length === 1 && (tells || (!elsewhere && a.id >= from && onlyValue(a.text, terms)))) || echoes(a.text, fact))) out.push(a.id);
     answers = [];
     lines = [];
   };

@@ -59,8 +59,8 @@ import { appHint, type AppRunner } from './apps/app-runner.js';
 import { AppCards } from './apps/app-cards.js';
 import { dropSkill, readSkills, skillSaid, skillsList, skillsNote } from './skills.js';
 import type { Printer } from './pdf.js';
-import { ERASE_ASKED, NO_WORDS, alsoGone, eraseCopies, holdsMost, isSourceOf, leftOf, matterOf, names, namesNothing, sameEntries, type Matter } from './erase.js';
-import { answersHolding, carries, linesToForget, withoutMatter } from './recall.js';
+import { ERASE_ASKED, NO_WORDS, alsoGone, eraseCopies, holdsMost, isOrder, isSourceOf, leftOf, matterOf, matterPart, namedIn, names, namesNothing, onlyAsks, sameEntries, withFixes, type Matter } from './erase.js';
+import { answersHolding, carries, linesToForget, places, withoutMatter, type DiaryLine } from './recall.js';
 import { asksToBringBack, asksToEraseIt, asksToForget, asksToPutAway, erasesFor, leavesItKept, meantBy, holdsSecret, saysErased, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
@@ -1940,7 +1940,14 @@ export class App implements JigriParts {
         // message goes with it: nothing more is searched. Otherwise only the one line that holds most of them.
         by.push(words);
         if (mem.erase.some((f) => holdsMost([f.fact, f.said ?? '', ...this.store.linesOf(f.id).map((l) => l.text)].join(' '), words))) continue;
-        found = found.filter((l) => holdsMost(l.text, words));
+        // A question of his about it, or an earlier ask to erase it, is not the thing he told. His own words decide when the check's
+        // words leave it open (real Telegram, 28 Dec 2026: only his question went, and he was told that the price was erased).
+        const tells = (l: string): boolean => !onlyAsks(l) && !isOrder(l);
+        const ask = namedIn(meant ?? '');
+        const one = (by: string): DiaryLine[] => linesToForget(this.store, by, askId, 2, tells).filter((l) => holdsMost(l.text, by));
+        const only = (x: DiaryLine[]): boolean => new Set(x.map((l) => l.text)).size === 1;
+        found = one(words);
+        if (!only(found) && ask !== '') found = one(ask);
         if (new Set(found.map((l) => l.text)).size !== 1) {
           which = true;
           continue;
@@ -1957,7 +1964,7 @@ export class App implements JigriParts {
           sentences.push(this.store.awayFacts().find((f) => f.id === id)!);
           continue;
         }
-        hideEchoes({ id, fact: l.text });
+        hideEchoes({ id, fact: matterPart(l.text, [words]) });
         withdraw(id);
         hidden++;
       }
@@ -1974,14 +1981,27 @@ export class App implements JigriParts {
     if (named.length > 0) {
       const everything = [...this.store.facts(), ...this.store.awayFacts()];
       const { gone, unsure } = sameEntries(named, everything, by, namesNothing(meant ?? ''));
-      let matter = matterOf(gone, (id) => this.store.linesOf(id));
+      const asked = [...(namesNothing(meant ?? '') ? [] : [namedIn(meant ?? '')]), ...by];
+      const matterNow = (): Matter => {
+        const m = matterOf(gone, (id) => this.store.linesOf(id), asked);
+        // A note with no line of his left (a voice note): from when it was noted.
+        const from = m.from ?? this.store.rowFrom(new Date(Math.min(...gone.map((f) => f.learnedAt.getTime()))));
+        return from === undefined ? m : { ...m, from };
+      };
+      let matter = matterNow();
       try {
         this.store.atOnce(() => {
           // His messages first: what they say belongs to the matter too.
           for (const f of gone) if (!wasAway.has(f.id) && !sentences.includes(f)) hideSource(f);
-          matter = matterOf(gone, (id) => this.store.linesOf(id));
+          // A line of his that only puts the erased one right goes with it, and the line that such a one puts right.
+          const own = this.store.ownRows();
+          for (const f of gone) for (const l of this.store.linesOf(f.id)) for (const x of withFixes(l, own)) this.store.hideLine(f.id, x.id);
+          // What Jigri wrote before his next line is not all about it: a long text (a morning brief) or one sent on its own later stays.
+          for (const f of gone) this.store.freeRows(f.id, (r, line) => places(r.text).length > 1 || line === undefined || r.at.getTime() - line.getTime() > 10 * 60_000);
+          matter = matterNow();
           // The answers to him about it, while his lines still stand beside them.
-          for (const x of matter.named) for (const id of answersHolding(this.store.rowsWith([]), x, this.store.facts().filter((o) => !gone.some((g) => g.id === o.id)).map((o) => o.fact), matter.from)) this.store.hideRow(gone[0]!.id, id);
+          const told = new Map(this.store.rowsWith([]).map((r) => [r.id, r.text] as const));
+          for (const x of matter.named) for (const id of answersHolding(this.store.rowsWith([]), x, this.store.facts().filter((o) => !gone.some((g) => g.id === o.id)).map((o) => o.fact), matter.from)) if (places(told.get(id) ?? '').length === 1) this.store.hideRow(gone[0]!.id, id);
           for (const f of gone) {
             this.store.eraseLinesOf(f.id);
             this.store.deleteFact(f.id);

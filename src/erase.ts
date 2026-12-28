@@ -1,5 +1,6 @@
+import { erasesFor } from './memory.js';
 import type { Fact, Store } from './store.js';
-import { STOP, answersHolding, places, stem, valueWords } from './recall.js';
+import { EVERYDAY, STOP, answersHolding, echoes, places, stem, telling, valueWords } from './recall.js';
 
 // "Erase it for good" (his choice 4, 19 Dec 2026), made to hold in code (run 39, 25 Dec 2026: the note was erased while his
 // own sentence had been put away as a second entry in the same step, and came back one message later).
@@ -25,13 +26,15 @@ function share(text: string, matter: string): { n: number; of: number } {
   const have = words(text);
   return { n: terms.filter((t) => have.some((w) => same(w, t))).length, of: terms.length };
 }
+/** The same without the everyday words of the matter ("one", "like"), unless it has no other. */
+const shareOwn = (text: string, matter: string): { n: number; of: number } => share(text, telling(words(matter)).join(' '));
 const holdsAll = (text: string, matter: string): boolean => {
   const s = share(text, matter);
   return s.of > 0 && s.n === s.of;
 };
 /** Enough of the matter is in the text for the text to be about it: half of its words and three of them, or all when it has fewer. */
 const enough = (text: string, matter: string): boolean => {
-  const s = share(text, matter);
+  const s = shareOwn(text, matter);
   return s.of > 0 && s.n >= Math.min(3, s.of) && s.n >= s.of * 0.5;
 };
 
@@ -50,7 +53,8 @@ export const isSourceOf = (line: string, note: string): boolean => {
 /** The words of a matter that are not its date or its amount: "18 lakh" and "14 march" alone are in many things. */
 const ownWords = (matter: string): string => {
   const value = valueWords(matter);
-  return words(matter).filter((w) => !value.has(w)).join(' ');
+  const own = words(matter).filter((w) => !value.has(w));
+  return telling(own).join(' ');
 };
 /** The text holds one of them. */
 const named1 = (text: string, matter: string): boolean => share(text, ownWords(matter)).n > 0;
@@ -62,7 +66,7 @@ const beyondDate = (text: string, matter: string): boolean => {
 
 /** Alike enough to tell him of it, though not to erase it unasked: as `enough`, and two words when the matter has only three. */
 const near = (text: string, matter: string): boolean => {
-  const s = share(text, matter);
+  const s = shareOwn(text, matter);
   return named1(text, matter) && beyondDate(text, matter) && (enough(text, matter) || (s.of === 3 && s.n === 2));
 };
 
@@ -74,7 +78,7 @@ const sameNote = (a: string, b: string): boolean => holdsAll(a, b) && holdsAll(b
  * ("my wife priya's birthday is june 4" beside "Wife is Priya") is his: it is not deleted, he is told that it is there.
  */
 const isCopy = (line: string, m: Matter): boolean =>
-  (m.all.some((x) => sameNote(line, x)) || m.named.some((x) => enough(line, x) && holdsAll([x, ...m.all].join(' '), line) && share(x, line).n * 2 > words(line).length)) && words(line).length > 0;
+  ([...m.all, ...m.said].some((x) => sameNote(line, x)) || m.named.some((x) => enough(line, x) && holdsAll([x, ...m.all].join(' '), line) && share(x, line).n * 2 > words(line).length)) && words(line).length > 0;
 
 /** The same for words of Jigri's own (a planned follow-up, a kept question): also when two words of the matter are half of the text. */
 const sideCopy = (all: string, m: Matter): boolean => places(all).some((text) => sideCopy1(text, m));
@@ -91,7 +95,9 @@ const sameSaid = (a: Fact, b: Fact): boolean => a.said !== undefined && a.said =
 export interface Matter {
   named: string[];
   all: string[];
-  /** The first of his chat lines it was in: an answer of Jigri's soon after it is about it on one word. */
+  /** His messages whole, also where only a part of one is the matter. */
+  said: string[];
+  /** The first of his chat lines it was in: an answer of Jigri's soon after it is about it on one word, and an older one never is. */
   from?: number;
   /** When he wrote it. */
   at?: string;
@@ -133,27 +139,105 @@ export function sameEntries(named: readonly Fact[], all: readonly Fact[], by: re
   return { gone: [...out.values()], unsure: [...unsure.values()].filter((f) => !out.has(f.id)) };
 }
 
-/** `lines`: his chat lines out under an entry. */
-export function matterOf(entries: readonly Fact[], lines: (id: number) => { id: number; text: string; at: string }[]): Matter {
-  const text = (f: Fact): string[] => (f.fact === NO_WORDS ? lines(f.id).map((l) => l.text) : [f.fact]);
+/** He only asks ("what did the plumber want for the geyser?"): nothing is told in it. With a number in it, something may be. */
+export const onlyAsks = (line: string): boolean => {
+  const t = line.trim();
+  if (/\d/.test(t)) return false;
+  const q = /^\W*(?:(?:hey|ok|and|so|btw|wait|yaar|bhai|jigri)\W+)*(?:when|what(?!\s+(?:if|an?|should|would)\b)|where|who|which|how\s+(?:much|many|long|old|did|do|does|was|is|were|are)|kab|kya(?!\s+(?:main|mai|mein|mujhe|hum)\b)|kahan|kaun|kitn[aei])\b/i;
+  if (!q.test(t)) return false;
+  return /^[^.!;\n]*\?+\s*$/.test(t) || (/^[^.!;,\n]*$/.test(t) && /^\W*(?:\w+\W+){0,3}(?:did|does|do|was|is|were|are)\b/i.test(t));
+};
+
+/** He orders something forgotten, erased or brought back. Such a line is never the thing meant, not even an earlier ask that was refused. */
+export const isOrder = (line: string): boolean =>
+  /^\W*(?:(?:ok|okay|hey|please|pls|and|now|no|so|yaar|bhai|jigri|can\s+you|just)\W+)*(?:forget|erase|delete|remove|wipe|bring\s+back|mita\w*|hata\w*|bhool\s+ja\w*)\b/i.test(line) || erasesFor(line) !== 'none';
+
+const FIXES = /^\W*(?:no|nope|nah|nahi+n?|wait|sorry|wrong|actually|correction|i\s+mean(?:t)?|galat|scratch\s+that|make\s+(?:that|it)|my\s+(?:bad|mistake)|oh\s+(?:no|wait|sorry))\b/i;
+const FIX_WORDS = new Set('wrong sorry actually correction mean meant galat scratch make mistake wait nope nah'.split(' ').map(stem));
+/** The line has the look of one that puts another right ("wrong, it was 5,400"): it names no matter of its own. */
+const looksFix = (line: string): boolean => FIXES.test(line) && !/\?\s*$/.test(line) && !onlyAsks(line) && !isOrder(line) && ownOf(line).length <= 3;
+const ownOf = (line: string): string[] => words(line).filter((w) => !FIX_WORDS.has(w) && !/\d/.test(w) && !valueWords(line).has(w) && !EVERYDAY.has(w));
+const SAYS_WRONG = /\b(?:wrong|correction|i\s+mean(?:t)?|galat|scratch\s+that|make\s+(?:that|it)|my\s+(?:bad|mistake))\b/i;
+/**
+ * His next line puts `told` right. It is deleted with it, so the look alone is not enough ("actually set a reminder for 5", "it's raining"):
+ * it gives a new number for a number and names nothing new, or says "not" and a word of `told`, or "wrong" and what it was.
+ */
+const fixes = (line: string, told: string): boolean => {
+  if (!looksFix(line)) return false;
+  const told1 = words(told);
+  const known = (w: string): boolean => told1.some((t) => same(w, t));
+  const own = ownOf(line);
+  if (/\d/.test(line)) return /\d/.test(told) && own.every(known) && (own.length > 0 || SAYS_WRONG.test(line) || /\bit(?:'?s|\s+(?:was|is))\s+\S*\d/i.test(line) || words(line).filter((w) => !FIX_WORDS.has(w)).length === 1);
+  const not = /\bnot\s+(?:the\s+|in\s+|on\s+|at\s+)?([\p{L}\p{M}]+)/iu.exec(line);
+  return (not !== null && known(stem(not[1]!)) && !EVERYDAY.has(stem(not[1]!))) || (own.length === 1 && SAYS_WRONG.test(line) && /\b(?:it(?:'?s|\s+(?:was|is))|mean(?:t)?|make)\b/i.test(line));
+};
+const FIX_MS = 10 * 60_000;
+/**
+ * The lines of his that belong to one he wants erased: those right after it that put it right, and when it is such a line itself, the one it
+ * puts right. Real Telegram, 28 Dec 2026: he was told that a price was erased, and "wrong, it was ..." still stood in the chat.
+ */
+export function withFixes(line: { id: number }, own: readonly { id: number; text: string; at: Date }[]): { id: number; text: string }[] {
+  const at = own.findIndex((l) => l.id === line.id);
+  if (at < 0) return [];
+  const soon = (a: number, b: number): boolean => own[b]!.at.getTime() - own[a]!.at.getTime() <= FIX_MS;
+  let first = at;
+  while (first > 0 && fixes(own[first]!.text, own[first - 1]!.text) && soon(first - 1, first)) first--;
+  let last = at;
+  while (last + 1 < own.length && fixes(own[last + 1]!.text, own.slice(first, last + 1).map((l) => l.text).join(' ')) && soon(last, last + 1)) last++;
+  // The line before a correction is the one it puts right only when it tells something.
+  if (first < at && (onlyAsks(own[first]!.text) || isOrder(own[first]!.text))) first = at;
+  return own.slice(first, last + 1);
+}
+
+/** The words of his ask that name the thing: "the plumber quote" of "erase the plumber quote for good". */
+export const namedIn = (ask: string): string => ask.split(/[^\p{L}\p{M}\p{N}]+/u).filter((w) => words(w).length > 0 && !ASK_WORDS.has(stem(w)) && !/^(?:good|thing|wali|wala|baat)$/i.test(w)).join(' ');
+
+/**
+ * The part of his message that is the matter. "old colleague Ritu moved to acme. one line on what a vlan is" holds a matter and a question
+ * to Jigri: the words of the question do not name the matter. `by`: how he named it, the best first. A message that cannot be told apart stays whole.
+ */
+export function matterPart(message: string, by: readonly string[]): string {
+  const parts = message.split(/(?<=[.!?;\u0964])\s+|\n+/).filter((p) => words(p).length > 0);
+  if (parts.length < 2) return message;
+  const best = by.map((b) => parts.map((p) => shareOwn(p, b).n)).find((n) => Math.max(...n) > 0);
+  const top = best === undefined ? 0 : Math.max(...best);
+  // What he told can go on in the next sentence ("tried that place. 6 on 10, too much ghee"): only what asks Jigri for something is left out.
+  const mine = parts.filter((p, i) => (top > 0 && best![i] === top) || !ASKS_JIGRI.test(p));
+  return mine.length > 0 ? mine.join(' ') : message;
+}
+/** A sentence that asks Jigri for something of its own: a question, "one line on ...", "a or b, pick one", "explain ...". */
+const ASKS_JIGRI =
+  /\?\s*$|^\W*(?:(?:and|also|so|btw|ok|hey|now|please|pls)\W+)*(?:what|when|where|who|which|why|how|is|are|can|could|do|does|did|should|kya|kab|kaun|kahan|kaise|batao|explain|tell|give|show|write|make|draw|list|find|check|suggest|pick|choose|summari[sz]e|translate|remind|set|define)\b|\b(?:one|two|a|1|2|ek)\s+(?:short\s+|quick\s+)?(?:line|tip|word|sentence|liner)s?\b|\bin\s+(?:one|a|two)\s+(?:line|word|sentence)s?\b|\bpick\s+(?:one|a)\b|\bshort\s+(?:please|answer)\b/i;
+
+/** `lines`: his chat lines out under an entry. `by`: the words he named the matter by, the best first. */
+export function matterOf(entries: readonly Fact[], lines: (id: number) => { id: number; text: string; at: string }[], by: readonly string[] = []): Matter {
+  const facts = entries.filter((f) => !isSentence(f)).map((f) => f.fact);
+  const part = (message: string): string => matterPart(message, [...facts, ...by]);
+  // His lines that put it right hold only the new value: it stands beside the words they are about.
+  const fixed = (f: Fact): string => lines(f.id).filter((l) => looksFix(l.text)).map((l) => l.text.split(/\s+/).filter((w) => words(w).some((x) => !FIX_WORDS.has(x))).join(' ')).join(' ');
+  const text = (f: Fact): string[] => {
+    const own = f.fact === NO_WORDS ? lines(f.id).map((l) => l.text).filter((t, i) => i === 0 || !looksFix(t)).map(part) : [isSentence(f) ? part(f.said ?? f.fact) : f.fact];
+    return own.flatMap((t) => (fixed(f) === '' || holdsAll(t, fixed(f)) ? [t] : [t, `${t} ${fixed(f)}`]));
+  };
   const notes = entries.filter((f) => !isSentence(f));
   const first = entries.flatMap((f) => lines(f.id)).sort((a, b) => a.id - b.id)[0];
   return {
     named: (notes.length > 0 ? notes : entries).flatMap(text),
-    all: [...new Set(entries.flatMap((f) => [...text(f), ...(f.said === undefined ? [] : [f.said])]))],
+    all: [...new Set(entries.flatMap((f) => [...text(f), ...(f.said === undefined || looksFix(f.said) ? [] : [part(f.said)])]))],
+    said: [...new Set(entries.flatMap((f) => [...(f.said === undefined ? [] : [f.said]), ...lines(f.id).map((l) => l.text)]))],
     ...(first ? { from: first.id, at: first.at } : {}),
   };
 }
 
-/** What else his erased messages said, that no note of his keeps: he is told that it went too. `by`: the words he named the matter by. */
+/** What else his erased messages said, that no note of his keeps: he is told that it went too, but not of a question he had asked beside it. `by`: the words he named the matter by. */
 export function alsoGone(gone: readonly Fact[], m: Matter, stays: readonly Fact[], by: readonly string[]): string[] {
   const said = [...new Set(gone.flatMap((f) => (f.said === undefined ? [] : [f.said])))];
   return said.flatMap((message) => {
-    const matter = [...by, ...m.named.filter((x) => !sameNote(x, message))];
+    const matter = [...by, ...m.named.filter((x) => !message.includes(x))];
     const parts = clauses(message);
     // Note and message in two languages: which part was erased cannot be told, so nothing is said of the rest.
     if (matter.length === 0 || parts.length < 2 || !parts.some((c) => matter.some((x) => share(c, x).n > 0))) return [];
-    return parts.filter((c) => words(c).length >= 2 && !matter.some((x) => share(c, x).n > 0) && !stays.some((f) => enough(c, f.fact) || enough(f.fact, c))).map((c) => c.trim());
+    return parts.filter((c) => words(c).length >= 2 && !ASKS_JIGRI.test(c) && !matter.some((x) => share(c, x).n > 0) && !stays.some((f) => enough(c, f.fact) || enough(f.fact, c))).map((c) => c.trim());
   });
 }
 
@@ -162,6 +246,7 @@ export function alsoGone(gone: readonly Fact[], m: Matter, stays: readonly Fact[
  * question that asks when, what, where, who or how much, with at most half of the matter's words in it and none of its numbers.
  */
 const asksOnly = (text: string, matter: string): boolean => {
+  if (onlyAsks(text)) return true;
   if (!/\?\s*$/.test(text) || !/^\W*(?:(?:hey|ok|and|so|btw|yaar|bhai)\W+)*(?:when|what|where|who|which|how (?:much|many|long|old)|kab|kya|kahan|kaun|kitn[aei])\b/i.test(text)) return false;
   const have = words(text);
   const shared = words(matter).filter((t) => have.some((w) => same(w, t)));
@@ -185,6 +270,19 @@ function leaves(v: unknown): string[] {
   if (typeof v === 'string') return [v];
   if (typeof v !== 'object' || v === null) return [];
   return Object.entries(v).flatMap(([k, x]) => [k, ...leaves(x)]);
+}
+/** The text without its sentences and lines on a matter: `on` says that a place is about it, `names` which of its lines are. */
+function withoutLines(text: string, on: (place: string) => boolean, names: (line: string) => boolean): string {
+  const parts = text.split(/(\n+|(?<=[.!?\u0964])\s+)/);
+  const lines = parts.filter((_, i) => i % 2 === 0);
+  const out = new Set<number>();
+  lines.forEach((l, i) => {
+    if (on(l)) out.add(i);
+    else if (i + 1 < lines.length && !on(lines[i + 1]!) && on(`${l}\n${lines[i + 1]!}`)) for (const k of [i, i + 1]) if (names(lines[k]!)) out.add(k);
+  });
+  if (out.size === 0) return text;
+  // Each line that stays keeps the break that stood after it.
+  return lines.map((l, i) => (out.has(i) ? '' : `${l}${parts[i * 2 + 1] ?? ''}`)).join('').trimEnd();
 }
 /** The value without the entries that name the matter; undefined when nothing is left of it. */
 function without(v: unknown, about: (text: string) => boolean): unknown {
@@ -219,7 +317,7 @@ export const names = (text: string, m: Matter): boolean => m.named.some((x) => s
 
 /** Beginnings of the matter's words, so the database hands over only texts that can hold it. Two words that are the same share their first three letters. */
 function pieces(m: Matter): string[] {
-  const out = [...new Set(m.all.flatMap(words).map((w) => (/\d/.test(w) ? w : w.slice(0, 3))))];
+  const out = [...new Set([...m.all, ...m.said].flatMap(words).map((w) => (/\d/.test(w) ? w : w.slice(0, 3))))];
   // The database compares other scripts letter for letter, and a number can be typed with commas: then every text is read.
   return out.every((w) => /^[\x20-\x7e]+$/.test(w) && !/[%_]/.test(w) && !/^\d{4,}$/.test(w)) ? out : [];
 }
@@ -232,11 +330,11 @@ export function eraseCopies(store: Store, m: Matter, spare?: number): void {
   const look = pieces(m);
   const side = (t: string): boolean => sideCopy(t, m);
   // An answer of Jigri's in the chat that names two words of the matter goes: no word of his is lost with it, and it would be repeated.
-  const answer = (t: string): boolean => side(t) || m.all.some((x) => (named1(t, x) || ownWords(x) === '') && share(t, x).n >= Math.min(words(x).length <= 8 ? 2 : 3, words(x).length || 1));
+  const answer = (t: string): boolean => side(t) || m.all.some((x) => (named1(t, x) || ownWords(x) === '') && shareOwn(t, x).n >= Math.min(words(x).length <= 8 ? 2 : 3, telling(words(x)).length || 1));
   // Away from the talk about it, and in a long answer, only one that says most of it in one place, by more than its date: a page
   // of 14 Dec that holds "service" and "march" is not about a car service told on 26 Dec (real erase, 26 Dec 2026: eight old answers went).
   const most = (p: string, x: string): boolean => {
-    const s = share(p, x);
+    const s = shareOwn(p, x);
     return s.n >= Math.min(3, s.of) && s.n >= s.of * 0.6 && beyondDate(p, x);
   };
   const repeats = (t: string): boolean => places(t).some((p) => m.all.some((x) => words(x).length > 0 && most(p, x)));
@@ -249,14 +347,28 @@ export function eraseCopies(store: Store, m: Matter, spare?: number): void {
   const rows = store.rowsWith([]).slice(-RECENT);
   const recent = rows.length > 0 ? rows[0]!.id : 0;
   const inTalk = (id: number): boolean => (m.from === undefined ? id >= recent : id > m.from && (id >= recent || id <= m.from + RECENT));
-  const near1 = (r: { id: number; text: string }): boolean => m.all.some((x) => named1(r.text, x));
+  // A word that is in some of Jigri's older answers is one of this chat's everyday words: alone it says nothing.
+  const before = m.from === undefined ? [] : store.rowsWith([]).filter((r) => r.role === 'assistant' && r.id < m.from!).map((r) => words(r.text));
+  const rare = m.all.map((x) => words(ownWords(x)).filter((t) => before.filter((have) => have.some((w) => same(w, t))).length < 3).join(' '));
+  const near1 = (r: { id: number; text: string }): boolean => rare.some((x) => share(r.text, x).n > 0);
+  // A long text of Jigri's (a morning brief) loses the lines on the matter only.
+  const cut = (r: { id: number; text: string }): void => {
+    const on = (p: string): boolean => m.all.some((x) => words(x).length > 0 && (most(p, x) || (named1(p, x) && echoes(p, x))));
+    const next = withoutLines(r.text, on, (p) => m.all.some((x) => named1(p, x)));
+    if (next === r.text) return;
+    if (words(next).length < 3) store.deleteRow(r.id);
+    else store.rewriteRow(r.id, next);
+  };
   for (const r of store.rowsWith(look)) {
-    if (r.role === 'assistant' ? told.has(r.id) || (places(r.text).length > 1 || !inTalk(r.id) ? repeats(r.text) : answer(r.text) || near1(r)) : r.id !== spare && isCopy(r.text, m) && !kept.has(r.text.replace(/\s+/g, ' ').trim())) store.deleteRow(r.id);
+    // What Jigri said before he told it is not about it.
+    if (r.role === 'assistant' && m.from !== undefined && r.id < m.from) continue;
+    if (r.role === 'assistant' && places(r.text).length > 1) cut(r);
+    else if (r.role === 'assistant' ? told.has(r.id) || (!inTalk(r.id) ? repeats(r.text) : answer(r.text) || near1(r)) : r.id !== spare && isCopy(r.text, m) && !kept.has(r.text.replace(/\s+/g, ' ').trim())) store.deleteRow(r.id);
   }
   // His earlier orders about it say nothing more, but they name it: only that he ordered something is kept.
   for (const r of store.rowsWith([])) if (r.role === 'user' && r.id !== spare && onlyOrders(r.text, m)) store.rewriteRow(r.id, ORDER_KEPT);
   // A note that stays (one sentence, two matters) no longer carries the sentence with the erased one in it.
-  for (const f of [...store.facts(), ...store.awayFacts()]) if (f.said !== undefined && (m.all.includes(f.said) || (!enough(f.fact, m.named[0] ?? '') && m.named.some((x) => words(x).length > 1 && holdsAll(f.said!, x))))) store.clearSaid(f.id);
+  for (const f of [...store.facts(), ...store.awayFacts()]) if (f.said !== undefined && (m.all.includes(f.said) || m.said.includes(f.said) || (!enough(f.fact, m.named[0] ?? '') && m.named.some((x) => words(x).length > 1 && holdsAll(f.said!, x))))) store.clearSaid(f.id);
   // A check-in planned in the days after it, on one word of it: it would ask him about what he had erased.
   if (m.at !== undefined) store.eraseFollowupsBetween(m.at, new Date(Date.parse(m.at) + 3 * 86_400_000).toISOString(), (t) => m.all.some((x) => named1(t, x)));
   for (const key of COPIES) {
@@ -299,7 +411,7 @@ export function leftOf(store: Store, m: Matter, spare?: number, ask?: string): s
   // What he wrote in the talk after it, on one word of it ("rohit said he will pay by march"), and a note made from that. Not
   // deleted, as it can hold something new; a question of his ("what was i planning about my job?") holds nothing.
   if (m.from !== undefined) {
-    const later = store.rowsWith([]).filter((r) => r.role === 'user' && r.id > m.from! && r.id <= m.from! + RECENT && r.id !== spare && r.text !== ERASE_ASKED && !/\?\s*$/.test(r.text) && m.all.some((x) => named1(r.text, x)));
+    const later = store.rowsWith([]).filter((r) => r.role === 'user' && r.id > m.from! && r.id <= m.from! + RECENT && r.id !== spare && r.text !== ERASE_ASKED && !/\?\s*$/.test(r.text) && !onlyAsks(r.text) && m.all.some((x) => named1(r.text, x)));
     if (later.length > 0) out.add(PLACE.messages!);
     const notes = [...store.facts(), ...store.awayFacts()].filter((f) => f.said !== undefined && later.some((r) => r.text.replace(/\s+/g, ' ').trim() === f.said));
     if (notes.length > 0) out.add('a note about you');
