@@ -28,12 +28,14 @@ export const livePriceTool: Tool = async ({ jigri, lookupGate, job, stopped, sta
   if (!feed) throw new ToolRefused('No live price in this setup: use web_search, and say how old the price is.');
   lookupGate('lookup', true);
   const pages: string[] = [];
+  let read = 0;
   const lines = await Promise.all(names.map(async (n, i) => {
     const sym = resolveSymbol(n);
     const none = `${escapeTags(n)}: no live price here. Use web_search for it, and say how old the price is.`;
     if (!sym) return none;
     try {
       const q = await feed.quote(sym.symbol, job.flight?.signal);
+      read++;
       if (q.from) pages[i] = q.from.page;
       return priceLine(sym, q, jigri.now(), jigri.tz, feed.open?.(sym.symbol, jigri.now()) === false);
     } catch {
@@ -41,7 +43,7 @@ export const livePriceTool: Tool = async ({ jigri, lookupGate, job, stopped, sta
     }
   }));
   if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
-  jigri.store.audit('job', `hands: live price read for ${lines.length} name${lines.length === 1 ? '' : 's'}`);
+  jigri.store.audit('job', `hands: live price read for ${read} of ${names.length} name${names.length === 1 ? '' : 's'}`);
   if (a.source !== true) return lines.join('\n');
   // He asked where the price comes from: the app puts the page under the answer itself, as it does under a web answer (27 Dec, real
   // Telegram: "source ke saath" got "no link for this", and a site named without its link).
