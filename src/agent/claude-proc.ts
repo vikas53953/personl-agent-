@@ -382,9 +382,11 @@ export class ClaudeProc {
         clearTimeout(watch);
         signal?.removeEventListener('abort', onAbort);
         running.onLine = undefined; // nothing more is given out once the request is over
+        // Ended because its caller no longer wanted the answer is no error; every other end says what went wrong.
+        const why = !err ? '' : signal?.aborted ? '; stopped, its answer was no longer wanted' : `; ended with an error: ${err.message}`;
         // A process that printed its answer but does not exit is ended here.
         if (this.timing || procNotes.note)
-          this.say(`${cold ? 'a process started for it' : `a ready process, ${age} ms old`}; its first line ${firstLine} ms and the model's start ${modelAt} ms after the message went in${err ? '; ended with an error' : ''}`);
+          this.say(`${cold ? 'a process started for it' : `a ready process, ${age} ms old`}; its first line ${firstLine} ms and the model's start ${modelAt} ms after the message went in${why}`);
         if (err || !running.ended) this.kill(running.child);
         // The next spare is started once this answer is in, not beside it: on his PC a process being started slowed the one
         // that was answering (run 17: the ready process's first line came up to 7 s late while two others started).

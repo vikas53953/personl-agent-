@@ -552,6 +552,14 @@ export class Store {
     return rows.map((r) => ({ id: Number(r.id), text: r.text, at: new Date(r.at) }));
   }
 
+  /** This chat row, when he typed it himself and it is not put away. Never a forward, a command, or a photo's or file's row. */
+  ownLine(id: number): string | undefined {
+    const row = this.db
+      .prepare("SELECT text FROM messages WHERE id = ? AND role = 'user' AND tainted = 0 AND away_fact IS NULL AND text NOT LIKE '/%' AND text NOT LIKE '[%'")
+      .get(id) as { text: string } | undefined;
+    return row?.text;
+  }
+
   /** All or nothing: what `work` writes reaches the disk whole or not at all; an error undoes it and is passed on. On disk: see `saved`. */
   atOnce<T>(work: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');

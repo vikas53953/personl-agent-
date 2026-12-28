@@ -4,7 +4,7 @@ import { pickWatch } from '../shared.js';
 import type { Tool } from '../tool-run.js';
 
 /** The tool watch. */
-export const watchTool: Tool = async ({ jigri, wordless, watchAsked, watchCards, watchStarted, state, history, earlyLines, watchesUsed, ownerText, stopped, checkable, ownYes, own }, a) => {
+export const watchTool: Tool = async ({ jigri, wordless, watchAsked, watchCards, watchStarted, state, history, earlyLines, watchesUsed, ownerText, stopped, checkable, ownYes, own, diaryBefore }, a) => {
   const watchers = jigri.watchers;
   if (!watchers) throw new ToolRefused('Watchers are not switched on in this setup. Tell him so once.');
   const noWords = wordless();
@@ -60,7 +60,7 @@ export const watchTool: Tool = async ({ jigri, wordless, watchAsked, watchCards,
     // this run's. With text he did not write in view, in this run or in the chat it was given, they may carry that text:
     // the watcher is kept as not in his own words, exactly as one made from a card is.
     const born = state.outside || history.some((h) => h.tainted);
-    const w = watchers.add(req, born);
+    const w = watchers.add(watchers.paced(req, ownerText), born, diaryBefore);
     watchAsked.add(asked);
     if (a.every_hours === undefined || a.every_hours === null) jigri.store.audit('job', 'hands: a watcher came without every_hours, so the default was used');
     state.acted = true;
@@ -78,7 +78,7 @@ export const watchTool: Tool = async ({ jigri, wordless, watchAsked, watchCards,
   watchStarted.splice(watchStarted.indexOf(req.tellIf), 1);
   state.watchFull--;
   if (state.outside || history.some((h) => h.tainted)) {
-    watchCards.push(req);
+    watchCards.push(watchers.paced(req, ownerText));
     return 'Text he did not write is in view, so nothing is watched yet: the app shows him a card with what would be checked, and it waits for his tap. Say that it waits for his tap.';
   }
   jigri.store.audit('approval', 'hands: a watcher was not found in his own words; nothing watched');

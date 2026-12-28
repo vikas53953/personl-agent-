@@ -29,3 +29,22 @@ export function extrasFrom(raw: string | undefined): { on: Extras; unknown: stri
 export function leftOut(on: Extras): Extra[] {
   return EXTRAS.filter((e) => !on[e]);
 }
+
+const TRIAL_KV = 'watch_trial_from';
+const TRIAL_MS = 24 * 3_600_000;
+
+/**
+ * 27 Dec 2026, his choice: watchers, with the headlines of the news feed, are on in the live bot for one day and then off again.
+ * The day counts from the first start of a build that has this, kept in the database, so a restart does not begin it anew.
+ * Gives the moment it ends, or undefined when it is over or switched off (AGENT_WATCH_TRIAL=0).
+ */
+export function watchTrial(store: { getKv(k: string): string | undefined; setKv(k: string, v: string): void }, now: Date, raw: string | undefined): Date | undefined {
+  if (raw?.trim() === '0') return undefined;
+  let from = Date.parse(store.getKv(TRIAL_KV) ?? '');
+  if (Number.isNaN(from)) {
+    from = now.getTime();
+    store.setKv(TRIAL_KV, now.toISOString());
+  }
+  const end = from + TRIAL_MS;
+  return now.getTime() < end ? new Date(end) : undefined;
+}

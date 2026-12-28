@@ -278,7 +278,7 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     },
     {
       name: 'stop_watch',
-      description: 'Stop one of his watchers when he asks, by its number in the list in <context>. The app shows its own "Stopped watching" line under your reply.',
+      description: 'Stop one of his watchers when he asks, by its number in the list in <context>. Then tell him in one short line of your own that it is off.',
       inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'Number of the watcher in the list in <context>.' } }, required: ['n'] },
     },
     {
