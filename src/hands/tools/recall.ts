@@ -1,5 +1,5 @@
 import { ToolRefused } from '../../agent/hands-host.js';
-import { recallKept, recallNote, recallWithAfter } from '../../recall.js';
+import { recallKept, recallNote, recallWithAfter, secretOn } from '../../recall.js';
 import { MAX_QUERY, LOOKED_UP, s } from '../shared.js';
 import type { Tool } from '../tool-run.js';
 
@@ -17,9 +17,10 @@ export const recallTool: Tool = async ({ jigri, fwd, media, state, lineFor, diar
   lineFor(name);
   if (jigri.historyTainted()) state.recalledBesideOutside = true;
   const found = recallWithAfter(jigri.store, queries, diaryBefore);
-  jigri.store.audit('memory', `diary look-up: ${found.length} line(s) found`);
+  const secret = secretOn(jigri.store, queries, diaryBefore);
+  jigri.store.audit('memory', `diary look-up: ${found.length} line(s) found${secret.length > 0 ? `, ${secret.length} with a secret held back` : ''}`);
   // What was found stays in the chat the model reads (never shown to him).
   const kept = recallKept(found);
   if (kept && !own.lines.some((l) => LOOKED_UP.test(l))) own.lines.push(`${LOOKED_UP_HEAD}${kept}`);
-  return recallNote(found, jigri.tz);
+  return recallNote(found, jigri.tz, secret);
 };

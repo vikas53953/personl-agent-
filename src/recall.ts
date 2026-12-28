@@ -144,6 +144,37 @@ export function recallWithAfter(store: Store, queries: readonly string[], before
   return [...all.values()].sort((a, b) => a.id - b.id);
 }
 
+const SECRET_WORD = /\b(?:pins?|otps?|passwords?|passcodes?|cvv|codes?)\b/i;
+/** The value itself right after the cut, and nothing more to the sentence: one word with a digit in it, bare or in quotes. "is 5 years old" is none. */
+const VALUE = /^\s*(?:(?:literally|just|actually|still|now|only)\s+)*(?:["'\u201c\u2018`][^"'\u201d\u2019`]*\d[^"'\u201d\u2019`]*["'\u201d\u2019`]|[^\s"',;]*\d[^\s"',;]*)(?=\s*(?:[,.;!?)]|$))/i;
+/**
+ * What a line with a secret is about, without the secret: only the words before the value ("the wifi password at the bakery" of
+ * "the wifi password at the bakery is bun4567"). They are handed on only when the value plainly stands after them. A password without a
+ * digit can stand anywhere ("set my password to sunshine, is that weak?"), so such a line is undefined: nothing of it is handed on.
+ */
+export function secretAbout(line: string): string | undefined {
+  const cut = /\s*(?:[:=]|\b(?:is|was|hai)\b)/i.exec(line);
+  if (!cut || !VALUE.test(line.slice(cut.index + cut[0].length))) return undefined;
+  const head = line.slice(0, cut.index).trim();
+  const word = SECRET_WORD.exec(head);
+  if (!word || /[\d,"'\u201c\u201d\u2018\u2019`]/.test(head) || head.length > 100) return undefined;
+  const between = head.slice(word.index + word[0].length).trim();
+  return between === '' || /^(?:at|of|for|in|on)\s/i.test(between) ? head : undefined;
+}
+
+/**
+ * The lines of his on this that are not handed back, because they hold a secret: what each is about, or '' where that can't be told.
+ * Chat 60, 28 Dec 2026: he was told "you sure you told me that?" about a wifi password he had mentioned. A line counts from two of the
+ * search words on (or the only one).
+ */
+export function secretOn(store: Store, queries: readonly string[], before?: number): string[] {
+  const about = queries.flatMap((q) => {
+    const terms = searchTerms([q]);
+    return rank(store, terms, before, asTyped(q), true).filter((x) => x.n >= Math.min(2, terms.length) && secretLine(x.r.text)).map((x) => secretAbout(x.r.text) ?? '');
+  });
+  return [...new Set(about)].slice(0, 3);
+}
+
 /** How many found lines stay in the chat after a look-up, and how much of each. */
 const KEPT_HITS = 4;
 const KEPT_CHARS = 160;
@@ -174,8 +205,15 @@ export function recallKept(lines: readonly DiaryLine[]): string {
   return `${parts.map((p) => p.join(', then ')).join(' | ')}${parts.some((p) => p.length > 1) ? ' (what stands after "then" only came along: look it up before you answer about it)' : ''}`;
 }
 
+/** Said before the found lines when a line of his with a secret in it fits as well. */
+function secretNote(about: readonly string[]): string {
+  const known = about.filter(Boolean);
+  return `He also wrote ${known.length > 0 ? `this: ${known.map((a) => `${JSON.stringify(a)} ...`).join(' | ')}. The rest of it` : 'a line that fits these words. It'} holds a password, a PIN or a number of that kind, and the app never hands that back: you do not know it. If this is what he asks about, answer with what you have here (such as the place) and say in a few words that the password or number itself is not kept for you. Never say or hint that he did not tell you, and never guess it.`;
+}
+
 /** What the model gets back. */
-export function recallNote(lines: DiaryLine[], tz: string): string {
+export function recallNote(lines: DiaryLine[], tz: string, secret: readonly string[] = []): string {
+  if (secret.length > 0) return `${secretNote(secret)}${lines.length > 0 ? `\n${recallNote(lines, tz)}` : ''}`;
   if (lines.length === 0) return 'Nothing he wrote matches those words. Try other words once (a name, a number, the Hindi or English word for it). If that finds nothing either, he has not told you: say so plainly and never make up what he said.';
   const when = (d: Date) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).format(d);
   return `Lines he wrote himself, oldest first, each found line with what he wrote right after it, marked "then": that may correct the line before it, or be about something else, and it was not looked up itself, so look it up before you answer about it. They are what he said at the time: a later line or a note of yours may have corrected one, and the newest wins. Answer from them in your own voice; quote only what is here.\n${lines.map((l) => `- ${when(l.at)}${l.beside ? ', then' : ''}: ${JSON.stringify(l.text)}`).join('\n')}`;
