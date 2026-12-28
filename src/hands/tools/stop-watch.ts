@@ -39,5 +39,6 @@ export const stopWatchTool: Tool = async ({ jigri, wordless, shownWatchers, stat
     state.fromUntrusted = true;
     return 'Stopped. The app shows him its own "Stopped watching" line under your reply, so do not repeat it.';
   }
-  return `Stopped. The app shows him this line under your reply, so do not repeat it: ${line}`;
+  // Told once (28 Dec 2026: "gone" and the app's line under it): its words when they say it stopped, the app's line when they do not.
+  return `${line} Tell him in ONE short line of your own, in his language, that it is off now, with a word or two for which one it was. Nothing after it: the app adds its own line only when your words do not say so.`;
 };
