@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataPaths, loadConfig, loadEnv, vaultPage } from './config.js';
 import { Vault } from './vault.js';
-import { extrasFrom, leftOut } from './extras.js';
+import { extrasFrom, leftOut, watchTrial } from './extras.js';
 import { Store } from './store.js';
 import { dropSession, sessionLine } from './session-env.js';
 import { ApartStops } from './aside-db.js';
@@ -116,6 +116,9 @@ async function main(): Promise<void> {
   // The chat-feel features of Sprints 4 and 5 are off unless AGENT_EXTRAS in .env names them (src/extras.ts): the owner's
   // locked chat style was set on the build without them. Errands, logins and Jigri's own mail address are not among them.
   const { on: extras, unknown: unknownExtras } = extrasFrom(process.env.AGENT_EXTRAS);
+  // His choice of 27 Dec: watchers on for one day. Named in AGENT_EXTRAS they are on for good and there is no trial.
+  const trialEnds = extras.watch ? undefined : watchTrial(store, clock(), process.env.AGENT_WATCH_TRIAL);
+  if (trialEnds) extras.watch = true;
   if (unknownExtras.length) console.error(`AGENT_EXTRAS names something this build does not have: ${unknownExtras.join(', ')}. It was left out.`);
   // S3-V10: a voice note's WAV left by a crash is deleted at every start.
   const tmpDir = voiceTmpDir(config.dataDir);
@@ -228,8 +231,8 @@ async function main(): Promise<void> {
   // Google: its checks read the web and his mail, and the judge of what came back is the brain with its tools off.
   // The app and the scheduler share the one object. AGENT_WATCHERS=0 in .env leaves them out.
   // With the feed switched on ("watch": only here) a news watcher also reads the feed's headlines (his choice: its search words then go to the feed's site).
-  const watchFeed = newsFeed === 'google' || newsFeed === 'watch';
-  const watchers = extras.watch && config.brain === 'plan' && process.env.AGENT_WATCHERS?.trim() !== '0' ? new Watchers(store, config.timeZone, clock, writer, { reader, google, ...(watchFeed ? { headlines: (look: string, since: Date, signal: AbortSignal) => headlines(look, since, { tz: config.timeZone, now: clock }, signal) } : {}) }) : undefined;
+  const watchFeed = newsFeed === 'google' || newsFeed === 'watch' || trialEnds !== undefined;
+  const watchers = extras.watch && config.brain === 'plan' && process.env.AGENT_WATCHERS?.trim() !== '0' ? new Watchers(store, config.timeZone, clock, writer, { reader, google, ...(trialEnds ? { end: trialEnds } : {}), ...(watchFeed ? { headlines: (look: string, since: Date, signal: AbortSignal) => headlines(look, since, { tz: config.timeZone, now: clock }, signal) } : {}) }) : undefined;
   // Sprint 5, milestone 3 (CR-10, S5-R2): after a mail he approved went out, his inbox is looked at five times in the next day
   // for Gmail's own failure notice in the mail's thread, read only, and a correction in fixed words goes out once per address. Needs Google, so only with the plan
   // brain. The app and the scheduler share the one object. AGENT_RECEIPTS=0 in .env leaves the checks out.

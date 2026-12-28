@@ -188,6 +188,21 @@ export function parseWatch(a: Record<string, unknown>): { ok: WatchRequest } | {
   return { ok: { kind, look, tellIf, everyHours, days } };
 }
 
+/** News, in his words or in the sentence that is watched for, English and Hinglish. */
+const NEWS = /\b(?:news|headlines?|stor(?:y|ies)|khabar\w*|samachar)\b|ख़बर|ख़बर|खबर|समाचार/i;
+/** He says how often: "every 3 hours", "har ghante", "twice a day", "daily", "subah shaam". */
+const PACE =
+  /\b(?:every|each|har)\s+(?:\S+\s+)?(?:min\w*|hours?|hrs?|days?|weeks?|morning|evening|night|ghant\w*|din|roz|hafte|subah|shaa?m|raat)\b|\b(?:hourly|daily|weekly|once|twice|thrice|times|rozana?|baar|morning|evening|night|subah|shaa?m|raat)\b|\b\d+\s*(?:min\w*|hours?|hrs?|h|ghant\w*)\b|हर|घंट|रोज|बार|सुबह|शाम/i;
+
+/**
+ * How often a watcher looks. News is out within the hour, so a news watcher looks every hour when he gave no pace of his own (28 Dec 2026:
+ * "ping me when a new bitcoin news story is out" was looked at every 4 hours). Only with the news feed on: without it the web search does not
+ * know the last hours anyway. A word of his that may be a pace leaves what was asked for as it is, and so do mail and every other watcher.
+ */
+export function newsPace(r: WatchRequest, said: string, feed: boolean): WatchRequest {
+  return feed && r.kind === 'web' && r.everyHours !== 1 && NEWS.test(`${said} ${r.tellIf}`) && !PACE.test(said) ? { ...r, everyHours: 1 } : r;
+}
+
 /** A stored card payload read back as a request, or undefined when it is not one. */
 function requestOf(payload: unknown): WatchRequest | undefined {
   if (typeof payload !== 'object' || payload === null) return undefined;
@@ -481,6 +496,8 @@ export interface WatcherOptions {
   headlines?: (look: string, since: Date, signal: AbortSignal) => Promise<FeedItem[] | undefined>;
   /** Without it, or while it is not connected, a mail watcher is refused and no clash is looked for. */
   google?: GoogleAuth;
+  /** Watchers are on until this moment only (a trial). None runs past it, and none is started after it. */
+  end?: Date;
   /** How long one web search of a check may take. */
   readerMs?: number;
   /** How long the judge call may take. */
@@ -502,6 +519,7 @@ export class Watchers {
   private lastFailureAt = -Infinity;
   private reader: WebReader | undefined;
   private headlines: WatcherOptions['headlines'];
+  private trialEnd: Date | undefined;
   private google: GoogleAuth | undefined;
   private readerMs: number;
   private modelMs: number;
@@ -516,6 +534,7 @@ export class Watchers {
   ) {
     this.reader = opts.reader;
     this.headlines = opts.headlines;
+    this.trialEnd = opts.end;
     this.google = opts.google;
     this.readerMs = opts.readerMs ?? READER_MS;
     this.modelMs = opts.modelMs ?? MODEL_MS;
@@ -526,13 +545,23 @@ export class Watchers {
     return this.store.getKv(KV.off) !== '1';
   }
 
+  /** The request at the pace it is kept with (newsPace). `said`: his own words of this message. */
+  paced(r: WatchRequest, said: string): WatchRequest {
+    return newsPace(r, said, this.headlines !== undefined);
+  }
+
+  private trialOver(): boolean {
+    return this.trialEnd !== undefined && this.now().getTime() >= this.trialEnd.getTime();
+  }
+
   /** His watchers that are being checked, oldest first. The position in this list is the number he and the brain see. */
   active(): Watcher[] {
     return this.store.watchers('active');
   }
 
   /** Why a checked request cannot be started right now, with words for the brain, or undefined when it can. */
-  whyNot(r: WatchRequest): { why: 'off' | 'google' | 'reader'; say: string } | undefined {
+  whyNot(r: WatchRequest): { why: 'off' | 'over' | 'google' | 'reader'; say: string } | undefined {
+    if (this.trialOver()) return { why: 'over', say: 'Nothing is watched: watchers were on for a one-day test, and that day is over. Tell him so. Price alerts and reminders work as before.' };
     if (!this.enabled()) return { why: 'off', say: 'Nothing is watched: he switched watchers off. He switches them on with /watchers on. Tell him so.' };
     if (r.kind === 'mail' && !this.google?.connected()) return { why: 'google', say: 'Nothing is watched: Google is not connected, so his mail cannot be checked. Tell him to send /connect google first.' };
     if (r.kind === 'web' && !this.reader) return { why: 'reader', say: 'Nothing is watched: web lookup is not available now. Tell him so.' };
@@ -555,7 +584,7 @@ export class Watchers {
       look: r.look,
       tellIf: r.tellIf,
       everyHours: r.everyHours,
-      until: new Date(created.getTime() + r.days * DAY_MS),
+      until: new Date(Math.min(created.getTime() + r.days * DAY_MS, this.trialEnd?.getTime() ?? Infinity)),
       created,
       outside,
       ...(r.kind === 'mail' ? { lastChecked: created } : {}),
@@ -588,6 +617,7 @@ export class Watchers {
    */
   note(shown: Watcher[]): string {
     if (!this.enabled()) return 'His watchers: switched off by him. He switches them on with /watchers on.';
+    if (this.trialOver() && shown.length === 0) return 'His watchers: none. They were on for a one-day test, and that day is over: no new one can be started.';
     if (shown.length === 0) return 'His watchers: none.';
     return [
       'His watchers (the app checks each one by itself and texts him only if it happens; stop one with stop_watch and its number):',
@@ -651,7 +681,7 @@ export class Watchers {
         this.store.changeWatcher(w.id, { status: 'over', note: '' }, 'active');
       }
       this.poke(now);
-      this.maybeClash(now);
+      if (!this.trialOver()) this.maybeClash(now);
       await this.deliver(now, send);
     } catch (e) {
       // A line that could not be sent stays and is tried again next tick. At most one log line every ten minutes.

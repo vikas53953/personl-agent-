@@ -8,7 +8,7 @@ import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
 import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
 import { BURST_MAX, Burst, plainTyped } from './burst.js';
 import { StatusLine, type StepOptions } from './status-line.js';
-import { looksLikeStop, saysStopped, stopSays, withoutStillGoing } from './stop-says.js';
+import { looksLikeStop, saysStopped, saysWatchOff, stopSays, withoutStillGoing } from './stop-says.js';
 import { MOST_SOURCES, guardLinks, guardRawReply, onlySourced, readerLinks, sourcesBlock, sourcesFor, holdLinks } from './links.js';
 import { waitNote } from './job-notes.js';
 import { aboutKey, ReminderTaps } from './reminder-taps.js';
@@ -3433,6 +3433,8 @@ export class App implements JigriParts {
         // 26 Dec (feature 10, one short line): one piece of work he had stopped is told once. The app's line is left out only when the
         // reply's own words plainly say it stopped; "ok" alone, an emoji, no words, or more than one piece of work keeps it.
         if (line.startsWith('Stopped: ') && saysStopped(text) && own.lines.filter((l) => l.startsWith('Stopped: ')).length === 1) continue;
+        // 28 Dec (golden chat 215): the same for a watcher he had stopped, "gone" and "Stopped watching: ..." under it.
+        if (line.startsWith('Stopped watching: ') && saysWatchOff(text) && own.lines.filter((l) => l.startsWith('Stopped watching: ')).length === 1) continue;
         if (line.startsWith(ALREADY_SENT) && text.trim() !== '') continue;
         // 25 Dec (real run, C1): a brief time he asked for is confirmed once. When the reply's own words carry the new time,
         // the app's "Morning brief: 07:20." under it is a second confirm and is left out. A reply without the time keeps it.
