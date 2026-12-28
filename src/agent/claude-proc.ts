@@ -352,7 +352,7 @@ export class ClaudeProc {
     let modelAt = -1;
     let watch: NodeJS.Timeout | undefined;
     let stalled = (): void => undefined;
-    if (this.timing || stall) {
+    if (this.timing || procNotes.note || stall) {
       const inner = onLine;
       onLine = (line) => {
         if (sentAt) {
@@ -383,11 +383,8 @@ export class ClaudeProc {
         signal?.removeEventListener('abort', onAbort);
         running.onLine = undefined; // nothing more is given out once the request is over
         // A process that printed its answer but does not exit is ended here.
-        try {
-          this.timing?.(`${cold ? 'a process started for it' : `a ready process, ${age} ms old`}; its first line ${firstLine} ms and the model's start ${modelAt} ms after the message went in${err ? '; ended with an error' : ''}`);
-        } catch {
-          // a note only
-        }
+        if (this.timing || procNotes.note)
+          this.say(`${cold ? 'a process started for it' : `a ready process, ${age} ms old`}; its first line ${firstLine} ms and the model's start ${modelAt} ms after the message went in${err ? '; ended with an error' : ''}`);
         if (err || !running.ended) this.kill(running.child);
         // The next spare is started once this answer is in, not beside it: on his PC a process being started slowed the one
         // that was answering (run 17: the ready process's first line came up to 7 s late while two others started).

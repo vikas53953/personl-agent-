@@ -391,7 +391,8 @@ test('28 Dec: the brief is told which cards he can still answer; one that ran ou
   card('answered', 5, 'cancelled');
   await board.compose();
   assert.match(brain.notes[0]!, /Cards with Approve and Cancel \(one lasts 15 minutes\):\n- none can be answered any more/);
-  assert.match(brain.notes[0]!, /any other was answered or has run out, so it is not open and not pending/);
+  assert.match(brain.notes[0]!, /What a run-out card was for did not happen: tell it in part 1 as not done, or leave it out, and never in part 2/);
+  assert.match(brain.notes[0]!, /2\. Pending: .*things he left unfinished \(not a card that ran out\)/);
   card('open', 5, 'pending');
   await board.compose();
   assert.match(brain.notes[1]!, /\n- he can still answer: an errand, until 10:35/);
