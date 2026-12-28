@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync, inflateSync } from 'node:zlib';
-import { BLANK_INK, BlankPicture, UNPAINTED_RGB, browserRenderer, drawBest, findBrowser, fitHeight, inkShare, look, pageKind, rowMarks, wrapHtml, type Motion } from '../../src/picture.js';
+import { BLANK_INK, BlankPicture, UNPAINTED_RGB, browserRenderer, drawBest, findBrowser, otherBrowser, fitHeight, inkShare, look, pageKind, rowMarks, wrapHtml, type Motion } from '../../src/picture.js';
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -324,4 +324,88 @@ spawn(process.execPath, ['-e', late, ${JSON.stringify(pic)}, shot], { detached: 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+/** Stands in for a browser: `hang` never makes a picture; otherwise it is made after `ms`. Each start is noted in the log by its letter. */
+function fakeBrowser(dir: string, letter: string, ms: number, hang = false): string {
+  const pic = join(dir, 'full.png');
+  writeFileSync(pic, FULL);
+  const bin = join(dir, `browser-${letter}.cjs`);
+  writeFileSync(bin, `#!${process.execPath}
+const fs = require('node:fs');
+const shot = process.argv.find((a) => a.startsWith('--screenshot=')).slice('--screenshot='.length);
+fs.appendFileSync(${JSON.stringify(join(dir, 'log'))}, ${JSON.stringify(letter)} + process.pid + '\\n');
+${hang ? 'setInterval(() => {}, 1000);' : `setTimeout(() => fs.copyFileSync(${JSON.stringify(pic)}, shot), ${ms});`}
+`);
+  chmodSync(bin, 0o755);
+  return bin;
+}
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test('M10-pic-17: a start of the browser that hangs gets a second one beside it, in the other browser; its picture is taken and the hung one is ended', { skip: process.platform === 'win32', timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pic-race-'));
+  try {
+    const said: string[] = [];
+    const t0 = Date.now();
+    const png = await browserRenderer(fakeBrowser(dir, 'a', 0, true), undefined, (l) => said.push(l), { other: fakeBrowser(dir, 'b', 50), afterMs: 400 })('<b>x</b>', 1080, 4000);
+    assert.ok(Buffer.from(png).equals(Buffer.from(FULL)));
+    assert.ok(Date.now() - t0 >= 400 && Date.now() - t0 < 10_000);
+    assert.equal(said.filter((l) => /a second start of the browser runs beside the first, in the other browser$/.test(l)).length, 1, said.join('\n'));
+    const starts = readFileSync(join(dir, 'log'), 'utf8').trim().split('\n');
+    assert.deepEqual(starts.map((l) => l[0]), ['a', 'b']);
+    for (let i = 0; i < 50 && starts.some((l) => alive(Number(l.slice(1)))); i++) await sleep(100);
+    assert.ok(starts.every((l) => !alive(Number(l.slice(1)))), 'no browser is left behind');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('M10-pic-18: a slow first start still wins when it is done first, and a quick one never gets a second beside it', { skip: process.platform === 'win32', timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pic-race-'));
+  try {
+    const slow = await browserRenderer(fakeBrowser(dir, 'a', 900), undefined, undefined, { other: fakeBrowser(dir, 'b', 0, true), afterMs: 300 })('<b>x</b>', 1080, 4000);
+    assert.ok(Buffer.from(slow).equals(Buffer.from(FULL)));
+    assert.deepEqual(readFileSync(join(dir, 'log'), 'utf8').match(/^[ab]/gm), ['a', 'b']);
+    writeFileSync(join(dir, 'log'), '');
+    await browserRenderer(fakeBrowser(dir, 'a', 50), undefined, undefined, { other: join(dir, 'browser-b.cjs'), afterMs: 5000 })('<b>x</b>', 1080, 4000);
+    assert.deepEqual(readFileSync(join(dir, 'log'), 'utf8').match(/^[ab]/gm), ['a']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('M10-pic-19: his stop ends both starts at once; a start that hangs with no other browser gets the same one again', { skip: process.platform === 'win32', timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pic-race-'));
+  try {
+    const ctl = new AbortController();
+    const drawing = browserRenderer(fakeBrowser(dir, 'a', 0, true), undefined, undefined, { afterMs: 300 })('<b>x</b>', 1080, 4000, ctl.signal);
+    const log = () => (existsSync(join(dir, 'log')) ? readFileSync(join(dir, 'log'), 'utf8').trim().split('\n') : []);
+    for (let i = 0; i < 100 && log().length < 2; i++) await sleep(50);
+    assert.equal(log().length, 2);
+    const at = Date.now();
+    ctl.abort();
+    await assert.rejects(drawing, /^Error: stopped$/);
+    assert.ok(Date.now() - at < 500);
+    const pids = log().map((l) => Number(l.slice(1)));
+    for (let i = 0; i < 50 && pids.some(alive); i++) await sleep(100);
+    assert.ok(!pids.some(alive), 'both are ended');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('M10-pic-20: the other browser is one of another make, and none when AGENT_BROWSER names the one to use', () => {
+  const pc = { ProgramFiles: 'P', LOCALAPPDATA: 'L' };
+  const edge = findBrowser(pc, (p) => /msedge|chrome\.exe/.test(p));
+  assert.match(edge!, /msedge\.exe$/);
+  assert.match(otherBrowser(edge, pc, (p) => /msedge|chrome\.exe/.test(p))!, /chrome\.exe$/);
+  assert.equal(otherBrowser(edge, pc, (p) => /msedge/.test(p)), undefined);
+  assert.equal(otherBrowser(edge, { ...pc, AGENT_BROWSER: edge }, () => true), undefined);
 });
