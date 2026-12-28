@@ -373,6 +373,28 @@ test('27 Dec: the brief knows how many reminders went off and that the chat it s
   assert.doesNotMatch(brain.notes[1]!, /first line of the day/);
   assert.match(brain.notes[1]!, /- 2 reminders went off since the last brief/);
   assert.match(brain.notes[1]!, /No question is held for this brief, so it asks him nothing\. Any other question, from an earlier brief .* is not asked again/);
-  assert.match(brain.notes[1]!, /never write that he did it or got ready for it unless his own line says so\. A reminder that is still to come stands only where the reminders are listed/);
+  assert.match(brain.notes[1]!, /never write that he did it or got ready for it unless his own line says so\./);
+  assert.match(brain.notes[1]!, /things made, decided, finished\)\. Not a transcript\. A reminder set or moved that is still to come is not named here/);
+  assert.doesNotMatch(brain.notes[1]!, /decided, set\)/);
   assert.match(brain.notes[1]!, /What only you brought up .* is not his: never write that he owes it/);
+});
+
+test('28 Dec: the brief is told which cards he can still answer; one that ran out or was answered is not listed', async () => {
+  const store = new Store(':memory:');
+  const brain = new ScriptBrain('<caption>c</caption><text>t</text>');
+  const board = new Dashboard(store, brain, TZ, () => T0);
+  const card = (id: string, min: number, status: 'pending' | 'cancelled') =>
+    store.addProposal({ id, kind: 'errand', payload: '{}', hash: id, tainted: true, created: new Date(T0.getTime() + (min - 15) * 60_000), expires: new Date(T0.getTime() + min * 60_000), status, channel: 'telegram', chat: '1', turn: id, card: 'the words of the card' });
+  store.addJob(new Date(T0.getTime() + 3_600_000), 'none', 'call mom', false);
+  store.addMessage('telegram', { role: 'user', text: 'fill in the form for me' }, new Date(T0.getTime() - 600 * 60_000));
+  card('ranout', -585, 'pending');
+  card('answered', 5, 'cancelled');
+  await board.compose();
+  assert.match(brain.notes[0]!, /Cards with Approve and Cancel \(one lasts 15 minutes\):\n- none can be answered any more/);
+  assert.match(brain.notes[0]!, /What a run-out card was for did not happen: tell it in part 1 as not done, or leave it out, and never in part 2/);
+  assert.match(brain.notes[0]!, /2\. Pending: .*things he left unfinished \(not a card that ran out\)/);
+  card('open', 5, 'pending');
+  await board.compose();
+  assert.match(brain.notes[1]!, /\n- he can still answer: an errand, until 10:35/);
+  assert.doesNotMatch(brain.notes[1]!, /none can be answered|the words of the card/);
 });

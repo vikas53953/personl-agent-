@@ -59,8 +59,8 @@ import { appHint, type AppRunner } from './apps/app-runner.js';
 import { AppCards } from './apps/app-cards.js';
 import { dropSkill, readSkills, skillSaid, skillsList, skillsNote } from './skills.js';
 import type { Printer } from './pdf.js';
-import { ERASE_ASKED, NO_WORDS, alsoGone, eraseCopies, holdsMost, isSourceOf, leftOf, matterOf, names, namesNothing, sameEntries, type Matter } from './erase.js';
-import { answersHolding, carries, linesToForget, withoutMatter } from './recall.js';
+import { ERASE_ASKED, NO_WORDS, alsoGone, eraseCopies, holdsMost, isOrder, isSourceOf, leftOf, matterOf, matterPart, namedIn, names, namesNothing, onlyAsks, sameEntries, withFixes, type Matter } from './erase.js';
+import { answersHolding, carries, linesToForget, places, withoutMatter, type DiaryLine } from './recall.js';
 import { asksToBringBack, asksToEraseIt, asksToForget, asksToPutAway, erasesFor, leavesItKept, meantBy, holdsSecret, saysErased, MEMORY_LINE, quietSaves, saidFor, withoutQuiet } from './memory.js';
 import {
   FORWARDED_LABEL,
@@ -105,6 +105,8 @@ const WELCOME_MS = 60_000;
 const SAVED_MS = 20_000;
 /** The app's own line when it still finds something like the matter after an erase. */
 const NOT_ALL_GONE = 'Maybe not all of it is gone.';
+/** The same when the next line of his may belong to it. */
+const ONE_LINE_STAYS = 'What you named is erased for good.';
 /** The tools whose "done" is about something kept: a reminder, a note, an alert, the brief, a skill. */
 const KEEPS = /^(set_|cancel_|save_|stop_watch$|watch$|remember$|forget|bring_back$|erase$|follow_up$|work_note$)/;
 /** How long such an answer waits for the disk, counted from when the file began to be held. */
@@ -1940,7 +1942,14 @@ export class App implements JigriParts {
         // message goes with it: nothing more is searched. Otherwise only the one line that holds most of them.
         by.push(words);
         if (mem.erase.some((f) => holdsMost([f.fact, f.said ?? '', ...this.store.linesOf(f.id).map((l) => l.text)].join(' '), words))) continue;
-        found = found.filter((l) => holdsMost(l.text, words));
+        // A question of his about it, or an earlier ask to erase it, is not the thing he told. His own words decide when the check's
+        // words leave it open (real Telegram, 28 Dec 2026: only his question went, and he was told that the price was erased).
+        const tells = (l: string): boolean => !onlyAsks(l) && !isOrder(l);
+        const ask = namedIn(meant ?? '');
+        const one = (by: string): DiaryLine[] => linesToForget(this.store, by, askId, 2, tells).filter((l) => holdsMost(l.text, by));
+        const only = (x: DiaryLine[]): boolean => new Set(x.map((l) => l.text)).size === 1;
+        found = one(words);
+        if (!only(found) && ask !== '') found = one(ask);
         if (new Set(found.map((l) => l.text)).size !== 1) {
           which = true;
           continue;
@@ -1957,7 +1966,7 @@ export class App implements JigriParts {
           sentences.push(this.store.awayFacts().find((f) => f.id === id)!);
           continue;
         }
-        hideEchoes({ id, fact: l.text });
+        hideEchoes({ id, fact: matterPart(l.text, [words]) });
         withdraw(id);
         hidden++;
       }
@@ -1966,6 +1975,8 @@ export class App implements JigriParts {
     // app reads the whole database for it once more. What he is told rests on that, not on the reply's words.
     let erased = 0;
     let still: string[] = [];
+    /** Lines of his right after the erased one that may put it right, and may be about something else: they stay, and he is told. */
+    const doubt: { id: number; text: string }[] = [];
     let failed = false;
     let unchecked = false;
     /** What else the erased messages said. For the model only: it is not kept in the chat. */
@@ -1974,14 +1985,31 @@ export class App implements JigriParts {
     if (named.length > 0) {
       const everything = [...this.store.facts(), ...this.store.awayFacts()];
       const { gone, unsure } = sameEntries(named, everything, by, namesNothing(meant ?? ''));
-      let matter = matterOf(gone, (id) => this.store.linesOf(id));
+      const asked = [...(namesNothing(meant ?? '') ? [] : [namedIn(meant ?? '')]), ...by];
+      const matterNow = (): Matter => {
+        const m = matterOf(gone, (id) => this.store.linesOf(id), asked);
+        // A note with no line of his left (a voice note): from when it was noted.
+        const from = m.from ?? this.store.rowFrom(new Date(Math.min(...gone.map((f) => f.learnedAt.getTime()))));
+        return from === undefined ? m : { ...m, from };
+      };
+      let matter = matterNow();
       try {
         this.store.atOnce(() => {
           // His messages first: what they say belongs to the matter too.
           for (const f of gone) if (!wasAway.has(f.id) && !sentences.includes(f)) hideSource(f);
-          matter = matterOf(gone, (id) => this.store.linesOf(id));
+          // A line of his that only puts the erased one right goes with it, and the line that such a one puts right.
+          const own = this.store.ownRows();
+          for (const f of gone) for (const l of this.store.linesOf(f.id)) {
+            const { go, doubt: d } = withFixes(l, own, this.store.rowsWith([]).filter((r) => r.role === 'assistant'));
+            for (const x of go) this.store.hideLine(f.id, x.id);
+            if (d && !doubt.some((x) => x.id === d.id)) doubt.push(d);
+          }
+          // What Jigri wrote before his next line is not all about it: a long text (a morning brief) or one sent on its own later stays.
+          for (const f of gone) this.store.freeRows(f.id, (r, line) => places(r.text).length > 1 || line === undefined || r.at.getTime() - line.getTime() > 10 * 60_000);
+          matter = matterNow();
           // The answers to him about it, while his lines still stand beside them.
-          for (const x of matter.named) for (const id of answersHolding(this.store.rowsWith([]), x, this.store.facts().filter((o) => !gone.some((g) => g.id === o.id)).map((o) => o.fact), matter.from)) this.store.hideRow(gone[0]!.id, id);
+          const told = new Map(this.store.rowsWith([]).map((r) => [r.id, r.text] as const));
+          for (const x of matter.named) for (const id of answersHolding(this.store.rowsWith([]), x, this.store.facts().filter((o) => !gone.some((g) => g.id === o.id)).map((o) => o.fact), matter.from)) if (places(told.get(id) ?? '').length === 1) this.store.hideRow(gone[0]!.id, id);
           for (const f of gone) {
             this.store.eraseLinesOf(f.id);
             this.store.deleteFact(f.id);
@@ -2000,6 +2028,8 @@ export class App implements JigriParts {
       }
       if (!failed) {
         try {
+          const there = new Set(this.store.ownRows().map((l) => l.id));
+          doubt.splice(0, doubt.length, ...doubt.filter((d) => there.has(d.id)));
           still = [...new Set([...leftOf(this.store, matter, askId, ownerText), ...(unsure.length > 0 ? ['a note about you'] : [])])];
           const lost = alsoGone(gone, matter, this.store.facts(), by);
           if (lost.length > 0) also.push(`Erased for good: his whole message, which also said ${JSON.stringify(lost.join(', '))}. That is in no note, so it is gone too: tell him so in a few words, he may want it kept.`);
@@ -2041,6 +2071,8 @@ export class App implements JigriParts {
     if (back.length + erased > 0) this.store.audit('memory', `brought back ${back.length}, erased ${erased}${erased > 0 ? `, copies left: ${unchecked ? 'not checked' : still.length === 0 ? 'none found' : still.join(', ')}` : ''}`);
     if (found.requests.length > 0) this.store.audit('job', `${found.requests.length} reminder(s) set`);
 
+    // A line with a secret in it is not said back to him.
+    const doubtful = doubt.length === 0 ? '' : `This line of yours right after it is still in our chat, as it may be about something else: ${doubt.map((d) => (holdsSecret(d.text) ? 'one with a number in it' : JSON.stringify(d.text.slice(0, 120)))).join(', ')}. Tell me if that should go too.`;
     const lines = [
       ...found.requests.map((r) => confirmation(r, this.tz)),
       // In the live look these lines are not shown beside a reply (C1), but they stay in the chat the model reads. So what he
@@ -2054,7 +2086,9 @@ export class App implements JigriParts {
         : unchecked
           ? [`${NOT_ALL_GONE} What you named is erased, but I could not check for other copies of it. Ask me once more in a minute.`]
         : still.length > 0
-          ? [`${NOT_ALL_GONE} What you named is erased, but something much like it is still in: ${still.join(', ')}. Tell me if that should go too.`]
+          ? [`${NOT_ALL_GONE} What you named is erased, but something much like it is still in: ${still.join(', ')}. Tell me if that should go too.${doubtful && ` ${doubtful}`}`]
+          : doubtful
+            ? [`${ONE_LINE_STAYS} ${doubtful}`]
           : mem.erase.length === 0 || this.feel.poke
             ? Array.from({ length: erased }, () => 'Erased for good: one thing, as you asked.')
             : mem.erase.map((f) => `Erased for good: ${tidyFact(f.fact)}`)),
@@ -2597,7 +2631,7 @@ export class App implements JigriParts {
         const r = this.applyOwnDirectives(lines, false, ownerText, typed, true, history, job.startedAt, meant);
         job.kept.push(...this.store.facts().filter((f) => !before.has(f.id)).map((f) => f.id));
         // "It is erased" is true only once the erase is on the disk.
-        const isErase = (l: string): boolean => l.startsWith('Erased for good: ') || l.startsWith(NOT_ALL_GONE);
+        const isErase = (l: string): boolean => l.startsWith('Erased for good: ') || l.startsWith(NOT_ALL_GONE) || l.startsWith(ONE_LINE_STAYS);
         if (r.lines.some(isErase) && !(await this.store.saved(SAVED_MS))) {
           this.store.audit('error', 'erase: not on disk in time');
           r.lines = [...r.lines.filter((l) => !isErase(l)), TEXT.eraseUnsaved];
@@ -2703,6 +2737,9 @@ export class App implements JigriParts {
           ? 'Text he did not write is in view, so this reminder is not set yet: the app shows him a card and it waits for his tap. Say that it waits for his tap.'
           : 'The app could not match this reminder to his own words, so it is not set yet: the app shows him a card and it waits for his tap. Say that it waits for his tap.';
       }
+      // Chat 67, 28 Dec 2026: a correction the check found not worth a note was answered with "didn't stick, say it once more".
+      if (kind === 'REMEMBER' && !state.outside)
+        return 'Not put in your notes: the app did not find him asking you to keep this. Nothing he wrote is lost: his own lines stay in this chat and can be looked up later. So answer what he wrote as if this had not come up (a correction: with the new value), and never say that it did not stick or ask him to say it again. Only if his message asks you to remember, note or save it, say that it is not in your notes yet and ask him to say it once more.';
       return state.outside
         ? 'Not changed: text he did not write is in view in this chat. If he asked for this himself, he can say it again in a plain message. Tell him so in a few words only if he asked for it.'
         : 'Not changed: the app did not find him asking for this in his own words. Say nothing about it unless he asked for it; then tell him in a few words to say it once more.';

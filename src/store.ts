@@ -650,6 +650,28 @@ export class Store {
     return rows.map((r) => ({ id: Number(r.id), text: r.text, at: r.at }));
   }
 
+  /** His own typed lines that are in the chat, put away or not, oldest first. */
+  ownRows(): { id: number; text: string; at: Date }[] {
+    const rows = this.db.prepare("SELECT id, text, at FROM messages WHERE role = 'user' AND tainted = 0 AND text NOT LIKE '/%' AND text NOT LIKE '[%' ORDER BY id").all() as unknown as { id: number; text: string; at: string }[];
+    return rows.map((r) => ({ id: Number(r.id), text: r.text, at: new Date(r.at) }));
+  }
+
+  /** The first chat row from this time on. */
+  rowFrom(at: Date): number | undefined {
+    const r = this.db.prepare('SELECT MIN(id) AS id FROM messages WHERE at >= ?').get(at.toISOString()) as { id: number | null } | undefined;
+    return r?.id == null ? undefined : Number(r.id);
+  }
+
+  /** The agent's rows that went out with a line of his, for the ones that are not about it: `keep` says which stay in the chat. */
+  freeRows(factId: number, keep: (row: { text: string; at: Date }, line: Date | undefined) => boolean): void {
+    const rows = this.db.prepare('SELECT id, role, text, at FROM messages WHERE away_fact = ? ORDER BY id').all(factId) as unknown as { id: number; role: string; text: string; at: string }[];
+    let line: Date | undefined;
+    for (const r of rows) {
+      if (r.role === 'user') line = new Date(r.at);
+      else if (keep({ text: r.text, at: new Date(r.at) }, line)) this.db.prepare('UPDATE messages SET away_fact = NULL WHERE id = ?').run(r.id);
+    }
+  }
+
   /** "Erase it for good": its lines are deleted. */
   eraseLinesOf(factId: number): number {
     return Number(this.db.prepare('DELETE FROM messages WHERE away_fact = ?').run(factId).changes);
