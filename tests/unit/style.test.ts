@@ -117,3 +117,10 @@ test('ST-9 the way back: with AGENT_STYLE=0 the bot has the prompt without the s
     else process.env.AGENT_STYLE = was;
   }
 });
+
+test('ST-10 the style says how far a jab may go: no vulgar phrase and no stand-in for one, also when he starts it', () => {
+  const line = STYLE_D.split('\n').find((l) => l.startsWith('- He is rude for fun')) ?? '';
+  assert.match(line, /read out in front of his mother/);
+  assert.match(line, /nothing that stands in for a vulgar phrase/);
+  assert.match(line, /also when he uses them/);
+});
