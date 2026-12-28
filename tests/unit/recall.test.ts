@@ -201,8 +201,8 @@ test('SEC-1: a line with a password: the note says what it was about, never the 
 
 test('SEC-2: what a line is about is told only when it is plain where the value begins', () => {
   assert.equal(secretAbout('my locker pin is 4321'), 'my locker pin');
-  assert.equal(secretAbout('gym wifi password: sunshine'), 'gym wifi password');
-  assert.equal(secretAbout('bakery ka wifi password hai sunshine'), 'bakery ka wifi password');
+  assert.equal(secretAbout('gym wifi password: bun4567.'), 'gym wifi password');
+  assert.equal(secretAbout('bakery ka wifi password hai "bun 4567"'), 'bakery ka wifi password');
   for (const no of [
     'the password sunshine is what the bakery uses',
     'sunshine password is for the bakery wifi',
@@ -212,6 +212,19 @@ test('SEC-2: what a line is about is told only when it is plain where the value 
     '4321 pin is old',
     'my "sunshine" password is dead',
     'account 1234567890 is the one',
+    'set my netflix password to sunshine, is that weak?',
+    'changed the wifi password from sunshine, it was old',
+    'reset the password to sunshine was easy',
+    'the password at the bakery, sunshine, is weird',
+    'i put sunshine as my wifi password is that bad',
+    'sunshine as the wifi password at home is dumb',
+    'use sunshine for the wifi password: works',
+    'sunshine my old password is still working',
+    'pin of my card four three two one is old',
+    'sunshine as the wifi password at home is 5 years old',
+    'sunshine as the wifi password at home is "great"',
+    'gym wifi password: sunshine',
+    'the wifi password at the bakery is sunshine',
   ])
     assert.equal(secretAbout(no), undefined, no);
 });

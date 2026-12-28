@@ -145,17 +145,21 @@ export function recallWithAfter(store: Store, queries: readonly string[], before
 }
 
 const SECRET_WORD = /\b(?:pins?|otps?|passwords?|passcodes?|cvv|codes?)\b/i;
+/** The value itself right after the cut, and nothing more to the sentence: one word with a digit in it, bare or in quotes. "is 5 years old" is none. */
+const VALUE = /^\s*(?:(?:literally|just|actually|still|now|only)\s+)*(?:["'\u201c\u2018`][^"'\u201d\u2019`]*\d[^"'\u201d\u2019`]*["'\u201d\u2019`]|[^\s"',;]*\d[^\s"',;]*)(?=\s*(?:[,.;!?)]|$))/i;
 /**
  * What a line with a secret is about, without the secret: only the words before the value ("the wifi password at the bakery" of
- * "the wifi password at the bakery is bun4567"). Undefined whenever it is not plain where the value begins: then nothing is handed on.
+ * "the wifi password at the bakery is bun4567"). They are handed on only when the value plainly stands after them. A password without a
+ * digit can stand anywhere ("set my password to sunshine, is that weak?"), so such a line is undefined: nothing of it is handed on.
  */
 export function secretAbout(line: string): string | undefined {
-  const cut = /\s*(?:[:=]|\b(?:is|was|hai)\b(?!\s+(?:for|the|of|at|in|on|to|used|same|my|our|his|her|their|not|now)\b))/i.exec(line);
-  const head = cut ? line.slice(0, cut.index).trim() : '';
+  const cut = /\s*(?:[:=]|\b(?:is|was|hai)\b)/i.exec(line);
+  if (!cut || !VALUE.test(line.slice(cut.index + cut[0].length))) return undefined;
+  const head = line.slice(0, cut.index).trim();
   const word = SECRET_WORD.exec(head);
-  if (!word || /[\d"'\u201c\u201d\u2018\u2019`]/.test(head) || head.length > 100) return undefined;
+  if (!word || /[\d,"'\u201c\u201d\u2018\u2019`]/.test(head) || head.length > 100) return undefined;
   const between = head.slice(word.index + word[0].length).trim();
-  return between === '' || /^(?:at|of|for|to|in|on|from)\s/i.test(between) ? head : undefined;
+  return between === '' || /^(?:at|of|for|in|on)\s/i.test(between) ? head : undefined;
 }
 
 /**
