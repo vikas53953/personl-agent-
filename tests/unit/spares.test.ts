@@ -137,3 +137,26 @@ test('SP-7 (28 Dec): the log also says which process served a check, how old it 
     delete procNotes.note;
   }
 });
+
+test('SP-8 (28 Dec): one ended because its answer was no longer wanted is not logged as an error; one that ran out of time is', async () => {
+  const notes: string[] = [];
+  procNotes.note = (l) => void notes.push(l);
+  const silent = join(dir, 'silent.mjs');
+  writeFileSync(silent, 'process.stdin.resume(); setInterval(() => undefined, 1000);');
+  const proc = new ClaudeProc(process.execPath, () => [silent], dir, 'the check', false, 1);
+  try {
+    const stop = new AbortController();
+    const run = proc.run('x', stop.signal, 10_000);
+    setTimeout(() => stop.abort(), 200);
+    await assert.rejects(run, /stopped/);
+    await assert.rejects(proc.run('x', undefined, 300), /timed out/);
+    const said = notes.filter((l) => /first line/.test(l));
+    assert.equal(said.length, 2, notes.join('\n'));
+    assert.match(said[0]!, /; stopped, its answer was no longer wanted$/);
+    assert.doesNotMatch(said[0]!, /error/);
+    assert.match(said[1]!, /; ended with an error: the check timed out$/);
+  } finally {
+    proc.close();
+    delete procNotes.note;
+  }
+});
