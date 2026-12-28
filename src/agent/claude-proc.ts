@@ -1,4 +1,5 @@
 import { freemem } from 'node:os';
+import { errText } from '../errors.js';
 import { sayLimits } from '../plan-limit.js';
 import { back } from '../temp-sweep.js';
 import { spawnOff, type OffChild } from './off-thread.js';
@@ -382,8 +383,8 @@ export class ClaudeProc {
         clearTimeout(watch);
         signal?.removeEventListener('abort', onAbort);
         running.onLine = undefined; // nothing more is given out once the request is over
-        // Ended because its caller no longer wanted the answer is no error; every other end says what went wrong.
-        const why = !err ? '' : signal?.aborted ? '; stopped, its answer was no longer wanted' : `; ended with an error: ${err.message}`;
+        // Ended because its caller no longer wanted the answer is no error; every other end says what went wrong, in known words only (errors.ts).
+        const why = !err ? '' : signal?.aborted ? '; stopped, its answer was no longer wanted' : `; ended with an error: ${errText(err)}`;
         // A process that printed its answer but does not exit is ended here.
         if (this.timing || procNotes.note)
           this.say(`${cold ? 'a process started for it' : `a ready process, ${age} ms old`}; its first line ${firstLine} ms and the model's start ${modelAt} ms after the message went in${why}`);
