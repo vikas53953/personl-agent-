@@ -12,7 +12,7 @@ import { GoogleAuth, REDIRECT } from '../../src/google/oauth.js';
 import { Friend } from '../../src/followups.js';
 import { gapDays, noteSent } from '../../src/thumbs.js';
 import { readThreads } from '../../src/open-threads.js';
-import { OUTSIDE_WATCHER, WATCH_ASK, WATCH_CARD, WATCH_LIMITS, WATCH_TEXT, Watchers, alertLine, clashTitle, findClashes, parseWatch, readVerdict, type WatcherOptions } from '../../src/watchers.js';
+import { OUTSIDE_WATCHER, WATCH_ASK, WATCH_CARD, WATCH_LIMITS, WATCH_TEXT, Watchers, alertLine, clashTitle, findClashes, newsPace, parseWatch, readVerdict, type WatcherOptions } from '../../src/watchers.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { AGENT_PROMPT, persona } from '../../src/agent/agent-prompt.js';
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
@@ -144,6 +144,8 @@ interface Opts {
   watchers?: boolean;
   /** The headlines of the news feed, when it is switched on. */
   headlines?: WatcherOptions['headlines'];
+  /** Texting like Poke, as on the live bot. */
+  poke?: boolean;
   /** The end of a one-day trial. */
   end?: Date;
 }
@@ -166,7 +168,7 @@ async function setup(o: Opts = {}) {
   const friend = o.friend ? new Friend(store, TZ, now) : undefined;
   const app = new App(store, brain, channel, now, {
     timeZone: TZ,
-    feel: LIVE,
+    feel: o.poke ? { ...LIVE, poke: true } : LIVE,
     hands,
     earlyCheck: o.early === true,
     ...(useReader ? { reader } : {}),
@@ -1613,4 +1615,44 @@ test('26 Dec: the log says what each look of a watcher decided, by its number an
   assert.equal(looks.length, 2, looks.join(' | '));
   assert.match(looks[0]!, /first look, only takes stock/);
   assert.match(looks[1]!, /looked, not happened/);
+});
+
+test('W5-a10 (28 Dec, chat 215): with the news feed on, a news watcher looks every hour unless he gave a pace; every other watcher stays as asked', async () => {
+  const feed = { headlines: async () => [] };
+  const NEWS4 = { kind: 'web', look: ['bitcoin news'], tell_if: 'A new bitcoin news story is out', every_hours: 4 };
+  const s = await setup(feed);
+  await s.toolRun('ping me when a new bitcoin news story is out', 'watch', NEWS4);
+  assert.equal(s.store.watchers()[0]!.everyHours, 1);
+  assert.match(s.channel.sent.at(-1)!.text, /I check the web every hour until/);
+  // Without the feed nothing changes.
+  const t = await setup();
+  await t.toolRun('ping me when a new bitcoin news story is out', 'watch', NEWS4);
+  assert.equal(t.store.watchers()[0]!.everyHours, 4);
+
+  const r = { kind: 'web' as const, look: ['x'], tellIf: 'A new bitcoin news story is out', everyHours: 4, days: 14 };
+  const pace = (said: string, over: Partial<typeof r> | { kind: 'mail' } = {}) => newsPace({ ...r, ...over }, said, true).everyHours;
+  for (const said of ['ping me when a new bitcoin news story is out', 'bitcoin ki nayi khabar aaye to batana', 'tell me about every new bitcoin story', 'बिटकॉइन की नई खबर आए तो बताना']) assert.equal(pace(said), 1, said);
+  for (const said of ['check every 4 hours for bitcoin news', 'har 4 ghante bitcoin ki khabar dekh', 'bitcoin news, twice a day', 'daily bitcoin news dekh', 'din mein do baar khabar dekh', 'har subah bitcoin news dekhna', 'हर 4 घंटे में खबर देखना']) assert.equal(pace(said), 4, said);
+  assert.equal(pace('tell me if the phone drops below 50k', { tellIf: 'the price of Phone X drops below 50,000' }), 4);
+  assert.equal(pace('tell me when the news desk replies', { kind: 'mail' }), 4);
+});
+
+test('W5-a11 (28 Dec, chat 215): a watcher he stops is told once: by the reply when its words say so, by the app when they do not', async () => {
+  for (const [reply, shown] of [
+    ['gone', ['gone']],
+    ['hata diya, bitcoin wali khabar ab nahi dekhunga', ['hata diya, bitcoin wali khabar ab nahi dekhunga']],
+    ['stopped watching the phone price', ['stopped watching the phone price']],
+    ['Done.', ['Done.', 'Stopped watching: the price of Phone X drops below 50,000.']],
+    ['ok', ['ok', 'Stopped watching: the price of Phone X drops below 50,000.']],
+    ["it's not gone yet", ["it's not gone yet", 'Stopped watching: the price of Phone X drops below 50,000.']],
+  ] as const) {
+    const s = await setup({ poke: true });
+    await s.watch();
+    s.brain.confirm = 'YES';
+    const r = await s.toolRun('stop the phone one', 'stop_watch', { n: 1 }, {}, reply);
+    assert.deepEqual(r.texts, shown, reply);
+    assert.equal(s.store.watchers().length, 0);
+    // The chat the model reads keeps the app's line either way.
+    assert.ok(s.store.recentMessages(2).some((m) => m.text.includes('Stopped watching: the price of Phone X')), reply);
+  }
 });

@@ -188,6 +188,21 @@ export function parseWatch(a: Record<string, unknown>): { ok: WatchRequest } | {
   return { ok: { kind, look, tellIf, everyHours, days } };
 }
 
+/** News, in his words or in the sentence that is watched for, English and Hinglish. */
+const NEWS = /\b(?:news|headlines?|stor(?:y|ies)|khabar\w*|samachar)\b|ख़बर|ख़बर|खबर|समाचार/i;
+/** He says how often: "every 3 hours", "har ghante", "twice a day", "daily", "subah shaam". */
+const PACE =
+  /\b(?:every|each|har)\s+(?:\S+\s+)?(?:min\w*|hours?|hrs?|days?|weeks?|morning|evening|night|ghant\w*|din|roz|hafte|subah|shaa?m|raat)\b|\b(?:hourly|daily|weekly|once|twice|thrice|times|rozana?|baar|morning|evening|night|subah|shaa?m|raat)\b|\b\d+\s*(?:min\w*|hours?|hrs?|h|ghant\w*)\b|हर|घंट|रोज|बार|सुबह|शाम/i;
+
+/**
+ * How often a watcher looks. News is out within the hour, so a news watcher looks every hour when he gave no pace of his own (28 Dec 2026:
+ * "ping me when a new bitcoin news story is out" was looked at every 4 hours). Only with the news feed on: without it the web search does not
+ * know the last hours anyway. A word of his that may be a pace leaves what was asked for as it is, and so do mail and every other watcher.
+ */
+export function newsPace(r: WatchRequest, said: string, feed: boolean): WatchRequest {
+  return feed && r.kind === 'web' && r.everyHours !== 1 && NEWS.test(`${said} ${r.tellIf}`) && !PACE.test(said) ? { ...r, everyHours: 1 } : r;
+}
+
 /** A stored card payload read back as a request, or undefined when it is not one. */
 function requestOf(payload: unknown): WatchRequest | undefined {
   if (typeof payload !== 'object' || payload === null) return undefined;
@@ -528,6 +543,11 @@ export class Watchers {
   /** False after /watchers off. */
   enabled(): boolean {
     return this.store.getKv(KV.off) !== '1';
+  }
+
+  /** The request at the pace it is kept with (newsPace). `said`: his own words of this message. */
+  paced(r: WatchRequest, said: string): WatchRequest {
+    return newsPace(r, said, this.headlines !== undefined);
   }
 
   private trialOver(): boolean {

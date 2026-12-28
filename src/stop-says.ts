@@ -49,6 +49,15 @@ export function saysStopped(text: string): boolean {
     });
 }
 
+/** "gone", "ok, it's gone", "that one's gone": plain only for something he had running, not for a piece of work ("the picture is gone" is above). */
+const GONE = /^(?:(?:ok(?:ay)?|done|yep|yes|sure|haan?|theek hai)\b[\s,.!:]*)?(?:[\w-]+ ){0,5}?(?:[\w-]+['’]s |is |all )?gone\b/i;
+
+/** Does the reply tell, in its own words, that a watcher he had stopped is off? Asked only when the app knows it is. */
+export function saysWatchOff(text: string): boolean {
+  if (DENIES.test(text)) return false;
+  return saysStopped(text) || text.split(/\n|(?<=[.!?])\s+/).some((s) => !/\?\s*$/.test(s) && !/\b(?:not|never|nahi+n?|isn['’]t)\b/i.test(s) && GONE.test(s.trim()));
+}
+
 /** "BGP picture's still being drawn", "that one is still on its way", "wo abhi ban rahi hai". */
 const STILL_GOING =
   /\bstill\s+(?:being\s+(?:drawn|made|built|written|rendered|put together|worked on)|drawing|making|building|writing|rendering|cooking|coming|going|running|working on (?:it|that|the|your)|on (?:it|its way|the way)|in progress|in the works)\b|\babhi(?: bhi)?\s+(?:ban|chal|aa)\s+rah[aei]\b/i;

@@ -386,6 +386,19 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         if (sent > 0) await rest(tg, data);
         continue;
       }
+      if (line === '@watching') {
+        // The watchers on record at this point of the chat, read from the running bot's own database without writing to it.
+        if (sent > 0) await rest(tg, data);
+        try {
+          const db = new DatabaseSync(join(data, 'agent.sqlite'), { readOnly: true });
+          const rows = db.prepare("SELECT kind, every_hours AS h, tell_if AS t FROM watchers WHERE status = 'active' ORDER BY id").all();
+          db.close();
+          tg.state(`Watchers running at this moment: ${rows.length}${rows.length ? ` (${rows.map((r) => `${String(r.kind)}, every ${String(r.h)} h, "${String(r.t)}"`).join('; ')})` : ''}.`);
+        } catch {
+          tg.state('The watchers running at this moment could not be read.');
+        }
+        continue;
+      }
       const nowOf = /^@now:(.+)$/.exec(line);
       if (nowOf) {
         // The real price as the player reads it itself, to hold beside what he was told just before.
