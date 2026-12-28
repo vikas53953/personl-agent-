@@ -4,7 +4,7 @@ import { formatWhen } from '../../time.js';
 import type { Tool } from '../tool-run.js';
 
 /** The tool cancel_reminder. */
-export const cancelReminderTool: Tool = async ({ jigri, hisWords, shownJobs, afterOutside, ownAsks, state, own, news, tellNews, afterNews }, a) => {
+export const cancelReminderTool: Tool = async ({ jigri, hisWords, shownJobs, afterOutside, ownAsks, state, own, news, tellNews, afterNews, cancelledOne }, a) => {
   const n = typeof a.n === 'number' && Number.isInteger(a.n) ? a.n : undefined;
   const cmd = `/reminders cancel ${n ?? 'N'} (N from his /reminders list)`;
   hisWords(cmd);
@@ -18,7 +18,7 @@ export const cancelReminderTool: Tool = async ({ jigri, hisWords, shownJobs, aft
   // Words of a reminder that came from outside text are not put in front of the check either.
   await ownAsks(`cancel his reminder ${job.outside ? '' : `${JSON.stringify(job.text)} `}that is due ${formatWhen(job.dueAt, jigri.tz)}.`, cmd, true, job.outside ? [] : [`CANCEL ${n}`]);
   if (!jigri.store.getJob(job.id)) throw new ToolRefused('That reminder is already gone. Nothing was changed.');
-  jigri.dropReminder(job.id);
+  cancelledOne(job);
   state.acted = true;
   // The app's own line under the reply, and so in the chat the model reads, once (reminders() writes its own for /reminders).
   // The words of a reminder that came from outside text are not handed back to the brain, and the run counts as having read such text from here on.

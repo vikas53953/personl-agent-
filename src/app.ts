@@ -6,12 +6,12 @@ import { Gate } from './gate.js';
 import { SEEN, TYPING_EVERY_MS, leadReaction, leadSettled, strayLead, askAgain, wordsOf, asksForWords, tuckEmoji, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
 import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
-import { Burst } from './burst.js';
+import { BURST_MAX, Burst, plainTyped } from './burst.js';
 import { StatusLine, type StepOptions } from './status-line.js';
 import { looksLikeStop, saysStopped, stopSays, withoutStillGoing } from './stop-says.js';
 import { MOST_SOURCES, guardLinks, guardRawReply, onlySourced, readerLinks, sourcesBlock, sourcesFor, holdLinks } from './links.js';
 import { waitNote } from './job-notes.js';
-import { ReminderTaps } from './reminder-taps.js';
+import { aboutKey, ReminderTaps } from './reminder-taps.js';
 import { Choices, SOMETHING_ELSE } from './choices.js';
 import { addAll, asksForListInScript, asksForReminderList, confirmation, extractReminders, listText, settingsNote, briefText, NOTE_MAX, sameDue, type ReminderRequest } from './reminders.js';
 import { asksToKeep, awayCountNote, ERASED_KV, extractMemory, memoryList, memoryNote, tidyFact, MAX_FACTS } from './memory.js';
@@ -19,7 +19,7 @@ import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { DEFAULT_BRIEF } from './scheduler.js';
 import { ReminderNews, changeSays, langOf, listSays, storedSays, withoutRetelling } from './reminder-says.js';
-import { dayKey, formatWhen, localIso, saysTime, shortWhen, tellsReminder } from './time.js';
+import { dayKey, formatWhen, localIso, saysTime, withoutOldTimes, shortWhen, tellsReminder } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type HeldSignIn, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
 import { eventsText, listEvents, type Day } from './google/calendar.js';
@@ -55,7 +55,7 @@ import { statusText as stepWords } from './live-status.js';
 import { ToolRefused } from './agent/hands-host.js';
 import { TELEGRAM_REACTIONS } from './channels/telegram.js';
 import type { Renderer } from './picture.js';
-import type { AppRunner } from './apps/app-runner.js';
+import { appHint, type AppRunner } from './apps/app-runner.js';
 import { AppCards } from './apps/app-cards.js';
 import { dropSkill, readSkills, skillSaid, skillsList, skillsNote } from './skills.js';
 import type { Printer } from './pdf.js';
@@ -96,8 +96,8 @@ const REACTOR_CONTEXT = 6;
 /** How many instant picks may run at the same time. Each is a model process; the lines of a burst over this get no instant emoji. */
 const REACTOR_AT_ONCE = 2;
 const SLOW_MS = 20_000;
-/** Well over what such a check takes on his PC, start of its process included (about 5 to 15 s). */
-const CHECK_LATE_MS = 20_000;
+/** Run 40 (26 Dec): with 20 s here, the second one answered 6 to 8 s after it was asked, each time. A check with a ready process takes about 5 to 9 s. */
+const CHECK_LATE_MS = 12_000;
 /** How long the welcome may take to write before the fixed one goes. */
 const WELCOME_MS = 60_000;
 
@@ -266,6 +266,8 @@ export interface Turn {
   ownDone: string[];
   /** Its message is in the chat the model reads (a photo still downloading is not yet). */
   rowIn: boolean;
+  /** The id of that row. */
+  row?: number;
   /** Set while the turn may get a voice reply (S3 section T). */
   speech: Speech | undefined;
   /** Extra model note for this turn (S3: the owner's own voice note). */
@@ -317,10 +319,18 @@ export interface Job {
   kept: number[];
   /** He wrote a line of his own while it was being worked on: that line may correct what it keeps. */
   followed: boolean;
+  /** It has done, shown or finished something (a tool call, a preview, its whole reply). Until then it can be taken back unseen. */
+  begun: boolean;
 }
 
 /** How long a finished picture or file waits for the answer to a line he wrote just before: it may be "stop that". */
 const NEWER_LINE_MS = 12_000;
+
+/**
+ * A line of his that comes this soon after a run began is still the same breath: burstMs ends just before a line sent
+ * 2 seconds after the last one, so "plan my weekend", "i like hiking", "budget 5k" got two answers side by side (27 Dec 2026).
+ */
+const SAME_BREATH_MS = 4000;
 
 /** How much of his request another run is shown. */
 const JOB_SAYS_MAX = 300;
@@ -496,6 +506,10 @@ const HIDDEN_NOTE =
 /** The second ask of a photo or file turn: his typed words without the photo or file. */
 const CAPTION_NOTE =
   'The owner\'s last message came with a photo or file. You cannot see it in this view, and some of your earlier answers are hidden. Go by the words he typed alone. If what he asks cannot be done without reading something in the photo or file (a date, a name, a number), write no REMIND, REMEMBER or FORGET line. Otherwise carry it out from his words; a fact can name the photo or file and the day he sent it without saying what is in it.';
+
+/** The same for the line after a photo or file, which the app puts in front of the model once more. */
+const AGAIN_NOTE =
+  `${HIDDEN_NOTE} A little earlier he sent a photo or file, which you cannot see in this view. Go by the words he typed alone. If what his last message asks cannot be done without reading something in the photo or file (a date, a name, a number), write no REMIND, REMEMBER or FORGET line.`;
 
 /** Written into the chat when /stop halts a request, so the model never picks it up again. */
 /** The same, when the halted turn had already set a reminder or changed memory before its lookup. Those lines follow it. */
@@ -1026,6 +1040,11 @@ export class App implements JigriParts {
    */
   private typingNow(m: InboundMessage): void {
     if (/^\s*\//.test(m.text) || !this.gate.isPaired(m.channel) || !this.gate.isOwner(m.channel, m.senderId)) return;
+    // His own typed words point at one of his apps: its process starts now, while his message is read. Nothing is looked up by this.
+    if (!m.forwarded && this.apps?.prepare) {
+      const app = appHint(this.apps.known() ?? [], m.text);
+      if (app) this.apps.prepare(app);
+    }
     try {
       void this.channel.typing?.(m.senderId, m.channel).catch(() => undefined);
     } catch {
@@ -1136,8 +1155,31 @@ export class App implements JigriParts {
         arrived: (m) => (this.markOvertaken(m), this.markWaited(m), this.typingNow(m), this.instantReact(m)),
         line: (m) => this.line(m),
         dropped: () => this.store.audit('stop', 'queued message dropped'),
+        rejoin: (m) => this.takeBack(m),
       });
     }
+  }
+
+  /**
+   * His new line came in the same breath as the one being answered (SAME_BREATH_MS). That run ends unseen and its message goes back
+   * to wait with the new line, so both get one answer and a single line never waits longer for it. Only his own typed words, and only
+   * while the run has done and shown nothing. Later than that, or for a stop, each line has its own run (his choice, 15 Dec).
+   */
+  private takeBack(m: InboundMessage): InboundMessage | undefined {
+    if (!this.hands || m.forwarded || this.lined.size > 0 || looksLikeStop(m.text)) return undefined;
+    const t = [...this.open].sort((a, b) => a.seq - b.seq).at(-1);
+    const job = t?.job;
+    if (!t || !job || t.row === undefined || t.answered || t.firstOut || t.status?.showing) return undefined;
+    if (job.begun || job.cancelled || Date.now() - job.bornAt > SAME_BREATH_MS) return undefined;
+    const before = t.m;
+    if (before.channel !== m.channel || before.senderId !== m.senderId || before.forwarded || (before.joinedIds?.length ?? 0) + 2 >= BURST_MAX) return undefined;
+    if (!plainTyped(before, false) || before.text.startsWith(VOICE_PREFIX) || looksLikeStop(before.text)) return undefined;
+    this.endJob(job);
+    this.open.delete(t);
+    this.store.deleteRow(t.row);
+    if (before.messageId) this.waited.delete(before.messageId);
+    this.store.audit('job', `a line came ${Date.now() - job.bornAt} ms into a run that had shown nothing: read together, answered once`);
+    return before;
   }
 
   /** The state of the turn a message belongs to. A message that never got a turn of its own (/stop) gets an empty one. */
@@ -1296,6 +1338,7 @@ export class App implements JigriParts {
     this.sweepErased();
     this.store.addMessage(m.channel, { role: 'user', text: kept, ...(fwd ? { tainted: true } : {}) }, m.at);
     this.of(m).rowIn = true;
+    this.of(m).row = this.store.lastMessageId();
     // Hands (M8): one agent run with real tools answers the message. Everything above (who may write, commands, sign-in codes, file checks) is unchanged.
     if (this.hands) return this.handsTurn(m, epoch, taken);
     if (taken) return this.mediaTurn(m, epoch, taken.media, taken.again);
@@ -2282,7 +2325,7 @@ export class App implements JigriParts {
     const fwd = m.forwarded === true;
     const ownerText = m.text.trim();
     const what = fwd ? 'a message he forwarded' : ownerText ? `"${ownerText.replace(/\s+/g, ' ').slice(0, JOB_SAYS_MAX)}"` : 'a photo, a file or a voice note he sent';
-    const job: Job = { m, turn: t, what, startedAt: this.now(), step: undefined, flight: undefined, cancelled: false, set: [], peers: new Set(), beat: undefined, done: [], check: new AbortController(), bornAt: Date.now(), sent: [], kept: [], followed: false };
+    const job: Job = { m, turn: t, what, startedAt: this.now(), step: undefined, flight: undefined, cancelled: false, set: [], peers: new Set(), beat: undefined, done: [], check: new AbortController(), bornAt: Date.now(), sent: [], kept: [], followed: false, begun: false };
     if (media && !taken.again) {
       // Kept with the run they were sent to: while it goes on, a line he sends beside it does not get them (takeMedia).
       this.lastMedia = { at: this.now().getTime(), media, job };
@@ -2374,7 +2417,11 @@ export class App implements JigriParts {
     const ownerText = m.text.trim();
     const voice = m.text.startsWith(VOICE_PREFIX);
     // Words he typed himself in this message: not a tap, not a voice note, not a photo with no words.
-    const typed = !fwd && m.viaTap !== true && !voice && m.text.trim() !== '' && !(taken?.again);
+    // Also a line of his after a photo, when the app itself puts that photo in front of the model once more (run 41, chat 168:
+    // "actually make it 2 minutes from now" ended in a card). The own-words check never sees a photo, so law 4 holds as for a caption.
+    const typed = !fwd && m.viaTap !== true && !voice && m.text.trim() !== '';
+    /** The photo or file came with this very message, not once more from the one before. */
+    const fresh = media !== undefined && !taken?.again;
 
     // Law 4 begins here: text he did not type is in view from the start, or not.
     const state = new RunState({ outside: fwd || media !== undefined || (this.carryTaint && this.historyTainted()), fromUntrusted: fwd || media !== undefined, untrustedElsewhere: fwd || media !== undefined });
@@ -2385,7 +2432,7 @@ export class App implements JigriParts {
     /** What each search of this message found, by its words: the same search is not sent twice. */
     const searched = new Map<string, string>();
     // Its own lines and the reminders it set are also the job's, so /stop and a run beside it can see them.
-    const own: { lines: string[]; set: ReminderRequest[]; ids: number[] } = { lines: job.done, set: job.set, ids: [] };
+    const own: { lines: string[]; set: ReminderRequest[]; ids: number[]; gone: Date[] } = { lines: job.done, set: job.set, ids: [], gone: [] };
     t.ownDone = own.lines;
     const cards: ReminderRequest[] = [];
     /** S5-W3: a watcher asked for with outside text in view and no clear yes from his own words. It becomes a card. */
@@ -2486,15 +2533,39 @@ export class App implements JigriParts {
         const taught = this.skillsOn ? readSkills(this.store) : [];
         const skillsOwn = taught.length > 0 ? `\n\nHe taught you these himself earlier, in his own words. A line of his that asks for one of them by its name asks for exactly its steps, as if he had typed them now:\n${taught.map((k) => `- ${k.name}: ${k.steps}`).join('\n')}` : '';
         const changes =
-          m.viaTap || media || !this.earlyCheck
+          m.viaTap || fresh || !this.earlyCheck
             ? ''
             : `\n\n${OWN_CHANGES(shownJobs.slice(0, NOTE_MAX).map((j, i) => (j.outside ? `${i + 1}. (written from text that is not his, never write a line for this one), due ${formatWhen(j.dueAt, this.tz)}` : `${i + 1}. ${JSON.stringify(j.text)}, due ${formatWhen(j.dueAt, this.tz)}${j.repeat === 'none' ? '' : `, ${j.repeat}`}`)))}`;
-        const clean = await this.ask(m, epoch, `${media ? CAPTION_NOTE : HIDDEN_NOTE}${apart}${skillsOwn}${changes}`, true, undefined, hisLines, true, job.check.signal);
+        const clean = await this.ask(m, epoch, `${fresh ? CAPTION_NOTE : media ? AGAIN_NOTE : HIDDEN_NOTE}${apart}${skillsOwn}${changes}`, true, undefined, hisLines, true, job.check.signal);
         // A call that came back is in the log, used or not: it was made on his plan.
         if (clean && epoch === this.epoch) this.store.audit('model', `${clean.model} in=${clean.inputTokens} out=${clean.outputTokens}`);
         checkSaid = clean?.text;
         return clean;
       })().catch(() => undefined));
+
+    /** The reminders this run cancelled, each with the photo or file message it answered, if any. */
+    const cancelled: { text: string; about: string | undefined }[] = [];
+    /**
+     * "make it 8" for a reminder set with a photo is a cancel and a new one: the new one answers the same photo. Only when this
+     * message cancelled one and set one, and the two share a word, so "drop that one, and remind me to call mom" carries nothing over.
+     */
+    const carryPhoto = (): void => {
+      const old = cancelled[0];
+      const id = own.ids[0];
+      const next = own.set[0];
+      if (cancelled.length !== 1 || own.ids.length !== 1 || own.set.length !== 1 || !old?.about || !next || id === undefined || this.store.getKv(aboutKey(id))) return;
+      const small = /^(?:this|that|these|those|from|with|about|have|will|your|mine|than|then|when|also|wala|wali|photo|picture|thing|remind|reminder|yaad)$/;
+      const words = (t: string): string[] => (t.toLowerCase().match(/[\p{L}\p{M}\d]{4,}/gu) ?? []).filter((w) => !small.test(w));
+      const was = new Set(words(old.text));
+      if (this.store.getJob(id) && (old.text === next.text || words(next.text).some((w) => was.has(w)))) this.store.setKv(aboutKey(id), old.about);
+    };
+    /** cancel_reminder's last step: the reminder goes, and what a new one in this message needs of it is kept. */
+    const cancelledOne = (was: { id: number; text: string; dueAt: Date }): void => {
+      own.gone.push(was.dueAt);
+      cancelled.push({ text: was.text, about: this.store.getKv(aboutKey(was.id)) });
+      this.dropReminder(was.id);
+      carryPhoto();
+    };
 
     /** Law 4: what his own words alone ask for, carried out once. Undefined: nothing, so the caller falls back to a card or a no. */
     const ownWords = (): Promise<string[] | undefined> =>
@@ -2534,6 +2605,9 @@ export class App implements JigriParts {
         own.lines.push(...r.lines);
         own.set.push(...r.set);
         own.ids.push(...r.ids);
+        // Law 4 keeps what is inside a photo or file out of a reminder's words. So the reminder answers his message with it, and he sees which one is meant.
+        if (fresh && m.messageId && m.channel === 'telegram') for (const id of r.ids) this.store.setKv(aboutKey(id), m.messageId);
+        carryPhoto();
         r.set.forEach((x, i) => news?.wasSet(x, r.ids[i]!, confirmation(x, this.tz)));
         return [...r.lines, ...r.also];
       })());
@@ -2604,7 +2678,7 @@ export class App implements JigriParts {
           const plainOne = r !== undefined && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(this.now(), this.tz);
           if (kind === 'REMIND' && done.every((l) => l.startsWith('Reminder set')))
             return plainOne
-              ? `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry that time and nothing else about the day, the way a friend texts back ("done, 10am"). Nothing more is needed.`
+              ? `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry that time and nothing else about the day, the way a friend texts back ("done, 10am"). ${fresh && m.channel === 'telegram' ? 'The reminder will come as a reply to this photo or file, so he sees what it is about. ' : ''}Nothing more is needed.`
               : `Done. The app shows him this under your reply: ${this.pokeTail('', own).join(' | ')}. So a word or two from you is enough ("done"): no time and no day from you, and nothing after it.`;
           // Goal page v10, C1: a memory change shows no line of the app's, so the reply's own words carry it when he asked for it.
           // Something was saved or forgotten and another part was turned down (often the same change written twice): the model
@@ -2629,6 +2703,9 @@ export class App implements JigriParts {
           ? 'Text he did not write is in view, so this reminder is not set yet: the app shows him a card and it waits for his tap. Say that it waits for his tap.'
           : 'The app could not match this reminder to his own words, so it is not set yet: the app shows him a card and it waits for his tap. Say that it waits for his tap.';
       }
+      // Chat 67, 28 Dec 2026: a correction the check found not worth a note was answered with "didn't stick, say it once more".
+      if (kind === 'REMEMBER' && !state.outside)
+        return 'Not put in your notes: the app did not find him asking you to keep this. Nothing he wrote is lost: his own lines stay in this chat and can be looked up later. So answer what he wrote as if this had not come up (a correction: with the new value), and never say that it did not stick or ask him to say it again. Only if his message asks you to remember, note or save it, say that it is not in your notes yet and ask him to say it once more.';
       return state.outside
         ? 'Not changed: text he did not write is in view in this chat. If he asked for this himself, he can say it again in a plain message. Tell him so in a few words only if he asked for it.'
         : 'Not changed: the app did not find him asking for this in his own words. Say nothing about it unless he asked for it; then tell him in a few words to say it once more.';
@@ -2687,12 +2764,12 @@ export class App implements JigriParts {
     /**
      * 25 Dec 2026: for a cancelled reminder and the brief's time or city. An earlier answer written from the web that is
      * still in the chat is no reason to refuse what he types now: the check after this reads his own typed lines alone,
-     * and only its plain yes changes anything. Text read in this very run, a photo, a file or a forward still refuses.
+     * and only its plain yes changes anything. Text read in this very run, a photo or file sent with this message, or a forward still refuses.
      */
     /** Looked at anew for each change: the run itself can bring such text into view. */
     const afterOutside = (): boolean => state.outside || history.some((h) => h.tainted);
     const hisWords = (command: string): void => {
-      const none = wordless() ?? (media !== undefined || state.lookedUp ? 'text he did not write came in with this message' : undefined);
+      const none = wordless() ?? (fresh || state.lookedUp ? 'text he did not write came in with this message' : undefined);
       if (none) throw new ToolRefused(`Nothing was changed: ${none}. If he himself asked for this in his last message, tell him in a few words to send ${command}, which always works. If he did not, say nothing about it.`);
     };
     /** One of the checks that see his own typed lines and nothing else: no notes, no answers. '' when it failed. */
@@ -2718,7 +2795,7 @@ export class App implements JigriParts {
     };
     /** Has the check beside the answer already read this very change in his own words? One of these lines, whole. */
     const readBeside = async (lines: string[]): Promise<boolean> => {
-      if (lines.length === 0 || !this.earlyCheck || !checkable || m.viaTap || media) return false;
+      if (lines.length === 0 || !this.earlyCheck || !checkable || m.viaTap || fresh) return false;
       state.wanted = true;
       const r = await askOwn();
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
@@ -2874,11 +2951,12 @@ export class App implements JigriParts {
         throw e;
       }
     };
-    const tools: ToolRun = { jigri: this, state, m, epoch, t, job, fwd, media, ownerText, appsRead, webTexts, searched, own, watchCards, watchStarted, watchesUsed, watchAsked, errandCards, news, shownFacts, diaryBefore, shownJobs, shownWatchers, shownTraps, trapsDone, stopped, history, meant, hisLines, others, shownErrand, checkable, tellNews, afterNews, act, noLeak, lookupGate, wordless, ownYes, afterOutside, hisWords, askAlone, earlyLines, ownAsks, ownSays, ownSkill, tooLate, stillTyping, lineFor, tap, handOver };
+    const tools: ToolRun = { jigri: this, state, m, epoch, t, job, fwd, media, ownerText, appsRead, webTexts, searched, own, watchCards, watchStarted, watchesUsed, watchAsked, errandCards, news, shownFacts, diaryBefore, shownJobs, shownWatchers, shownTraps, trapsDone, stopped, history, meant, hisLines, others, shownErrand, checkable, tellNews, afterNews, cancelledOne, act, noLeak, lookupGate, wordless, ownYes, afterOutside, hisWords, askAlone, earlyLines, ownAsks, ownSays, ownSkill, tooLate, stillTyping, lineFor, tap, handOver };
     const call = async (name: string, a: Record<string, unknown>): Promise<string> => {
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       const tool = TOOLS.get(name);
       if (!tool) throw new ToolRefused('There is no such tool.');
+      if (name !== 'react') job.begun = true;
       return tool(tools, a, name);
     };
 
@@ -2955,6 +3033,7 @@ export class App implements JigriParts {
     const onStep = (step: Step): void => {
       if (firstAt === 0) firstAt = Date.now();
       if (stopped()) return;
+      if (step.kind === 'tool' && !/(^|_)react$/.test(step.name)) job.begun = true;
       // The run has started to write a reminder or memory call: its own-words check is asked for now, not only when the whole call has arrived.
       if (step.kind === 'tool' && OWN_WORDS_TOOLS.has(step.name) && checkable) void askOwn();
       showStep(step);
@@ -3000,6 +3079,7 @@ export class App implements JigriParts {
     /** The preview calls, one after the other, so an older one cannot land on a newer one or on the answer. */
     let drafting: Promise<void> = Promise.resolve();
     const preview = (text: string): void => {
+      job.begun = true;
       const nth = ++asks;
       drafting = drafting
         .then(async () => {
@@ -3077,6 +3157,7 @@ export class App implements JigriParts {
     /** The first try called a tool by a name that does not exist: the second is told the full one. */
     let lostCall = false;
     for (let attempt = 1; attempt <= 2 && !reply; attempt++) {
+      if (stopped()) return void clearInterval(beat);
       const ctl = new AbortController();
       job.flight = ctl;
       state.asked = undefined;
@@ -3127,6 +3208,7 @@ export class App implements JigriParts {
       }
     }
     clearInterval(beat);
+    job.begun = true;
     // The second try failed: the first reply was complete, so he gets that one. Not when the second did something it could not tell of.
     if (!reply && strayed && !changed()) {
       reply = strayed;
@@ -3210,7 +3292,7 @@ export class App implements JigriParts {
     if (state.webText !== undefined) {
       // A web answer: the app, not the model, decides which links are shown (src/links.ts).
       // From every search of the run, the pages of the facts the answer uses.
-      const allowed = this.sources ? sourcesFor(text, webTexts) : [];
+      const allowed = this.sources ? [...new Set([...state.pricePages, ...sourcesFor(text, webTexts)])] : [];
       const g = this.sources ? guardLinks(clean(guardRawReply(text, allowed)), allowed) : { text, cited: [] };
       const block = this.sources && (g.text || g.cited.length > 0) ? sourcesBlock(allowed, MOST_SOURCES) : '';
       // A reminder set in the same turn is told by the reply's own words here too when they carry the stored time (real Telegram, 26 Dec:
@@ -3222,6 +3304,10 @@ export class App implements JigriParts {
       const unseen = tail.filter((l) => !shown.includes(l));
       if (out && unseen.length > 0 && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen.join('\n'), tainted: true }, this.now());
     }
+    // A price he asked the source of, in an answer without a web search: the link goes under it as under a web answer.
+    const priceBlock = state.webText === undefined && this.sources ? sourcesBlock(state.pricePages, MOST_SOURCES) : '';
+    if (priceBlock) text = guardLinks(clean(guardRawReply(text, state.pricePages, true)), state.pricePages, true).text;
+    const linked = (s: string): string => (priceBlock ? `${s}\n\n${priceBlock}` : s);
     if (state.webText !== undefined && text) {
       // said above
     } else if (!text && tail.length === 0) {
@@ -3245,7 +3331,7 @@ export class App implements JigriParts {
       // 25 Dec: under the Poke look a reminder set from his own caption is told by the reply's words when they carry the stored time,
       // as on a plain turn. The chat the model reads keeps the app's full lines.
       const shown = this.feel.poke && !fwd ? this.pokeTail(text, own, ownerText) : tailShown;
-      await this.say(m, [text, ...shown].filter(Boolean).join('\n'), true);
+      await this.say(m, linked([text, ...shown].filter(Boolean).join('\n')), true, undefined, priceBlock || undefined);
       const unseen = tail.filter((l) => !shown.includes(l));
       if (shown.length < tail.length && unseen.length > 0 && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen.join('\n'), tainted: true }, this.now());
     } else if (this.feel.poke) {
@@ -3253,9 +3339,9 @@ export class App implements JigriParts {
       const shown = this.pokeTail(text, own, ownerText);
       const full = [text, ...tail].filter(Boolean).join('\n');
       const out = [text, ...shown].filter(Boolean).join('\n');
-      await this.say(m, out, false, { set: [], ids: [], lines: shown, full: own.lines }, undefined, out === full ? undefined : unblock(full));
+      await this.say(m, linked(out), false, { set: [], ids: [], lines: shown, full: own.lines }, priceBlock || undefined, out === full ? undefined : unblock(linked(full)));
     } else {
-      await this.say(m, [text, ...tailShown].filter(Boolean).join('\n'), false, { ...own, lines: own.lines.filter((l) => !LOOKED_UP.test(l)) });
+      await this.say(m, linked([text, ...tailShown].filter(Boolean).join('\n')), false, { ...own, lines: own.lines.filter((l) => !LOOKED_UP.test(l)) }, priceBlock || undefined);
     }
     if (question && epoch === this.epoch) {
       if (buttons) {
@@ -3286,7 +3372,7 @@ export class App implements JigriParts {
    * "Stopped: ..." is left out when the reply's own words say so and one piece of work was stopped.
    * Every other line ("not saved") is shown as it is.
    */
-  private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[] }, said = ''): string[] {
+  private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[]; gone?: Date[] }, said = ''): string[] {
     const now = this.now();
     const byLine = new Map(own.set.map((r) => [confirmation(r, this.tz), r] as const));
     const alone = own.set.length === 1;
@@ -3308,12 +3394,12 @@ export class App implements JigriParts {
         // 18 Dec (page v10, C1 and G8): a reminder cancelled on his ask is told in the reply's own few words, not by a form line under it.
         // The chat the model reads keeps the line. With no words in the reply the line is shown, so a cancel is never silent.
         if (line.startsWith('Cancelled: ') && text.trim() !== '') continue;
+        // The tool's answer told the model that part of a memory change did not go through; its own words say so. No form line (C1).
+        if (line === TEXT.memoryRejected && text.trim() !== '') continue;
         // 26 Dec (feature 10, one short line): one piece of work he had stopped is told once. The app's line is left out only when the
         // reply's own words plainly say it stopped; "ok" alone, an emoji, no words, or more than one piece of work keeps it.
         if (line.startsWith('Stopped: ') && saysStopped(text) && own.lines.filter((l) => l.startsWith('Stopped: ')).length === 1) continue;
         if (line.startsWith(ALREADY_SENT) && text.trim() !== '') continue;
-        // The tool's answer told the model that part of a memory change did not go through; its own words say so. No form line (C1).
-        if (line === TEXT.memoryRejected && text.trim() !== '') continue;
         // 25 Dec (real run, C1): a brief time he asked for is confirmed once. When the reply's own words carry the new time,
         // the app's "Morning brief: 07:20." under it is a second confirm and is left out. A reply without the time keeps it.
         if (saysBriefTime(text, line)) continue;
@@ -3321,10 +3407,12 @@ export class App implements JigriParts {
         continue;
       }
       const plain = alone && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(now, this.tz);
-      if (!r.urgent && tellsReminder(text, r, this.tz, now, own.set.filter((x) => x !== r), said)) continue;
+      // The time a moved reminder had before is no second time.
+      const told = withoutOldTimes(text, r.at, own.gone ?? [], this.tz);
+      if (!r.urgent && tellsReminder(told, r, this.tz, now, own.set.filter((x) => x !== r), said)) continue;
       const rest = line.slice(line.indexOf(formatWhen(r.at, this.tz)) + formatWhen(r.at, this.tz).length);
       // The reply named a day beside the right time ("9am this morning, thursday"): the app's line says the day too, so it reads as an answer and not a stray time.
-      const when = plain && saysTime(text, r.at, this.tz, now) ? `today, ${shortWhen(r.at, now, this.tz)}` : shortWhen(r.at, now, this.tz);
+      const when = plain && saysTime(told, r.at, this.tz, now) ? `today, ${shortWhen(r.at, now, this.tz)}` : shortWhen(r.at, now, this.tz);
       out.push(plain && text.trim() !== '' ? when : `${shortWhen(r.at, now, this.tz)}${rest}`);
     }
     return out;
@@ -3694,6 +3782,7 @@ export class App implements JigriParts {
       const onAbort = (): void => end();
       const ask = async (): Promise<void> => {
         const attempt = ++asked;
+        const from = Date.now();
         const ctl = this.fly();
         open.add(ctl);
         try {
@@ -3702,6 +3791,7 @@ export class App implements JigriParts {
           // A check made beside the answer never picks the voice. The run itself does, when it is over,
           // and a check that comes back after that must not change it.
           reply.text = takeSay(reply.text).text;
+          if (asked > 1) this.store.audit('job', `a check beside the answer: the ${attempt === 1 ? 'first' : 'second'} call answered, ${Date.now() - from} ms after it was asked`);
           end(reply);
         } catch (e) {
           if (over) return;
@@ -3835,6 +3925,7 @@ export class App implements JigriParts {
   dropReminder(id: number): void {
     this.store.deleteJob(id);
     this.store.deleteKv(`held:${id}`);
+    this.store.deleteKv(aboutKey(id));
   }
 
   /** /skills: what he taught, and "/skills forget N". His own command, so it works whatever the brain does. */

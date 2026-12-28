@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { dropSessionAloud, withoutInput } from './session-env.js';
 
 /**
  * One brain, one way: how it starts, writes live and stops, and what the model is sent (docs/feel/M12-split.md, step 3).
@@ -12,6 +13,8 @@ import { join } from 'node:path';
  *                                                                 the request itself is looked at (tools offered, his CLAUDE.md),
  *                                                                 and a brain that lost its tools must be found out
  */
+dropSessionAloud();
+withoutInput();
 const way = process.argv[process.argv.indexOf('--way') + 1] === 'sdk' ? 'sdk' : 'cli';
 const standIn = process.argv.includes('--stand-in');
 process.env.AGENT_SDK = way === 'sdk' ? '1' : '0';

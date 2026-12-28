@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { dropSessionAloud, withoutInput } from './session-env.js';
 
 /**
  * Every part of the bot that starts a Claude process, one way: the check of his own words, the lines Jigri writes by himself, the
@@ -10,6 +11,8 @@ import { join } from 'node:path';
  *
  *   node dist/tests/golden/sdk-users-probe.js --way cli|sdk
  */
+dropSessionAloud();
+withoutInput();
 const way = process.argv[process.argv.indexOf('--way') + 1] === 'sdk' ? 'sdk' : 'cli';
 process.env.AGENT_SDK = way === 'sdk' ? '1' : '0';
 

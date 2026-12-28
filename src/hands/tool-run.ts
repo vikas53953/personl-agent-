@@ -140,6 +140,8 @@ export interface ToolRun {
   readonly shownTraps: ReturnType<Traps['armed']>;
   /** The ones of those a call of this run has already dealt with. */
   readonly trapsDone: Set<object>;
+  /** cancel_reminder's last step: the reminder goes, and what a new one in this message needs of it is kept. */
+  readonly cancelledOne: (job: { id: number; text: string; dueAt: Date }) => void;
   readonly stopped: () => boolean;
   /**
    * The chat as of his message. Every try of this run, and its own-words check, read this and nothing newer:

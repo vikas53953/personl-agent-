@@ -56,6 +56,28 @@ export function eventsIn(texts: readonly string[]): CalendarEvent[] {
 }
 
 /**
+ * The calendar answered, and there was no event in it: Google leaves an empty list out of its answer altogether. Every text must
+ * be a JSON object with no error in it, else it is not known. `keys` are the field names it did hold, for the log.
+ */
+export function emptyAnswer(texts: readonly string[]): { empty: boolean; keys: string[] } {
+  const keys = new Set<string>();
+  let empty = texts.length > 0;
+  for (const t of texts) {
+    try {
+      const o = JSON.parse(t) as unknown;
+      if (!o || typeof o !== 'object' || Array.isArray(o)) empty = false;
+      else for (const k of Object.keys(o)) keys.add(/^[A-Za-z]{1,30}$/.test(k) ? k : 'other');
+    } catch {
+      empty = false;
+    }
+  }
+  return { empty: empty && eventsIn(texts).length === 0 && ![...keys].some((k) => /error/i.test(k)), keys: [...keys] };
+}
+
+/** The reply says that nothing is coming up. */
+export const saysNone = (reply: string): boolean => /\b(nothing|no (events?|meetings?|plans?|appointments?)|empty|clear|free|kuch nahi|khaali)\b/i.test(reply);
+
+/**
  * Does the reply name the next event? `next` holds every event with the earliest start after `now` (two can start together).
  * The reply must hold the title of one of them and its time in his time zone, in any usual way of writing it (4:30 pm, 16:30, 4 pm).
  */
