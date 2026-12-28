@@ -1,5 +1,5 @@
 /**
- * Which language his newest message is in, for style D only (AGENT_STYLE=d). The style answers in the language of the
+ * Which language his newest message is in, for style D only (the default; AGENT_STYLE=0 is off). The style answers in the language of the
  * message it answers; in a chat that ran in Hinglish the model let the chat decide and answered an English line in
  * Hinglish (26 Dec, a real run). So the app names the language beside the message when his words leave no doubt.
  * It only tells the model a fact about the message. No doubt means: small words of one language, none of the other.

@@ -192,7 +192,7 @@ export class AgentBrain implements HandsRunner, Brain {
   sdk = sdkOn();
   /** M12: who tells him about a reminder (src/feel.ts reminderVoice). Set before the first message, like `poke`. */
   reminderVoice: ReminderVoice | undefined;
-  /** 24 Dec 2026: the chat style he picked (AGENT_STYLE=d). None: the prompt as the live bot had it that day. */
+  /** 24 Dec 2026: the chat style he picked. None (AGENT_STYLE=0): the prompt as the live bot had it that day. */
   style: string | undefined = chatStyle();
   /** 25 Dec 2026: every reply opens with the reaction line, an emoji or a dot (run 33). AGENT_LEAD_DOT=0: the prompt as the live bot had it before. */
   leadDot = process.env.AGENT_LEAD_DOT?.trim() !== '0';
