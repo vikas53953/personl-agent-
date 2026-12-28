@@ -972,3 +972,56 @@ test('SIX-1: six things told in passing, each asked about and then erased by nam
   for (const t of [...stay, ...other.map((o) => o[1])]) assert.ok(his.includes(t), `went: ${t}`);
   for (const t of ['sundays', '60%, from monsoon weeks', '512', '6 on 10, too much ghee', 'acme', '4,100', '4,100, got it']) assert.ok(!his.includes(t), `still there: ${t}`);
 });
+
+// The checker on 1187148, 28 Dec 2026: his next line went with the price though it was about something else, and he was not told.
+const QUOTED = 'the electrician quoted 3,200 for the fan';
+for (const [next, between, told] of [
+  ['no, 9 pm', 'steep. is the match at 8 tonight?', true],
+  ["no it's 9 pm already", 'steep', true],
+  ['wrong, 5 people are coming', 'steep', true],
+  ['wait the electrician is here at 5', 'steep', true],
+  ['no, not the electrician, the painter is at the door', 'steep. is the electrician there?', true],
+  ['no, 4,100', 'did you pay 3,000 for the last one?', true],
+  ['wrong, 4,100', 'how much was the last one?', true],
+  ['no, 12 minutes', 'steep', true],
+  ['wrong, it was 9 pm', 'steep', true],
+  ['wrong, it was monday', 'steep', true],
+  ['wrong, it was blue', 'steep', true],
+  ['no, 2,900', 'steep. how much was the last one', true],
+  ['no, 40%', 'steep', true],
+  ['no, i am going to delhi on friday', 'steep', false],
+  ['sorry, call dropped', 'steep', false],
+] as [string, string, boolean][])
+  test(`FIX-6: "${next}" after "${between}" stays${told ? ', and he is told so with its words' : ''}`, async () => {
+    const k = await paired();
+    await turn(k, QUOTED, [], '', between);
+    await turn(k, next, [], '', 'ok');
+    const [said] = await turn(k, 'erase the electrician fan quote for good', [['forget', { about: 'electrician fan quote' }]], '[[FORGET {"lines":"electrician fan quote","erase":true}]]', 'done');
+    const rows = k.store.rowsWith([]).map((r) => r.text);
+    assert.ok(rows.includes(next) && !rows.includes(QUOTED));
+    assert.equal((said ?? '').includes(JSON.stringify(next)), told, said);
+    assert.equal(shown(k).includes(next), told, 'what he sees');
+  });
+for (const [first, next, between] of [
+  [QUOTED, 'it was 4,100 actually', 'steep'],
+  [QUOTED, '4,100*', 'steep'],
+  [QUOTED, 'sorry 4100 not 3200', 'steep'],
+  [QUOTED, 'wrong, it was 4,100', 'steep! still cheaper than last time?'],
+  [QUOTED, 'no, the electrician said 4,100', 'which electrician?'],
+  ['the drill starts at 9 am', 'no, 10 am', 'ouch'],
+  ['the rent is 18 lakh a year', 'sorry, 20 lakh', 'wow'],
+  ['the party is for 12 people', 'wrong, 15 people', 'fun'],
+] as const)
+  test(`FIX-7: "${next}" goes with "${first}"`, async () => {
+    const k = await paired();
+    await turn(k, first, [], '', between);
+    await turn(k, next, [], '', 'ok');
+    const [said] = await turn(k, `erase what i said about ${first} for good`, [['forget', { about: first }]], `[[FORGET {"lines":${JSON.stringify(first)},"erase":true}]]`, 'done');
+    assert.match(said ?? '', /Erased for good/);
+    const mine = k.store.rowsWith([]).filter((r) => r.role === 'user').map((r) => r.text);
+    assert.ok(!mine.includes(first) && !mine.includes(next), mine.join(' | '));
+  });
+for (const t of ['delete the electrician quote from my doc for good', 'delete the electrician number from my phone for good', 'erase the price from the pricing page for good', 'erase the code from the repo for good', 'delete the news from my dashboard for good', 'remove the tip from the bill permanently', 'erase the stats from our site for good', 'delete the numbers thing from the sales deck for good', 'erase the facts from slide 3 for good', 'delete the offer from my trello for good', 'erase the old quote from the fact sheet for good', 'erase the price from my shop window thing for good'])
+  test(`FROM-4: "${t}" is none`, () => assert.equal(erasesFor(t), 'none'));
+for (const t of ['erase the quote from my landlord for good', 'erase the advice from the dentist for good', 'erase the number from rohit for good', 'erase the news from my sister for good'])
+  test(`FROM-5: "${t}" is an ask to erase`, () => assert.equal(erasesFor(t), 'all'));

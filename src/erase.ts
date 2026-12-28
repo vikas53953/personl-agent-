@@ -152,41 +152,87 @@ export const onlyAsks = (line: string): boolean => {
 export const isOrder = (line: string): boolean =>
   /^\W*(?:(?:ok|okay|hey|please|pls|and|now|no|so|yaar|bhai|jigri|can\s+you|just)\W+)*(?:forget|erase|delete|remove|wipe|bring\s+back|mita\w*|hata\w*|bhool\s+ja\w*)\b/i.test(line) || erasesFor(line) !== 'none';
 
-const FIXES = /^\W*(?:no|nope|nah|nahi+n?|wait|sorry|wrong|actually|correction|i\s+mean(?:t)?|galat|scratch\s+that|make\s+(?:that|it)|my\s+(?:bad|mistake)|oh\s+(?:no|wait|sorry))\b/i;
+const FIXES = /^\W*(?:no|nope|nah|nahi+n?|wait|sorry|wrong|actually|correction|i\s+mean(?:t)?|galat|scratch\s+that|make\s+(?:that|it)|my\s+(?:bad|mistake)|oh\s+(?:no|wait|sorry))\b|^\W*it\s+(?:was|is)\b.*\b(?:actually|sorry|not)\b|^\s*\S+\s*\*\s*$/i;
 const FIX_WORDS = new Set('wrong sorry actually correction mean meant galat scratch make mistake wait nope nah'.split(' ').map(stem));
 /** The line has the look of one that puts another right ("wrong, it was 5,400"): it names no matter of its own. */
 const looksFix = (line: string): boolean => FIXES.test(line) && !/\?\s*$/.test(line) && !onlyAsks(line) && !isOrder(line) && ownOf(line).length <= 3;
 const ownOf = (line: string): string[] => words(line).filter((w) => !FIX_WORDS.has(w) && !/\d/.test(w) && !valueWords(line).has(w) && !EVERYDAY.has(w));
-const SAYS_WRONG = /\b(?:wrong|correction|i\s+mean(?:t)?|galat|scratch\s+that|make\s+(?:that|it)|my\s+(?:bad|mistake))\b/i;
+const SAYS_WRONG = /\b(?:wrong|correction|i\s+mean(?:t)?|galat|scratch\s+that|make\s+(?:that|it)|my\s+(?:bad|mistake))\b|\*\s*$/i;
+/** The small words of a correction. Any other word is something of its own ("9 pm already", "at the door"). */
+const FIX_GLUE = new Set("no nope nah nahi nahin wait oh sorry wrong actually correction galat scratch that that's thats this make made i mean meant my bad mistake it its it's was is were are the a an in on at for of to not and said says hai tha thi moved shifted changed".split(' '));
+const VALUE_UNIT = /^(?:am|pm|lakhs?|crores?|rs|inr|rupees?|k|percent|%)$/i;
+/** What kind of value each number of a text is: a clock time, a date, a percentage, a number of something ("5 people"), or a bare number or amount with its count of digits. */
+function kinds(text: string): string[] {
+  const out: string[] = [];
+  const t = text.replace(/(\d),(?=\d)/g, '$1');
+  for (const n of t.matchAll(/(?<![\d.:])(\d+(?:[.:]\d+)?)(?:\s*(%|[\p{L}]+))?/gu)) {
+    const next = (n[2] ?? '').toLowerCase();
+    if (/^(?:am|pm|baje|oclock)$/.test(next) || n[1]!.includes(':')) out.push('time');
+    else if (next === '%' || next === 'percent' || (next === 'per' && /^\s+cent/i.test(t.slice(n.index + n[0].length)))) out.push('percent');
+    else if (/^(?:st|nd|rd|th)$/.test(next) || (next !== '' && [...valueWords(`${n[1]} ${next}`)].some((w) => !/^\d/.test(w)) && !VALUE_UNIT.test(next))) out.push('date');
+    else if (/^(?:lakhs?|crores?|k)$/.test(next)) out.push(`amount ${next[0]}`);
+    else if (next === '' || STOP.has(next) || FIX_GLUE.has(next) || VALUE_UNIT.test(next) || (next.length < 3 && !/^(?:kg|km|cm|mm|gb|mb|tb|hr|hrs)$/.test(next))) out.push(`number ${n[1]!.split('.')[0]!.length}`);
+    else out.push(`of ${stem(next)}`);
+  }
+  return out;
+}
+const sameKind = (a: string, b: string): boolean => a === b || (a.startsWith('number ') && b.startsWith('number ') && Math.abs(Number(a.slice(7)) - Number(b.slice(7))) <= 1);
+const numbers = (text: string): string[] => text.replace(/(\d),(?=\d)/g, '$1').match(/\d+(?:[.:]\d+)?/g) ?? [];
 /**
- * His next line puts `told` right. It is deleted with it, so the look alone is not enough ("actually set a reminder for 5", "it's raining"):
- * it gives a new number for a number and names nothing new, or says "not" and a word of `told`, or "wrong" and what it was.
+ * His next line surely puts `told` right. It is deleted with it, so in any doubt it is not one (the checker, 28 Dec 2026: "no, 9 pm" after a price):
+ * it holds nothing but small words, words of `told` and the other value, of the same kind as the old one. `asked`: Jigri had asked him
+ * something in between, so the line may be the answer to that: then it must name what it is about, or say that something was wrong.
  */
-const fixes = (line: string, told: string): boolean => {
+const fixes = (line: string, told: string, asked: string): boolean => {
   if (!looksFix(line)) return false;
   const told1 = words(told);
   const known = (w: string): boolean => told1.some((t) => same(w, t));
-  const own = ownOf(line);
-  if (/\d/.test(line)) return /\d/.test(told) && own.every(known) && (own.length > 0 || SAYS_WRONG.test(line) || /\bit(?:'?s|\s+(?:was|is))\s+\S*\d/i.test(line) || words(line).filter((w) => !FIX_WORDS.has(w)).length === 1);
-  const not = /\bnot\s+(?:the\s+|in\s+|on\s+|at\s+)?([\p{L}\p{M}]+)/iu.exec(line);
-  return (not !== null && known(stem(not[1]!)) && !EVERYDAY.has(stem(not[1]!))) || (own.length === 1 && SAYS_WRONG.test(line) && /\b(?:it(?:'?s|\s+(?:was|is))|mean(?:t)?|make)\b/i.test(line));
+  const raw = line.toLowerCase().replace(/(\d),(?=\d)/g, '$1').split(/[^\p{L}\p{M}\p{N}'%:.]+/u).map((w) => w.replace(/^[.:']+|[.:']+$/g, '')).filter(Boolean);
+  const other = raw.filter((w) => !FIX_GLUE.has(w) && !/^\d/.test(w) && !VALUE_UNIT.test(w));
+  const fresh = other.filter((w) => !known(stem(w)));
+  const names = other.length > fresh.length && other.some((w) => known(stem(w)) && !EVERYDAY.has(stem(w)));
+  // An answer to "how much?" or "at what time?" can start with "wrong" too.
+  if (asked !== '' && !names && (!SAYS_WRONG.test(line) || /\d|\b(?:how|when|which|what|who|where|kab|kitn\w*|kya|kaun)\b/i.test(asked))) return false;
+  if (/\d/.test(line)) {
+    if (fresh.length > 0) return false;
+    const old = numbers(told);
+    const now = numbers(line).filter((n) => !old.includes(n));
+    const was = kinds(told);
+    return now.length === 1 && kinds(line).every((k) => was.some((x) => sameKind(k, x)));
+  }
+  // The other value in a word: "udaipur not jaipur", "wrong, it was blue". A day or a month only for one.
+  const day = (t: string): boolean => [...valueWords(t)].some((w) => !/^\d/.test(w));
+  if (fresh.length !== 1 || (day(fresh[0]!) && !day(told))) return false;
+  const not = /\bnot\s+(?:the\s+|a\s+|in\s+|on\s+|at\s+)?([\p{L}\p{M}]+)/iu.exec(line);
+  if (not !== null) return known(stem(not[1]!)) && !EVERYDAY.has(stem(not[1]!));
+  // "wrong, it was blue" does not put a price right.
+  return !/\d/.test(told) && SAYS_WRONG.test(line) && /\b(?:it(?:'?s|\s+(?:was|is))|mean(?:t)?|make)\b/i.test(line);
 };
+/** It may be one, and he is told that it stays: it starts like a correction and has a number, a word of `told`, or "wrong" in it. */
+const mayFix = (line: string, told: string): boolean =>
+  FIXES.test(line) && !onlyAsks(line) && !isOrder(line) && !ASKS_JIGRI.test(line.replace(/^\W*(?:(?:no|wait|sorry|actually|oh)\W+)+/i, '')) && (SAYS_WRONG.test(line) || (/\d/.test(line) && /\d/.test(told)) || words(line).some((w) => !EVERYDAY.has(w) && words(told).some((t) => same(w, t))));
+/** Jigri asks him for something, with a question mark or without. */
+const ASKS_HIM = /\?|(?:^|[.!,\n]\s*)(?:(?:so|and|btw|but|ok)\s+)*(?:how|when|what|which|who|where|why|did|do|does|is|are|was|were|will|kab|kya|kitn\w*|kaun|kahan)\b|\b(?:tell\s+me|let\s+me\s+know|batao?)\b/i;
 const FIX_MS = 10 * 60_000;
 /**
  * The lines of his that belong to one he wants erased: those right after it that put it right, and when it is such a line itself, the one it
  * puts right. Real Telegram, 28 Dec 2026: he was told that a price was erased, and "wrong, it was ..." still stood in the chat.
+ * `doubt`: the next line, when it may be one but not surely. It stays, and he is told so.
  */
-export function withFixes(line: { id: number }, own: readonly { id: number; text: string; at: Date }[]): { id: number; text: string }[] {
+export function withFixes(line: { id: number }, own: readonly { id: number; text: string; at: Date }[], answers: readonly { id: number; text: string }[] = []): { go: { id: number; text: string }[]; doubt?: { id: number; text: string } } {
   const at = own.findIndex((l) => l.id === line.id);
-  if (at < 0) return [];
+  if (at < 0) return { go: [] };
   const soon = (a: number, b: number): boolean => own[b]!.at.getTime() - own[a]!.at.getTime() <= FIX_MS;
+  const asked = (a: number, b: number): string => answers.filter((r) => r.id > own[a]!.id && r.id < own[b]!.id && ASKS_HIM.test(r.text)).map((r) => r.text).join('\n');
   let first = at;
-  while (first > 0 && fixes(own[first]!.text, own[first - 1]!.text) && soon(first - 1, first)) first--;
-  let last = at;
-  while (last + 1 < own.length && fixes(own[last + 1]!.text, own.slice(first, last + 1).map((l) => l.text).join(' ')) && soon(last, last + 1)) last++;
+  while (first > 0 && soon(first - 1, first) && fixes(own[first]!.text, own[first - 1]!.text, asked(first - 1, first))) first--;
   // The line before a correction is the one it puts right only when it tells something.
   if (first < at && (onlyAsks(own[first]!.text) || isOrder(own[first]!.text))) first = at;
-  return own.slice(first, last + 1);
+  const told = (last: number): string => own.slice(first, last + 1).map((l) => l.text).join(' ');
+  let last = at;
+  while (last + 1 < own.length && soon(last, last + 1) && fixes(own[last + 1]!.text, told(last), asked(last, last + 1))) last++;
+  const next = own[last + 1];
+  return { go: own.slice(first, last + 1), ...(next && soon(last, last + 1) && mayFix(next.text, told(last)) ? { doubt: next } : {}) };
 }
 
 /** The words of his ask that name the thing: "the plumber quote" of "erase the plumber quote for good". */
