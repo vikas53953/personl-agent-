@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AgentBrain, renderForAgent } from '../../src/agent/agent-brain.js';
-import { agentPrompt, chatStyle, STYLE_D } from '../../src/agent/agent-prompt.js';
+import { agentPrompt, CALLBACK_FROM, CALLBACK_TO, chatStyle, STYLE_D } from '../../src/agent/agent-prompt.js';
 import { CHATS } from '../golden/chats.js';
 import { leadReaction, leadSettled, withoutNotes } from '../../src/feel.js';
 
@@ -22,7 +22,7 @@ test('ST-2 with the style its lines stand after his own persona and before the w
   assert.equal(p.indexOf(STYLE_D, at + 1), -1);
   assert.ok(at > p.indexOf('Push back'));
   assert.ok(at < p.indexOf('What you can do'));
-  assert.equal(p.replace(`\n\n${STYLE_D}`, ''), agentPrompt(true, true));
+  assert.equal(p.replace(`\n\n${STYLE_D}`, '').replace(CALLBACK_TO, CALLBACK_FROM), agentPrompt(true, true));
 });
 
 test('ST-3 style D is on unless the settings say 0', () => {
@@ -107,7 +107,7 @@ test('ST-9 the way back: with AGENT_STYLE=0 the bot has the prompt without the s
     const [on, onStyle] = promptOf(undefined);
     const [off, offStyle] = promptOf('0');
     assert.equal(off, agentPrompt(true, true));
-    assert.equal(on.replace(`\n\n${STYLE_D}`, ''), off);
+    assert.equal(on.replace(`\n\n${STYLE_D}`, '').replace(CALLBACK_TO, CALLBACK_FROM), off);
     assert.notEqual(on, off);
     const his = [{ role: 'user' as const, text: 'can you tell me what the plan is for this week?' }];
     assert.equal(renderForAgent(his, undefined, false, offStyle), renderForAgent(his));
@@ -123,4 +123,12 @@ test('ST-10 the style says how far a jab may go: no vulgar phrase and no stand-i
   assert.match(line, /read out in front of his mother/);
   assert.match(line, /nothing that stands in for a vulgar phrase/);
   assert.match(line, /also when he uses them/);
+});
+
+test('ST-11 his line on callbacks is limited to talk about something with the style on, and stands as he gave it without', () => {
+  const on = agentPrompt(true, true, 'd');
+  const off = agentPrompt(true, true);
+  assert.ok(on.includes(CALLBACK_TO));
+  assert.ok(off.includes(CALLBACK_FROM) && !off.includes('in small talk you leave it alone'));
+  assert.ok(CALLBACK_TO.startsWith(CALLBACK_FROM.slice(0, -1)));
 });
