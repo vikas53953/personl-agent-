@@ -61,6 +61,8 @@ Ten chats per way on 135a476. The checker, without knowing which was which: `app
 - the brain says with each reminder call what else the message asks (`rest`), and is told that a reminder alone is one line;
 - when it says "nothing else" and the run did nothing else, the app sends its words as one message, on two lines for two changes. No word is dropped or read. A long answer, a list or a link stays as it is.
 
+The way `app` left the code after that (its tests with it). What stands above about it is the record of what was compared.
+
 ## Choices taken (all can be undone)
 - A time on the hour is written "9 am", not "9:00 am".
 - After a move only the new time is told.

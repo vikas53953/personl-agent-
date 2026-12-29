@@ -73,8 +73,8 @@ export interface Feel {
    */
   lead?: boolean;
   /**
-   * M12 (26 Dec 2026): who tells him about a reminder that was set, moved or cancelled, with `poke`. 'app': one ready line of the
-   * app's (src/reminder-says.ts), sent when the change is stored. 'brain': the brain's words alone, never read or added to.
+   * M12 (26 Dec 2026): who tells him about a reminder that was set, moved or cancelled, with `poke`. 'brain': the brain's words
+   * alone, never read or added to. (The other way, a ready line of the app's, lost on 29 Dec and is gone.)
    * Absent: as before, the brain's words and a line of the app's where they seem to leave the time out.
    */
   reminderVoice?: ReminderVoice;
@@ -82,9 +82,9 @@ export interface Feel {
   plainList?: boolean;
 }
 
-export type ReminderVoice = 'app' | 'brain';
+export type ReminderVoice = 'brain';
 /** AGENT_REMINDER_VOICE. Anything else: as before M12. */
-export const reminderVoice = (raw: string | undefined): ReminderVoice | undefined => (raw?.trim() === 'app' || raw?.trim() === 'brain' ? (raw.trim() as ReminderVoice) : undefined);
+export const reminderVoice = (raw: string | undefined): ReminderVoice | undefined => (raw?.trim() === 'brain' ? 'brain' : undefined);
 
 /** AGENT_PLAIN_LIST: on by itself since 29 Dec 2026 (right in every real ask, about 2 s); 0 gives the list back to the brain. */
 export const plainList = (raw: string | undefined): boolean => raw?.trim() !== '0';

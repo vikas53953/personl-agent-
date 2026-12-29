@@ -194,7 +194,6 @@ const DOT_TO = 'alone on its line, before anything else you write or do. It is t
 const VOICE_FROM =
   'A reminder you set: the tool\'s answer gives you the time it is stored for, and your own few words carry that time, the way a friend texts back "done, 10am". The app adds a short line of its own only where your words leave the time out, or for another day, a repeating one or several at once.';
 const VOICE_TO: Record<ReminderVoice, string> = {
-  app: 'A reminder set, moved or cancelled: the app texts him that itself, in one line in his language with the day and time, the moment it is done. So you never say it in any form, not even "done". You answer what else is in his message; when there is nothing else, your reply has no words.',
   brain:
     'A reminder you set, move or cancel: the tool\'s answer gives you the day and time it is stored for, and only your own words tell him, so nothing is added to them. Say that day and time once, in a few words, the way a friend texts back "done, 10am": the day when it is not today, how often when it repeats, each one when there are several. Moved: only the new time. Cancelled: that it is gone. When his message asks nothing else, that is your whole reply: one line, or one for each of two changes, and no joke in a line after it.',
 };

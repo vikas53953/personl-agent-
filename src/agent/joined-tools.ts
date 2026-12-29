@@ -18,9 +18,7 @@ export function joinedFrom(raw: string | undefined): Joined[] {
 /** The two reminder tools as one. Its fields are those of set_reminder and cancel_reminder, so a word changed there changes here. */
 function reminder(set: HandTool, cancel: HandTool, voice: ReminderVoice | undefined, poke: boolean): HandTool {
   const told =
-    voice === 'app'
-      ? 'The app itself tells him what was set, moved or cancelled, in one line in his language. So never say it yourself.'
-      : voice === 'brain'
+    voice === 'brain'
         ? 'Nothing but your own words tells him, once and in a few words: for set and move the day and time the answer gives ("done, 10am"), for cancel that it is gone.'
         : poke
           ? 'For set and move the answer gives you the time it is stored for: tell him in a few words of your own that carry that time, the way a friend texts back "done, 10am". For cancel, say in a few words that it is gone.'
