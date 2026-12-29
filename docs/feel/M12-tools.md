@@ -1,6 +1,6 @@
 # M12: the tools, reshaped (step 4)
 
-Built so far: the first group, `reminder`, on by itself in the build after 69ae413 (AGENT_JOINED_TOOLS=0 = the two old tools); the second, `price_alert`, off until its real test. The other groups are a plan.
+Built so far: the first group, `reminder`, on by itself in the build after 69ae413 (AGENT_JOINED_TOOLS=0 = the two old tools); the second, `price_alert`, on by itself in the build after 3aaf9df (AGENT_JOINED_TOOLS=reminder = without it). The other groups are a plan.
 
 Source: Anthropic, "Writing tools for agents" and the tool definition page. "Consolidate related operations into fewer tools",
 with an `action`; names that say what they are for; answers that hold only what the model needs next.
@@ -59,7 +59,8 @@ that does worse on any chat goes back.
   alert does not change: a set comes from his own typed line, never from what the run passed in; a cancel needs his own words and a number
   of the list the run was shown. Nothing new can be done with it (no "move": he changes a level by asking for the new one, as today).
 - Why this one next: the smallest group with a check on each action, on in live, and its two names use a word ("trap") he never uses.
-- On by itself only after its real test; until then behind AGENT_JOINED_TOOLS=reminder,price_alert. Unset stays the reminder alone.
+- On by itself since its real test (29 Dec, seven chats off and on: the same alerts stood each time). AGENT_JOINED_TOOLS=reminder goes back to the two old tools.
+- Later: an action `move`. Today a changed level is a cancel and then a set: 14 to 34 s with no alert, and none left if the set fails.
 - Goal: he sets and drops price alerts as before, and the brain has one name less to choose from.
 - Bars: (1) every bar a chat meets with the group off it meets with it on; (2) the armed list holds exactly what he asked for, read from the
   store; (3) one line of confirmation, with the name and the level; (4) no "action is one of", "no such number" or "Nothing was armed by
