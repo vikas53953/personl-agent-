@@ -108,7 +108,7 @@ const NOT_ALL_GONE = 'Maybe not all of it is gone.';
 /** The same when the next line of his may belong to it. */
 const ONE_LINE_STAYS = 'What you named is erased for good.';
 /** The tools whose "done" is about something kept: a reminder, a note, an alert, the brief, a skill. */
-const KEEPS = /^(reminder$|set_|cancel_|save_|stop_watch$|watch$|remember$|forget|bring_back$|erase$|follow_up$|work_note$)/;
+export const KEEPS = /^(reminder$|price_alert$|set_|cancel_|save_|stop_watch$|watch$|remember$|forget|bring_back$|erase$|follow_up$|work_note$)/;
 /** How long such an answer waits for the disk, counted from when the file began to be held. */
 const KEPT_MS = 20_000;
 const NOT_SAVED_NOTE = "(His PC is slow to save this: it is done, but not on disk yet. Tell him in a few words that it is noted, and to check it if the PC restarts in the next few minutes.)";
