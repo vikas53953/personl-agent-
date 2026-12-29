@@ -1,6 +1,6 @@
 # M12: the tools, reshaped (step 4)
 
-Built so far: `reminder` (live since 29 Dec), `price_alert` (cleared 29 Dec, on by itself in the next release), `memory` (written 29 Dec, off until its real test). AGENT_JOINED_TOOLS names the groups that are on; 0 = none. The other groups are a plan.
+Built so far: `reminder` (live since 29 Dec), `price_alert` (cleared 29 Dec, on by itself in the next release), `memory` (passed 30 Dec, on by itself after that; AGENT_JOINED_TOOLS=reminder,price_alert = without it). AGENT_JOINED_TOOLS names the groups that are on; 0 = none. The other groups are a plan.
 
 Source: Anthropic, "Writing tools for agents" and the tool definition page. "Consolidate related operations into fewer tools",
 with an `action`; names that say what they are for; answers that hold only what the model needs next.
@@ -90,6 +90,9 @@ that does worse on any chat goes back.
 - Unit tests first: the offered list off, on and by default; keep, forget (by number and by his words), a correction and bring back end as with the three tools (same store,
   same answer); a wrong action changes nothing; a forward and words that do not ask change nothing; no text to the brain names a tool that is not
   offered; KEEPS and the early look at his own words (OWN_WORDS_TOOLS) treat the new name as the old ones.
+- Played 30 Dec, 18 plays: the same notes stood at the end, off and on, but for the momo rating of chat 66. Its count varies by itself (off 1 of 3, on 3 of 3): the
+  own-words check decides it and is shown neither the switch nor a tool name.
+- Later, apart from the tool: that check missed a remark in passing in 2 of 6 plays. Recall still found his line.
 - Golden chats, off and on, each once: 62 (forget, bring back, erase), 64 (a forward changes nothing), 66 (a correction seconds later), 121 (kept over a
   restart, listed, forgotten), 126 (keep, forget, correct, beside reminders), 177 (forget, ask again, bring back), 258 (notes of a kind: the right one goes; a remark in passing; a PIN).
 - From the checker, 29 Dec: the number of notes at the end is the same off and on, chat by chat; what he says in passing is kept once, silently, and recalled; a

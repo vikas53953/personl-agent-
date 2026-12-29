@@ -63,8 +63,9 @@ async function setup(joined: readonly Joined[]) {
 }
 const REM = (fact: string): string => `[[REMEMBER ${JSON.stringify({ fact })}]]`;
 
-test('MEM-1: memory is off by itself; asked for, it stands in place of the three, and erase stays a tool of its own', () => {
-  assert.deepEqual(joinedFrom(undefined), OFF);
+test('MEM-1: memory is on by itself and can be left out; it stands in place of the three, and erase stays a tool of its own', () => {
+  assert.deepEqual(joinedFrom(undefined), ON);
+  assert.deepEqual(joinedFrom('reminder,price_alert'), OFF);
   assert.deepEqual(joinedFrom('reminder,price_alert,memory'), ON);
   const was = handTools(['👍'], { ...O, joined: OFF });
   const now = handTools(['👍'], { ...O, joined: ON });
