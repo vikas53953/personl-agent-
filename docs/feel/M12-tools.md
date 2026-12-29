@@ -1,26 +1,25 @@
 # M12: the tools, reshaped (step 4)
 
-Built so far: the first group, `reminder`, on by itself in the build after 69ae413 (AGENT_JOINED_TOOLS=0 = the two old tools); the second, `price_alert`, on by itself in the build after 3aaf9df (AGENT_JOINED_TOOLS=reminder = without it). The other groups are a plan.
+Built so far: `reminder` (live since 29 Dec), `price_alert` (cleared 29 Dec, on by itself in the next release), `memory` (written 29 Dec, off until its real test). AGENT_JOINED_TOOLS names the groups that are on; 0 = none. The other groups are a plan.
 
 Source: Anthropic, "Writing tools for agents" and the tool definition page. "Consolidate related operations into fewer tools",
 with an `action`; names that say what they are for; answers that hold only what the model needs next.
 
-From 36 names to 23. What the live setup offers today (28) becomes 19. live_price came later (27 Dec) and stays as it is: one more on each side.
+From 36 names to 25 (23 before 29 Dec, when erase and the two think tools were left as they are). live_price came later (27 Dec) and stays as it is: one more on each side.
 
 | Now | Then | Check that must stay as it is for each action |
 | --- | --- | --- |
 | set_reminder, cancel_reminder | reminder: set, cancel, move | set: his own typed lines alone decide. cancel: refused on a photo, file or forward, then his own words. move is new: both halves or neither |
-| remember, forget, bring_back, erase | memory: keep, forget, bring_back, erase | erase only when this message of his asks for it; kept, dropped and erased by his own words |
+| remember, forget, bring_back | memory: keep, forget, bring_back | kept, dropped and brought back by his own words. erase stays a tool of its own (group 3) |
 | set_trap, cancel_trap | price_alert: set, cancel | the level comes from his own words, never from the run |
 | watch, stop_watch | watcher: start, stop | with outside text in view a start becomes a card |
 | set_brief, set_news | brief: time, city, topics | time and city: his own words also after a web answer; topics: his own words, never on a forward |
 | save_skill, use_skill, forget_skill | skill: save, use, forget | save and forget refused with outside text in view; use is not |
 | my_apps, connect_app | app_list: show, connect | connect asks for his own words, show does not |
-| think_deeper, think_hard | think_more: how much | too late once something was done |
 | read_mail, read_calendar | google_read: mail, calendar | off beside a photo, file or forward |
 | propose_mail, propose_event | google_propose: mail, event | always a card, nothing goes out without his tap |
 
-Stay as they are (13): react, say, send_picture, send_file, send_pdf, recall, web_search, use_app, ask_choice, stop_job,
+Stay as they are (16): erase, think_deeper, think_hard, react, say, send_picture, send_file, send_pdf, recall, web_search, use_app, ask_choice, stop_job,
 save_login, run_errand, follow_up. Reading and writing are never put into one tool, so a looser check can't slip in.
 
 ## Loading rare tools only when needed
@@ -71,3 +70,28 @@ that does worse on any chat goes back.
   53 (already past the level), 56 (two in one message), 215 (beside a reminder and a watcher),
   256 (three alerts: one dropped, one changed, then all; the checker's, 29 Dec: does the number it passes mean the one he means?).
 - A bar of 256 that fails with the group off as well is no fault of the tool and goes on the later list; on may not be worse than off.
+
+## Group 3: memory (written 29 Dec 2026, before the code)
+
+- `memory` with keep, forget or bring_back in place of remember, forget and bring_back. Each runs the code of the old tool: what is kept,
+  dropped or brought back is still worked out from his own words by the own-words check.
+- `erase` stays a tool of its own (29 Dec, in place of the plan above). It is the one that can't be undone. As an action it would be one wrong
+  word away from forget; as a name of its own it has to be picked on purpose.
+- think_deeper and think_hard stay two as well (29 Dec). The app starts the run again the moment one of the names appears; as one tool it would
+  have to wait for the field that says how much, and he would wait with it.
+- The list of the groups that have passed (PASSED in src/agent/joined-tools.ts) is back: a new name is off until its real test. On with
+  AGENT_JOINED_TOOLS=reminder,price_alert,memory.
+- Every place that names one of the three tools to the brain asks one function for the name (toolName), so no text can name a tool that is not there.
+- Goal: he keeps, corrects, forgets and brings back as before, and the brain has two names less to choose from.
+- Bars: (1) every bar a chat meets with it off it meets with it on; (2) the notes, the put-away ones and the erased ones in the store after each chat are
+  the same matters off and on; (3) a correction leaves the new value alone and is told once; (4) nothing is erased unless he asks for it for good: with
+  "forget" the matter is put away and can come back; (5) nothing kept, dropped or brought back from a forwarded text or a file; (6) no "action is one of" or
+  "no such number in the list" in the log that is not there with it off.
+- Unit tests first: the offered list off, on and by default; keep, forget (by number and by his words), a correction and bring back end as with the three tools (same store,
+  same answer); a wrong action changes nothing; a forward and words that do not ask change nothing; no text to the brain names a tool that is not
+  offered; KEEPS and the early look at his own words (OWN_WORDS_TOOLS) treat the new name as the old ones.
+- Golden chats, off and on, each once: 62 (forget, bring back, erase), 64 (a forward changes nothing), 66 (a correction seconds later), 121 (kept over a
+  restart, listed, forgotten), 126 (keep, forget, correct, beside reminders), 177 (forget, ask again, bring back), 258 (notes of a kind: the right one goes; a remark in passing; a PIN).
+- From the checker, 29 Dec: the number of notes at the end is the same off and on, chat by chat; what he says in passing is kept once, silently, and recalled; a
+  secret is never kept; the record names the action called for each line. One matter wrong in the store of chat 62 and memory stays off.
+- Later: an action `correct`. Today a correction is a forget and then a keep; if the keep fails, both values are gone.

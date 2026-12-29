@@ -5,12 +5,31 @@ import type { HandTool } from './hands-tools.js';
  * for agents" advises. One group per build, on by itself once its golden chats did no worse than before (reminder and price_alert: 29 Dec 2026). AGENT_JOINED_TOOLS=0 is the way back.
  * Only what the brain is offered changes here: the checks of each action are those of the tool it replaces (src/hands/tools).
  */
-export const JOINED = ['reminder', 'price_alert'] as const;
+export const JOINED = ['reminder', 'price_alert', 'memory'] as const;
 export type Joined = (typeof JOINED)[number];
+/** Joined with nothing set: the groups whose golden chats have passed. A new one is off until then. */
+const PASSED: readonly Joined[] = ['reminder', 'price_alert'];
 
-/** AGENT_JOINED_TOOLS (and HANDS_JOINED, which the app writes for its tool server): names separated by commas, all of them when unset. An unknown one, as "0", joins nothing. */
+/** Which joined tool, and which action of it, stands for a tool. */
+const NOW: Record<string, [Joined, string]> = {
+  set_reminder: ['reminder', 'set'],
+  cancel_reminder: ['reminder', 'cancel'],
+  set_trap: ['price_alert', 'set'],
+  cancel_trap: ['price_alert', 'cancel'],
+  remember: ['memory', 'keep'],
+  forget: ['memory', 'forget'],
+  bring_back: ['memory', 'bring_back'],
+};
+
+/** What the brain has to call for `tool`, as the tools are offered. Every text that names one of these to it asks here. */
+export function toolName(tool: keyof typeof NOW, joined: readonly Joined[] = []): string {
+  const now = NOW[tool];
+  return now && joined.includes(now[0]) ? `${now[0]} with action ${now[1]}` : tool;
+}
+
+/** AGENT_JOINED_TOOLS (and HANDS_JOINED, which the app writes for its tool server): names separated by commas, those that have passed when unset. An unknown one, as "0", joins nothing. */
 export function joinedFrom(raw: string | undefined): Joined[] {
-  if (raw === undefined || raw.trim() === '') return [...JOINED];
+  if (raw === undefined || raw.trim() === '') return [...PASSED];
   const names = new Set(raw.split(',').map((s) => s.trim().toLowerCase()));
   return JOINED.filter((j) => names.has(j));
 }
@@ -59,6 +78,29 @@ function priceAlert(set: HandTool, cancel: HandTool): HandTool {
   };
 }
 
+/** remember, forget and bring_back as one. erase stays apart: it can't be undone, so it has a name of its own that is picked on purpose. */
+function memory(keep: HandTool, forget: HandTool, back: HandTool): HandTool {
+  const own = 'For a correction ("that is wrong, it is May") call this for the old fact and remember for the new one in the same turn.';
+  if (!forget.description.includes(own)) throw new Error('the tool forget no longer has the words about a correction');
+  const { fact, quiet } = keep.inputSchema.properties;
+  const { n, about } = forget.inputSchema.properties;
+  return {
+    name: 'memory',
+    description: `Keep, forget or bring back one thing about him. keep, with fact: ${keep.description} forget, with n or about: ${forget.description.replace(own, 'A correction ("that is wrong, it is May") is two calls in the same turn: forget the old fact, keep the new one.')} bring_back, with nothing else: ${back.description} Something he wants erased for good is not this tool: erase.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['keep', 'forget', 'bring_back'] },
+        fact: { ...(fact as object), description: 'keep: one short sentence.' },
+        quiet: { ...(quiet as object), description: 'keep: true for something you noticed in passing.' },
+        n: { ...(n as object), description: 'forget: its number in the list in <context>.' },
+        about: { ...(about as object), description: 'forget, only without n: a few of his own words from the line to forget.' },
+      },
+      required: ['action'],
+    },
+  };
+}
+
 /** `one` in the place of the tool `first`, and `second` gone. */
 function inPlace(tools: HandTool[], first: string, second: string, one: (a: HandTool, b: HandTool) => HandTool): HandTool[] {
   const a = tools.find((t) => t.name === first);
@@ -71,5 +113,9 @@ export function joinTools(tools: HandTool[], joined: readonly Joined[], poke: bo
   let now = tools;
   if (joined.includes('reminder')) now = inPlace(now, 'set_reminder', 'cancel_reminder', (a, b) => reminder(a, b, poke));
   if (joined.includes('price_alert')) now = inPlace(now, 'set_trap', 'cancel_trap', priceAlert);
+  if (joined.includes('memory')) {
+    const back = now.find((t) => t.name === 'bring_back');
+    if (back) now = inPlace(now.filter((t) => t !== back), 'remember', 'forget', (a, b) => memory(a, b, back));
+  }
   return now;
 }
