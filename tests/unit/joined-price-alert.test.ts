@@ -1,13 +1,13 @@
 // M12, step 4, group 2 (docs/feel/M12-tools.md): set_trap and cancel_trap as one tool, price_alert. Scripted stand-ins: a pre-check, never the proof.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { App } from '../../src/app.js';
+import { App, KEEPS } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { ALIVE_ON } from '../../src/feel.js';
 import { Traps, type Quote } from '../../src/traps.js';
 import { shownSymbol } from '../../src/price-feed.js';
 import { handTools } from '../../src/agent/hands-tools.js';
-import { joinedFrom, type Joined } from '../../src/agent/joined-tools.js';
+import { JOINED, joinedFrom, type Joined } from '../../src/agent/joined-tools.js';
 import { agentPrompt } from '../../src/agent/agent-prompt.js';
 import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../src/types.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
@@ -52,7 +52,7 @@ async function setup(joined: readonly Joined[]) {
   await app.enqueue(msg(OWNER, code));
   await app.idle();
   return {
-    brain, traps, notes,
+    brain, traps, notes, store,
     armed: () => traps.armed().map((t) => [t.symbol, t.level, t.side, t.line]),
     /** One message of his and the one call the run makes. Back: the tool's answer and what he is sent. */
     async ask(m: InboundMessage, tool: string, args: Record<string, unknown>): Promise<{ answer: string; sent: string[] }> {
@@ -148,4 +148,23 @@ test('PA-5: only his own words arm or drop one: a forward, a photo without words
   assert.match((await s.ask(msg(OWNER, 'nice weather'), 'price_alert', { action: 'cancel', n: 1 })).answer, /^REFUSED: Nothing was changed/);
   assert.match((await s.ask(msg(OWNER, 'drop number 4'), 'price_alert', { action: 'cancel', n: 4 })).answer, /^REFUSED: There is no such number/);
   assert.equal(s.armed().length, 1);
+});
+
+test('PA-6: "done" waits for the disk with every joined tool as with the tools it stands for, and he is told when it is late', async () => {
+  const o = { poke: true, lead: true, jigri: true, apps: 'only' as const, skills: true };
+  const names = (joined: readonly Joined[]): string[] => handTools(['👍'], { ...o, joined }).map((t) => t.name);
+  for (const j of JOINED) {
+    const [was, now] = [names([]), names([j])];
+    assert.equal(KEEPS.test(j), was.filter((n) => !now.includes(n)).some((n) => KEEPS.test(n)), j);
+  }
+  for (const on of [true, false]) {
+    const s = await setup(on ? BOTH : ['reminder']);
+    s.store.savedSoon = async () => false;
+    s.brain.trap = ALERT;
+    const set = await s.ask(msg(OWNER, 'nifty 24000 tode to batana'), on ? 'price_alert' : 'set_trap', { ...(on ? { action: 'set' } : {}), what: 'NIFTY', level: 24000 });
+    assert.match(set.answer, /^Armed[\s\S]*slow to save this/, `set, ${on}`);
+    s.brain.trap = 'NO';
+    const cancel = await s.ask(msg(OWNER, 'drop that nifty alert'), on ? 'price_alert' : 'cancel_trap', { ...(on ? { action: 'cancel' } : {}), n: 1 });
+    assert.match(cancel.answer, /^Gone[\s\S]*slow to save this/, `cancel, ${on}`);
+  }
 });
