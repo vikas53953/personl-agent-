@@ -1,10 +1,16 @@
 import { ToolRefused } from '../../agent/hands-host.js';
 import { NOTE_MAX } from '../../reminders.js';
+import { restOf } from '../../reminder-says.js';
 import { formatWhen } from '../../time.js';
 import type { Tool, ToolRun } from '../tool-run.js';
 import type { Store } from '../../store.js';
 
 type Reminder = NonNullable<ReturnType<Store['getJob']>>;
+
+/** What else his message asks, as the brain says with each call. A call that leaves it out counts as something, so nothing is put together then. */
+export function besideIt({ state }: ToolRun, a: Record<string, unknown>): void {
+  state.beside = (state.beside ?? '') + (typeof a.rest === 'string' ? restOf(a.rest) : '?');
+}
 
 /** The reminder he means, once his own words asked for it to go (`move`: or to get another time). Nothing is changed yet; anything else is refused. */
 export async function hisToDrop({ jigri, hisWords, shownJobs, afterOutside, ownAsks }: ToolRun, a: Record<string, unknown>, move = false): Promise<Reminder> {
@@ -45,6 +51,7 @@ export function dropIt({ jigri, state, own, cancelledOne }: ToolRun, job: Remind
 /** The tool cancel_reminder, and the action cancel of the tool reminder. */
 export const cancelReminderTool: Tool = async (run, a) => {
   const { jigri, news, tellNews, afterNews } = run;
+  besideIt(run, a);
   const job = await hisToDrop(run, a);
   const { words, line } = dropIt(run, job);
   if (news) {

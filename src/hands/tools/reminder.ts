@@ -3,7 +3,7 @@ import { extractReminders, sameDue, sameErrand } from '../../reminders.js';
 import { storedSays } from '../../reminder-says.js';
 import { formatWhen } from '../../time.js';
 import type { Tool } from '../tool-run.js';
-import { cancelReminderTool, dropIt, hisToDrop } from './cancel-reminder.js';
+import { besideIt, cancelReminderTool, dropIt, hisToDrop } from './cancel-reminder.js';
 import { setReminderTool } from './set-reminder.js';
 
 /** "just tomorrow", "once", "ek baar": one day of a repeating reminder is meant, not all of them. */
@@ -21,6 +21,7 @@ const move: Tool = async (run, a) => {
   const old = await hisToDrop(run, a, true);
   if (old.repeat !== 'none' && ONE_DAY.test(ownerText)) throw new ToolRefused('Nothing was changed: that reminder repeats and he speaks of one day only, while a move changes every day. Ask him in a few words: move it for good, or keep it and set one extra for that day.');
   news?.heard(a.lang, a.rest);
+  besideIt(run, a);
   const json = { at: a.at, ...span, repeat: old.repeat, text: old.outside ? 'the reminder he moved' : old.text, urgent: old.urgent };
   state.moving = true;
   let said: string;

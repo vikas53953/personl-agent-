@@ -5,7 +5,7 @@ import type { Fact, Repeat, Store, Watcher } from './store.js';
 import { Gate } from './gate.js';
 import { SEEN, TYPING_EVERY_MS, leadReaction, leadSettled, strayLead, askAgain, wordsOf, asksForWords, tuckEmoji, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
-import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, unblock } from './bubbles.js';
+import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, oneLine, oneMessage, unblock } from './bubbles.js';
 import { BURST_MAX, Burst, plainTyped } from './burst.js';
 import { StatusLine, type StepOptions } from './status-line.js';
 import { looksLikeStop, saysStopped, saysWatchOff, stopSays, withoutStillGoing } from './stop-says.js';
@@ -3339,6 +3339,10 @@ export class App implements JigriParts {
     const tailShown = tail.filter((l) => !LOOKED_UP.test(l));
     // 25 Dec (real run): a watcher was confirmed in three messages: "done", a remark, the app's line. His own few words go as one.
     if (tailShown.length > 0 && tailShown.every((l) => l.startsWith('Watching: '))) text = oneLine(text);
+    // M12, way "brain" (B4): reminders and nothing else asked, so what it says of them is one message.
+    const onlyReminders = own.lines.length > 0 && own.lines.every((l) => l.startsWith('Reminder set') || l.startsWith('Cancelled: '));
+    if (this.feel.reminderVoice === 'brain' && state.beside === '' && onlyReminders && !state.lookedUp && state.delivered === 0 && !state.asked && cards.length + watchCards.length + errandCards.length === 0 && !state.write)
+      text = oneMessage(text, own.lines.length - state.movedTo.size);
     if (state.webText !== undefined) {
       // A web answer: the app, not the model, decides which links are shown (src/links.ts).
       // From every search of the run, the pages of the facts the answer uses.
@@ -4679,13 +4683,6 @@ export function saysBriefTime(reply: string, line: string): boolean {
   if (Number(h) <= 12) return false;
   const twelve = Number(h) - 12;
   return new RegExp(`(?<![\\d:.])0?${twelve}${m[2] === '00' ? '(?:[:.]00)?' : `[:.]${m[2]}`}\\s*(?:pm\\b|p\\.m\\.|baje|बजे|o'clock)`, 'i').test(reply);
-}
-
-/** Two or three short chat lines as one ("done." + "slow one, that" is one message). Longer text, a block, a list or a link stays as it is. */
-export function oneLine(reply: string): string {
-  const rows = reply.split('\n').map((l) => l.trim()).filter(Boolean);
-  if (rows.length < 2 || rows.length > 3 || reply.length > 200 || /<\/?block>|https?:\/\/|```/i.test(reply) || rows.some((l) => /^([-*•]|\d{1,2}[.)])\s/.test(l))) return reply;
-  return rows.map((l, i) => (i < rows.length - 1 && /[\p{L}\p{N})]$/u.test(l) ? `${l}.` : l)).join(' ');
 }
 
 /** The first of them, for a caller that wants one. */

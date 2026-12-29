@@ -216,6 +216,37 @@ test('brain: its words are the only teller, whatever they say, and the tool give
   }
 });
 
+test('brain: B4, a change with nothing else asked is one message; two changes are one message of two lines', async () => {
+  const s = await setup({ reminderVoice: 'brain' });
+  s.store.addJob(ist('2026-12-26T19:00'), 'none', 'go to the gym', false);
+  const set = async (call: ToolCall, rest: unknown): Promise<string> => call('set_reminder', { at: '2026-12-26T23:00', text: 'leave for the airport', ...(rest === undefined ? {} : { rest }) });
+  const ask = (rest: unknown, words: string) => s.ask('my flight lands at 11:40 pm, remind me at 11 pm to leave for the airport', remind('2026-12-26T23:00', 'leave for the airport'), async (call) => (await set(call, rest), words));
+  assert.deepEqual(await ask('', "done, 11pm tonight\n40 minutes is tight if it's far"), ["done, 11pm tonight. 40 minutes is tight if it's far"]);
+  assert.deepEqual(await ask('nothing', 'हो गया, रात 11 बजे याद दिला दूँगा\nभूलना मत'), ['हो गया, रात 11 बजे याद दिला दूँगा. भूलना मत']);
+  // Something else was asked, or it did not say: every line stays the message it was.
+  assert.equal((await ask('tcp or udp for dns', 'done, 11pm tonight\nboth, udp first')).length, 2);
+  assert.equal((await ask(undefined, 'done, 11pm tonight\nboth, udp first')).length, 2);
+  const both = await s.ask('cancel the gym one and remind me at 8 pm to call mom', `${remind('2026-12-26T20:00', 'call mom')}\nCANCEL 1`, async (call) => {
+    await call('cancel_reminder', { n: 1, rest: '' });
+    await call('set_reminder', { at: '2026-12-26T20:00', text: 'call mom', rest: '' });
+    return "the gym one is gone\nmom's at 8pm";
+  });
+  assert.deepEqual(both, ["the gym one is gone\nmom's at 8pm"]);
+  assert.match(s.store.recentMessages(1)[0]!.text, /the gym one is gone\nmom's at 8pm\nCancelled: go to the gym\nReminder set/, 'the chat the model reads keeps the lines, with no tag');
+});
+
+test('brain: B4 is not used beside a look-up, a list, a long answer or a question with buttons', async () => {
+  const s = await setup({ reminderVoice: 'brain' });
+  const run = (words: string, more?: Step) => s.ask('remind me at 9 pm to stretch', remind('2026-12-26T21:00', 'stretch'), async (call) => {
+    await call('set_reminder', { at: '2026-12-26T21:00', text: 'stretch', rest: '' });
+    if (more) await more(call);
+    return words;
+  });
+  assert.equal((await run(`done, 9pm\n${'dns uses udp and tcp. '.repeat(10)}`)).length, 2);
+  assert.match((await run('done, 9pm\n1. one\n2. two')).join('|'), /done, 9pm\|/);
+  assert.ok((await run("done, 9pm\nrepo's at 6.00%", (call) => call('web_search', { queries: ['repo'] }))).length >= 2);
+});
+
 test('brain: with no words from it the app says it in one line', async () => {
   const s = await setup({ reminderVoice: 'brain' });
   const out = await s.ask('kal 9 baje bank ko call karna yaad dilana', remind('2026-12-27T09:00', 'bank ko call karna'), async (call) => {
@@ -296,7 +327,9 @@ test('the prompt and the tools change with the way, and not at all without one',
   for (const name of ['set_reminder', 'cancel_reminder']) {
     assert.deepEqual(tool(name), handTools(['👍'], { poke: true }).find((t) => t.name === name));
     assert.deepEqual((tool(name, 'app').inputSchema as { required: string[] }).required.slice(-2), ['lang', 'rest']);
-    assert.ok(!('rest' in (tool(name, 'brain').inputSchema as { properties: object }).properties));
+    // 29 Dec, B4: this way needs to know if anything else was asked; the language is its own matter.
+    assert.deepEqual((tool(name, 'brain').inputSchema as { required: string[] }).required.slice(-1), ['rest']);
+    assert.ok(!('lang' in (tool(name, 'brain').inputSchema as { properties: object }).properties));
   }
 });
 

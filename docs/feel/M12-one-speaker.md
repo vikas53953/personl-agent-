@@ -56,6 +56,11 @@ Three open source agents, read in code:
 - OpenClaw, Hermes Agent, OpenPoke: the tool returns the saved time and the model tells the user. That is way `brain`.
 - OpenClaw does read the reply for one thing (`agent-runner-reminder-guard.ts`): when the model says a reminder is set and none was, it adds a note. It never judges how a time was worded.
 
+## Picked, 29 Dec
+Ten chats per way on 135a476. The checker, without knowing which was which: `app` is out (Punjabi answered in English and Hindi, and its cancel line reads like a task still to do), `brain` wins. `brain` missed B4 in four chats, so before its extra rounds (point c.):
+- the brain says with each reminder call what else the message asks (`rest`), and is told that a reminder alone is one line;
+- when it says "nothing else" and the run did nothing else, the app sends its words as one message, on two lines for two changes. No word is dropped or read. A long answer, a list or a link stays as it is.
+
 ## Choices taken (all can be undone)
 - A time on the hour is written "9 am", not "9:00 am".
 - After a move only the new time is told.

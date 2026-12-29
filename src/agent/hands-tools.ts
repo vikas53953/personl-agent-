@@ -88,15 +88,13 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
   const apps: boolean | 'only' = typeof how === 'object' ? (how.apps ?? false) : false;
   const skills = typeof how === 'object' && how.skills === true;
   const voice = poke && typeof how === 'object' ? how.reminderVoice : undefined;
-  /** M12, way "app": what the app needs from the brain to tell him itself. */
+  /** M12: what the app needs from the brain: all of it to tell him itself (way "app"), `rest` to send its words as one message (way "brain"). */
+  const rest = str('What else his message asks or says that needs words from you, beside its reminders, in a few words. Empty when there is nothing else.');
   const forTheApp: Record<string, unknown> =
     voice === 'app'
-      ? {
-          lang: { type: 'string', enum: ['english', 'hinglish', 'punjabi'], description: 'The language of his message ("hinglish" for Hindi too). The app tells him in it.' },
-          rest: str('What else his message asks or says that needs words from you, beside its reminders, in a few words. Empty when there is nothing else.'),
-        }
-      : {};
-  const alsoNeeds = voice === 'app' ? ['lang', 'rest'] : [];
+      ? { lang: { type: 'string', enum: ['english', 'hinglish', 'punjabi'], description: 'The language of his message ("hinglish" for Hindi too). The app tells him in it.' }, rest }
+      : voice === 'brain' ? { rest } : {};
+  const alsoNeeds = Object.keys(forTheApp);
   const all: HandTool[] = [
     {
       name: 'react',

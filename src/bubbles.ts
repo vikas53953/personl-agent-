@@ -125,3 +125,16 @@ export function bubbles(text: string, app: string[] = [], max: number = MAX_BUBB
   if (tail) out.push(tail);
   return out.filter(Boolean);
 }
+
+/** Two or three short chat lines as one ("done." + "slow one, that" is one message). Longer text, a block, a list or a link stays as it is. */
+export function oneLine(reply: string): string {
+  const rows = reply.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (rows.length < 2 || rows.length > 3 || reply.length > 200 || /<\/?block>|https?:\/\/|```/i.test(reply) || rows.some((l) => /^([-*•]|\d{1,2}[.)])\s/.test(l))) return reply;
+  return rows.map((l, i) => (i < rows.length - 1 && /[\p{L}\p{M}\p{N})]$/u.test(l) ? `${l}.` : l)).join(' ');
+}
+
+/** Short lines about `changes` reminders as one message: two lines for two changes, else one line (docs/feel/M12-one-speaker.md, B4). */
+export function oneMessage(reply: string, changes: number): string {
+  const one = oneLine(reply);
+  return one !== reply && changes > 1 && reply.trim().split(/\n+/).length === 2 ? `<block>${reply.trim()}</block>` : one;
+}
