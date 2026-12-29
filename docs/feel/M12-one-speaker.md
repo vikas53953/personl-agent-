@@ -63,6 +63,8 @@ Ten chats per way on 135a476. The checker, without knowing which was which: `app
 
 The way `app` left the code after that (its tests with it). What stands above about it is the record of what was compared.
 
+The old rule left too (built 29 Dec; goes live only when the extra rounds of point c. are right): `tellsReminder` and everything in `src/time.ts` that read clock times and days out of the brain's sentence. `AGENT_REMINDER_VOICE` is gone. What that costs: when the brain tells a wrong time, the app no longer notices. In the ten real chats of 29 Dec in this way it never did. The joined tool `reminder` is on by itself; `AGENT_JOINED_TOOLS=0` offers the two old ones.
+
 ## Choices taken (all can be undone)
 - A time on the hour is written "9 am", not "9:00 am".
 - After a move only the new time is told.
