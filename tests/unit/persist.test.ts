@@ -1833,7 +1833,8 @@ test('P-22 (D4): two quick lines read as one after the first run was taken back,
 
 test('P-22b (D4): killed while the taken-back line still waited for the next one: neither line is lost', async () => {
   const path = dbFile();
-  const a = await boot(path, { ...LIVE, burstMs: 30 });
+  // Long enough that the run left hanging does not go on by itself in this same process, as a killed one cannot.
+  const a = await boot(path, { ...LIVE, burstMs: 1500 });
   a.hands.steps.push(async () => NEVER);
   void a.app.enqueue(say('plan my weekend'));
   await until(() => a.hands.runs.length === 1, 'the first run');
