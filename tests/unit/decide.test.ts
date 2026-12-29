@@ -9,6 +9,7 @@ import { SOMETHING_ELSE } from '../../src/choices.js';
 import { shownSymbol } from '../../src/price-feed.js';
 import { Traps, type Quote } from '../../src/traps.js';
 import { Friend } from '../../src/followups.js';
+import { VOICE_PREFIX } from '../../src/voice/voice.js';
 import { TOOLS } from '../../src/hands/tools/index.js';
 import type { Tool, ToolRun } from '../../src/hands/tool-run.js';
 import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../src/types.js';
@@ -55,14 +56,14 @@ async function setup(earlyCheck = false, withTraps = false) {
   return {
     app, store, brain, channel,
     /** One message of his; `use` is what a tool does in the run it starts. Gives what it returned, or REFUSED and the words. */
-    async turn(m: Partial<InboundMessage>, says: Says, use: (run: ToolRun) => Promise<unknown>): Promise<{ out: unknown; asked: number }> {
+    async turn(m: Partial<InboundMessage>, says: Says, use: (run: ToolRun) => Promise<unknown>, reply = 'theek hai'): Promise<{ out: unknown; asked: number }> {
       brain.says = says;
       brain.seen.length = 0;
       let out: unknown = 'NOT RUN';
       step = async (run) => {
         // Kept to what this change asks: the check beside the answer, when it is on, is counted too.
         out = await use(run).catch((e: Error) => `REFUSED ${e.message}`);
-        return 'theek hai';
+        return reply;
       };
       await app.enqueue({ ...msg(OWNER, m.text ?? ''), ...m, messageId: String(++id) });
       await app.idle();
@@ -379,4 +380,80 @@ test('DEC-17: cancel_reminder: only a number of the list this run was shown, whi
   await o.turn({ text: 'cancel it' }, 'YES', cancel(1));
   assert.doesNotMatch(o.brain.seen[0]!.note, /WORDS FROM A PAGE/);
   assert.equal(o.store.pendingJobs().length, 0);
+});
+
+const ERASE = '[[FORGET {"n":1,"erase":true}]]';
+const ERASE_AWAY = '[[FORGET {"away":1,"erase":true}]]';
+const BACK = '[[FORGET {"away":1,"back":true}]]';
+type Where = 'kept' | 'away' | 'gone';
+/** One note, in use or put away, and one message of his to which the check writes its line whatever he said. Where the note is afterwards. */
+async function noteAfter(m: Partial<InboundMessage>, says: string, o: { away?: true; question?: string; later?: true } = {}): Promise<{ where: Where; asked: number }> {
+  const s = await setup();
+  s.store.addFact('Sister lives in Pune.', NOW, 'my sister lives in pune');
+  // The question stands in the answer to his "forget that", so the app knows what a yes is about; `later`: it comes in another answer.
+  if (o.away && o.question && !o.later) await s.turn({ text: 'forget that' }, '[[FORGET {"n":1}]]', (r) => r.act('FORGET', { n: 1 }), o.question);
+  else {
+    if (o.away) s.store.putAwayFact(s.store.facts()[0]!.id, NOW);
+    if (o.question) await s.turn({ text: 'ok' }, 'NO', async () => 'x', o.question);
+  }
+  const { asked } = await s.turn(m, says, (r) => r.act('FORGET', { n: 1 }));
+  return { where: s.store.facts().length > 0 ? 'kept' : s.store.awayFacts().length > 0 ? 'away' : 'gone', asked };
+}
+
+test('DEC-18: nothing is erased, brought back or put away unless this very message asks for it, whatever the check writes', async () => {
+  const cases: [string, string, true | undefined, Where][] = [
+    // Nothing brought back unless this message asks.
+    ['is every copy gone?', BACK, true, 'away'],
+    ['bring that back', BACK, true, 'kept'],
+    // Nothing erased unless this message asks: put away when he asks to forget, nothing otherwise.
+    ['what a day', ERASE, undefined, 'kept'],
+    ['forget that', ERASE, undefined, 'away'],
+    ['what a day', ERASE_AWAY, true, 'away'],
+    ['erase it for good', ERASE, undefined, 'gone'],
+    ['erase it for good', ERASE_AWAY, true, 'gone'],
+    // He asks for nothing to go, so nothing is put away.
+    ['do not erase it', '[[FORGET {"n":1}]]', undefined, 'kept'],
+    ['is that saved?', '[[FORGET {"n":1}]]', undefined, 'kept'],
+    ['forget that', '[[FORGET {"n":1}]]', undefined, 'away'],
+    // The note only named as forgotten: his words decide.
+    ['erase it for good', '[[FORGET {"n":1}]]', undefined, 'gone'],
+  ];
+  for (const [text, says, away, where] of cases) assert.deepEqual(await noteAfter({ text }, says, away ? { away } : {}), { where, asked: 1 }, `${text} | ${says}`);
+});
+
+test('DEC-19: a bare "yes" means what the question before it offered, and nothing without one; no check is asked for a yes to a question', async () => {
+  const cases: [string, string | undefined, string, true | undefined, Where, number][] = [
+    ['yes', 'done. want it back?', 'NO', true, 'kept', 0],
+    ['yes', 'done. want me to erase it for good?', 'NO', true, 'gone', 0],
+    ['yes', 'want it back, or shall i erase it?', ERASE_AWAY, true, 'away', 1],
+    ['yes', 'tea?', ERASE_AWAY, true, 'away', 1],
+    ['yes', 'tea?', BACK, true, 'away', 1],
+    ['yes', undefined, ERASE_AWAY, true, 'away', 1],
+    ['yes', undefined, BACK, true, 'away', 1],
+    ['yes', undefined, ERASE, undefined, 'kept', 1],
+    ['nah', 'done. want me to erase it for good?', ERASE_AWAY, true, 'away', 1],
+  ];
+  for (const [text, question, says, away, where, asked] of cases)
+    assert.deepEqual(await noteAfter({ text }, says, { ...(away ? { away } : {}), ...(question ? { question } : {}) }), { where, asked }, `${text} | ${question} | ${says}`);
+  // Asked in a later answer, a yes still brings back what he put away last, but an erase is never guessed that way.
+  assert.deepEqual(await noteAfter({ text: 'yes' }, 'NO', { away: true, later: true, question: 'and that thing, want it back?' }), { where: 'kept', asked: 0 });
+  assert.deepEqual(await noteAfter({ text: 'yes' }, ERASE_AWAY, { away: true, later: true, question: 'want me to erase it for good?' }), { where: 'away', asked: 1 });
+  // A forwarded "yes" is not his.
+  assert.deepEqual(await noteAfter({ text: 'yes', forwarded: true }, ERASE_AWAY, { away: true, question: 'done. want me to erase it for good?' }), { where: 'away', asked: 0 });
+});
+
+test('DEC-20: a voice note and a button press: their words count as his; the app\'s own button and a spoken "yes" erase nothing', async () => {
+  const voice = (words: string): Partial<InboundMessage> => ({ text: `${VOICE_PREFIX} ${words}` });
+  const tap = (text: string): Partial<InboundMessage> => ({ text, viaTap: true });
+  const q = 'done. want me to erase it for good?';
+  const cases: [string, Partial<InboundMessage>, string, { away?: true; question?: string }, Where, number][] = [
+    ['voice, his ask', voice('erase it for good'), ERASE, {}, 'gone', 1],
+    ['voice, no ask', voice('what a day'), ERASE, {}, 'kept', 1],
+    ['voice, yes', voice('yes'), ERASE_AWAY, { away: true, question: q }, 'away', 1],
+    ['tap, his ask', tap('erase it for good'), ERASE, {}, 'gone', 1],
+    ['tap, yes to the question', tap('yes'), 'NO', { away: true, question: q }, 'gone', 0],
+    ['tap, yes to nothing', tap('yes'), ERASE_AWAY, { away: true }, 'away', 1],
+    ['tap, Something else', tap(SOMETHING_ELSE), ERASE, {}, 'kept', 1],
+  ];
+  for (const [name, m, says, o, where, asked] of cases) assert.deepEqual(await noteAfter(m, says, o), { where, asked }, name);
 });
