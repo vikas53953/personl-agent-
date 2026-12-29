@@ -14,9 +14,9 @@ test('SPLIT-1: every tool the brain is offered, with everything switched on, has
   assert.deepEqual([...new Set(offered)].filter((n) => !TOOLS.has(n)), []);
 });
 
-test('SPLIT-2: the look-up table still holds the 36 tools of 26 Dec 2026, none lost, with live_price and the joined reminder beside them', () => {
+test('SPLIT-2: the look-up table still holds the 36 tools of 26 Dec 2026, none lost, with live_price and the joined reminder and price_alert beside them', () => {
   assert.deepEqual([...TOOLS.keys()].sort(), [
-    'ask_choice', 'bring_back', 'cancel_reminder', 'cancel_trap', 'connect_app', 'erase', 'follow_up', 'forget', 'forget_skill', 'live_price', 'my_apps', 'propose_event', 'propose_mail',
+    'ask_choice', 'bring_back', 'cancel_reminder', 'cancel_trap', 'connect_app', 'erase', 'follow_up', 'forget', 'forget_skill', 'live_price', 'my_apps', 'price_alert', 'propose_event', 'propose_mail',
     'react', 'read_calendar', 'read_mail', 'recall', 'remember', 'reminder', 'run_errand', 'save_login', 'save_skill', 'say', 'send_file', 'send_pdf', 'send_picture', 'set_brief',
     'set_news', 'set_reminder', 'set_trap', 'stop_job', 'stop_watch', 'think_deeper', 'think_hard', 'use_app', 'use_skill', 'watch', 'web_search',
   ]);
