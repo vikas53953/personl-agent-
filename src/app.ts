@@ -2964,7 +2964,7 @@ export class App implements JigriParts {
         ? ''
         : `\n\n${
             shownTraps.length
-              ? `Price traps he set (the app watches them live and texts him once when one happens; cancel_trap takes the number):\n${shownTraps.map((t, i) => `${i + 1}. ${shownSymbol(t.symbol)} ${t.side ?? 'crossing'} ${showPrice(t.level)}${t.lastPrice !== undefined ? `, last seen ${showPrice(t.lastPrice)}` : ''}`).join('\n')}`
+              ? `Price traps he set (the app watches them live and texts him once when one happens; ${this.hands?.joined?.includes('price_alert') ? 'price_alert with action cancel' : 'cancel_trap'} takes the number):\n${shownTraps.map((t, i) => `${i + 1}. ${shownSymbol(t.symbol)} ${t.side ?? 'crossing'} ${showPrice(t.level)}${t.lastPrice !== undefined ? `, last seen ${showPrice(t.lastPrice)}` : ''}`).join('\n')}`
               : 'Price traps he set: none.'
           }\nNews he follows in his briefs: ${newsTopics(this.store).join(', ') || 'none named yet'}.`;
     const googleLine = this.google?.connected() ? (this.google.writeAllowed() ? 'Mail and calendar: connected.' : 'Mail and calendar: connected, read-only. Sending mail or adding events needs one more permission; the tool tells him how.') : 'Mail and calendar: not connected. To connect, he sends /connect google.';

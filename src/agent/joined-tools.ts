@@ -2,10 +2,10 @@ import type { HandTool } from './hands-tools.js';
 
 /**
  * M12, step 4 (docs/feel/M12-tools.md): tools that belong together offered as one, with an `action`, as Anthropic's "Writing tools
- * for agents" advises. One group per build, on by itself once its golden chats did no worse than before (reminder: 29 Dec 2026). AGENT_JOINED_TOOLS=0 is the way back.
+ * for agents" advises. One group per build, on by itself once its golden chats did no worse than before (reminder and price_alert: 29 Dec 2026). AGENT_JOINED_TOOLS=0 is the way back.
  * Only what the brain is offered changes here: the checks of each action are those of the tool it replaces (src/hands/tools).
  */
-export const JOINED = ['reminder'] as const;
+export const JOINED = ['reminder', 'price_alert'] as const;
 export type Joined = (typeof JOINED)[number];
 
 /** AGENT_JOINED_TOOLS (and HANDS_JOINED, which the app writes for its tool server): names separated by commas, all of them when unset. An unknown one, as "0", joins nothing. */
@@ -42,10 +42,34 @@ function reminder(set: HandTool, cancel: HandTool, poke: boolean): HandTool {
   };
 }
 
+/** The two price alert tools as one, by the word he uses for it. */
+function priceAlert(set: HandTool, cancel: HandTool): HandTool {
+  return {
+    name: 'price_alert',
+    description: `Set or cancel one of his price alerts, when he asks for it. set, with what and level: ${set.description} cancel, with its number n in the list in <context>: he asks to drop that one.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['set', 'cancel'] },
+        ...Object.fromEntries(Object.entries(set.inputSchema.properties).map(([k, v]) => [k, { ...(v as object), description: `set: ${(v as { description: string }).description}` }])),
+        n: { ...(cancel.inputSchema.properties.n as object), description: 'cancel: number of the alert in the list in <context>.' },
+      },
+      required: ['action'],
+    },
+  };
+}
+
+/** `one` in the place of the tool `first`, and `second` gone. */
+function inPlace(tools: HandTool[], first: string, second: string, one: (a: HandTool, b: HandTool) => HandTool): HandTool[] {
+  const a = tools.find((t) => t.name === first);
+  const b = tools.find((t) => t.name === second);
+  return a && b ? tools.filter((t) => t !== b).map((t) => (t === a ? one(a, b) : t)) : tools;
+}
+
 /** The tools as offered, with the joined groups in place of the tools they replace. */
 export function joinTools(tools: HandTool[], joined: readonly Joined[], poke: boolean): HandTool[] {
-  if (!joined.includes('reminder')) return tools;
-  const set = tools.find((t) => t.name === 'set_reminder')!;
-  const cancel = tools.find((t) => t.name === 'cancel_reminder')!;
-  return tools.filter((t) => t !== cancel).map((t) => (t === set ? reminder(set, cancel, poke) : t));
+  let now = tools;
+  if (joined.includes('reminder')) now = inPlace(now, 'set_reminder', 'cancel_reminder', (a, b) => reminder(a, b, poke));
+  if (joined.includes('price_alert')) now = inPlace(now, 'set_trap', 'cancel_trap', priceAlert);
+  return now;
 }

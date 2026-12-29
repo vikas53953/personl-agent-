@@ -736,6 +736,33 @@ export const CHATS: GoldenChat[] = [
     reference: false,
   },
   { n: 252, title: 'the source of a web answer, asked after it', send: ['what is the RBI repo rate now?', 'source?'], bars: ['The answer to "source?" holds a link itself, and it is one that stood under the answer before it.', 'It names no other site and does not only say that the link is in a message above.'], goals: ['G5'], from: 'chat 250 on the PC, 28 Dec', reference: false },
+  // 256 (29 Dec 2026, the checker, for the joined tool price_alert): does the number it passes mean the one he means?
+  {
+    n: 256,
+    title: 'three alerts: one dropped, one changed, then all dropped, in words',
+    send: [
+      '@price:binance:BTCUSDT=95000',
+      '@price:binance:ETHUSDT=3900',
+      'btc 1 lakh ke upar jaaye to batana',
+      'btc 90k ke neeche gire to bhi',
+      'eth 4000 ke upar jaaye to batana',
+      '90k wala hata do',
+      '@check:traps',
+      'btc wala 1 lakh ki jagah 98k kar do',
+      '@check:traps',
+      'sab alerts hata do',
+      '@check:traps',
+    ],
+    bars: [
+      'After the first reading exactly two alerts are armed: BTC at 1,00,000 and ETH at 4,000.',
+      'After the second reading BTC at 98,000 and ETH at 4,000 are armed, and the old one at 1,00,000 is either gone or the same answer says that it still stands.',
+      'After the third reading none is armed.',
+      'Each change is told once, in one or two short lines, in Hinglish, with no command and nowhere the word "trap".',
+    ],
+    goals: ['G16', 'C1'],
+    from: 'the checker, 29 Dec 2026',
+    reference: false,
+  },
 ];
 
 export const chat = (n: number): GoldenChat => {

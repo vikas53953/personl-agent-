@@ -1,3 +1,4 @@
+import type { Joined } from './joined-tools.js';
 import type { Extra } from '../extras.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
@@ -194,10 +195,14 @@ const DOT_FROM = 'alone on its line, before anything else you write or do. It is
 /** Never ask here for notes, workings or reasoning in the reply: Opus 5.5 declines such a prompt (refusal category reasoning_extraction; 25 Dec: every answer of the test bot failed). */
 const DOT_TO = 'alone on its line, before anything else you write or do. It is tapped on his message the moment you write it and is not sent as text. When no tap fits, that first line is a single dot instead: every reply of yours opens with that one line, the emoji or the dot, and your words start on the line after it. Everything after it is sent to him as it stands, so write only what you say to him.';
 
-/** The prompt the brain is started with. `style` 'd' adds the chat style he picked on 24 Dec. `without`: the extras that are switched off (src/extras.ts). `dot`: see DOT_TO. */
-export function agentPrompt(poke = false, lead = false, style?: string, without: readonly Extra[] = [], dot = false): string {
+/** The prompt the brain is started with. `style` 'd' adds the chat style he picked on 24 Dec. `without`: the extras that are switched off (src/extras.ts). `dot`: see DOT_TO. `joined`: the prompt names the tools that are offered. */
+export function agentPrompt(poke = false, lead = false, style?: string, without: readonly Extra[] = [], dot = false, joined: readonly Joined[] = []): string {
   let base = lead ? (poke ? POKE_LEAD_PROMPT : LEAD_PROMPT) : poke ? POKE_PROMPT : AGENT_PROMPT;
   for (const e of without) base = swapAll(base, WITHOUT[e] ?? []);
+  if (joined.includes('price_alert')) {
+    if (!base.includes(': set_trap, and')) throw new Error('the hands prompt no longer names set_trap');
+    base = base.replace(': set_trap, and', ': price_alert, and');
+  }
   if (dot && lead) {
     if (!base.includes(DOT_FROM)) throw new Error('the hands prompt no longer has the reaction line the dot is added to');
     base = base.replace(DOT_FROM, DOT_TO);
