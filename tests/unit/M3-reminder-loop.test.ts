@@ -43,7 +43,7 @@ class SlowChannel extends FakeChannel {
   }
 }
 
-async function setup(opts: { feel?: boolean; buttons?: boolean; reader?: WebReader } = {}) {
+async function setup(opts: { feel?: boolean; buttons?: boolean; reader?: WebReader; lateMs?: number } = {}) {
   let t = T0;
   const clock = {
     now: () => t,
@@ -59,7 +59,7 @@ async function setup(opts: { feel?: boolean; buttons?: boolean; reader?: WebRead
     ...(opts.feel === false ? {} : { feel: { reminderButtons: true } }),
     ...(opts.reader ? { reader: opts.reader } : {}),
   });
-  const scheduler = new Scheduler(store, channel, TZ, clock.now, undefined, undefined, opts.buttons === false ? {} : { buttons: true });
+  const scheduler = new Scheduler(store, channel, TZ, clock.now, undefined, undefined, { ...(opts.buttons === false ? {} : { buttons: true }), ...(opts.lateMs ? { lateMs: opts.lateMs } : {}) });
   await app.start();
   const code = app.gate.newPairingCode();
   await app.enqueue(msg(OWNER, '/start'));
@@ -204,7 +204,7 @@ test('M3-6: a repeating reminder gets a new token each time it fires; Done on on
 
 test('M3-7b: a reminder over a minute late says so; one a few seconds late does not (PC run, 25 Dec: 73 s late, not said)', async () => {
   for (const [late, says] of [[75_000, true], [20_000, false]] as const) {
-    const t = await setup();
+    const t = await setup({ lateMs: 60_000 });
     t.store.addJob(T0, 'none', 'drink water', false);
     t.clock.plus(late);
     await t.scheduler.tick();

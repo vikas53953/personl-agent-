@@ -58,3 +58,17 @@ test('OT-5 (review, 21 Dec): leaving waits until every process is gone, also one
   await allGone(5000);
   assert.equal(a.gone && b.gone, true);
 });
+
+test('OT-6 (28 Dec): asked to end several times over, it is ended once', async () => {
+  // Each ask started taskkill again, and on his PC each start of it took up to 10 s. Through the Agent SDK two asks came at once.
+  const c = spawnOff(process.execPath, [hang], { cwd: dir, env: process.env, killWaitMs: 200 });
+  let endings = 0;
+  c.onSlow = (what) => void (what === 'end' && endings++);
+  await new Promise<void>((r) => (c.onData = () => r()));
+  const done = new Promise<void>((r) => (c.onEnd = () => r()));
+  c.kill();
+  c.kill();
+  c.kill();
+  await done;
+  assert.equal(endings, 1);
+});

@@ -7,7 +7,8 @@ import { escapeTags } from '../agent/claude-code-brain.js';
 import { withLastLine } from '../actions/proposal.js';
 import { formatTime } from '../time.js';
 import { plain } from '../followups.js';
-import { ErrandBrowser, ErrandBusy, LIMITS, NoStart, startFault, outsideText, type ActResult, type Limits, type PressResult, type TestPages } from './session.js';
+import { PlanLimit, limitNote, limitWords } from '../plan-limit.js';
+import { ErrandBrowser, ErrandBusy, LIMITS, NoStart, placeFree, startFault, outsideText, type ActResult, type Limits, type PressResult, type TestPages } from './session.js';
 import { baseSite, siteName } from './site.js';
 import type { RunnerLike } from './runner.js';
 import { ERRAND_MAIL_LIMITS, NoErrandAddress, type ErrandLetter, type ErrandMailAccess } from '../errand-mail.js';
@@ -174,7 +175,9 @@ const PHASE: Record<string, string> = {
 
 /** The production browser of an errand: a new profile under the data folder. `testPages` is for tests only; src/main.ts never sets it. */
 export function errandBrowser(o: { profileDir: string; bin?: string; testPages?: TestPages; resolver?: (host: string) => Promise<string[]>; limits?: Partial<Limits> }): (audit: (line: string) => void, signal?: AbortSignal) => Promise<ErrandSession> {
-  return (audit, signal) => {
+  return async (audit, signal) => {
+    // The errand before is over, but its browser may still be closing: this one waits for it instead of being refused.
+    await placeFree(signal);
     return ErrandBrowser.start({ profileDir: o.profileDir, audit, ...(signal ? { signal } : {}), ...(o.bin ? { bin: o.bin } : {}), ...(o.testPages ? { testPages: o.testPages } : {}), ...(o.resolver ? { resolver: o.resolver } : {}), ...(o.limits ? { limits: o.limits } : {}) });
   };
 }
@@ -346,7 +349,8 @@ export class Errand {
         // On Ctrl+C the runner gets the signal too and may die before the app's shutdown says so: a moment's wait
         // lets the shutdown keep the record for the restart line.
         if (!timedOut) await sleep(RUNNER_GONE_MS);
-        this.why ??= timedOut ? 'it took too long' : 'the helper that works the browser stopped';
+        if (e instanceof PlanLimit) this.o.io.audit(limitNote(e.limit));
+        this.why ??= e instanceof PlanLimit ? limitWords(e.limit, this.now(), this.o.tz) : timedOut ? 'it took too long' : 'the helper that works the browser stopped';
       }
     } finally {
       clearInterval(watch);

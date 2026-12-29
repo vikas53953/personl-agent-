@@ -18,6 +18,9 @@ import { extractReminders } from '../../src/reminders.js';
 import { COMMAND_CUT_TEXT, CUT_CARD_NOTE, CUT_PLAIN_NOTE, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_OFF_NOTE, GAVE_UP_TEXT, RESUME_TRIES, TASKS_MAX, WorkLog, resumeNote } from '../../src/work.js';
 import { telegramPosition } from '../../src/telegram-position.js';
 import { handTools } from '../../src/agent/hands-tools.js';
+import { Traps } from '../../src/traps.js';
+import { shownSymbol } from '../../src/price-feed.js';
+import { JOINED, toolName, type Joined } from '../../src/agent/joined-tools.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
 // Persistent Jigri (src/work.ts). Rows P-1.. against the bars D1..D5 and tests T1..T8 of the thread's goal.
@@ -56,6 +59,7 @@ type Step = (call: ToolCall, history: ChatTurn[], opts: BrainOptions) => Promise
 class FakeHands implements HandsRunner {
   steps: Step[] = [];
   runs: { history: ChatTurn[]; note: string }[] = [];
+  joined: readonly Joined[] = [];
   async run(history: ChatTurn[], opts: BrainOptions & { call: ToolCall }): Promise<BrainReply> {
     this.runs.push({ history, note: opts.note ?? '' });
     await new Promise<void>((resolve, reject) => {
@@ -90,7 +94,7 @@ async function boot(path: string, feel: Feel = LIVE, more: object | ((store: Sto
   const channel = new Chat();
   const brain = new FakeBrain();
   brain.delayMs = 1;
-  const app = new App(store, brain, channel, now, { timeZone: TZ, feel, hands, picture: async () => PNG, earlyCheck: false, ...(typeof more === 'function' ? more(store) : more) });
+  const app = new App(store, brain, channel, now, { carryOn: true, timeZone: TZ, feel, hands, picture: async () => PNG, earlyCheck: false, ...(typeof more === 'function' ? more(store) : more) });
   await app.start();
   if (!app.gate.isPaired('telegram')) {
     const code = app.gate.newPairingCode();
@@ -395,7 +399,7 @@ test('P-10c: a start that fails before the chat app is reached uses up none of t
     down.start = async () => {
       throw new Error('telegram getMe: 502');
     };
-    const app = new App(store, new FakeBrain(), down, now, { timeZone: TZ, feel: LIVE, hands: new FakeHands() });
+    const app = new App(store, new FakeBrain(), down, now, { carryOn: true, timeZone: TZ, feel: LIVE, hands: new FakeHands() });
     await assert.rejects(app.start());
   }
   const b = await boot(path);
@@ -646,7 +650,7 @@ test('P-4d (D4): the rest of an answer is sent once however often the bot dies w
   const store = new Store(path);
   const dying = new Chat();
   dying.hangAfter = 1;
-  const app = new App(store, new FakeBrain(), dying, now, { timeZone: TZ, feel: LIVE, hands: new FakeHands() });
+  const app = new App(store, new FakeBrain(), dying, now, { carryOn: true, timeZone: TZ, feel: LIVE, hands: new FakeHands() });
   void app.start();
   await tick(60);
   assert.deepEqual(dying.sent.map((x) => x.text), ['l2']);
@@ -657,7 +661,7 @@ test('P-4d (D4): the rest of an answer is sent once however often the bot dies w
     down.send = async () => {
       throw new Error('telegram sendMessage failed');
     };
-    await new App(s2, new FakeBrain(), down, now, { timeZone: TZ, feel: LIVE, hands: new FakeHands() }).start();
+    await new App(s2, new FakeBrain(), down, now, { carryOn: true, timeZone: TZ, feel: LIVE, hands: new FakeHands() }).start();
   }
   const c = await boot(path);
   await c.app.idle();
@@ -824,7 +828,7 @@ test('P-15i: /stop while the rest of an answer is being sent after a restart: no
   const slow = new Chat();
   const sendNow = slow.send.bind(slow);
   slow.send = async (m) => (await tick(30), sendNow(m));
-  const app = new App(store, new FakeBrain(), slow, now, { timeZone: TZ, feel: LIVE, hands: new FakeHands() });
+  const app = new App(store, new FakeBrain(), slow, now, { carryOn: true, timeZone: TZ, feel: LIVE, hands: new FakeHands() });
   const started = app.start();
   await tick(15);
   await app.enqueue(say('/stop'));
@@ -902,7 +906,7 @@ test('P-4j: the line about an errand a restart cut off is tried again at the nex
   down.send = async () => {
     throw new Error('telegram sendMessage failed');
   };
-  await new App(store, new FakeBrain(), down, now, { timeZone: TZ, feel: LIVE, hands: new FakeHands() }).start();
+  await new App(store, new FakeBrain(), down, now, { carryOn: true, timeZone: TZ, feel: LIVE, hands: new FakeHands() }).start();
   assert.ok(store.getKv(ERRAND_UNTOLD_KEY), 'still on record: he has not been told');
   // A new errand starts and ends before the next start: its own record comes and goes, the untold one stays.
   store.setKv(ERRAND_KEY, JSON.stringify({ what: 'another', presses: [] }));
@@ -967,7 +971,7 @@ test('P-15l: /stop while the last part of a cut-off answer is going out: no card
   const slow = new Chat();
   const sendNow = slow.send.bind(slow);
   slow.send = async (m) => (await tick(30), sendNow(m));
-  const app = new App(store, new FakeBrain(), slow, now, { timeZone: TZ, feel: LIVE, hands: new FakeHands() });
+  const app = new App(store, new FakeBrain(), slow, now, { carryOn: true, timeZone: TZ, feel: LIVE, hands: new FakeHands() });
   const started = app.start();
   await tick(10);
   await app.enqueue(say('/stop'));
@@ -991,7 +995,7 @@ test('P-15m (D3): a card the chat app does not take after a restart is shown at 
     if (m.buttons) throw new Error('telegram sendMessage failed');
     return sendNow(m);
   };
-  await new App(store, new FakeBrain(), noCards, now, { timeZone: TZ, feel: LIVE, hands: new FakeHands() }).start();
+  await new App(store, new FakeBrain(), noCards, now, { carryOn: true, timeZone: TZ, feel: LIVE, hands: new FakeHands() }).start();
   assert.equal(noCards.sent.filter((x) => x.text === ERRAND_CARD_CUT_TEXT).length, 1);
   assert.equal(store.openWorkRows().length, 1, 'kept: the card has not reached him');
   const b = await boot(path);
@@ -1075,7 +1079,7 @@ test('P-15q: a card of a message he sends while a restart is still sending takes
   const sendNow = slow.send.bind(slow);
   slow.send = async (m) => (await tick(30), sendNow(m));
   const hands = new FakeHands();
-  const app = new App(store, new FakeBrain(), slow, now, { timeZone: TZ, feel: LIVE, hands, earlyCheck: false });
+  const app = new App(store, new FakeBrain(), slow, now, { carryOn: true, timeZone: TZ, feel: LIVE, hands, earlyCheck: false });
   const started = app.start();
   await tick(10);
   hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T10:00', text: 'call dad' }), 'it waits for your tap'));
@@ -1095,7 +1099,7 @@ test('P-15r: /stop while a card is on its way or the "could not finish" line is 
     const slow = new Chat();
     const sendNow = slow.send.bind(slow);
     slow.send = async (m) => (await tick(30), sendNow(m));
-    const app = new App(store, new FakeBrain(), slow, now, { timeZone: TZ, feel: LIVE, hands: new FakeHands() });
+    const app = new App(store, new FakeBrain(), slow, now, { carryOn: true, timeZone: TZ, feel: LIVE, hands: new FakeHands() });
     if (withMail) {
       // A stop that lands between the check in the app and the making of the card.
       let live = true;
@@ -1127,7 +1131,7 @@ test('P-15s: a cut-off row with no answer parts counts its tries too: after two 
     down.send = async () => {
       throw new Error('telegram sendMessage failed');
     };
-    await new App(new Store(path), new FakeBrain(), down, now, { timeZone: TZ, feel: LIVE, hands: new FakeHands() }).start();
+    await new App(new Store(path), new FakeBrain(), down, now, { carryOn: true, timeZone: TZ, feel: LIVE, hands: new FakeHands() }).start();
   }
   const b = await boot(path);
   assert.deepEqual(b.all(), []);
@@ -1445,7 +1449,7 @@ test('P-15ze (D2): a brief moved before the kill is not moved once more for the 
   b.hands.steps.push(async (call) => ((said = await call('set_brief', { time: '09:30' }).catch((e: Error) => e.message)), 'ok'));
   await b.app.idle();
   assert.match(said, /^Not changed\. Before the restart/);
-  assert.match(b.hands.runs[0]!.note, /already changed his morning brief/);
+  assert.match(b.hands.runs[0]!.note, /already changed when his brief comes/);
   assert.equal(b.store.getKv('brief_time'), '08:30');
 });
 
@@ -1571,7 +1575,7 @@ test('P-15zk (D2): the progress line a killed run left on show is taken away at 
   channel.remove = async (_to, id) => void gone.push(id);
   const hands = new FakeHands();
   hands.steps.push(async () => 'here it is');
-  const app = new App(store, new FakeBrain(), channel, now, { timeZone: TZ, feel: LIVE, hands, earlyCheck: false });
+  const app = new App(store, new FakeBrain(), channel, now, { carryOn: true, timeZone: TZ, feel: LIVE, hands, earlyCheck: false });
   await app.start();
   await app.idle();
   assert.deepEqual(gone, [line!.id]);
@@ -1580,7 +1584,7 @@ test('P-15zk (D2): the progress line a killed run left on show is taken away at 
 });
 
 test('P-16: the work_note tool is offered to the brain', () => {
-  assert.ok(handTools(['👍']).some((t) => t.name === 'work_note'));
+  assert.ok(handTools(['👍'], { workNote: true }).some((t) => t.name === 'work_note'));
 });
 
 test('P-17 (D4): where Telegram reading stood is kept; an old value is not trusted', () => {
@@ -1698,4 +1702,201 @@ test('P-20: when the turn is over, his words are taken out of the work record; o
   const row = check.getWork(1) ?? check.getWork(2) ?? check.getWork(3);
   assert.ok(row);
   for (let id = 1; id < 10; id++) assert.equal(check.getWork(id)?.message ?? '', '', 'no closed row keeps his words');
+});
+
+// The release line's joined tools and quick lines (30 Dec 2026).
+
+const remindAt = (at: string, text: string): string => `[[REMIND ${JSON.stringify({ at, repeat: 'none', text, urgent: false })}]]`;
+const refused = (e: Error): string => `REFUSED: ${e.message}`;
+
+test('P-21 (D2): a reminder moved with the joined tool before the kill: the carried-on run changes nothing, whichever half it asks for', async () => {
+  clock = new Date('2026-12-14T18:30:00Z').getTime();
+  const path = dbFile();
+  const a = await boot(path);
+  a.store.addJob(new Date('2026-12-15T03:30:00Z'), 'none', 'call mom', false);
+  a.store.addJob(new Date('2026-12-15T06:30:00Z'), 'none', 'pay rent', false);
+  a.brain.script.push('YES', remindAt('2026-12-15T10:00', 'call mom'));
+  let first = '';
+  a.hands.steps.push(async (call) => ((first = await call('reminder', { action: 'move', n: 1, at: '2026-12-15T10:00' }).catch(refused)), NEVER));
+  void a.app.enqueue(say('move my call mom reminder to 10'));
+  await until(() => first !== '', 'the move');
+  const want = [['call mom', '2026-12-15T04:30:00.000Z'], ['pay rent', '2026-12-15T06:30:00.000Z']];
+  const have = (b: Bot): unknown => b.store.pendingJobs().map((j) => [j.text, j.dueAt.toISOString()]);
+  assert.deepEqual(have(a), want, first);
+  const b = await boot(path);
+  let same = '';
+  let other = '';
+  b.hands.steps.push(async (call) => {
+    same = await call('reminder', { action: 'move', n: 1, at: '2026-12-15T10:00' }).catch(refused);
+    other = await call('reminder', { action: 'move', n: 2, at: '2026-12-15T10:00' }).catch(refused);
+    return 'moved to 10';
+  });
+  await b.app.idle();
+  assert.match(same, /^Nothing to change: it already comes/);
+  assert.match(other, /^REFUSED: Not moved\. Before the restart/);
+  assert.deepEqual(have(b), want);
+});
+
+test('P-21b (D2): killed between the two halves of a move: the carried-on run takes the old one away and sets nothing new', async () => {
+  clock = new Date('2026-12-14T18:30:00Z').getTime();
+  const path = dbFile();
+  const a = await boot(path);
+  a.store.addJob(new Date('2026-12-15T03:30:00Z'), 'none', 'call mom', false);
+  a.brain.script.push(remindAt('2026-12-15T10:00', 'call mom'));
+  a.hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T10:00', text: 'call mom' }), NEVER));
+  void a.app.enqueue(say('move my call mom reminder to 10'));
+  await until(() => a.store.pendingJobs().length === 2, 'the new one set, the old one still there');
+  const b = await boot(path);
+  b.brain.script.push('YES');
+  let said = '';
+  b.hands.steps.push(async (call) => ((said = await call('reminder', { action: 'move', n: 1, at: '2026-12-15T10:00' }).catch(refused)), 'moved to 10'));
+  await b.app.idle();
+  assert.match(said, /^Moved: it now comes/);
+  assert.deepEqual(b.store.pendingJobs().map((j) => j.dueAt.toISOString()), ['2026-12-15T04:30:00.000Z']);
+});
+
+test('P-21c (D2): a fact kept with the joined tool memory before the kill is not kept a second time', async () => {
+  const path = dbFile();
+  const a = await boot(path);
+  a.brain.script.push('[[REMEMBER {"fact":"He takes his tea without sugar"}]]');
+  a.hands.steps.push(async (call) => (await call('memory', { action: 'keep', fact: 'He takes his tea without sugar' }), NEVER));
+  void a.app.enqueue(say('remember that i take my tea without sugar'));
+  await until(() => a.store.facts().length === 1, 'the fact kept');
+  const b = await boot(path);
+  b.brain.script.push('[[REMEMBER {"fact":"His tea is without sugar"}]]');
+  b.hands.steps.push(async (call) => (await call('memory', { action: 'keep', fact: 'His tea is without sugar' }).catch(refused), 'noted'));
+  await b.app.idle();
+  assert.equal(b.store.facts().length, 1);
+});
+
+const FEED = { name: 'one', quote: async () => ({ price: 100, at: now() }) };
+const withTraps = (store: Store): object => ({ feed: FEED, traps: new Traps(store, FEED, now, shownSymbol) });
+
+test('P-21d (D2): a price alert or a watcher ended before the kill: the carried-on run does not end the next one for the same words', async () => {
+  const path = dbFile();
+  const a = await boot(path, LIVE, withTraps);
+  const mine = new Traps(a.store, FEED, now, shownSymbol);
+  for (const level of [110, 120]) assert.ok(mine.add({ symbol: 'crypto:BTC', level, side: 'above', said: 'x', line: 'x' }).ok);
+  a.brain.script.push('YES');
+  a.hands.steps.push(async (call) => (await call('price_alert', { action: 'cancel', n: 1 }), NEVER));
+  void a.app.enqueue(say('drop my first btc alert'));
+  await until(() => mine.armed().length === 1, 'the first alert ended');
+  const b = await boot(path, LIVE, withTraps);
+  b.brain.script.push('YES');
+  let again = '';
+  b.hands.steps.push(async (call) => ((again = await call('price_alert', { action: 'cancel', n: 1 }).catch(refused)), 'gone'));
+  await b.app.idle();
+  assert.match(again, /^REFUSED: Not cancelled\. Before the restart/);
+  assert.match(b.hands.runs[0]!.note, /already ended one price alert/);
+  assert.deepEqual(new Traps(b.store, FEED, now, shownSymbol).armed().map((t) => t.level), [120]);
+
+  const path2 = dbFile();
+  const c = await boot(path2, LIVE, withAlerts);
+  const eyes = new Watchers(c.store, TZ, now, {} as never, {} as never);
+  for (const tellIf of ['phone x is under 50k', 'phone y is out']) eyes.add({ kind: 'web', look: ['phone'], tellIf, everyHours: 4, days: 7 }, false, 0);
+  c.brain.script.push('YES');
+  c.hands.steps.push(async (call) => (await call('stop_watch', { n: 1 }), NEVER));
+  void c.app.enqueue(say('stop my first watch'));
+  await until(() => c.store.watchers().filter((w) => w.status === 'active').length === 1, 'the first watcher ended');
+  const d = await boot(path2, LIVE, withAlerts);
+  d.brain.script.push('YES');
+  d.hands.steps.push(async (call) => ((again = await call('stop_watch', { n: 1 }).catch(refused)), 'gone'));
+  await d.app.idle();
+  assert.match(again, /^REFUSED: Not stopped\. Before the restart/);
+  assert.equal(d.store.watchers().filter((w) => w.status === 'active').length, 1);
+});
+
+test('P-21e: every joined tool has its restart test above; a new group needs one too', () => {
+  assert.deepEqual([...JOINED].sort(), ['memory', 'price_alert', 'reminder'], 'add a restart test for the new group, then its name here');
+  for (const t of ['set_reminder', 'set_trap', 'remember']) assert.notEqual(toolName(t, JOINED), t);
+});
+
+test('P-22 (D4): two quick lines read as one after the first run was taken back, then a kill: both are carried on as one message', async () => {
+  const path = dbFile();
+  const quick = { ...LIVE, burstMs: 30 };
+  const a = await boot(path, quick);
+  a.hands.steps.push(async () => NEVER, async () => NEVER);
+  void a.app.enqueue(say('plan my weekend'));
+  await until(() => a.hands.runs.length === 1, 'the first run');
+  void a.app.enqueue(say('i like hiking'));
+  await until(() => a.hands.runs.length === 2, 'the run for both');
+  const b = await boot(path, quick);
+  b.hands.steps.push(async () => 'saturday: a hike');
+  await b.app.idle();
+  assert.equal(b.hands.runs.length, 1, 'one run for both lines');
+  const last = b.hands.runs[0]!.history.filter((h) => h.role === 'user').at(-1)!.text;
+  assert.match(last, /plan my weekend\ni like hiking/);
+  assert.equal(b.store.recentMessages(50).filter((h) => h.role === 'user' && h.text.includes('plan my weekend')).length, 1);
+  assert.deepEqual(b.texts(), ['saturday: a hike']);
+  assert.equal(b.store.openWorkRows().length, 0);
+});
+
+test('P-22b (D4): killed while the taken-back line still waited for the next one: neither line is lost', async () => {
+  const path = dbFile();
+  const a = await boot(path, { ...LIVE, burstMs: 30 });
+  a.hands.steps.push(async () => NEVER);
+  void a.app.enqueue(say('plan my weekend'));
+  await until(() => a.hands.runs.length === 1, 'the first run');
+  void a.app.enqueue(say('i like hiking'));
+  const b = await boot(path); // before the wait for a third line is over
+  await b.app.idle();
+  const his = b.store.recentMessages(50).filter((h) => h.role === 'user').map((h) => h.text).join('\n');
+  for (const l of ['plan my weekend', 'i like hiking']) assert.equal(his.split(l).length, 2, `${l} once`);
+});
+
+// The switch (AGENT_CARRY_ON): off by default, and then nothing is different from the release line.
+
+test('SW-1: off: nothing is written down, a kill is not carried on, a second delivery is answered as before', async () => {
+  const path = dbFile();
+  const off = { carryOn: undefined };
+  const a = await boot(path, LIVE, off);
+  a.hands.steps.push(async (call) => (await call('send_picture', { html: '<b>x</b>', caption: 'card' }), NEVER));
+  void a.app.enqueue(say('make a card'));
+  await until(() => a.channel.photos.length === 1, 'the picture');
+  assert.equal(a.store.openWorkRows().length, 0);
+  a.app.freeze();
+  const b = await boot(path, LIVE, off);
+  await b.app.idle();
+  assert.equal(b.hands.runs.length, 0);
+  assert.deepEqual(b.all(), []);
+  const twice = say('hello');
+  await b.app.enqueue(twice);
+  await b.app.enqueue({ ...twice });
+  await b.app.idle();
+  assert.equal(b.hands.runs.length, 2);
+  assert.doesNotMatch(b.hands.runs[0]!.note, /Open work|open work|work_note|restart/);
+  assert.equal(b.store.openWorkRows().length, 0);
+});
+
+test('SW-2: switched off after a kill, then on again: what the first run left open is closed and never comes back', async () => {
+  const path = dbFile();
+  const a = await boot(path);
+  a.hands.steps.push(async () => NEVER);
+  void a.app.enqueue(say('tell me a long story'));
+  await until(() => a.hands.runs.length === 1, 'the run');
+  assert.equal(a.store.openWorkRows().length, 1);
+  const b = await boot(path, LIVE, { carryOn: false });
+  await b.app.idle();
+  assert.equal(b.store.openWorkRows().length, 0);
+  assert.equal(b.hands.runs.length, 0);
+  const c = await boot(path);
+  await c.app.idle();
+  assert.equal(c.hands.runs.length, 0);
+  assert.deepEqual(c.all(), []);
+});
+
+test('SW-3: off: work_note is not among the tools, and a reminder two minutes late says so but one of 90 seconds does not', async () => {
+  assert.ok(!handTools(['👍'], { joined: JOINED }).some((t) => t.name === 'work_note'));
+  assert.ok(!handTools(['👍']).some((t) => t.name === 'work_note'));
+  const late = async (opts: object): Promise<string> => {
+    const b = await boot(dbFile());
+    b.store.addJob(new Date(now().getTime() - 90_000), 'none', 'pay rent', false);
+    await new Scheduler(b.store, b.channel, TZ, now, undefined, undefined, { buttons: true, ...opts }).tick();
+    return b.texts().join('\n');
+  };
+  const off = await late({});
+  const on = await late({ lateMs: 60_000 });
+  assert.match(off, /pay rent/);
+  assert.match(on, /pay rent/);
+  assert.notEqual(off, on);
 });

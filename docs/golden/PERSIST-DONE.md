@@ -2,6 +2,10 @@
 
 Goal: Jigri picks up where he left off, also after the bot or the PC restarts. Nothing is lost, nothing is done twice.
 
+## Switch
+
+`AGENT_CARRY_ON=1` turns all of it on. Off by default: no message is written down, nothing is carried on, the brain is not offered `work_note`, and a reminder calls itself late only after two minutes, as before (tests SW-1 to SW-3). The two empty tables `work` and `tasks` are made in the database either way. Way back: take the line out and restart; what was still open is then closed and does not come back.
+
 ## Done bars
 
 - D1 After a restart it still knows the chat, his facts and what was planned.
@@ -24,7 +28,9 @@ Goal: Jigri picks up where he left off, also after the bot or the PC restarts. N
 
 Run, on the trial bot only, with the model set for the run:
 
-    AGENT_MODEL=claude-opus-5-5 AGENT_GRADER_MODEL=claude-opus-5-5 node dist/tests/golden/play.js --chats 150,151,152,153,154,155 --runs 1
+    AGENT_CARRY_ON=1 AGENT_MODEL=claude-opus-5-5 AGENT_GRADER_MODEL=claude-opus-5-5 node dist/tests/golden/play.js --chats 150,151,152,153,154,155 --runs 1
+
+Chats 150 to 155 set the switch themselves. Chat 63 is also played once without it: the release line's own way.
 
 Pass = every bar of the chat is met in the recorded chat, and "@check:work" shows no request left unfinished. A run on the recorder is a first check; "passed" needs the same seen in real Telegram.
 

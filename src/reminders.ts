@@ -46,6 +46,29 @@ const MAX_IN_MIN = 7 * 24 * 60;
 /** How far a span and the clock time beside it may lie apart and still be the same ask. */
 const SPAN_SLACK_MS = 150_000;
 
+const SMALL_WORDS = /^(?:this|that|these|those|from|with|about|have|will|your|mine|than|then|when|also|wala|wali|photo|picture|thing|remind|reminder|yaad)$/;
+
+/** Words that say nothing of what a reminder is about. */
+const FILLERS = /^(?:a|an|the|to|for|of|at|on|in|and|or|my|me|i|it|his|her|him|them|go|do|get|ka|ki|ke|ko|hai|karna|karo|wala|wali|remind|reminder|yaad|please)$/;
+
+/**
+ * Is one reminder's text the other said shorter ("gym", "go to the gym")? Stricter than sameThing: "call the dentist" is not
+ * "call the CA". On this a move drops the old one, so a doubt is a no.
+ */
+export function sameErrand(a: string, b: string): boolean {
+  const words = (t: string): Set<string> => new Set((t.toLowerCase().match(/[\p{L}\p{M}\d]+/gu) ?? []).filter((w) => !FILLERS.test(w)));
+  const [x, y] = [words(a), words(b)];
+  const within = (p: Set<string>, q: Set<string>): boolean => p.size > 0 && [...p].every((w) => q.has(w));
+  return a.trim().toLowerCase() === b.trim().toLowerCase() || within(x, y) || within(y, x);
+}
+
+/** Do two reminders' words speak of the same thing: the same text, or one word of four letters or more in both. */
+export function sameThing(a: string, b: string): boolean {
+  const words = (t: string): string[] => (t.toLowerCase().match(/[\p{L}\p{M}\d]{4,}/gu) ?? []).filter((w) => !SMALL_WORDS.test(w));
+  const was = new Set(words(a));
+  return a === b || words(b).some((w) => was.has(w));
+}
+
 /**
  * Two due times that are the same ask. Clock times are whole minutes and must be equal; a span counted from now is not,
  * and the same words worked out twice, seconds apart, land seconds apart.
@@ -94,7 +117,7 @@ function parseOne(json: string, tz: string, now: Date, asked: Date, carried: boo
   return { at, repeat, text, urgent: o.urgent === true };
 }
 
-function isWeekend(date: Date, tz: string): boolean {
+export function isWeekend(date: Date, tz: string): boolean {
   const dow = wall(date, tz).dow;
   return dow === 0 || dow === 6;
 }
@@ -154,9 +177,9 @@ export const OUTSIDE_REMINDER = '(set from a card; its words came from text he d
 /**
  * Sprint 4, S4-P1: his pending reminders and his morning brief setting, as the brain is given them each run,
  * beside what it remembers about him. The numbers are the ones /reminders shows and cancel_reminder takes.
- * `briefAt` is "HH:MM" or "off"; `city` is the brief's weather city, if any.
+ * `briefAt` and `eveningAt` are "HH:MM" or "off"; `city` is the brief's weather city, if any.
  */
-export function settingsNote(jobs: Job[], tz: string, briefAt: string, city: string | undefined): string {
+export function settingsNote(jobs: Job[], tz: string, briefAt: string, city: string | undefined, eveningAt?: string): string {
   // Law 4: the words of a reminder set from a card for text he did not write are not his, so the brain is not shown them.
   jobs = jobs.map((j) => (j.outside ? { ...j, text: OUTSIDE_REMINDER } : j));
   const more = jobs.length - NOTE_MAX;
@@ -165,7 +188,9 @@ export function settingsNote(jobs: Job[], tz: string, briefAt: string, city: str
       ? 'His pending reminders: none.'
       : ['His pending reminders:', ...reminderLines(jobs.slice(0, NOTE_MAX), tz), ...(more > 0 ? [`and ${more} more, which he sees with /reminders.`] : [])].join('\n');
   const brief = briefAt === 'off' ? 'His morning brief: off.' : `His morning brief: at ${briefAt}, ${city ? `with the weather for ${city}` : 'no city set, so no weather'}.`;
-  return `${reminders}\n${brief}`;
+  // Left out where there is no evening brief (without the dashboard).
+  const evening = eveningAt === undefined ? '' : `\nHis evening brief: ${eveningAt === 'off' ? 'off' : `at ${eveningAt}`}.`;
+  return `${reminders}\n${brief}${evening}`;
 }
 
 const POLITE = '(?:\\s+(?:please|pls|plz|na|yaar|ji))?';
@@ -191,6 +216,9 @@ const LIST_WORDS = [
   `${MERE}reminders?\\s+(?:kya\\s+(?:hai|hain|h)|kaun\\s+se\\s+(?:hai|hain)|ki\\s+(?:ne|han|hain)|kehde\\s+(?:ne|han))`,
 ];
 const LIST_ASK = new RegExp(`^(?:${LIST_WORDS.join('|')})${POLITE}$`);
+/** M12: the same bare ask in Devanagari and Gurmukhi. */
+const LIST_ASK_SCRIPT =
+  /^(?:(?:मुझे|ज़रा|जरा)\s+)?(?:(?:मेरे|मेरी|सारे|सभी|सब)\s+){0,2}(?:रिमाइंडर|रिमाइंडर्स|रिमाइन्डर)(?:\s+(?:दिखाओ|दिखा\s+दो|दिखाना|बताओ|बता\s+दो|क्या\s+(?:हैं|है)))$|^(?:(?:ਮੈਨੂੰ)\s+)?(?:(?:ਮੇਰੇ|ਸਾਰੇ)\s+){0,2}(?:ਰਿਮਾਈਂਡਰ|ਰਿਮਾਈਂਡਰਸ)(?:\s+(?:ਦਿਖਾਓ|ਦਿਖਾ\s+ਦੇ|ਦੱਸੋ|ਦੱਸ|ਕੀ\s+(?:ਨੇ|ਹਨ)))$/u;
 
 /**
  * True when the WHOLE message asks to see the reminder list, in plain words: "show my reminders",
@@ -209,6 +237,9 @@ export function asksForReminderList(message: string): boolean {
   if (/^(?:the\s+)?reminders?(?:\s+list)?$/.test(text)) return false;
   return text.length <= 60 && LIST_ASK.test(text);
 }
+
+/** M12: the same ask in his own script. Apart, so that the path before M12 keeps its words. */
+export const asksForListInScript = (message: string): boolean => LIST_ASK_SCRIPT.test(message.replace(/[\s.!?।]+$/u, '').replace(/\s+/g, ' ').trim().normalize('NFC'));
 
 /** "Under 120 words" (spec F3-5), for every brief, plain or written by the model. */
 export const BRIEF_WORDS = 119;

@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sweepTemp, sweepTempOff } from '../../src/temp-sweep.js';
+import { folderNotes, removeDir, sweepTemp, sweepTempOff, touchOpen, workDir } from '../../src/temp-sweep.js';
+import { HandsHost } from '../../src/agent/hands-host.js';
+import { fileForward } from '../../src/agent/hands-mcp.js';
 
 test('TS-1: old working folders of the agent are removed at start; new ones, files and other folders are left alone', () => {
   const root = mkdtempSync(join(tmpdir(), 'agent-test-sweep-'));
@@ -59,4 +61,49 @@ test('TS-2: old temp folders are removed beside the bot: it keeps moving while a
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('TS-3: the folder for tool calls is deleted while the bot runs: the next message has working tools again, and the log says so', async () => {
+  const notes: string[] = [];
+  folderNotes.note = (l) => notes.push(l);
+  const host = new HandsHost();
+  try {
+    const call = () => fileForward(host.dir, 't0ken', 5, 3000)('make_file', { name: 'osi.csv' });
+    host.begin(async () => 'sent', 't0ken');
+    assert.deepEqual(await call(), { text: 'sent', isError: false });
+    host.end();
+    // Between two messages, as on 26 Dec 2026 on his PC.
+    rmSync(host.dir, { recursive: true });
+    host.begin(async () => 'sent again', 't0ken');
+    assert.deepEqual(await call(), { text: 'sent again', isError: false });
+    // In the middle of a turn: the call after it gets through.
+    rmSync(host.dir, { recursive: true });
+    await new Promise((r) => setTimeout(r, 200));
+    assert.deepEqual(await call(), { text: 'sent again', isError: false });
+    assert.equal(notes.length, 2);
+    for (const n of notes) assert.match(n, /^temp: the folder agent-hands-calls of the running bot was gone and was made again$/);
+  } finally {
+    folderNotes.note = undefined;
+    host.stop();
+  }
+  assert.equal(existsSync(host.dir), false, 'a closed bot leaves nothing, and nothing makes it again');
+  touchOpen();
+  assert.equal(existsSync(host.dir), false);
+});
+
+test('TS-4: a folder of a bot that has run for days is not swept by another bot that starts; after it closed, it is', () => {
+  const dir = workDir('agent-hands-');
+  const old = new Date(Date.now() - 3 * 24 * 60 * 60_000);
+  try {
+    utimesSync(dir, old, old);
+    touchOpen();
+    // The sweep itself is not run here: on his PC the real temp folder also holds the live bot's folders.
+    assert.ok(Date.now() - statSync(dir).mtimeMs < 60_000, 'marked as in use, so too new for any sweep');
+    rmSync(dir, { recursive: true });
+    touchOpen();
+    assert.equal(existsSync(dir), true, 'made again within the hour, also with no message');
+  } finally {
+    removeDir(dir);
+  }
+  assert.equal(existsSync(dir), false);
 });

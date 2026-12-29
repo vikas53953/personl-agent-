@@ -10,7 +10,7 @@ import { FEEL_ON, type Feel } from '../../src/feel.js';
 import type { BrainOptions, BrainReply, ChatTurn, InboundFile, InboundMessage, WebReader } from '../../src/types.js';
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import { AgentBrain, renderForAgent } from '../../src/agent/agent-brain.js';
-import { AGENT_PROMPT, persona } from '../../src/agent/agent-prompt.js';
+import { AGENT_PROMPT, agentPrompt, persona } from '../../src/agent/agent-prompt.js';
 import { SYSTEM_PROMPT } from '../../src/agent/prompt.js';
 import { HandsHost, type ToolCall } from '../../src/agent/hands-host.js';
 import { answer } from '../../src/agent/hands-mcp.js';
@@ -331,18 +331,22 @@ test('H-12 (law 4): with his photo in view the brain sees the photo and may sear
 
 test('H-13: lines he sends while an answer is being made are each answered on their own, by a run beside the one in flight (M10)', async () => {
   const { app, hands, channel, texts } = await paired();
-  hands.delayMs = 30;
-  hands.steps.push(async () => 'first answer');
-  for (const n of [2, 3, 4]) hands.steps.push(async (_call, history) => `answer ${n} to: ${history.at(-1)!.text}`);
+  // The runs wait until they have been counted, however busy the machine is.
+  let go = () => {};
+  const counted = new Promise<void>((r) => (go = r));
+  hands.steps.push(async () => (await counted, 'first answer'));
+  for (const n of [2, 3, 4]) hands.steps.push(async (_call, history) => (await counted, `answer ${n} to: ${history.at(-1)!.text}`));
   const first = app.enqueue(say('infographic as in a proper picture'));
   await new Promise((r) => setTimeout(r, 10));
   const a = app.enqueue(say('no is not an anser'));
   const b = app.enqueue(say('dont say no to me'));
   const c = app.enqueue(say('u must do it'));
+  while (hands.runs.length < 3) await new Promise((r) => setTimeout(r, 2));
   await new Promise((r) => setTimeout(r, 5));
   // His choice of 16 Dec ("it should be live"): a line sent during a run no longer waits for that run to end.
   assert.equal(hands.runs.length, 3, 'the first run and two lines beside it; at most three at the same time');
   assert.match(hands.runs[1]!.note!, /still running in the background/);
+  go();
   await Promise.all([first, a, b, c]);
   await app.idle();
   assert.equal(hands.runs.length, 4, 'four lines, four answers (his choice, 15 Dec)');
@@ -363,7 +367,8 @@ test('H-14: /stop ends the run; a tool call that arrives after it does nothing',
     return 'too late';
   });
   const turn = app.enqueue(say('make a poster'));
-  await new Promise((r) => setTimeout(r, 30));
+  // Until the run is at work, however busy the machine is.
+  while (!saved) await new Promise((r) => setTimeout(r, 2));
   await app.enqueue(say('/stop'));
   await turn;
   await app.idle();
@@ -433,7 +438,7 @@ test('H-21: the brain is started with only the app\'s own tools: no shell, no fi
     assert.deepEqual(a.slice(a.indexOf('--allowedTools') + 1, a.indexOf('--allowedTools') + 1 + names.length), names);
     assert.ok(names.every((n) => n.startsWith('mcp__hands__')));
     assert.ok(!a.includes('--dangerously-skip-permissions'));
-    assert.equal(a[a.indexOf('--system-prompt') + 1], AGENT_PROMPT);
+    assert.equal(a[a.indexOf('--system-prompt') + 1], agentPrompt(false, false, 'd'));
   } finally {
     brain.close();
   }
@@ -633,7 +638,7 @@ test('H-36: the check-in and the brief are written by the same brain with every 
     assert.equal(a[a.indexOf('--disallowedTools') + 1], 'mcp__*');
     assert.ok(!a.includes('--mcp-config') && !a.includes('--allowedTools'));
     assert.equal(a[a.indexOf('--max-turns') + 1], '1');
-    assert.equal(a[a.indexOf('--system-prompt') + 1], AGENT_PROMPT);
+    assert.equal(a[a.indexOf('--system-prompt') + 1], agentPrompt(false, false, 'd'));
     const deep = brain.args('high');
     assert.equal(deep[deep.indexOf('--effort') + 1], 'high');
     assert.equal(brain.args()[brain.args().indexOf('--effort') + 1], 'low');

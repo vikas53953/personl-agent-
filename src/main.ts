@@ -4,22 +4,25 @@ import { FileFeed, FreeFeed, shownSymbol } from './price-feed.js';
 import { TrapWatch } from './trap-watch.js';
 import { Dashboard } from './dashboard.js';
 import { allGone, leave } from './agent/off-thread.js';
+import { sdkOn } from './agent/claude-options.js';
 import { procNotes, spareCounts, stopWarming } from './agent/claude-proc.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataPaths, loadConfig, loadEnv, vaultPage } from './config.js';
 import { Vault } from './vault.js';
-import { extrasFrom, leftOut } from './extras.js';
+import { extrasFrom, leftOut, watchTrial } from './extras.js';
 import { Store } from './store.js';
+import { dropSession, sessionLine } from './session-env.js';
 import { ApartStops } from './aside-db.js';
 import { watchHolds } from './hold-watch.js';
 import { App, TEXT } from './app.js';
 import { formatTime } from './time.js';
-import { ALIVE_ON, FEEL_ON, POKE_ON } from './feel.js';
+import { joinedFrom } from './agent/joined-tools.js';
+import { ALIVE_ON, FEEL_ON, POKE_ON, plainList, type Feel } from './feel.js';
 import { ClaudeBrain } from './agent/brain.js';
 import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
 import { ClaudeCodeReader } from './agent/reader.js';
-import { NewsFeedReader } from './news-feed.js';
+import { NewsFeedReader, headlines } from './news-feed.js';
 import { ClaudeCodeReactor } from './agent/reactor.js';
 import { Scheduler } from './scheduler.js';
 import { TelegramAdapter, telegramApi } from './channels/telegram.js';
@@ -38,10 +41,10 @@ import { imessageRoute } from './channels/imessage/backend.js';
 import { Friend } from './followups.js';
 import { Watchers } from './watchers.js';
 import { Receipts, forgetReceipts } from './receipts.js';
-import { sweepFolders, sweepTempOff } from './temp-sweep.js';
+import { folderNotes, sweepFolders, sweepTempOff } from './temp-sweep.js';
 import { PROFILE_PREFIX } from './errand/session.js';
 import { AgentBrain } from './agent/agent-brain.js';
-import { browserRenderer, findBrowser } from './picture.js';
+import { browserRenderer, findBrowser, otherBrowser } from './picture.js';
 import { browserPrinter } from './pdf.js';
 import { errandBrowser } from './errand/errand.js';
 import { ErrandRunner } from './errand/runner.js';
@@ -83,6 +86,8 @@ async function main(): Promise<void> {
     return jump;
   };
   const clock = (): Date => new Date(Date.now() + shift + jumped());
+  const session = sessionLine(dropSession());
+  if (session) console.log(session);
   loadEnv(); // AGENT_DATA_DIR may be set in .env
   const lock = takeLock(dataPaths().lockPath);
   if (!lock.ok) {
@@ -113,6 +118,9 @@ async function main(): Promise<void> {
   // The chat-feel features of Sprints 4 and 5 are off unless AGENT_EXTRAS in .env names them (src/extras.ts): the owner's
   // locked chat style was set on the build without them. Errands, logins and Jigri's own mail address are not among them.
   const { on: extras, unknown: unknownExtras } = extrasFrom(process.env.AGENT_EXTRAS);
+  // His choice of 27 Dec: watchers on for one day. Named in AGENT_EXTRAS they are on for good and there is no trial.
+  const trialEnds = extras.watch ? undefined : watchTrial(store, clock(), process.env.AGENT_WATCH_TRIAL);
+  if (trialEnds) extras.watch = true;
   if (unknownExtras.length) console.error(`AGENT_EXTRAS names something this build does not have: ${unknownExtras.join(', ')}. It was left out.`);
   // S3-V10: a voice note's WAV left by a crash is deleted at every start.
   const tmpDir = voiceTmpDir(config.dataDir);
@@ -127,8 +135,7 @@ async function main(): Promise<void> {
     },
     (detail) => store.audit('drop', detail),
     // Sprint 5 (S5-F5), with the extra "nudge": his reactions reach the app, so a thumbs-down on a line sent on its own means fewer of that kind.
-    // Persistence: where reading stood is kept, so an update handed on before a stop is not handed on again after it.
-    { reactions: extras.nudge, api: telegramApi(process.env.AGENT_TELEGRAM_API), position: telegramPosition(store, undefined, config.telegramToken), saved: (maxMs) => store.saved(maxMs), savedSoon: (maxMs) => store.savedSoon(maxMs) },
+    { reactions: extras.nudge, api: telegramApi(process.env.AGENT_TELEGRAM_API), saved: (maxMs) => store.saved(maxMs), savedSoon: (maxMs) => store.savedSoon(maxMs), position: telegramPosition(store, undefined, config.telegramToken) },
   );
   const brain =
     config.brain === 'api'
@@ -168,7 +175,14 @@ async function main(): Promise<void> {
   const hands = config.brain === 'plan' && process.env.AGENT_HANDS?.trim() !== '0' ? new AgentBrain(config.model, config.effort, undefined, true, undefined, deepEffort, undefined, undefined, errandMailOn) : undefined;
   // M11: texting like Poke. AGENT_POKE=0 goes back to the look before it.
   // 18 Dec (page v10): no eyes on every message, the brain's own reaction tapped as it starts to write. AGENT_ALIVE=0 goes back to M11 as it was.
-  const feel = process.env.AGENT_POKE?.trim() === '0' ? FEEL_ON : process.env.AGENT_ALIVE?.trim() === '0' ? POKE_ON : ALIVE_ON;
+  const look = process.env.AGENT_POKE?.trim() === '0' ? FEEL_ON : process.env.AGENT_ALIVE?.trim() === '0' ? POKE_ON : ALIVE_ON;
+  // M12: the bare list without a model call (AGENT_PLAIN_LIST=0 gives it back to the brain). docs/feel/M12-one-speaker.md.
+  const feel: Feel = { ...look, ...(plainList(process.env.AGENT_PLAIN_LIST) ? { plainList: true } : {}) };
+  // M12, step 4: groups of tools joined into one. AGENT_JOINED_TOOLS=0 offers them apart again, as before.
+  if (hands) hands.joined = joinedFrom(process.env.AGENT_JOINED_TOOLS);
+  // Persistence (src/work.ts): off by default. AGENT_CARRY_ON=1 carries on after a restart what it cut off, and lets the brain keep notes on longer work.
+  const carryOn = process.env.AGENT_CARRY_ON?.trim() === '1';
+  if (hands) hands.workNote = carryOn;
   if (hands) hands.poke = feel.poke === true;
   if (hands) hands.lead = feel.lead === true;
   if (hands) hands.without = leftOut(extras);
@@ -192,7 +206,9 @@ async function main(): Promise<void> {
   if (apps) apps.timing = (line) => store.audit('job', `app process: ${line}`);
   void apps?.apps().catch(() => undefined);
   if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
+  folderNotes.note = (line) => store.audit('job', line);
   procNotes.note = (line) => store.audit('job', `process: ${line}`);
+  store.audit('job', `start: Claude runs through ${sdkOn() ? "Anthropic's Agent SDK" : 'claude -p'}`);
   // A bot that cannot move (its own work, or the PC holding it) shows him nothing and reads no answer. Said in the log, numbers only.
   let working = (): number => 0;
   watchHolds((line) => store.audit('job', line), undefined, () => working());
@@ -203,7 +219,8 @@ async function main(): Promise<void> {
   reader.earlyEnd = process.env.AGENT_EARLY_END?.trim() !== '0';
   // 25 Dec, off unless switched on (his choice: the subject of a news question then goes to the feed's site): a news
   // lookup in the chat is read from a public news feed by the app itself; everything else, and every failure, goes the usual way.
-  const chatReader = process.env.AGENT_NEWS_FEED?.trim() === 'google' ? new NewsFeedReader(reader, { tz: config.timeZone, now: clock, audit: (line) => store.audit('web', line) }) : reader;
+  const newsFeed = process.env.AGENT_NEWS_FEED?.trim();
+  const chatReader = newsFeed === 'google' ? new NewsFeedReader(reader, { tz: config.timeZone, now: clock, audit: (line) => store.audit('web', line) }) : reader;
   // The model-written brief reads mail, calendar and the web, so it is on only with the plan
   // brain too. With the API brain the brief stays plain code: reminders and counts.
   const brief =
@@ -218,7 +235,9 @@ async function main(): Promise<void> {
   // Sprint 5, milestone 2 (CR-9): watchers and calendar clash flags. Only with the plan brain, like web search and
   // Google: its checks read the web and his mail, and the judge of what came back is the brain with its tools off.
   // The app and the scheduler share the one object. AGENT_WATCHERS=0 in .env leaves them out.
-  const watchers = extras.watch && config.brain === 'plan' && process.env.AGENT_WATCHERS?.trim() !== '0' ? new Watchers(store, config.timeZone, clock, writer, { reader, google }) : undefined;
+  // With the feed switched on ("watch": only here) a news watcher also reads the feed's headlines (his choice: its search words then go to the feed's site).
+  const watchFeed = newsFeed === 'google' || newsFeed === 'watch' || trialEnds !== undefined;
+  const watchers = extras.watch && config.brain === 'plan' && process.env.AGENT_WATCHERS?.trim() !== '0' ? new Watchers(store, config.timeZone, clock, writer, { reader, google, ...(trialEnds ? { end: trialEnds } : {}), ...(watchFeed ? { headlines: (look: string, since: Date, signal: AbortSignal) => headlines(look, since, { tz: config.timeZone, now: clock }, signal) } : {}) }) : undefined;
   // Sprint 5, milestone 3 (CR-10, S5-R2): after a mail he approved went out, his inbox is looked at five times in the next day
   // for Gmail's own failure notice in the mail's thread, read only, and a correction in fixed words goes out once per address. Needs Google, so only with the plan
   // brain. The app and the scheduler share the one object. AGENT_RECEIPTS=0 in .env leaves the checks out.
@@ -296,7 +315,7 @@ async function main(): Promise<void> {
     reactor,
     friend,
     hands,
-    picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`)) : undefined,
+    picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`), { other: otherBrowser(browser) }) : undefined,
     apps,
     appsLookOnly: appsMode === 'look',
     skills,
@@ -314,6 +333,8 @@ async function main(): Promise<void> {
     without: leftOut(extras),
     // Sprint 5, milestone 1: one line the next day about a question or card he left open, and his thumbs on such lines.
     leftOpen: extras.nudge,
+    // Persistence: what a restart cuts off is carried on (src/work.ts).
+    carryOn,
     // Sprint 5, milestone 2: "tell me when ..." watchers, each checked as often as it was set, and a heads-up when two events overlap.
     watchers,
     // Sprint 5, milestone 3: a mail that comes back undelivered gets one correction, by itself.
@@ -333,7 +354,7 @@ async function main(): Promise<void> {
   });
   const deadman = new DeadMan(config.deadmanUrl);
   // Through the app's own way out, so a reminder that comes due while a job runs is known to sit below that job's status line.
-  const dashboard = trapsOn ? new Dashboard(store, writer, config.timeZone, clock, { reader, google, traps, shown: shownSymbol, picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`)) : undefined }) : undefined;
+  const dashboard = trapsOn ? new Dashboard(store, writer, config.timeZone, clock, { reader, google, traps, shown: shownSymbol, picture: browser ? browserRenderer(browser, warmBrowser, (line) => store.audit('job', `picture: ${line}`), { other: otherBrowser(browser) }) : undefined }) : undefined;
   app.dashboard = dashboard;
   const scheduler = new Scheduler(
     store,
@@ -342,7 +363,7 @@ async function main(): Promise<void> {
     clock,
     google,
     brief,
-    { buttons: true, poll: trapsOn, ...(traps ? { traps: new TrapWatch(store, traps, config.timeZone, shownSymbol, clock) } : {}), ...(dashboard ? { dashboard } : {}) },
+    { buttons: true, ...(carryOn ? { lateMs: 60_000 } : {}), poll: trapsOn, ...(traps ? { traps: new TrapWatch(store, traps, config.timeZone, shownSymbol, clock) } : {}), ...(dashboard ? { dashboard } : {}) },
     friend,
     watchers,
     receipts,

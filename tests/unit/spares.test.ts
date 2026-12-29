@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ClaudeProc, SPARE_FREE_BYTES, memory } from '../../src/agent/claude-proc.js';
+import type { OffChild } from '../../src/agent/off-thread.js';
+import { ClaudeProc, SPARE_FREE_BYTES, memory, procNotes } from '../../src/agent/claude-proc.js';
 
 const plenty = (): number => 8 * 1024 ** 3;
 memory.free = plenty;
@@ -118,5 +119,62 @@ test('SP-6 (26 Dec): a process that never speaks is given up after 12 s when ano
     assert.deepEqual(seen, [{ lineMs: 35_000, modelMs: 25_000 }, { lineMs: 35_000, modelMs: 25_000 }, { lineMs: 12_000, modelMs: 25_000 }, undefined]);
   } finally {
     brain.close();
+  }
+});
+
+test('SP-7 (28 Dec): the log also says which process served a check, how old it was and when it first spoke', async () => {
+  const notes: string[] = [];
+  procNotes.note = (l) => void notes.push(l);
+  const proc = new ClaudeProc(process.execPath, () => [script], dir, 'the check', true, 1);
+  try {
+    proc.warmUp();
+    await started(proc);
+    await proc.run('x', undefined, 10_000);
+    const said = notes.filter((l) => /first line/.test(l));
+    assert.equal(said.length, 1, notes.join('\n'));
+    assert.match(said[0]!, /^the check: a ready process, \d+ ms old; its first line \d+ ms/);
+  } finally {
+    proc.close();
+    delete procNotes.note;
+  }
+});
+
+test('SP-8 (28 Dec): one ended because its answer was no longer wanted is not logged as an error; one that ran out of time is', async () => {
+  const notes: string[] = [];
+  procNotes.note = (l) => void notes.push(l);
+  const silent = join(dir, 'silent.mjs');
+  writeFileSync(silent, 'process.stdin.resume(); setInterval(() => undefined, 1000);');
+  const proc = new ClaudeProc(process.execPath, () => [silent], dir, 'the reaction picker', false, 1);
+  try {
+    const stop = new AbortController();
+    const run = proc.run('x', stop.signal, 10_000);
+    setTimeout(() => stop.abort(), 200);
+    await assert.rejects(run, /stopped/);
+    await assert.rejects(proc.run('x', undefined, 300), /timed out/);
+    const said = notes.filter((l) => /first line/.test(l));
+    assert.equal(said.length, 2, notes.join('\n'));
+    assert.match(said[0]!, /; stopped, its answer was no longer wanted$/);
+    assert.doesNotMatch(said[0]!, /error/);
+    assert.match(said[1]!, /; ended with an error: Error: the reaction picker timed out$/);
+  } finally {
+    proc.close();
+    delete procNotes.note;
+  }
+});
+
+test('SP-9 (28 Dec): what an error itself says never reaches the log, it can hold chat text or a path', async () => {
+  const notes: string[] = [];
+  procNotes.note = (l) => void notes.push(l);
+  const child: OffChild = { pid: 1, gone: false, code: null, onData: undefined, onEnd: undefined, onSpawned: undefined, onSlow: undefined, kill: () => undefined, killNow: () => undefined, end: () => void setImmediate(() => child.onEnd?.(new Error('bad input: "gym with Asha at 6"'))) };
+  const proc = new ClaudeProc('/home/someone/claude', () => ({ args: [], open: () => child }), dir, 'the reaction picker', false, 1);
+  try {
+    await assert.rejects(proc.run('x', undefined, 10_000), /Asha/, 'the caller still gets it whole');
+    const said = notes.filter((l) => /first line/.test(l));
+    assert.equal(said.length, 1, notes.join('\n'));
+    assert.match(said[0]!, /; ended with an error: Error: could not start the reaction picker$/);
+    assert.doesNotMatch(notes.join('\n'), /Asha|gym|someone/);
+  } finally {
+    proc.close();
+    delete procNotes.note;
   }
 });

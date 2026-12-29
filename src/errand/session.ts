@@ -243,6 +243,19 @@ export function errandOpen(): boolean {
   return active !== undefined;
 }
 
+/** How long a new errand waits for the browser of the one before: longer than a browser that cannot be ended keeps its place (GONE_MS in browser-proc.ts, and its close before that). */
+const PLACE_MS = 75_000;
+
+/**
+ * Waits while the browser of an ended errand still closes. On Windows its whole process tree is ended by a program of its
+ * own (taskkill), and on a busy PC starting that alone can take seconds, so the errand can be over for him before its
+ * browser is gone. A browser whose errand still runs is not waited for: start() answers with ErrandBusy, as before.
+ */
+export async function placeFree(signal?: AbortSignal, capMs = PLACE_MS): Promise<void> {
+  const until = Date.now() + capMs;
+  while (active?.over !== undefined && !signal?.aborted && Date.now() < until) await sleep(50);
+}
+
 type InPageError = { error: string; by?: string };
 
 /** What failed at the start: the command and a kind of fault, or a system error code. Never a path or the browser's own words. */
@@ -816,13 +829,17 @@ export class ErrandBrowser {
    * gone in time (the system is still starting it, or still ending its tree) keeps both until it is, and nobody waits.
    */
   private async letGo(before?: () => void): Promise<{ cleared: Promise<void> }> {
+    const asked = Date.now();
     const gone = await this.driver.close().catch(() => false);
     before?.();
     const free = (): void => {
       if (active === this) active = undefined;
     };
     if (gone) free();
-    const cleared = gone ? Promise.resolve() : this.driver.whenGone().then(free);
+    // For the log on his PC: how long the browser took to go.
+    const took = (): void => this.audit(`errand: its browser ${/still/.test(this.driver.standing) ? 'was given up' : 'was gone'} after ${Date.now() - asked} ms`);
+    if (gone) took();
+    const cleared = gone ? Promise.resolve() : this.driver.whenGone().then(() => (free(), took()));
     const removed = gone ? await removeSurely(this.profilePath) : (void cleared.then(() => removeSurely(this.profilePath)), false);
     if (!removed) this.audit('errand: its browser or its folder is still in use; cleared later');
     return { cleared };

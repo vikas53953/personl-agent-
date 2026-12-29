@@ -56,7 +56,7 @@ export interface InboundFile {
    * What the chat app says it is. The app checks the bytes itself. 'voice' is a recorded voice
    * note, 'audio' an uploaded sound file (Sprint 3, V rows). 'other' is video, sticker and the like.
    */
-  kind: Attachment['kind'] | 'voice' | 'audio' | 'other';
+  kind: Attachment['kind'] | 'office' | 'voice' | 'audio' | 'other';
   mediaType?: string;
   name?: string;
   /** The size the chat app reports, when it does. Checked before download. */
@@ -86,6 +86,8 @@ export interface Tap {
 
 export interface Attachment {
   kind: 'image' | 'pdf' | 'text';
+  /** A Word, Excel or PowerPoint file whose words were taken out: `bytes` is that text. */
+  office?: 'Word' | 'Excel' | 'PowerPoint';
   mediaType: string;
   name?: string;
   bytes: Uint8Array;
@@ -149,8 +151,9 @@ export interface ChannelAdapter {
   /**
    * M11, live writing: shows `text` as a message still being written (Telegram's sendMessageDraft, private chats).
    * The same `draftId` (not 0) changes the same bubble. It is not a message: the answer is still sent the usual way.
+   * `false`: this chat app does not take previews, nothing was shown.
    */
-  draft?(to: string, draftId: number, text: string, channel?: Channel): Promise<void>;
+  draft?(to: string, draftId: number, text: string, channel?: Channel): Promise<void | false>;
   /** Makes a message with files again from its `raw`, after a restart. Undefined: this message cannot be made again. */
   revive?(raw: string, channel?: Channel): InboundMessage | undefined;
   /** Shows "typing" for a few seconds. The app repeats it while it works. */
@@ -175,6 +178,8 @@ export interface BrainReply {
 }
 
 export interface BrainOptions {
+  /** The note is one question of the app's own about his lines: the answer goes to the app, never to him. */
+  check?: boolean;
   /** Extra system text for this turn only, such as the current time. */
   note?: string;
   /** Aborting it must stop the model call. */

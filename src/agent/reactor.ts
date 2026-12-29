@@ -1,9 +1,8 @@
-import { mkdtempSync } from 'node:fs';
-import { removeDir } from '../temp-sweep.js';
-import { tmpdir } from 'node:os';
+import { removeDir, workDir } from '../temp-sweep.js';
 import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
-import { ClaudeProc, STREAM_ARGS, resultOf } from './claude-proc.js';
+import { cliArgs, plainSpawn, type ClaudeOptions } from './claude-options.js';
+import { ClaudeProc, resultOf } from './claude-proc.js';
 import { escapeTags } from './claude-code-brain.js';
 import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
 import type { ChatTurn } from '../types.js';
@@ -70,7 +69,7 @@ export function readEmoji(out: string): string | undefined {
  * make the app do anything else.
  */
 export class ClaudeCodeReactor implements Reactor {
-  private cwd = mkdtempSync(join(tmpdir(), 'agent-reactor-'));
+  private cwd = workDir('agent-reactor-');
   private proc: ClaudeProc;
 
   constructor(
@@ -78,25 +77,25 @@ export class ClaudeCodeReactor implements Reactor {
     private bin: string = findClaude(),
     private warm = false,
   ) {
-    this.proc = new ClaudeProc(this.bin, () => this.args(), this.cwd, 'the reaction picker', warm);
+    this.proc = new ClaudeProc(this.bin, () => plainSpawn(this.bin, this), this.cwd, 'the reaction picker', warm);
   }
 
   args(): string[] {
-    return [
-      '-p',
-      '--tools', '',
-      '--disallowedTools', 'mcp__*',
-      '--strict-mcp-config',
-      '--setting-sources', 'project',
-      '--disable-slash-commands',
-      '--no-session-persistence',
-      '--permission-prompts', 'none',
-      '--max-turns', '1',
-      '--effort', 'low',
-      '--system-prompt', REACTOR_PROMPT,
-      ...STREAM_ARGS,
-      '--model', this.model,
-    ];
+    return cliArgs(this.limits());
+  }
+
+  limits(): ClaudeOptions {
+    return {
+      tools: [],
+      disallowedTools: ['mcp__*'],
+      strictMcpConfig: true,
+      settingSources: ['project'],
+      permissionPrompts: 'none',
+      maxTurns: 1,
+      effort: 'low',
+      systemPrompt: REACTOR_PROMPT,
+      model: this.model,
+    };
   }
 
   async pick(text: string, recent: ChatTurn[], signal?: AbortSignal): Promise<string | undefined> {

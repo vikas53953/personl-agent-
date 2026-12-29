@@ -172,7 +172,7 @@ export class Approvals {
     const replaced = beside ? [] : this.replaceOlder(turn, place);
     // Its place is known all the same, so a reply to an older message of his does not take these cards away.
     if (beside && place !== undefined) this.places.set(turn, place);
-    if (!live()) write = undefined;
+    if (beside && !live()) write = undefined;
     if (write?.kind === 'mail') {
       const first = firstTimeAddresses(this.store, write.payload.to);
       await this.propose(channel, to, 'mail', write.payload, turn, tainted, (expires) => mailCard(write.payload, expires, this.tz, tainted, first), writeShown(write));

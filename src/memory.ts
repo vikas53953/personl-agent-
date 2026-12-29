@@ -262,13 +262,13 @@ export function awayNote(away: Fact[]): string {
  * see it cannot hint at (first real run, 25 Dec 2026: a forgotten matter came back as a hint from this list).
  * The own-words check still reads the full list and picks the one he means.
  */
-export function awayCountNote(n: number, erased = false): string {
+export function awayCountNote(n: number, erased = false, back = 'bring_back'): string {
   if (n === 0 && !erased) return '';
   const it = n === 1 ? 'it' : 'them';
   const away = n === 0 ? '' : `He has had ${n === 1 ? 'one thing' : `${n} things`} put away by telling you to forget ${it}. You are not shown ${it} and you know nothing of ${it}. `;
   // Run 38 (25 Dec 2026): asked about his job after an erase, it said "that's the thing you had me erase for good", which tells that there was something.
   const gone = erased ? `He has had something erased for good. The chat may still show that he asked for that, but not what it was, and you do not know. ` : '';
-  return `\n\n${away}${gone}When he asks about something you have nothing on, say only that you have nothing on it ("got nothing on that one"), and never that he did not tell you, because he may have. Then stop: ${erased ? 'never say or hint that it is, or may be, the thing he had erased or forgotten ("that\'s the thing you had me erase" gives it away), ' : ''}do not bring up forgetting or bringing back, ask no question about what it was and name no possibility (not "quitting?", not "switching?"), because any guess can land on the thing he took back.${n > 0 ? ' Only when he asks to have one back, or erased for good, call bring_back or erase; the app finds which one from his own words.' : ''}${erased ? ' Only when he asks about the erasing itself, or to have the erased thing back, say that it is erased and cannot come back.' : ''}`;
+  return `\n\n${away}${gone}When he asks about something you have nothing on, say only that you have nothing on it ("got nothing on that one"), and never that he did not tell you, because he may have. Then stop: ${erased ? 'never say or hint that it is, or may be, the thing he had erased or forgotten ("that\'s the thing you had me erase" gives it away), ' : ''}do not bring up forgetting or bringing back, ask no question about what it was and name no possibility (not "quitting?", not "switching?"), because any guess can land on the thing he took back.${n > 0 ? ` Only when he asks to have one back, or erased for good, call ${back} or erase; the app finds which one from his own words.` : ''}${erased ? ' Only when he asks about the erasing itself, or to have the erased thing back, say that it is erased and cannot come back.' : ''}`;
 }
 
 /** The mark that he has had something erased for good (kv). It says nothing of what. */
@@ -291,8 +291,17 @@ const ERASES = /\b(erase|delete|remove|wipe|get\s+rid\s+of|clear\s+(?:it|that|th
 const FORGETS = /\b(forget|bhool\w*|bhul\w*)\b|\u092d\u0942\u0932/i;
 /** "it", with no thing named after it. */
 const IT = /\b(it|that|this|them|everything)\b(?=\s*($|[,.!?;:]|for\b|from\b|too\b|also\b|now\b|please\b|and\b|completely\b|perm|as\s+well\b))|\b(isko|usko|ise|use|woh|yeh|inko|unko)\b|\u0909\u0938\u0947|\u0907\u0938\u0947/i;
-/** Things of the app's or of his that are erased in another way than a memory. */
-const OTHER_THING = /\b(reminders?|alarms?|alerts?|lists?|events?|meetings?|mails?|emails?|photos?|pictures?|pics?|images?|files?|pdfs?|brief|code|branch|repo|folder|app|calendar|todo|sheet|cart|watch\w*)\b|\bfrom\s+(?!(your\s+)?(memory|mind|head|notes?)\b|there\b|here\b|you\b)/i;
+/** Things of the app's or of his that are erased in another way than a memory. The code of a locker or a door is something he told, not the app's code. */
+const OTHER_THING = /\b(reminders?|alarms?|alerts?|lists?|events?|meetings?|mails?|emails?|photos?|pictures?|pics?|images?|files?|pdfs?|brief|(?<!\b(?:locker|lock|door|gate|access|entry|security|zip|pin|postal|building|flat|society|safe)\s)code|branch|repo|folder|app|calendar|todo|sheet|cart|watch\w*)\b/i;
+/** "remove him from the group": gone from a place, not from memory. Outages that "come from change windows" are in no place. */
+const FROM_PLACE = /(?<!\b(?:com(?:e|es|ing)|came|got|get|gets|getting|heard|read|learnt|learned|moved?|moving|start(?:s|ed|ing)?|working|works?)\s+)\bfrom\s+(?!(your\s+)?(memory|mind|head|notes?)\b|there\b|here\b|you\b)/i;
+/** A thing named by whom or what it is from: "the quote from the plumber", "the 70% outages from change windows thing" (refused in real Telegram, 28 Dec 2026). */
+const NAMED_FROM =
+  /\b(?:quote|offer|price|number|code|advice|tips?|things?|stats?|facts?|news)\s+from\s|\b(?:erase|delete|remove|wipe|forget|mita\w*|hata\w*|bhool\w*)\s+(?:the|that|this|my|what|everything|all)\b.*\bfrom\b.*\b(?:thing|bit|stuff|part|line|fact|stat|baat)(?=\s*(?:$|(?:for\s+good|for\s*ever|permanently|completely|please|pls|too|now)\b))/i;
+/** But never when a place of his follows ("the quote from my doc"): what is his own there is one unless it is a person. */
+const A_PLACE =
+  /\bfrom\s+(?:(?:my|our|his|her|their)\s+(?!(?:(?:old|new|elder|younger|best|ex)\s+)?(?:boss|manager|doctor|dentist|landlord|lawyer|friend|brother|sister|mother|father|mom|mum|dad|wife|husband|son|daughter|uncle|aunt|cousin|neighbou?r|colleague|teacher|coach|bhai|didi|papa|mummy)\b)|(?:[^\s,;:]+\s+){0,4}?(?:phone|mobile|laptop|computer|pc|mac|desktop|tablet|ipad|drive|disk|folder|directory|docs?|documents?|pages?|(?:web)?sites?|web|blog|decks?|slides?|presentation|pptx?|word|(?:spread)?sheets?|excel|csv|tables?|database|db|dashboards?|boards?|charts?|graphs?|reports?|bills?|invoices?|receipts?|contracts?|agreements?|repos?|repository|github|gitlab|branch|codebase|scripts?|wiki|notion|confluence|jira|tickets?|trello|slack|teams|whatsapp|telegram|signal|instagram|insta|facebook|twitter|linkedin|youtube|gmail|outlook|inbox|e?mails?|threads?|groups?|channels?|contacts|calendar|diary|notebook|notepad|cards?|cart|wishlist|playlist|albums?|gallery|photos?|pictures?|clipboard|screen|widget|apps?|servers?|firewall|router|configs?|files?|pdfs?|lists?|todo|proposals?|drafts?|cv|resume|letters?|forms?|profile|bio|feed|logs?|history|browser|bookmarks|archive|backups?|cloud|dropbox|icloud|onedrive|sharepoint|crm|system|portal|template|agenda|minutes|newsletter|poster|menu|readme|code|wall|fridge)\b)/i;
+const otherThing = (x: string): boolean => OTHER_THING.test(x) || (FROM_PLACE.test(x) && (!NAMED_FROM.test(x) || A_PLACE.test(x)));
 const HOW = /\b(how|kaise|later|if\s+(i|you)|should\s+i|help\s+me|i\s+(will|need\s+to|want\s+to|have\s+to|wanna))\b|^\s*(so\s+|ok\s+|and\s+|but\s+|wait\s+)*(did|do\s+you|does|have|has|had|is|are|was|were|if|when|why|what\s+happen\w*|kya(?!\s+(tum|tu|aap)\b))\b/i;
 /** "do not erase it", "no need to delete it". */
 const NOT_ERASE = /\b(don'?t|do\s+not|never|no\s+need|not|without|won'?t|mat|nahi+n?)\b/i;
@@ -307,7 +316,7 @@ const PARTS = /[.!?;,\n\u0964]+|\b(?:and|aur|but)\b(?=[^.!?;,\n]*\b(?:forget|era
  */
 export function erasesFor(ownerText: string | undefined): 'all' | 'some' | 'none' {
   const parts = (ownerText ?? '').replace(NOT_AN_ASK, ' ').split(PARTS).filter((x) => x.trim() !== '');
-  const wipes = (x: string): boolean => !OTHER_THING.test(x) && !HOW.test(x) && !NOT_ERASE.test(x) && (/\berase\b/i.test(x) || (FOR_GOOD.test(x) && (ERASES.test(x) || (FORGETS.test(x) && !FORGET_THAT.test(x)))));
+  const wipes = (x: string): boolean => !otherThing(x) && !HOW.test(x) && !NOT_ERASE.test(x) && (/\berase\b/i.test(x) || (FOR_GOOD.test(x) && (ERASES.test(x) || (FORGETS.test(x) && !FORGET_THAT.test(x)))));
   const first = parts.findIndex(wipes);
   if (first < 0) return 'none';
   const plain = parts.findIndex((x) => FORGETS.test(x) && !wipes(x));
@@ -324,7 +333,26 @@ export const asksToEraseIt = (ownerText: string | undefined): boolean => erasesF
  * "do not erase it", "did you erase it?" and "delete the 5pm reminder" ask for nothing.
  */
 export function asksToPutAway(ownerText: string | undefined): boolean {
-  return (ownerText ?? '').replace(NOT_AN_ASK, ' ').split(PARTS).some((x) => (ASKS_TO_FORGET.test(x) || ERASES.test(x)) && !HOW.test(x) && !(ERASES.test(x) && NOT_ERASE.test(x)) && (FORGETS.test(x) || !OTHER_THING.test(x)));
+  return (ownerText ?? '').replace(NOT_AN_ASK, ' ').split(PARTS).some((x) => (ASKS_TO_FORGET.test(x) || ERASES.test(x)) && !HOW.test(x) && !(ERASES.test(x) && NOT_ERASE.test(x)) && (FORGETS.test(x) || !otherThing(x)));
+}
+
+/** "do not erase it", "mat mitana", "delete mat karna": the word is there, and he asks for the opposite. */
+const LEAVE_IT =
+  /\b(don'?t|do\s+not|never|no\s+need\s+to|not|mat)\s+(you\s+|ever\s+)?(erase|delete|remove|wipe|clear|mita\w*|hata\w*)\b|\b(erase|delete|remove|mita\w*|hata\w*)\s+(mat|nahi+n?)\b/i;
+/** "don't forget that" as his whole message. With more in it ("dont forget, the wedding moved to 9 june") it can be a correction. */
+const DONT_FORGET = /^\s*(please\s+)?((don'?t|do\s+not|never)\s+(you\s+|ever\s+)?forget|mat\s+bh(oo|u)l\w*)(\s+(it|that|this))?[\s.!]*$/i;
+/** "is that saved?", "did you erase it?": he only asks how it stands. "is it possible to forget that?" is an ask. */
+const HOW_IT_STANDS = new RegExp(String.raw`^\s*(?:(?:so|ok|and|but|wait|hey)\s+)*(?:(?:did|have|had)\s+(?:you|u|it|that)|(?:is|are|was|were|has)\s+(?:it|that|this|they|everything|all\s+(?:of\s+)?(?:it|that)))\b(?!\s+(?:possible|ok|okay|fine)\b)[^?]*\b(?:saved?|noted|stored|kept|gone|forgotten|forgot|erased?|deleted?|removed?|wiped?|forget)\b`, 'i');
+/**
+ * His message speaks of forgetting or of what is kept, and asks for nothing to go: "do not erase it", "is that saved?".
+ * Then a forget the reply wrote is not carried out. Any other message is let through: a forget that he did ask for in
+ * words this file does not know must never be refused.
+ */
+export function leavesItKept(ownerText: string | undefined): boolean {
+  if (DONT_FORGET.test(ownerText ?? '')) return true;
+  const parts = (ownerText ?? '').split(PARTS).filter((x) => x.trim() !== '');
+  const kept = (x: string): boolean => LEAVE_IT.test(x) || HOW_IT_STANDS.test(x);
+  return (parts.some((x) => LEAVE_IT.test(x)) || (parts.length > 0 && parts.every(kept))) && !parts.some((x) => !kept(x) && (ASKS_TO_FORGET.test(x.replace(NOT_AN_ASK, ' ')) || ERASES.test(x)));
 }
 
 const YES = /^\s*(yes|yeah|yep|yup|ya|ok|okay|sure|please|haan?|han|ji|do\s+it|kar\s+do|go\s+ahead|bilkul)([\s,]+(please|yes|haan?|ji|do\s+it|kar\s+do|do|bro|yaar|sure))*[\s.!]*$/i;

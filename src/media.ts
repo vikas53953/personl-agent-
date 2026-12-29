@@ -1,3 +1,4 @@
+import { readOffice } from './office.js';
 import type { Attachment, InboundFile, InboundMessage } from './types.js';
 
 /**
@@ -14,7 +15,7 @@ export const PDF_ENABLED = true;
 
 const MB = 1024 * 1024;
 /** App-side limits, stricter than the model's (spec, section P). */
-export const LIMITS = { image: 5 * MB, pdf: 10 * MB, text: 200 * 1024 } as const;
+export const LIMITS = { image: 5 * MB, pdf: 10 * MB, office: 10 * MB, text: 200 * 1024 } as const;
 /** At most this many files in one message. */
 export const MAX_FILES = 4;
 /** The model takes images up to 8000 px on a side. Checked where the header says it cheaply. */
@@ -25,8 +26,8 @@ export const FOLLOW_UP_MS = 10 * 60_000;
 export const NAME_MAX = 60;
 
 export const MEDIA_TEXT = {
-  wrongType: 'I can read photos, PDFs and text files. Please send it as one of those.',
-  tooBig: 'That file is too big for me. I can take photos up to 5 MB, PDFs up to 10 MB and text files up to 200 KB.',
+  wrongType: 'I can read photos, PDFs, Word, Excel and PowerPoint files, and text files. Please send it as one of those.',
+  tooBig: 'That file is too big for me. I can take photos up to 5 MB, PDFs and Office files up to 10 MB and text files up to 200 KB.',
   tooMany: 'I can read at most 4 photos or files in one message. Please send fewer.',
   tooWide: 'That photo is too large for me to read, over 8000 pixels on a side. Please send a smaller one.',
   noPdf: 'I cannot read PDFs yet. Please send the pages as photos.',
@@ -34,8 +35,10 @@ export const MEDIA_TEXT = {
   mediaOff: 'I do not change what I remember or look things up from a photo or file. If you want something kept, type it to me.',
   /** His caption asked to keep something and the reply that read his words alone could not do it. */
   captionOff: 'Not saved: I can keep what your words say, not what is inside the photo or file. Tell me in words what to keep.',
-  /** 25 Dec 2026: a Word, Excel or PowerPoint file is named plainly, so he knows what to do instead. */
-  office: "I can't read Word, Excel or PowerPoint files yet. Send it as a PDF, or paste the text.",
+  /** The old formats (.doc, .xls, .ppt), OpenDocument, and a file locked with a password: he is told plainly what to do instead. */
+  office: "I can't open that one. It's an older format, damaged, or has a password. Save it as .docx, .xlsx, .pptx or PDF without a password and send it again.",
+  /** Reading it took too long or too much memory. */
+  officeSlow: "I couldn't get through that file. Save it as a PDF and send it again.",
   apiBrain: 'I can read photos and files only when I run on Claude Code. Please type what it says.',
 } as const;
 
@@ -53,12 +56,16 @@ export class FileTooBig extends Error {
  */
 const TEXT_EXT = new Set(['txt', 'csv', 'tsv', 'yaml', 'yml', 'json', 'jsonl', 'md', 'log', 'conf', 'cfg', 'ini', 'toml', 'xml', 'html', 'htm', 'css', 'js', 'mjs', 'ts', 'tsx', 'jsx', 'py', 'sh', 'ps1', 'bat', 'sql', 'go', 'rs', 'java', 'kt', 'c', 'h', 'cpp', 'cs', 'rb', 'php', 'tf', 'j2']);
 const TEXT_MIME = /^(text\/[\w.+-]+|application\/(json|x-ndjson|yaml|x-yaml|xml|toml|javascript|x-javascript|typescript|x-sh|x-shellscript|x-python|sql))$/;
-const OFFICE_EXT = new Set(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp']);
+const OFFICE_EXT = new Set(['doc', 'docx', 'xls', 'xlsx', 'xlsm', 'ppt', 'pptx', 'pptm', 'docm', 'odt', 'ods', 'odp']);
 const OFFICE_MIME = /^application\/(msword|vnd\.ms-|vnd\.openxmlformats-officedocument\.|vnd\.oasis\.opendocument\.)/;
 const extOf = (name?: string): string => /\.([a-z0-9]{1,5})$/i.exec(name ?? '')?.[1]?.toLowerCase() ?? '';
 const typeOf = (mediaType?: string): string => (mediaType ?? '').toLowerCase().split(';')[0]!.trim();
 
-/** A Word, Excel or PowerPoint file (or its OpenDocument twin), by what the chat app says about it. Not read yet. */
+/** The formats src/office.ts reads. */
+const OFFICE_READ = /^(?:docx|docm|xlsx|xlsm|pptx|pptm)$/;
+const OFFICE_READ_MIME = /^application\/vnd\.(?:openxmlformats-officedocument\.(?:wordprocessingml\.document|spreadsheetml\.sheet|presentationml\.presentation)|ms-(?:word|excel|powerpoint)\.[a-z]+\.macroenabled\.12)$/;
+
+/** A Word, Excel or PowerPoint file (or its OpenDocument twin), by what the chat app says about it. */
 export function isOffice(mediaType?: string, name?: string): boolean {
   return OFFICE_MIME.test(typeOf(mediaType)) || OFFICE_EXT.has(extOf(name));
 }
@@ -69,6 +76,7 @@ export function declaredKind(mediaType?: string, name?: string): InboundFile['ki
   const ext = /\.([a-z0-9]{1,5})$/i.exec(name ?? '')?.[1]?.toLowerCase() ?? '';
   if (/^image\/(jpeg|png|gif|webp)$/.test(mt)) return 'image';
   if (mt === 'application/pdf') return 'pdf';
+  if (OFFICE_READ_MIME.test(mt) || (OFFICE_READ.test(ext) && !/^(image|audio|video|font|text)\//.test(mt))) return 'office';
   if (TEXT_MIME.test(mt)) return 'text';
   // A text ending wins over a type the chat app made up for it ("application/x-yaml"), never over a picture, sound, video or office type.
   if (TEXT_EXT.has(ext) && !/^(image|audio|video|font)\//.test(mt) && !isOffice(mediaType, name)) return 'text';
@@ -222,6 +230,13 @@ export async function load(
     }
     if (bytes.length > max) return { refuse: MEDIA_TEXT.tooBig };
     if (bytes.length === 0) return { refuse: MEDIA_TEXT.wrongType };
+    if (f.kind === 'office') {
+      const read = await readOffice(bytes, signal);
+      if (read === 'slow') return { refuse: MEDIA_TEXT.officeSlow };
+      if (!read) return { refuse: MEDIA_TEXT.office };
+      out.push({ kind: 'text', mediaType: 'text/plain', ...(f.name === undefined ? {} : { name: f.name }), office: read.kind, bytes: new TextEncoder().encode(read.text) });
+      continue;
+    }
     const seen = sniff(bytes);
     const name = f.name === undefined ? {} : { name: f.name };
     if (f.kind === 'text') {
@@ -249,11 +264,13 @@ export async function load(
 export function mediaNote(media: Attachment[], ownerText: string, again: boolean, cardRule: string, ownWords = false): string {
   const images = media.filter((a) => a.kind === 'image').length;
   const pdfs = media.filter((a) => a.kind === 'pdf').length;
-  const texts = media.length - images - pdfs;
+  const texts = media.filter((a) => a.kind === 'text' && !a.office).length;
+  const office = media.flatMap((a) => (a.office ? [a.office] : []));
   const what = [
     images ? (images === 1 ? 'a photo' : `${images} photos`) : '',
     pdfs ? (pdfs === 1 ? 'a PDF' : `${pdfs} PDFs`) : '',
     texts ? (texts === 1 ? 'a text file' : `${texts} text files`) : '',
+    ...[...new Set(office)].map((o) => (office.filter((x) => x === o).length === 1 ? `${o === 'Excel' ? 'an' : 'a'} ${o} file` : `${office.filter((x) => x === o).length} ${o} files`)),
   ]
     .filter(Boolean)
     .join(' and ');

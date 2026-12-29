@@ -8,11 +8,15 @@ import { SCRIPTS } from './memory-script.js';
 import { DatabaseSync } from 'node:sqlite';
 import { Watch } from './programs.js';
 import { Standin } from './standin.js';
+import { LimitServer } from './limit-server.js';
 import { timing, type Transcript } from './transcript.js';
-import { BRIEF_MARK } from '../../src/dashboard.js';
+import { BRIEF_MARK, EVENING_MARK } from '../../src/dashboard.js';
 import { Store } from '../../src/store.js';
 import { checkOggOpus } from '../../src/voice/audio.js';
 import { FreeFeed } from '../../src/price-feed.js';
+import { dropSessionAloud } from './session-env.js';
+
+dropSessionAloud();
 
 // node dist/tests/golden/play.js <out folder> [--chats 1,2,8] [--runs 3] [--warm 45]
 //
@@ -246,12 +250,15 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     tg.shift = want.getTime() - Date.now();
   }
   const api = await tg.start();
+  // "@limit:" lines: the trial bot's model calls go to a stand-in on this PC that refuses them as a used-up plan does. No AI.
+  const limits = c.send.some((l) => l.startsWith('@limit:')) ? new LimitServer() : undefined;
+  const limitEnv = (await limits?.start()) ?? {};
   let printed = '';
   let errors = '';
   const boot = (): ChildProcess => {
     // His real apps are read only when a run asks for it (AGENT_APPS=look): the bot reads them with nothing set.
     const b = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', ...(APP_STUB ? ['--import', APP_STUB] : []), ...(process.env.GOLDEN_NODE_ARGS?.trim().split(/\s+/).filter(Boolean) ?? []), main], {
-      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: relative(process.cwd(), data), AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, AGENT_TRIAL_CLOCK: clockFile, AGENT_APPS: process.env.AGENT_APPS?.trim() || '0', ...(c.env ?? {}), ...(APP_STUB ? { AGENT_APPS: 'look' } : {}) },
+      env: { ...process.env, TELEGRAM_BOT_TOKEN: '1:golden-trial', AGENT_TELEGRAM_API: api, AGENT_DATA_DIR: relative(process.cwd(), data), AGENT_DB: '', WHATSAPP_ENABLED: '0', AGENT_DEADMAN_URL: '', IMESSAGE_ENABLED: '0', AGENT_TRIAL_HOUR: process.env.AGENT_TRIAL_HOUR ?? '10', AGENT_TRIAL_PRICES: pricesFile, AGENT_TRIAL_CLOCK: clockFile, AGENT_APPS: process.env.AGENT_APPS?.trim() || '0', ...(c.env ?? {}), ...limitEnv, ...(APP_STUB ? { AGENT_APPS: 'look' } : {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     startedBots.push(b);
@@ -333,7 +340,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     // Traps lane, the live check: levels written into his lines from the real price at that moment ("{live:binance:BTCUSDT+0.05%}"),
     // and the player's own watch of that real price ("@live:<symbol>:<seconds>"), so the seconds from a real crossing to his message can be read.
     const liveFeed = new FreeFeed();
-    const liveLevels: { symbol: string; level: number; side: 'above' | 'below'; from: number; crossedAt?: number; held?: boolean }[] = [];
+    const liveLevels: { symbol: string; level: number; side: 'above' | 'below'; from: number; seen?: number; crossedAt?: number; held?: boolean }[] = [];
     const fillLive = async (text: string): Promise<string> => {
       let out = text;
       for (const m of text.matchAll(/\{live:([^{}]+?)([+-]\d+(?:\.\d+)?)%\}/g)) {
@@ -423,8 +430,34 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         await sleep(1500);
         continue;
       }
+      const limited = limits?.take(line);
+      if (limited) {
+        if (sent > 0) await rest(tg, data);
+        tg.state(limited);
+        continue;
+      }
       if (line === '@rest') {
         if (sent > 0) await rest(tg, data);
+        continue;
+      }
+      if (line === '@watching') {
+        // The watchers on record at this point of the chat, read from the running bot's own database without writing to it.
+        if (sent > 0) await rest(tg, data);
+        try {
+          const db = new DatabaseSync(join(data, 'agent.sqlite'), { readOnly: true });
+          const rows = db.prepare("SELECT kind, every_hours AS h, tell_if AS t FROM watchers WHERE status = 'active' ORDER BY id").all();
+          db.close();
+          tg.state(`Watchers running at this moment: ${rows.length}${rows.length ? ` (${rows.map((r) => `${String(r.kind)}, every ${String(r.h)} h, "${String(r.t)}"`).join('; ')})` : ''}.`);
+        } catch {
+          tg.state('The watchers running at this moment could not be read.');
+        }
+        continue;
+      }
+      const nowOf = /^@now:(.+)$/.exec(line);
+      if (nowOf) {
+        // The real price as the player reads it itself, to hold beside what he was told just before.
+        const q = await liveFeed.quote(nowOf[1]!).catch(() => undefined);
+        tg.state(q ? `REAL PRICE: ${nowOf[1]} reads ${q.price}, a price of ${q.at.toISOString()}.` : `REAL PRICE: ${nowOf[1]} could not be read.`);
         continue;
       }
       const live = /^@live:(.+):(\d+)$/.exec(line);
@@ -438,18 +471,40 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         let reads = 0;
         let failed = 0;
         let last = NaN;
+        // From the moment each alert was armed, as the bot's own records have it: a crossing before this watch began counts too, one from
+        // before the alert was there does not.
+        const armed = new DatabaseSync(join(data, 'agent.sqlite'), { readOnly: true });
+        try {
+          const row = armed.prepare("SELECT value FROM kv WHERE key = 'traps'").get() as { value?: string } | undefined;
+          for (const t of JSON.parse(row?.value ?? '[]') as { symbol: string; level: number; armedFrom?: number }[]) {
+            const l = mine.find((x) => x.symbol === t.symbol && x.level === t.level);
+            if (l && t.armedFrom !== undefined) l.seen = t.armedFrom;
+          }
+        } finally {
+          armed.close();
+        }
+        const marks = mine.flatMap((l) => l.seen ?? []);
+        let seen = marks.length ? Math.min(...marks) : undefined;
         tg.state(`LIVE: watching the real price of ${live[1]} for up to ${live[2]} s. Levels: ${mine.map((l) => `${l.side} ${l.level}`).join(', ') || 'none'}.`);
         while (Date.now() < until) {
           try {
-            last = (await liveFeed.quote(live[1]!)).price;
+            const q = await liveFeed.quote(live[1]!, undefined, seen);
+            last = q.price;
+            // What was traded between two reads of the player counts as a crossing too, as it does for the bot.
+            const between = seen === undefined ? [] : (q.recent ?? []).filter((r) => r.at >= seen!);
+            seen = q.recent?.at(-1)?.at ?? seen;
             reads++;
             for (const l of mine) {
-              if (l.crossedAt === undefined && beyond(l, last)) {
-                l.crossedAt = Date.now();
-                tg.state(`LIVE CROSSING: the real price of ${l.symbol} read ${last}, ${l.side} the level ${l.level}, now.`);
+              const bar = between.find((r) => (l.seen === undefined || r.at >= l.seen) && beyond(l, l.side === 'above' ? r.high : r.low));
+              const far = bar ? (l.side === 'above' ? bar.high : bar.low) : beyond(l, last) ? last : undefined;
+              if (l.crossedAt === undefined && far !== undefined) {
+                // How long ago, by the exchange's own seconds, so the two clocks are never compared.
+                const ago = bar ? Math.max(0, seen! - bar.at) : 0;
+                l.crossedAt = Date.now() - ago;
+                tg.state(`LIVE CROSSING: the real price of ${l.symbol} read ${far}, ${l.side} the level ${l.level}, ${ago >= 1000 ? `${Math.round(ago / 1000)} s ago` : 'now'}.`);
               } else if (l.crossedAt !== undefined && l.held === undefined && Date.now() - l.crossedAt >= 25_000) {
                 l.held = beyond(l, last);
-                tg.state(`LIVE: 25 s after crossing ${l.level} the real price reads ${last}: ${l.held ? 'still beyond the level (the crossing held)' : 'back on the first side (a spike)'}.`);
+                tg.state(`LIVE: ${Math.round((Date.now() - l.crossedAt) / 1000)} s after crossing ${l.level} the real price reads ${last}: ${l.held ? 'still beyond the level (the crossing held)' : 'back on the first side (a spike)'}.`);
               }
             }
           } catch {
@@ -524,7 +579,8 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     let watchState = 'Watchers: this build keeps none.';
     try {
       const ws = store.watchers('active');
-      watchState = `Watchers running in the bot's own records now: ${ws.length}${ws.length ? ` (${ws.map((w, i) => `${i + 1}. ${w.kind}, every ${w.everyHours} h, "${w.tellIf}"`).join('; ')})` : ''}.`;
+      const waiting = store.watchers('alert').map((w) => `"${w.tellIf}"`);
+      watchState = `Watchers running in the bot's own records now: ${ws.length}${ws.length ? ` (${ws.map((w, i) => `${i + 1}. ${w.kind}, every ${w.everyHours} h, "${w.tellIf}"`).join('; ')})` : ''}. Found but not told yet: ${waiting.join('; ') || 'none'}.`;
     } catch {
       // an older build without watchers
     }
@@ -532,9 +588,9 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     const kv = (k: string): string => store.getKv(k) ?? '(nothing)';
     const skillsState = kv('skills') === '(nothing)' || kv('skills') === '[]' ? 'none' : kv('skills');
     const trapState = `Price traps in the bot's records now: ${kv('traps')}. Alerts written but not sent: ${kv('trap_alerts')}.`;
-    const briefState = `Brief: last sent on ${kv('brief_last')}, set for ${kv('brief_time')}. News he follows: ${kv('news_topics')}. Lines held for the brief: ${kv('poll_waited')}.`;
+    const briefState = `Brief: last sent on ${kv('brief_last')}, set for ${kv('brief_time')} (none: 07:30). Evening brief: last sent on ${kv('evening_last')}, set for ${kv('evening_time')} (none: 21:00). News he follows: ${kv('news_topics')}. Lines held for the brief: ${kv('poll_waited')}.`;
     // The words of the brief as the bot keeps them in its chat (its picture shows the same): read here, the picture stays where it was made.
-    const briefText = store.recentMessages(50).filter((t) => t.text.startsWith(BRIEF_MARK)).at(-1)?.text.slice(BRIEF_MARK.length).trim();
+    const briefText = store.recentMessages(50).filter((t) => t.text.startsWith(BRIEF_MARK) || t.text.startsWith(EVENING_MARK)).at(-1)?.text.trim();
     // What the bot wrote in its own log for this chat (kinds and counts, never his words): why a line got no answer is read here.
     const audit = store.auditRows().map((r) => `${r.at} ${r.kind} ${r.detail}`);
     // Persistent lane: read back from the bot's own records. Counts and the bot's own notes, never his words.
@@ -574,6 +630,8 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     if (checks.includes('traps')) tg.state(trapState);
     if (checks.includes('watchers')) {
       const pdfs = audit.filter((a) => /pdf printed|pdf: refused|came without every_hours/.test(a)).map((a) => a.replace(/^\S+ \S+ /, ''));
+      const looks = audit.filter((a) => / job watcher \d+ \((?:web|mail)\): /.test(a)).map((a) => a.replace(/^(\S+) job /, '$1 '));
+      tg.state(`What each look of a watcher decided, in the bot's own log (its number, not its words): ${looks.join('; ') || 'none'}.`);
       tg.state(`${watchState} PDFs, and watchers that came without a number of hours, in the bot's own log: ${pdfs.length ? pdfs.join('; ') : 'none'}.`);
     }
     if (checks.includes('brief')) tg.state(`${briefState} ${trapState} The last brief in words: ${briefText ? `"${briefText}"` : 'none sent'}.`);
@@ -582,6 +640,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
   } finally {
     await stopBot(bot);
     tg.stop();
+    limits?.stop();
     recorders++;
     try {
       rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });

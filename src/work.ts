@@ -111,7 +111,9 @@ export interface Steps {
   outside?: boolean;
   /** How many reminders the run cancelled on his ask. */
   cancelled?: number;
-  /** The run changed his morning brief on his ask. */
+  /** How many price alerts and watchers of his the run ended on his ask. */
+  dropped?: { 'price alert'?: number; watcher?: number };
+  /** The run changed his morning or evening brief on his ask. */
   brief?: boolean;
   /** How many alert watchers the run started on his ask. */
   watched?: number;
@@ -183,6 +185,8 @@ export interface Recovered {
 /** The work log, as the app uses it. Every call is safe to make for a message that has no row. */
 export class WorkLog {
   private ids = new WeakMap<InboundMessage, number>();
+  /** Messages whose run ended unseen because a new line of his came: they are answered with that line. */
+  private waiting = new WeakSet<InboundMessage>();
   /** Set at shutdown: rows still open then stay open, so the next start carries them on. */
   private frozen = false;
   private prunedAt = 0;
@@ -190,6 +194,8 @@ export class WorkLog {
   constructor(
     private store: Store,
     private now: () => Date = () => new Date(),
+    /** AGENT_CARRY_ON=1. Off: nothing is written down and nothing is carried on; every call below then does nothing. */
+    readonly on = true,
   ) {}
 
   /**
@@ -198,7 +204,7 @@ export class WorkLog {
    * `hide`: it may be a one-time code for an errand, so the row holds no text. stands() puts the text in when it was not one.
    */
   arrive(m: InboundMessage, hide = false): boolean {
-    if (this.ids.has(m)) return true;
+    if (!this.on || this.ids.has(m)) return true;
     try {
       if (m.messageId !== undefined && this.store.workSeen(m.channel, m.messageId)) return false;
       this.ids.set(m, this.store.openWork(m.channel, m.messageId, plain(m, hide), m.raw, this.now()));
@@ -220,6 +226,18 @@ export class WorkLog {
         const id = this.ids.get(l);
         if (id !== undefined && id !== own) this.store.closeWork(id, 'merged', this.now());
       }
+    } catch {
+      // as in arrive()
+    }
+  }
+
+  /** His message goes back to wait for his next line (App.takeBack): it is no longer in the chat, and its row stays open until join() closes it into that line's. */
+  waitsAgain(m: InboundMessage): void {
+    const id = this.ids.get(m);
+    if (id === undefined) return;
+    this.waiting.add(m);
+    try {
+      this.store.workRowOut(id);
     } catch {
       // as in arrive()
     }
@@ -293,7 +311,12 @@ export class WorkLog {
     this.setSteps(m, (s) => (s.cancelled = (s.cancelled ?? 0) + 1));
   }
 
-  /** The run changed the time or city of his morning brief on his ask. */
+  /** The run ended one price alert or watcher on his ask. */
+  dropped(m: InboundMessage, what: 'price alert' | 'watcher'): void {
+    this.setSteps(m, (s) => (s.dropped = { ...s.dropped, [what]: (s.dropped?.[what] ?? 0) + 1 }));
+  }
+
+  /** The run changed the time or city of his morning or evening brief on his ask. */
   briefSet(m: InboundMessage): void {
     this.setSteps(m, (s) => (s.brief = true));
   }
@@ -405,7 +428,7 @@ export class WorkLog {
   /** The turn of `m` is over. After freeze() nothing is closed. */
   close(m: InboundMessage, stopped: boolean): void {
     const id = this.ids.get(m);
-    if (id === undefined || this.frozen) return;
+    if (id === undefined || this.frozen || this.waiting.has(m)) return;
     try {
       this.store.closeWork(id, stopped ? 'stopped' : 'done', this.now());
     } catch {
@@ -434,6 +457,7 @@ export class WorkLog {
 
   /** The app is going down with work still running: that work stays open for the next start. */
   freeze(): void {
+    if (!this.on) return;
     this.frozen = true;
     this.beat();
   }
@@ -462,6 +486,11 @@ export class WorkLog {
     const kept = new Date(this.store.getKv(ALIVE_KEY) ?? '');
     const aliveAt = Number.isNaN(kept.getTime()) ? undefined : kept;
     const out: Recovered = { resume: [], gaveUp: [], cutAnswers: [], aliveAt };
+    if (!this.on) {
+      // Switched off again: what an earlier start left open is closed, so that it does not come back when the switch is on once more.
+      for (const row of this.store.openWorkRows()) this.settle(row.id, 'gave_up');
+      return out;
+    }
     for (const row of this.store.openWorkRows()) {
       const m = this.message(row, revive);
       if (row.said) {
@@ -558,7 +587,8 @@ export function resumeNote(m: InboundMessage, what: string, now: Date, tz: strin
     sent.length > 0 ? `That run sent him: ${sent.join(', ')}.` : '',
     unsure.length > 0 ? `Going out at the very moment the app stopped, so it may or may not have reached him: ${unsure.join(', ')}. Do not send it again unseen: ask him in one short line whether it arrived.` : '',
     steps.cancelled ? `That run already cancelled ${steps.cancelled === 1 ? 'one reminder' : `${steps.cancelled} reminders`} on his ask: gone from his list above. Cancel no further one for the same words of his.` : '',
-    steps.brief ? 'That run already changed his morning brief on his ask: what stands above is the changed setting. Do not change it again for the same words of his.' : '',
+    ...(['price alert', 'watcher'] as const).map((k) => ((n) => (n ? `That run already ended ${n === 1 ? `one ${k}` : `${n} ${k}s`} on his ask: gone from the list above. End no further one for the same words of his.` : ''))(steps.dropped?.[k])),
+    steps.brief ? 'That run already changed when his brief comes, or its city, on his ask: what stands above is the changed setting. Do not change it again for the same words of his.' : '',
     steps.watched ? `That run already started ${steps.watched === 1 ? 'one alert watcher' : `${steps.watched} alert watchers`} on his ask: in the list above. Start none again for the same words of his.` : '',
     approved.length > 0 ? `During that run he approved with a tap: ${approved.join(', ')}. That may have gone through. Do not do it again by yourself: tell him so and to check in the app before asking again. A different step his message asks for can still be done.` : '',
     waiting ? `The card for a step in his app (${waiting.step}) had no tap when the app stopped. That card is dead and nothing of it was done: ask for that step again, and the app shows him a new card.` : '',

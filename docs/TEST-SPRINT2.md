@@ -92,8 +92,8 @@ For these rows you need: a photo of a bill or receipt that shows a total and a d
 | A15 | Phone | The bill photo, with the caption `isme total kitna hai?` | The total, the same number as on the bill, in Hinglish. | S2-P1 | |
 | A16 | Phone | Any other photo, with no caption at all | One or two lines on what the photo shows, then a question asking what you want done with it. | S2-P2 | |
 | A17 | Phone | The short PDF, sent as a file, with the caption `summarise` | A short summary that matches the PDF. (Reading PDFs is not yet proven on your PC. If it says it cannot read it, or gives an error, mark F and send me the screenshot.) | S2-P3 | |
-| A18 | Phone | A Word file (`.docx`) or a voice note | "I can read photos, PDFs and text files. Please send it as one of those." It answers at once, without thinking. | S2-P4 | |
-| A19 | Phone | A PDF bigger than 10 MB, sent as a file (a scanned document or a brochure usually is) | "That file is too big for me. I can take photos up to 5 MB, PDFs up to 10 MB and text files up to 200 KB." It answers at once. | S2-P4 | |
+| A18 | Phone | A `.zip` file | "I can read photos, PDFs, Word, Excel and PowerPoint files, and text files. Please send it as one of those." It answers at once, without thinking. | S2-P4 | |
+| A19 | Phone | A PDF bigger than 10 MB, sent as a file (a scanned document or a brochure usually is) | "That file is too big for me. I can take photos up to 5 MB, PDFs and Office files up to 10 MB and text files up to 200 KB." It answers at once. | S2-P4 | |
 | A20 | Phone | `/status` | Five lines: "Host:" with your machine's name, or "no name set (put AGENT_HOST_LABEL in .env)". "Up since:" with the time you started the agent. "Brain signed in: yes" (right after a restart it may say "not checked yet"; send it again a minute later). "Google:" with "connected", "not connected" or "not set up". "WhatsApp linked: no". | S2-H7 | |
 | A21 | Phone | `/help` | Starts "What I can do now:" and now also has lines for /pending, /status, and "/link whatsapp, /pair whatsapp". | S2-A12 | |
 

@@ -248,18 +248,14 @@ test('S2-P4: 4 photos in one message pass, 5 are refused before any download', a
   assert.equal(s.brain.calls.length, 1);
 });
 
-test('S2-P4: Word, Excel, zip, voice, video and sticker get the matching refusal, nothing is fetched, the model is not called', async () => {
+test('S2-P4: zip, voice, video and sticker get the matching refusal, nothing is fetched, the model is not called', async () => {
   const s = await paired();
-  const docx = file(declaredKind('application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'notes.docx'), new Uint8Array([0x50, 0x4b, 3, 4]));
-  const xlsx = file(declaredKind(undefined, 'sheet.xlsx'), new Uint8Array([0x50, 0x4b, 3, 4]));
   const zip = file(declaredKind('application/zip', 'a.zip'), new Uint8Array([0x50, 0x4b, 3, 4]));
-  for (const f of [docx, xlsx, zip]) {
-    assert.equal(await s.send(withFiles(OWNER, 'read this', [f])), MEDIA_TEXT.wrongType);
-    assert.equal(f.downloads, 0);
-  }
+  assert.equal(await s.send(withFiles(OWNER, 'read this', [zip])), MEDIA_TEXT.wrongType);
+  assert.equal(zip.downloads, 0);
   // Voice, video and sticker come from the adapter as a file of kind 'other' with nothing to download.
   assert.equal(await s.send(withFiles(OWNER, '', [{ kind: 'other' }])), MEDIA_TEXT.wrongType);
-  assert.equal(MEDIA_TEXT.wrongType, 'I can read photos, PDFs and text files. Please send it as one of those.');
+  assert.equal(MEDIA_TEXT.wrongType, 'I can read photos, PDFs, Word, Excel and PowerPoint files, and text files. Please send it as one of those.');
   assert.equal(s.brain.calls.length, 0);
   assert.equal(s.store.recentMessages(50).filter((t) => t.role === 'user').length, 0, 'a refused file is not kept in the chat');
 });
@@ -519,7 +515,7 @@ test('telegram: photos and documents are passed on undownloaded; an album is one
           ['', ['voice'], false], // Sprint 3 (S3-V13): a voice note is now passed on as voice, not "other"
           ['', ['other'], false],
           ['compare', ['image', 'image'], false],
-          ['', ['other'], false],
+          ['', ['office'], false],
         ],
       );
       assert.equal(got[0]!.files![0]!.size, 5000, 'the largest photo size that fits is taken');
@@ -656,7 +652,8 @@ test('25 Dec: files that are plain text underneath are read as text files, by en
   assert.equal(declaredKind('text/markdown', 'notes'), 'text');
   // Never by ending alone when the type says picture, sound, video or office, and never for an unknown ending.
   assert.equal(declaredKind('video/mp4', 'clip.json'), 'other');
-  assert.equal(declaredKind('application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'notes.md'), 'other');
+  assert.equal(declaredKind('application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'notes.md'), 'office');
+  assert.equal(declaredKind('application/msword', 'notes.md'), 'other');
   assert.equal(declaredKind(undefined, 'archive.zip'), 'other');
   assert.equal(declaredKind(undefined, 'setup.exe'), 'other');
   assert.equal(declaredKind('image/png', 'x.yaml'), 'image');
@@ -675,12 +672,14 @@ test('25 Dec: a .yaml file reaches the model as outside text; a binary file with
   assert.equal(await s.send(withFiles(OWNER, 'read', [big])), MEDIA_TEXT.tooBig);
 });
 
-test('25 Dec: Word, Excel and PowerPoint files are named plainly, nothing is fetched and the model is not called', async () => {
+test('26 Dec: an old or locked Office file, or one that is not what its name says, is refused plainly and the model is not called', async () => {
   const s = await paired();
-  const docx = { ...file(declaredKind('application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'notes.docx'), new Uint8Array([0x50, 0x4b, 3, 4])), name: 'notes.docx', mediaType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
-  const xlsx = { ...file(declaredKind(undefined, 'sheet.xlsx'), new Uint8Array([0x50, 0x4b, 3, 4])), name: 'sheet.xlsx' };
-  for (const f of [docx, xlsx]) assert.equal(await s.send(withFiles(OWNER, 'read this', [f])), MEDIA_TEXT.office);
-  assert.equal(MEDIA_TEXT.office, "I can't read Word, Excel or PowerPoint files yet. Send it as a PDF, or paste the text.");
+  const locked = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+  const named = (name: string, bytes: Uint8Array, mediaType?: string) => ({ ...file(declaredKind(mediaType, name), bytes), name, ...(mediaType ? { mediaType } : {}) });
+  for (const f of [named('old.doc', locked, 'application/msword'), named('old.xls', locked), named('locked.docx', locked), named('broken.xlsx', new Uint8Array([0x50, 0x4b, 3, 4]))])
+    assert.equal(await s.send(withFiles(OWNER, 'read this', [f])), MEDIA_TEXT.office);
+  const big = { ...named('big.pptx', new Uint8Array(4)), size: LIMITS.office + 1 };
+  assert.equal(await s.send(withFiles(OWNER, 'read this', [big])), MEDIA_TEXT.tooBig);
   assert.ok(isOffice(undefined, 'deck.pptx') && !isOffice(undefined, 'a.zip') && !isOffice('application/pdf', 'a.pdf'));
   assert.equal(s.brain.calls.length, 0);
 });

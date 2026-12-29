@@ -13,6 +13,29 @@ export interface Waited {
   passed?: number;
 }
 
+/**
+ * Vikas, 26 Dec 2026: an evening brief beside the morning one. Each has its own time and its own "off"; what both share
+ * (the news he follows, the city, the questions that wait) is told in whichever comes first. The time is the app's pick.
+ */
+export const EVENING_TIME = 'evening_time';
+/**
+ * The time while he has set none. Off for now (27 Dec 2026): the evening brief goes live unsent until its last test chats
+ * are right. AGENT_EVENING_BRIEF=1 turns the default on. A time he asks for himself always counts.
+ */
+export const defaultEvening = (): string => (process.env.AGENT_EVENING_BRIEF?.trim() === '1' ? '21:00' : 'off');
+
+/** An evening brief's time, 24 hours: "16:00" to "23:00". Returns "HH:MM", or undefined. */
+export function validEveningTime(s: string): string | undefined {
+  const t = /^(\d{2}):(\d{2})$/.exec(s.trim());
+  const mins = Number(t?.[1]) * 60 + Number(t?.[2]);
+  return t && Number(t[2]) <= 59 && mins >= 16 * 60 && mins <= 23 * 60 ? t[0] : undefined;
+}
+
+/** True when no brief comes at all, so a question that waits is asked in the chat instead. */
+export function briefsOff(store: Store): boolean {
+  return store.getKv('brief_time') === 'off' && (store.getKv(EVENING_TIME) ?? defaultEvening()) === 'off';
+}
+
 const KEY = 'poll_waited';
 const MAX = 20;
 const KEEP_MS = 3 * 86_400_000;
@@ -37,6 +60,15 @@ export function addWaited(store: Store, text: string, now: Date): void {
 export function clearWaited(store: Store, upTo: Date): void {
   const left = readWaited(store, upTo).filter((w) => w.at > upTo.getTime());
   store.setKv(KEY, JSON.stringify(left));
+}
+
+/** Held lines that are no longer to be asked: he has told how it went, had the matter forgotten, or switched follow-ups off. Says how many went. */
+export function dropWaited(store: Store, now: Date, gone: (w: Waited) => boolean): number {
+  const all = readWaited(store, now);
+  const left = all.filter((w) => !gone(w));
+  if (left.length === all.length) return 0;
+  store.setKv(KEY, JSON.stringify(left));
+  return all.length - left.length;
 }
 
 const PASSES = 3;

@@ -57,8 +57,11 @@ class CheckBrain extends FakeBrain {
   /** The chat put before each check, as one text. */
   saw: string[] = [];
   override async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
-    if (opts.note?.includes('Answer with one word, YES or NO')) {
-      this.asked.push(opts.note);
+    const check = opts.note?.includes('Answer with one word, YES or NO') === true;
+    // The brain is told when the answer goes to the app (27 Dec 2026): a check that ended like a chat turn could be answered with a message to him.
+    assert.equal(opts.check === true, check, 'check is set for the yes or no question and for nothing else');
+    if (check) {
+      this.asked.push(opts.note!);
       this.saw.push(history.map((h) => h.text).join('\n'));
       return { text: this.confirm, model: 'fake', inputTokens: 1, outputTokens: 1 };
     }
@@ -123,7 +126,7 @@ const unchanged = (store: Store, ids: number[]) => {
 test('S4 tools: cancel_reminder and set_brief are declared, and the prompt names them in one line, not a phrase list', () => {
   const names = handTools(['👍']).map((t) => t.name);
   assert.ok(names.includes('cancel_reminder') && names.includes('set_brief'));
-  assert.match(AGENT_PROMPT, /- Reminders \(set, cancel\), his morning brief \(both in <context>\), things/);
+  assert.match(AGENT_PROMPT, /- Reminders \(set, cancel\), his morning and evening briefs \(all in <context>\), things/);
 });
 
 test('P1-a: a plain run is shown his pending reminders, numbered, with time, repeat and text, and the brief setting', async () => {
@@ -417,6 +420,7 @@ test('P4-i: a line for another reminder, another time, or inside a sentence coun
     await app.enqueue(say('hmm, pune is nice'));
     assert.match(out, /^REFUSED: Nothing was changed/, said);
     assert.equal(brain.asked.length, 1, said);
+    if (said.includes('CANCEL')) assert.match(store.auditRows().map((r) => r.detail).join('\n'), /did not name this one \(\d+ as its last lines, 1 in all\)/, said);
     unchanged(store, [gym, mom]);
   }
 });

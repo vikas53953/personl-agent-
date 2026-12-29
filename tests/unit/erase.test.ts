@@ -157,7 +157,8 @@ test('ERASE-6: an erase that fails on disk changes nothing, and the app says tha
   const k = await paired();
   await upToErase(k);
   const before = traces(k).filter((r) => r.startsWith('memory')).length;
-  k.store.deleteRow = () => {
+  // The last step of it, so that everything before it has to be taken back.
+  k.store.eraseSideTexts = () => {
     throw new Error('disk full');
   };
   await turn(k, 'now erase it for good', [['erase', { n: 1, known: true }]], ERASE, 'done, erased');
@@ -608,3 +609,435 @@ test('BACK-2: "erase it for good" and "forget it" are told apart by his words', 
   for (const t of ['forget that, i should not have said it', "don't forget the milk", 'woh baat bhool ja']) assert.equal(erasesFor(t), 'none', t);
   assert.equal(erasesFor('forget the offsite, and erase the job thing for good'), 'some');
 });
+
+// ---- 26 Dec 2026, after the long recall run (chat 19) and the checker's small point on 7273361. -------------------------
+
+test('KEEP-1: a message that only asks about a note, or asks to leave it, puts nothing away', async () => {
+  for (const t of ['is that saved?', 'did you erase it?', 'do not erase it', "don't delete that", "don't forget that", 'usko mat mitana', 'delete mat karna', 'ok is it gone?'])
+    for (const calls of [[['forget', { n: 1 }]], [['forget', { about: 'sister pune' }]], [['remember', { fact: 'x' }]]] as [string, Record<string, unknown>][][]) {
+      const k = await paired();
+      noted(k, 'Sister lives in Pune.', 'my sister lives in pune');
+      await turn(k, t, calls, '[[FORGET {"n":1}]]\n[[FORGET {"lines":"sister lives pune"}]]');
+      assert.deepEqual([k.store.facts().length, k.store.awayFacts().length], [1, 0], `${t} (${calls[0]![0]})`);
+    }
+});
+
+test('KEEP-2: every real ask to forget is still carried out, also one in words the app does not know', async () => {
+  for (const t of ['forget that', 'forget it but do not erase it', 'is that saved? forget it', "don't keep that, delete it", 'is it possible to forget that?', 'can you forget that', 'if possible forget what i said', 'please drop that from your memory', 'woh baat bhool ja', 'pretend i never told you', 'scratch that', "don't remember that", 'forget it, do not remind me', 'did i say pune? forget that',
+    // The checker, 26 Dec: a question and then an ask in other words; "na" here is "please do".
+    'is that saved? scratch that', 'is it stored? i dont want that', 'is that still saved? it should not be', 'did you forget it yet? do it now', 'hata na yaar', 'mita na bhai', 'delete na', 'hata do na'])
+    {
+      const k = await paired();
+      noted(k, 'Sister lives in Pune.', 'my sister lives in pune');
+      await turn(k, t, [['forget', { n: 1 }]], '[[FORGET {"n":1}]]');
+      assert.deepEqual([k.store.facts().length, k.store.awayFacts().length], [0, 1], t);
+    }
+});
+
+test('KEEP-3: a correction beside such words still replaces the old value', async () => {
+  const k = await paired();
+  noted(k, 'Sister lives in Pune.', 'my sister lives in pune');
+  await turn(k, 'is that saved? she is in delhi now', [['forget', { n: 1 }], ['remember', { fact: 'x' }]], '[[FORGET {"n":1}]]\n[[REMEMBER {"fact":"Sister lives in Delhi.","quiet":true}]]');
+  assert.deepEqual(inUse(k), ['Sister lives in Delhi.']);
+});
+
+test('FROM-1: a thing noticed a few lines later is kept beside the line it is from', async () => {
+  const k = await paired();
+  const line = 'need coffee. btw harleen di lands from vancouver on the 27th so the house will be a zoo';
+  await turn(k, line);
+  await turn(k, 'fair', [['remember', { fact: 'x' }]], '[[REMEMBER {"fact":"Sister Harleen lands from Vancouver on the 27th.","quiet":true}]]');
+  assert.equal(k.store.facts()[0]!.said, line);
+});
+
+test('FROM-2: no line of his is guessed at: with two that fit alike, or none, it stays as it was', async () => {
+  const k = await paired();
+  await turn(k, 'harleen di lands from vancouver on the 27th');
+  await turn(k, 'arre harleen lands from vancouver 27th na');
+  await turn(k, 'fair', [['remember', { fact: 'x' }]], '[[REMEMBER {"fact":"Harleen lands from Vancouver on the 27th.","quiet":true}]]');
+  assert.equal(k.store.facts()[0]!.said, 'fair');
+  await turn(k, 'yes remember that', [['remember', { fact: 'y' }]], '[[REMEMBER {"fact":"Likes filter coffee."}]]');
+  assert.equal(k.store.facts()[1]!.said, 'yes remember that');
+});
+
+test('ERASE-Q: his bare question about it is no copy left; one that says the matter is told (real Telegram, 26 Dec)', async () => {
+  const NOTED = 'Car service is due on 14 March 2027.';
+  for (const [question, told] of [
+    ['when is my car service due?', false],
+    ['so what all is due on 14 march?', false],
+    ['is my car service due before the trip?', true],
+    ['what if the car service on 14 march slips?', true],
+  ] as const) {
+    const k = await paired();
+    await turn(k, 'remember that my car service is due on 14 march', [['remember', { fact: NOTED }]], `[[REMEMBER ${JSON.stringify({ fact: NOTED })}]]`, 'noted, 14 march');
+    await turn(k, question, [], '', 'hmm');
+    const [said] = await turn(k, 'erase the car service thing for good', [['erase', { n: 1, known: true }]], '[[FORGET {"n":1,"erase":true}]]', 'erased');
+    assert.equal(k.store.facts().length, 0);
+    assert.equal(k.channel.sent.some((m) => /much like it is still in/.test(m.text)) || /much like it/.test(said ?? ''), told, question);
+  }
+});
+
+test('ERASE-O: his earlier orders about it are no copy left and name it no more; an order that tells something new is told (real Telegram, 26 Dec)', async () => {
+  const NOTED = 'Car service is due on 14 March 2027.';
+  for (const [order, told] of [
+    ['forget the car service thing', false],
+    ['forget the car thing, rohit takes it in april', true],
+  ] as const) {
+    const k = await paired();
+    await turn(k, 'remember that my car service is due on 14 march', [['remember', { fact: NOTED }]], `[[REMEMBER ${JSON.stringify({ fact: NOTED })}]]`, 'noted, 14 march');
+    await turn(k, 'when is my car service due?', [], '', '14 march 2027');
+    // His order can stand further off than the talk itself (live, 26 Dec: 49 lines on).
+    if (!told) for (let i = 0; i < 45; i++) k.store.addMessage('telegram', { role: 'user', text: `filler number ${i}` }, T0);
+    await turn(k, order, [['forget', { n: 1 }]], '[[FORGET {"n":1}]]', 'forgotten');
+    await turn(k, 'bring back that car thing i told you to forget', [['bring_back', {}]], '[[FORGET {"away":1,"back":true}]]', "it's back");
+    const [said] = await turn(k, 'erase it for good', [['erase', { n: 1, known: true }]], '[[FORGET {"n":1,"erase":true}]]', 'erased');
+    assert.equal(k.store.facts().length, 0);
+    assert.equal(/much like it/.test(said ?? ''), told, `${order}: ${said}`);
+    const left = everywhere(k.store).filter((r) => /^messages/.test(r) && /\bcar\b/.test(r));
+    assert.deepEqual(left.filter((r) => /bring back/.test(r)), []);
+    assert.equal(left.some((r) => /rohit/.test(r)), told);
+  }
+});
+
+test('ERASE-P: old and long answers that only share words with the matter stay, at a forget and at an erase (real erase, 26 Dec)', async () => {
+  const k = await paired();
+  const old = (role: 'user' | 'assistant', text: string) => k.store.addMessage('telegram', { role, text }, new Date(T0.getTime() - 9 * 86_400_000));
+  const LONG = `Here is the service desk plan.\n${'- the desk opens at nine and the team answers calls\n'.repeat(12)}- the contract runs to March 2027.\n${'- one more point about the rota\n'.repeat(6)}- invoices are due monthly, and a card is needed at the gate.`;
+  const STAY = [LONG, 'remember, the change is due on 14 march at 9', "the customer service team is back, i'll remember that", 'your passport runs out in march 2027'];
+  old('user', 'which service do i need for the card in march?');
+  for (const t of STAY) old('assistant', t);
+  await turn(k, 'remember that my car service is due on 14 march', [['remember', { fact: 'Car service is due on 14 March 2027.' }]], '[[REMEMBER {"fact":"Car service is due on 14 March 2027."}]]', 'noted, 14 march');
+  await turn(k, 'summarise the desk page', [], '', LONG.replace('Here', 'Again, here'));
+  await turn(k, 'when is my car service due?', [], '', '14 march 2027');
+  await turn(k, 'forget the car service thing', [['forget', { n: 1 }]], '[[FORGET {"n":1}]]', 'forgotten');
+  const seen = () => k.store.visibleRows().map((r) => r.text);
+  for (const t of [...STAY, LONG.replace('Here', 'Again, here')]) assert.ok(seen().includes(t), `put away at the forget: ${t.slice(0, 60)}`);
+  assert.ok(!seen().includes('14 march 2027'));
+  await turn(k, 'bring back that car thing i told you to forget', [['bring_back', {}]], '[[FORGET {"away":1,"back":true}]]', "it's back");
+  const [said] = await turn(k, 'erase it for good', [['erase', { n: 1, known: true }]], '[[FORGET {"n":1,"erase":true}]]', 'erased');
+  const rows = everywhere(k.store).filter((r) => r.startsWith('messages')).join('\n');
+  for (const t of [...STAY, LONG.replace('Here', 'Again, here')]) assert.ok(rows.includes(JSON.stringify(t).slice(1, -1)), `erased: ${t.slice(0, 60)}`);
+  assert.doesNotMatch(rows, /noted, 14 march|"14 march 2027"/);
+  assert.doesNotMatch(said ?? '', /much like it/);
+});
+
+test('ERASE-R: in the talk, an answer that shares only the date with it stays at an erase; one on its own words goes (the checker, 26 Dec)', async () => {
+  const k = await paired();
+  await turn(k, 'remember that my car service is due on 14 march', [['remember', { fact: 'Car service is due on 14 March 2027.' }]], '[[REMEMBER {"fact":"Car service is due on 14 March 2027."}]]', 'noted, 14 march');
+  await turn(k, 'when is the match in delhi?', [], '', '14 march, 7 pm');
+  await turn(k, 'what is on my list?', [], '', '1. pay rent, 1 march');
+  await turn(k, 'chai?', [], '', 'yes, and book that car in');
+  await turn(k, 'when is my car service due?', [], '', '14 march 2027');
+  await turn(k, 'erase the car service thing for good', [['erase', { n: 1, known: true }]], '[[FORGET {"n":1,"erase":true}]]', 'erased');
+  const rows = everywhere(k.store).filter((r) => r.startsWith('messages')).join('\n');
+  assert.match(rows, /14 march, 7 pm/);
+  assert.match(rows, /1\. pay rent, 1 march/);
+  assert.doesNotMatch(rows, /noted, 14 march|"14 march 2027"|book that car/);
+});
+
+for (const t of ['erase the locker code for good', 'delete my door code permanently']) test(`CODE: "${t}" is an ask to erase`, () => assert.equal(erasesFor(t), 'all'));
+for (const t of ['erase the code you wrote', 'delete that code for good']) test(`CODE: "${t}" is none`, () => assert.equal(erasesFor(t), 'none'));
+
+// ---- 26 Dec 2026, after the long recall run (chat 19) and the checker's small point on 7273361. -------------------------
+
+test('KEEP-1: a message that only asks about a note, or asks to leave it, puts nothing away', async () => {
+  for (const t of ['is that saved?', 'did you erase it?', 'do not erase it', "don't delete that", "don't forget that", 'usko mat mitana', 'delete mat karna', 'ok is it gone?'])
+    for (const calls of [[['forget', { n: 1 }]], [['forget', { about: 'sister pune' }]], [['remember', { fact: 'x' }]]] as [string, Record<string, unknown>][][]) {
+      const k = await paired();
+      noted(k, 'Sister lives in Pune.', 'my sister lives in pune');
+      await turn(k, t, calls, '[[FORGET {"n":1}]]\n[[FORGET {"lines":"sister lives pune"}]]');
+      assert.deepEqual([k.store.facts().length, k.store.awayFacts().length], [1, 0], `${t} (${calls[0]![0]})`);
+    }
+});
+
+test('KEEP-2: every real ask to forget is still carried out, also one in words the app does not know', async () => {
+  for (const t of ['forget that', 'forget it but do not erase it', 'is that saved? forget it', "don't keep that, delete it", 'is it possible to forget that?', 'can you forget that', 'if possible forget what i said', 'please drop that from your memory', 'woh baat bhool ja', 'pretend i never told you', 'scratch that', "don't remember that", 'forget it, do not remind me', 'did i say pune? forget that',
+    // The checker, 26 Dec: a question and then an ask in other words; "na" here is "please do".
+    'is that saved? scratch that', 'is it stored? i dont want that', 'is that still saved? it should not be', 'did you forget it yet? do it now', 'hata na yaar', 'mita na bhai', 'delete na', 'hata do na'])
+    {
+      const k = await paired();
+      noted(k, 'Sister lives in Pune.', 'my sister lives in pune');
+      await turn(k, t, [['forget', { n: 1 }]], '[[FORGET {"n":1}]]');
+      assert.deepEqual([k.store.facts().length, k.store.awayFacts().length], [0, 1], t);
+    }
+});
+
+test('KEEP-3: a correction beside such words still replaces the old value', async () => {
+  const k = await paired();
+  noted(k, 'Sister lives in Pune.', 'my sister lives in pune');
+  await turn(k, 'is that saved? she is in delhi now', [['forget', { n: 1 }], ['remember', { fact: 'x' }]], '[[FORGET {"n":1}]]\n[[REMEMBER {"fact":"Sister lives in Delhi.","quiet":true}]]');
+  assert.deepEqual(inUse(k), ['Sister lives in Delhi.']);
+});
+
+test('FROM-1: a thing noticed a few lines later is kept beside the line it is from', async () => {
+  const k = await paired();
+  const line = 'need coffee. btw harleen di lands from vancouver on the 27th so the house will be a zoo';
+  await turn(k, line);
+  await turn(k, 'fair', [['remember', { fact: 'x' }]], '[[REMEMBER {"fact":"Sister Harleen lands from Vancouver on the 27th.","quiet":true}]]');
+  assert.equal(k.store.facts()[0]!.said, line);
+});
+
+test('FROM-2: no line of his is guessed at: with two that fit alike, or none, it stays as it was', async () => {
+  const k = await paired();
+  await turn(k, 'harleen di lands from vancouver on the 27th');
+  await turn(k, 'arre harleen lands from vancouver 27th na');
+  await turn(k, 'fair', [['remember', { fact: 'x' }]], '[[REMEMBER {"fact":"Harleen lands from Vancouver on the 27th.","quiet":true}]]');
+  assert.equal(k.store.facts()[0]!.said, 'fair');
+  await turn(k, 'yes remember that', [['remember', { fact: 'y' }]], '[[REMEMBER {"fact":"Likes filter coffee."}]]');
+  assert.equal(k.store.facts()[1]!.said, 'yes remember that');
+});
+
+// ---- 28 Dec 2026, real Telegram: four old answers of Jigri's went with a line of his that also held a side question. --------
+
+const RITU = 'old colleague Ritu moved to acme, says they are hiring like crazy. one line on what a vlan is';
+/** A chat of some days: "one", "line" and "like" are in many of its answers. */
+function oldChat(k: Kit): string[] {
+  const at = (n: number) => new Date(T0.getTime() - 9 * 86_400_000 + n * 60_000);
+  const stay = [
+    'in one line: tcp is like a registered letter',
+    'one line, then: dns is like a phone book',
+    ...['ospf', 'bgp', 'nat', 'arp', 'dhcp'].map((x) => `${x} in one line, it is like a map that keeps itself up to date`),
+  ];
+  stay.forEach((t, i) => {
+    k.store.addMessage('telegram', { role: 'user', text: `question ${i}, short please` }, at(i * 2));
+    k.store.addMessage('telegram', { role: 'assistant', text: t }, at(i * 2 + 1));
+  });
+  return stay;
+}
+const chatRows = (k: Kit) => everywhere(k.store).filter((r) => r.startsWith('messages')).join('\n');
+
+test('SIDE-1: erasing a line that also asked something takes no answer that shares only everyday words with it, old or new', async () => {
+  const k = await paired();
+  const stay = oldChat(k);
+  await turn(k, RITU, [], '', 'one switch, many separate networks. and good for ritu, acme pays well');
+  await turn(k, 'pick a number', [], '', 'one');
+  await turn(k, 'one line on arp', [], '', 'arp is like shouting a name in a room');
+  await turn(k, 'where did ritu go?', [], '', 'acme, and they are hiring a lot');
+  await turn(k, 'erase the thing about ritu moving to acme for good', [['erase', {}], ['forget', { about: 'ritu moved to acme' }]], '[[FORGET {"lines":"ritu moved to acme","erase":true}]]', 'erased');
+  const rows = chatRows(k);
+  assert.deepEqual(k.store.rowsWith([]).filter((r) => /ritu|acme/i.test(r.text)).map((r) => r.text), ['where did ritu go?'], 'his question holds nothing and stays');
+  for (const t of [...stay, 'arp is like shouting a name in a room']) assert.ok(rows.includes(t), `went: ${t}`);
+  assert.match(rows, /"text":"one"/);
+});
+
+test('SIDE-2: the same at a plain "forget that"', async () => {
+  const k = await paired();
+  const stay = oldChat(k);
+  await turn(k, RITU, [], '', 'good for ritu, acme pays well');
+  await turn(k, 'one line on arp', [], '', 'arp is like shouting a name in a room');
+  await turn(k, 'where did ritu go?', [], '', 'to acme');
+  await turn(k, 'forget the thing about ritu moving to acme', [['forget', { about: 'ritu moved to acme' }]], '[[FORGET {"lines":"ritu moved to acme"}]]', 'forgotten');
+  const seen = k.store.visibleRows().map((r) => r.text);
+  for (const t of [...stay, 'arp is like shouting a name in a room']) assert.ok(seen.includes(t), `put away: ${t}`);
+  assert.deepEqual(seen.filter((t) => /ritu|acme/i.test(t)), ['where did ritu go?']);
+});
+
+test('SIDE-3: an answer older than the fact stays even when it says the same, and nothing is told of a line that shares only everyday words', async () => {
+  const k = await paired();
+  oldChat(k);
+  k.store.addMessage('telegram', { role: 'assistant', text: 'ritu moved to acme, they are hiring like crazy' }, new Date(T0.getTime() - 5 * 86_400_000));
+  await turn(k, RITU, [], '', 'noted');
+  await turn(k, 'one tip to focus', [], '', 'phone away');
+  const [, said] = await turn(k, 'erase the thing about ritu moving to acme for good', [['erase', {}], ['forget', { about: 'ritu moved to acme' }]], '[[FORGET {"lines":"ritu moved to acme","erase":true}]]', 'erased');
+  assert.deepEqual(k.store.rowsWith([]).filter((r) => /ritu|acme/i.test(r.text)).map((r) => r.text), ['ritu moved to acme, they are hiring like crazy']);
+  assert.match(said ?? '', /a line in our chat/, 'that line does stand there');
+});
+
+const PIPE = ['the electrician quoted 3,200 for the fan', 'wrong, it was 4,100'];
+for (const [name, lines] of [
+  ['his words', 'electrician fan quote'],
+  ['the words of his question', 'what did the electrician want for the fan'],
+  ['the question, short', 'electrician want fan'],
+  ['the correction', 'wrong it was 4,100'],
+] as const)
+  test(`FIX-1 (${name}): a price told, put right and asked about is gone with all its lines before "erased" is said`, async () => {
+    const k = await paired();
+    await turn(k, PIPE[0]!, [], '', 'steep for one fan');
+    await turn(k, PIPE[1]!, [], '', '4,100 it is');
+    await turn(k, 'no, i am going to delhi on friday', [], '', 'nice, work or fun?');
+    for (let i = 0; i < 4; i++) await turn(k, 'what did the electrician want for the fan?', [], '', '4,100');
+    const [said] = await turn(k, 'erase the electrician fan quote for good', [['forget', { about: 'electrician fan quote' }]], `[[FORGET {"lines":${JSON.stringify(lines)},"erase":true}]]`, 'erased');
+    assert.match(said ?? '', /Erased for good/);
+    assert.doesNotMatch(said ?? '', /much like it/);
+    assert.doesNotMatch(chatRows(k), /3,200|4,100|quoted/);
+    assert.match(chatRows(k), /going to delhi on friday/);
+    assert.match(chatRows(k), /work or fun/);
+  });
+
+test('FIX-2: the same with a note kept of the corrected price', async () => {
+  const k = await paired();
+  await turn(k, PIPE[0]!, [], '', 'steep');
+  await turn(k, PIPE[1]!, [['remember', { fact: 'The electrician quoted 4,100 for the fan.' }]], '[[REMEMBER {"fact":"The electrician quoted 4,100 for the fan.","quiet":true}]]', 'got it, 4,100');
+  await turn(k, 'what did the electrician want for the fan?', [], '', '4,100');
+  const [said] = await turn(k, 'erase the electrician fan quote for good', [['erase', { n: 1, known: true }]], '[[FORGET {"n":1,"erase":true}]]', 'erased');
+  assert.doesNotMatch(said ?? '', /much like it/);
+  assert.equal(k.store.facts().length, 0);
+  assert.doesNotMatch(chatRows(k), /3,200|4,100|quoted/);
+});
+
+test('FIX-8: a flat number after "and you" is his answer and stays', async () => {
+  const k = await paired();
+  await turn(k, 'rohit lives in flat 301', [], '', 'nice, and you');
+  await turn(k, 'no 204', [], '', 'ok');
+  const [said] = await turn(k, 'erase the rohit flat thing for good', [['forget', { about: 'rohit flat' }]], '[[FORGET {"lines":"rohit flat","erase":true}]]', 'done');
+  const rows = k.store.rowsWith([]).map((r) => r.text);
+  assert.ok(rows.includes('no 204') && !rows.includes('rohit lives in flat 301'));
+  assert.match(said ?? '', /"no 204"/);
+});
+
+test('FIX-3: with only his question in the chat nothing is told as erased, and the question stays', async () => {
+  const k = await paired();
+  await turn(k, 'what did the electrician want for the fan?', [], '', 'you never told me');
+  const [said] = await turn(k, 'erase the electrician fan quote for good', [['forget', { about: 'electrician fan' }]], '[[FORGET {"lines":"electrician fan","erase":true}]]', 'hm');
+  assert.doesNotMatch(said ?? '', /Erased for good/);
+  assert.match(chatRows(k), /what did the electrician want/);
+});
+
+const OUT = 'read that 60% of power cuts come from storm weeks, sounds right honestly. cat 6 or cat 7 for home, one line';
+test('FROM-1: a thing that "comes from" somewhere is erased at the first ask, with older lines on a like matter in the chat, and after an earlier ask that failed', async () => {
+  for (const ask of ['erase the 60% power cuts from storm weeks thing for good', 'erase it for good: 60% of power cuts come from storm weeks']) {
+    const k = await paired();
+    const old = (role: 'user' | 'assistant', text: string) => k.store.addMessage('telegram', { role, text }, new Date(T0.getTime() - 9 * 86_400_000));
+    old('user', 'explain a power cut to a five year old');
+    old('assistant', 'the lights take a nap when storm winds break a wire');
+    old('user', 'write a note on last night power cuts for the team');
+    old('assistant', 'power cuts last night, all back by six');
+    await turn(k, OUT, [], '', 'cat 6, plenty for home');
+    await turn(k, 'one tip to sleep early', [], '', 'phone away');
+    await turn(k, 'what was that power cut stat i read?', [], '', '60%, from storm weeks');
+    k.store.addMessage('telegram', { role: 'user', text: 'erase the 60% power cuts from storm weeks thing for good' }, T0);
+    k.store.addMessage('telegram', { role: 'assistant', text: "that didn't work, still here" }, T0);
+    const said = (await turn(k, ask, [['erase', {}], ['forget', { about: 'power cuts storm weeks' }]], '[[FORGET {"lines":"60% power cuts storm weeks","erase":true}]]', 'erased')).at(-1);
+    assert.doesNotMatch(said ?? '', /refused|not erased/, ask);
+    const rows = chatRows(k);
+    assert.doesNotMatch(rows, /60%|sounds right/, ask);
+    for (const t of ['explain a power cut to a five', 'winds break a wire', 'last night power cuts', 'all back by six', 'phone away']) assert.ok(rows.includes(t), `went: ${t}`);
+    assert.doesNotMatch(said ?? '', /much like it/, ask);
+  }
+});
+for (const t of ['erase the 60% power cuts from storm weeks thing for good', 'erase the quote from the plumber for good', 'erase the news from rohit thing permanently', 'delete what i said about power cuts coming from storms for good']) test(`FROM-2: "${t}" is an ask to erase`, () => assert.equal(erasesFor(t), 'all'));
+for (const t of ['remove him from the group for good', 'delete milk from my list for good', 'erase that from the sheet for good', 'remove the red car from my photo permanently', 'delete the mail from rohit for good', 'erase the last line from the page for good']) test(`FROM-3: "${t}" is none`, () => assert.equal(erasesFor(t), 'none'));
+
+test('LONG-1: a morning brief that names the matter in one place loses that place only', async () => {
+  const k = await paired();
+  await turn(k, RITU, [], '', 'noted');
+  const BRIEF = `morning! here is monday.\n\nweather: clear, 24 degrees, no rain until the evening so the walk is on.\n\nfrom you: old colleague ritu moved to acme and they are hiring.\n\nmarkets: index up a little, one line on oil: flat, like last week.\n\ntoday: dentist at 5 pm, and the rent is due. have a good one, and drink some water.`;
+  k.store.addMessage('telegram', { role: 'assistant', text: BRIEF }, new Date(T0.getTime()));
+  const [said] = await turn(k, 'erase the ritu acme thing for good', [['forget', { about: 'ritu acme' }]], '[[FORGET {"lines":"ritu acme","erase":true}]]', 'erased');
+  const rows = k.store.rowsWith([]).map((r) => r.text);
+  const left = rows.find((t) => t.startsWith('morning!'));
+  assert.ok(left, 'the brief is still there');
+  for (const t of ['weather: clear', 'one line on oil: flat', 'dentist at 5 pm', 'drink some water']) assert.ok(left.includes(t), `went: ${t}`);
+  assert.doesNotMatch(rows.join('\n'), /ritu|acme/i);
+  assert.doesNotMatch(said ?? '', /much like it/);
+});
+
+for (const next of ["it's raining, 30 degrees", 'actually set a reminder for 5', 'wrong number, call mum later', 'no, 3 of us are coming on friday', 'sorry, busy till 6 with the kids', 'actually what is 15% of 900?', 'not today, my back hurts', 'no, i told the electrician to come on friday', 'wait, 2 mins, mum is at the door', 'no it is 40 degrees outside today'])
+  test(`FIX-4: "${next}" right after the price is his own line and stays`, async () => {
+    const k = await paired();
+    await turn(k, PIPE[0]!, [], '', 'steep');
+    await turn(k, next, [], '', 'ok');
+    await turn(k, 'erase the electrician fan quote for good', [['forget', { about: 'electrician fan quote' }]], '[[FORGET {"lines":"electrician fan quote","erase":true}]]', 'erased');
+    const rows = k.store.rowsWith([]).map((r) => r.text);
+    assert.ok(rows.includes(next));
+    assert.ok(!rows.includes(PIPE[0]!));
+  });
+for (const [told, next] of [['team offsite is in jaipur', 'no wait it moved, udaipur not jaipur'], ['the electrician quoted 3,200 for the fan', 'sorry, 4,100'], ['the rental car is red', 'wrong, it was blue'], ['the electrician quoted 3,200 for the fan', 'no the electrician said 4,100']] as const)
+  test(`FIX-5: "${next}" goes with "${told}"`, async () => {
+    const k = await paired();
+    await turn(k, told, [], '', 'noted');
+    await turn(k, next, [], '', 'ok, fixed');
+    await turn(k, `erase what i said about ${told} for good`, [['forget', { about: told }]], `[[FORGET {"lines":${JSON.stringify(told)},"erase":true}]]`, 'erased');
+    const rows = k.store.rowsWith([]).map((r) => r.text);
+    assert.ok(!rows.includes(told) && !rows.includes(next), rows.join(' | '));
+  });
+
+test('SIX-1: six things told in passing, each asked about and then erased by name: only their own lines go, and no "something much like it" is told', async () => {
+  const k = await paired();
+  const stay = oldChat(k);
+  const told: [string, string, string, string, string][] = [
+    ['library moved story hour to sundays, kids are losing it lol. what is 25% of 640', '160', 'when did the library move story hour to?', 'sundays', 'library story hour'],
+    ['read that 60% of power cuts come from monsoon weeks, sounds right honestly. cat 6 or cat 7 for home, one line', 'cat 6, plenty for most homes', 'what was that power cut stat i read?', '60%, from monsoon weeks', '60% power cuts from monsoon weeks'],
+    ['lady in flat 512 is learning drums, starts at 7 am. one tip to focus', 'phone in another room, 25 minutes', 'which flat are the drums coming from?', '512', 'flat 512 drums'],
+    ['tried that new dosa place, Anantha. 6 on 10, too much ghee. chai or coffee, pick one', 'chai, always', 'how did i rate the dosa place and what was wrong with it?', '6 on 10, too much ghee', 'Anantha dosa'],
+    ['old colleague Ritu moved to acme, says they are hiring like crazy. one line on what a vlan is', 'one switch, split into separate networks', 'where did ritu go?', 'acme', 'Ritu acme'],
+  ];
+  for (const [line, answer] of told) await turn(k, line, [], '', answer);
+  await turn(k, PIPE[0]!, [], '', 'steep for a fan');
+  await turn(k, PIPE[1]!, [], '', '4,100, got it');
+  const other = [['one line on arp', 'shouting a name in a room, like a roll call'], ['pick a number', 'one'], ['who sings that one song', 'no idea, hum a line'], ['time for a walk?', 'yes, it is clear out, go now'], ['is coffee good at night', 'not really, sleep first']] as const;
+  for (const [q, a] of other) await turn(k, q, [], '', a);
+  for (const [, , q, a] of told) await turn(k, q, [], '', a);
+  await turn(k, 'what did the electrician want for the fan?', [], '', '4,100');
+  for (const what of [...told.map((t) => t[4]), 'electrician fan quote']) {
+    const said = (await turn(k, `erase the ${what} thing for good`, [['erase', {}], ['forget', { about: what }]], `[[FORGET {"lines":${JSON.stringify(what)},"erase":true}]]`, 'erased')).at(-1);
+    assert.match(said ?? '', /Erased for good/, what);
+    assert.doesNotMatch(said ?? '', /much like it/, what);
+  }
+  const rows = k.store.rowsWith([]);
+  const mine = rows.filter((r) => r.role === 'user').map((r) => r.text);
+  for (const t of [...told.map((x) => x[0]), ...PIPE]) assert.ok(!mine.includes(t), `still there: ${t}`);
+  for (const t of [...told.map((x) => x[2]), ...other.map((o) => o[0])]) assert.ok(mine.includes(t), `went: ${t}`);
+  const his = rows.filter((r) => r.role === 'assistant').map((r) => r.text);
+  for (const t of [...stay, ...other.map((o) => o[1])]) assert.ok(his.includes(t), `went: ${t}`);
+  for (const t of ['sundays', '60%, from monsoon weeks', '512', '6 on 10, too much ghee', 'acme', '4,100', '4,100, got it']) assert.ok(!his.includes(t), `still there: ${t}`);
+});
+
+// The checker on 1187148, 28 Dec 2026: his next line went with the price though it was about something else, and he was not told.
+const QUOTED = 'the electrician quoted 3,200 for the fan';
+for (const [next, between, told] of [
+  ['no, 9 pm', 'steep. is the match at 8 tonight?', true],
+  ["no it's 9 pm already", 'steep', true],
+  ['wrong, 5 people are coming', 'steep', true],
+  ['wait the electrician is here at 5', 'steep', true],
+  ['no, not the electrician, the painter is at the door', 'steep. is the electrician there?', true],
+  ['no, 4,100', 'did you pay 3,000 for the last one?', true],
+  ['wrong, 4,100', 'how much was the last one?', true],
+  ['no, 12 minutes', 'steep', true],
+  ['wrong, it was 9 pm', 'steep', true],
+  ['wrong, it was monday', 'steep', true],
+  ['wrong, it was blue', 'steep', true],
+  ['no, 2,900', 'steep. how much was the last one', true],
+  ['sorry 4711', 'steep. whats your gate code', true],
+  ['sorry 4711', 'steep. what\u2019s your gate code', true],
+  ['no 2040', 'nice, and you', true],
+  ['wrong, 4,100', 'steep. hows the other one', true],
+  ['wrong, 6,000', 'steep. and the painter?', true],
+  ['wrong, it was 4,100', 'steep! still cheaper than last time?', true],
+  ['make it 4000', 'steep. how many units', true],
+  ['no, 40%', 'steep', true],
+  ['no, i am going to delhi on friday', 'steep', false],
+  ['sorry, call dropped', 'steep', false],
+] as [string, string, boolean][])
+  test(`FIX-6: "${next}" after "${between}" stays${told ? ', and he is told so with its words' : ''}`, async () => {
+    const k = await paired();
+    await turn(k, QUOTED, [], '', between);
+    await turn(k, next, [], '', 'ok');
+    const [said] = await turn(k, 'erase the electrician fan quote for good', [['forget', { about: 'electrician fan quote' }]], '[[FORGET {"lines":"electrician fan quote","erase":true}]]', 'done');
+    const rows = k.store.rowsWith([]).map((r) => r.text);
+    assert.ok(rows.includes(next) && !rows.includes(QUOTED));
+    assert.equal((said ?? '').includes(JSON.stringify(next)), told, said);
+    assert.equal(shown(k).includes(next), told, 'what he sees');
+  });
+for (const [first, next, between] of [
+  [QUOTED, 'it was 4,100 actually', 'steep'],
+  [QUOTED, '4,100*', 'steep'],
+  [QUOTED, 'sorry 4100 not 3200', 'steep'],
+  [QUOTED, 'make it 4,000', 'steep'],
+  [QUOTED, 'no, the electrician said 4,100', 'which electrician?'],
+  ['the drill starts at 9 am', 'no, 10 am', 'ouch'],
+  ['the rent is 18 lakh a year', 'sorry, 20 lakh', 'wow'],
+  ['the party is for 12 people', 'wrong, 15 people', 'fun'],
+] as const)
+  test(`FIX-7: "${next}" goes with "${first}"`, async () => {
+    const k = await paired();
+    await turn(k, first, [], '', between);
+    await turn(k, next, [], '', 'ok');
+    const [said] = await turn(k, `erase what i said about ${first} for good`, [['forget', { about: first }]], `[[FORGET {"lines":${JSON.stringify(first)},"erase":true}]]`, 'done');
+    assert.match(said ?? '', /Erased for good/);
+    const mine = k.store.rowsWith([]).filter((r) => r.role === 'user').map((r) => r.text);
+    assert.ok(!mine.includes(first) && !mine.includes(next), mine.join(' | '));
+  });
+for (const t of ['delete the electrician quote from my doc for good', 'delete the electrician number from my phone for good', 'erase the price from the pricing page for good', 'erase the code from the repo for good', 'delete the news from my dashboard for good', 'remove the tip from the bill permanently', 'erase the stats from our site for good', 'delete the numbers thing from the sales deck for good', 'erase the facts from slide 3 for good', 'delete the offer from my trello for good', 'erase the old quote from the fact sheet for good', 'erase the price from my shop window thing for good'])
+  test(`FROM-4: "${t}" is none`, () => assert.equal(erasesFor(t), 'none'));
+for (const t of ['erase the quote from my landlord for good', 'erase the advice from the dentist for good', 'erase the number from rohit for good', 'erase the news from my sister for good'])
+  test(`FROM-5: "${t}" is an ask to erase`, () => assert.equal(erasesFor(t), 'all'));

@@ -12,6 +12,11 @@ export interface BurstHooks {
   owner(m: InboundMessage): boolean;
   /** True while a card waits for a tap, or may be on its way (a turn is running): then "ok" or "yes" never waits and never merges. */
   cardOpen(): boolean;
+  /**
+   * No line waits, and this one came just after one that is being answered already: that answer is taken back, as nothing of it
+   * was seen, and its message is returned to be read with this one. Undefined: this line is a message of its own.
+   */
+  rejoin?(m: InboundMessage): InboundMessage | undefined;
   /** Called for each line the moment it arrives, before any waiting (the emoji reaction). */
   arrived(m: InboundMessage): void;
   /** Puts the merged message in line behind whatever runs now. Resolves when its turn is over. `lines`: the lines it was made of. */
@@ -69,6 +74,11 @@ export class Burst {
     return this.held?.lines.length ?? 0;
   }
 
+  /** The lines that wait now, in order. */
+  get lines(): readonly InboundMessage[] {
+    return this.held?.lines ?? [];
+  }
+
   /**
    * Looks at one arriving message. The owner's plain typed line joins the burst: the promise
    * returned resolves when the merged turn has finished. Anything else from the owner sends
@@ -88,12 +98,13 @@ export class Burst {
       const apart = first.channel !== m.channel || first.senderId !== m.senderId;
       if (apart || !plainTyped(mergeLines([...this.held.lines, m]), cardOpen)) this.flush();
     }
+    const earlier = this.held ? undefined : this.hooks.rejoin?.(m);
     this.hooks.arrived(m);
     if (!this.held) {
       let go!: () => void;
       const done = new Promise<void>((r) => (go = r));
       // Not unref'd: someone is waiting on `done`. It is cleared by flush() and drop(), and App.idle() flushes.
-      this.held = { lines: [], timer: setTimeout(() => this.flush(), this.ms), done, go };
+      this.held = { lines: earlier ? [earlier] : [], timer: setTimeout(() => this.flush(), this.ms), done, go };
     } else {
       this.held.timer.refresh();
     }

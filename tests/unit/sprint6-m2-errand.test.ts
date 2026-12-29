@@ -1,3 +1,4 @@
+import { AGENT_PROMPT } from '../../src/agent/agent-prompt.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -28,7 +29,15 @@ import { LiveChannel, until } from '../real-ai/live-kit.js';
 // the app's own tool server), and the writer of Jigri's line. A pre-check only: the proof is tests/real-ai/sprint6-m2.test.ts.
 
 const SKIP = findBrowser() ? false : 'no browser on this machine';
-const T = { skip: SKIP, timeout: 120_000 } as const;
+// Time to wait, not a bar: on his Windows PC a browser's start and end take seconds each (27 Dec, 13 of 21 rows ran out of it).
+const T = { skip: SKIP, timeout: 400_000 } as const;
+const WAIT_MS = 90_000;
+/** Chat 230, 27 Dec: what the brain is told so that its reply does not steer him towards a button. */
+const NO_STEER = /name no button, and say nothing about how often he asked for this or what he tapped before\./;
+/** Less than the minute after which the app gives up on a browser that cannot be ended: one that never goes still fails here. */
+const GONE_WAIT_MS = process.platform === 'win32' ? 45_000 : 8_000;
+/** The errand's browser is gone. An errand can be over for him first: on Windows its processes are ended by a program of its own. Never passes with it still open. */
+const browserGone = async (): Promise<void> => assert.ok(await until(() => !errandOpen(), GONE_WAIT_MS), 'the browser is still open');
 
 type Step = (call: ToolCall, history: ChatTurn[], opts: BrainOptions) => Promise<string>;
 class FakeHands implements HandsRunner {
@@ -132,13 +141,14 @@ const sinceText = (k: { channel: LiveChannel }, since: number) => k.channel.sent
 test('E1-a run_errand: a task over 1,500 characters, an empty one and a site that is no web address are refused; one errand at a time', T, async () => {
   const k = await kit();
   try {
-    k.fake.script([{ tool: 'open', args: { address: 'https://shop.test/' } }, { sleep: 3000 }, { tool: 'finish', args: { done: true, report: 'ok' } }]);
+    k.fake.script([{ tool: 'open', args: { address: 'https://shop.test/' } }, { sleep: 8000 }, { tool: 'finish', args: { done: true, report: 'ok' } }]);
     assert.match((await k.ask('do it', { task: 'x'.repeat(1501) })).answer, /^REFUSED: .*longer than 1,500 characters/);
     assert.match((await k.ask('do it', { task: '  ' })).answer, /^REFUSED: .*plain words/);
     assert.match((await k.ask('do it', { task: 'find the price', site: 'javascript:alert(1)' })).answer, /^REFUSED: .*must be a web address/);
     assert.equal(k.brain.asked.length, 0, 'nothing was put to the own-words check');
     const first = await k.ask('find the price of phone x on shop.test', { task: 'Find the price of Phone X on shop.test', site: 'shop.test' });
     assert.match(first.answer, /^Started\./);
+    assert.match(first.answer, NO_STEER);
     const second = await k.ask('and book me a table too', { task: BOOK_TASK });
     assert.match(second.answer, /^REFUSED: One errand at a time: "Find the price of Phone X on shop\.test" is still running\. Nothing new was started\./);
     await k.app.errandIdle();
@@ -197,6 +207,7 @@ test('E2-c outside text in view: always a card of kind "errand" with the whole t
     const since = k.channel.sent.length;
     const r = await k.ask('ok do that', { task: long }, {}, false);
     assert.match(r.answer, /the app shows him a card with the whole task, and it waits for his tap/);
+    assert.match(r.answer, NO_STEER);
     assert.equal(k.brain.asked.length, 0, 'no model was asked');
     assert.ok(!k.texts().some((t) => t.startsWith('On it:')), 'nothing started before his tap');
     const card = k.channel.sent.slice(since).find((m) => m.buttons?.some((b) => b.data.startsWith('ap:')));
@@ -220,7 +231,7 @@ test('E2-c outside text in view: always a card of kind "errand" with the whole t
     await k.ask('ok do that', { task: long }, {}, false);
     const card2 = k.channel.sent.slice(since2).find((m) => m.buttons?.some((b) => b.data.startsWith('ap:')))!;
     await k.tapCard(card2, 'approve');
-    await until(() => k.fake.log().length > 0, 20_000);
+    assert.ok(await until(() => k.fake.log().length > 0, WAIT_MS));
     await k.app.errandIdle();
     assert.ok(k.channel.edits.some((e) => e.text.startsWith('On it: Book a table at Spice Garden')), 'the card became the start line');
     assert.ok(k.web.reached.some((x) => x.url === 'https://shop.test/'), 'the errand ran after the tap');
@@ -237,12 +248,11 @@ test('E2-c outside text in view: always a card of kind "errand" with the whole t
 test('E3 start: the app\'s own line under the reply, the brain\'s run ends there, the errand is a job in the list the next run is shown, and the status line says where it is', T, async () => {
   const k = await kit();
   try {
-    k.fake.script([{ tool: 'open', args: { address: 'https://shop.test/' } }, { tool: 'look' }, { sleep: 2500 }, { tool: 'finish', args: { done: true, report: 'The shop is open.' } }]);
-    const t0 = Date.now();
+    k.fake.script([{ tool: 'open', args: { address: 'https://shop.test/' } }, { tool: 'look' }, { sleep: 8000 }, { tool: 'finish', args: { done: true, report: 'The shop is open.' } }]);
     const r = await k.ask('find the phone x price on shop.test', { task: 'Find the price of Phone X on shop.test' });
-    assert.ok(Date.now() - t0 < 2500, 'his turn ended before the errand did');
+    assert.ok(k.store.getKv(ERRAND_KEY) !== undefined && !k.texts().some((t) => t.includes('Nothing was sent.')), 'his turn ended before the errand did');
     assert.ok(r.out.includes('On it.\nOn it: Find the price of Phone X on shop.test. I stop and ask before anything is submitted.') || r.out.some((t) => t.endsWith('On it: Find the price of Phone X on shop.test. I stop and ask before anything is submitted.')), JSON.stringify(r.out));
-    await until(() => k.fake.log().some((l) => l.tool === 'look'), 20_000);
+    assert.ok(await until(() => k.fake.log().some((l) => l.tool === 'look'), WAIT_MS));
     // He writes again while it runs: answered at once, and the run is shown the errand as a numbered job.
     k.hands.steps.push(async () => 'Still on it.');
     const out = await k.say('hows it going');
@@ -254,7 +264,7 @@ test('E3 start: the app\'s own line under the reply, the brain\'s run ends there
     assert.match(note, /stop_job with this number ends it/);
     // The line changes at most once a second.
     const named = () => k.channel.events.filter((e) => (e.kind === 'send' || e.kind === 'edit') && /^On shop\.test, /.test(e.text ?? ''));
-    await until(() => named().length > 0, 5000);
+    await until(() => named().length > 0, WAIT_MS);
     const status = named();
     assert.ok(status.length > 0, `the status line named the site: ${JSON.stringify(k.channel.events.filter((e) => e.kind === 'send' || e.kind === 'edit').map((e) => e.text))}`);
     await k.app.errandIdle();
@@ -331,6 +341,10 @@ test('E3 side question while the card is up: the brain is told that the app show
   }
 });
 
+test('E5 his own choice: the prompt never lets a card be pushed, towards Approve or away from Cancel, also not as a joke (real Telegram, 26 Dec)', () => {
+  assert.match(AGENT_PROMPT, /^- Approve or Cancel on a card is his own choice: .*never steer him towards Approve or away from Cancel, not even as a joke\.$/m);
+});
+
 test('E5-a press_final: the runner\'s own click is refused; the card shows the screenshot, the app\'s words, what was filled and the runner\'s note marked; Approve presses once; the line of fact says what was submitted', T, async () => {
   const k = await kit();
   try {
@@ -372,7 +386,7 @@ test('E5-a press_final: the runner\'s own click is refused; the card shows the s
     assert.ok(rows.some((m) => m.text === 'Card shown: errand press "Book now" on book.test' && m.tainted));
     assert.ok(rows.some((m) => m.text === 'Card result: pressed' && m.tainted));
     assert.ok(k.store.getKv(ERRAND_KEY) === undefined, 'nothing is left for a restart line');
-    assert.equal(errandOpen(), false, 'the browser is closed');
+    await browserGone();
   } finally {
     await k.done();
   }
@@ -424,7 +438,7 @@ test('E5-d one Approve never covers a second press: a second press needs a secon
     assert.ok(first);
     await k.tapPress(first!, 'approve');
     const isCard = (m: { buttons?: { data: string }[] }) => m.buttons?.some((b) => b.data.startsWith('er:')) === true;
-    assert.ok(await until(() => k.channel.sent.slice(since).filter(isCard).length >= 2, 30_000), 'a second card');
+    assert.ok(await until(() => k.channel.sent.slice(since).filter(isCard).length >= 2, WAIT_MS), 'a second card');
     const cards = k.channel.sent.slice(since).filter(isCard);
     assert.match(cards[1]!.text, /^About to press "Cancel booking" on book\.test\./);
     // The runner's own click on it was refused: the first Approve did not cover it.
@@ -493,7 +507,7 @@ test('E6 hand-over: his next plain message is typed into the field by the app, r
     k.fake.script(steps);
     const since = k.channel.sent.length;
     await k.ask('check my order 7781 on acct.test', { task: 'Check the status of order 7781 on acct.test' });
-    assert.ok(await until(() => k.texts(since).some((t) => t.includes(ERRAND_TEXT.code('acct.test'))), 30_000));
+    assert.ok(await until(() => k.texts(since).some((t) => t.includes(ERRAND_TEXT.code('acct.test'))), WAIT_MS));
     const ask = k.texts(since).find((t) => t.includes(ERRAND_TEXT.code('acct.test')))!;
     // S6-E6: the app's own question names the site; the runner's line is not shown with it.
     assert.equal(ask, ERRAND_TEXT.code('acct.test'));
@@ -525,7 +539,7 @@ test('E6 hand-over: his next plain message is typed into the field by the app, r
     k.fake.script(steps.slice(0, 7).concat([{ tool: 'finish', args: { done: false, report: 'He skipped the code.' } }]));
     const since2 = k.channel.sent.length;
     await k.ask('again', { task: 'Check the status of order 7781 on acct.test' });
-    assert.ok(await until(() => k.texts(since2).some((t) => t.includes(ERRAND_TEXT.code('acct.test'))), 30_000));
+    assert.ok(await until(() => k.texts(since2).some((t) => t.includes(ERRAND_TEXT.code('acct.test'))), WAIT_MS));
     await k.say('skip');
     await k.app.errandIdle();
     assert.match(k.fake.log().find((l) => l.tool === 'hand_over')!.text!, /^He skipped it\./);
@@ -595,9 +609,9 @@ test('E8-a stop_job with the errand\'s number ends it; E8-b /stop ends the runne
   const k = await kit();
   try {
     // stop_job, from his own words with nothing outside in view.
-    k.fake.script([{ tool: 'open', args: { address: 'https://shop.test/' } }, { sleep: 30_000 }, { tool: 'finish', args: { done: true, report: 'x' } }]);
+    k.fake.script([{ tool: 'open', args: { address: 'https://shop.test/' } }, { sleep: 120_000 }, { tool: 'finish', args: { done: true, report: 'x' } }]);
     await k.ask('price?', { task: 'Find the price of Phone X on shop.test' });
-    await until(() => k.fake.log().some((l) => l.tool === 'open'), 20_000);
+    assert.ok(await until(() => k.fake.log().some((l) => l.tool === 'open'), WAIT_MS));
     let said = '';
     k.hands.steps.push(async (call) => {
       said = await tryCall(call, 'stop_job', { n: 1 });
@@ -607,19 +621,24 @@ test('E8-a stop_job with the errand\'s number ends it; E8-b /stop ends the runne
     await k.app.errandIdle();
     assert.match(said, /^Stopped\. .*Stopped: the errand "Find the price of Phone X on shop\.test"\./);
     assert.ok(out.some((t) => t.includes('Stopped: the errand "Find the price of Phone X on shop.test".')), JSON.stringify(out));
-    assert.equal(errandOpen(), false);
+    await browserGone();
     assert.ok(k.texts().some((t) => t.startsWith('The errand stopped: you asked me to stop it.\nNothing was sent.')));
-    // With text he did not write in view (the errand's own lines are such text), stop_job stops nothing and /stop is named.
-    k.fake.script([{ tool: 'open', args: { address: 'https://shop.test/' } }, { sleep: 30_000 }]);
+    // With text he did not write in the chat (the errand's own lines are such text), his own typed lines are checked: without
+    // a plain yes stop_job stops nothing and /stop is named, with one it stops (real Telegram, 26 Dec 2026).
+    k.fake.script([{ tool: 'open', args: { address: 'https://shop.test/' } }, { sleep: 120_000 }]);
     await k.ask('price?', { task: 'Find the price of Phone X on shop.test' });
-    await until(() => k.fake.log().some((l) => l.tool === 'open'), 20_000);
+    assert.ok(await until(() => k.fake.log().some((l) => l.tool === 'open'), WAIT_MS));
+    k.brain.confirm = 'NO';
     k.hands.steps.push(async (call) => ((said = await tryCall(call, 'stop_job', { n: 1 })), 'ok'));
-    await k.say('stop the errand');
+    await k.say('how is it going?');
     assert.match(said, /^REFUSED: .*send \/stop/);
     assert.ok(errandOpen(), 'still running');
-    await k.say('/stop');
+    k.brain.confirm = 'YES';
+    k.hands.steps.push(async (call) => ((said = await tryCall(call, 'stop_job', { n: 1 })), 'ok'));
+    await k.say('stop the errand');
+    assert.match(said, /^Stopped\. .*Stopped: the errand/);
     await k.app.errandIdle();
-    assert.equal(errandOpen(), false);
+    await browserGone();
     // /stop with a card open.
     k.fake.script(BOOK_STEPS());
     const since = k.channel.sent.length;
@@ -629,7 +648,7 @@ test('E8-a stop_job with the errand\'s number ends it; E8-b /stop ends the runne
     assert.ok(errandOpen());
     await k.say('/stop');
     await k.app.errandIdle();
-    assert.equal(errandOpen(), false, 'the browser is closed');
+    await browserGone();
     assert.ok(k.channel.edits.some((e) => e.text.endsWith('Stopped. Nothing was pressed.')));
     assert.ok(sinceText(k, since).some((t) => t.startsWith('The errand stopped: you sent /stop.\nNothing was sent.')));
     await k.tapPress(card!, 'approve');
@@ -658,7 +677,7 @@ for (const how of ['/stop', 'shutdown'] as const) {
       assert.ok(Date.now() - at < 8_000, `took ${Date.now() - at} ms`);
       assert.throws(() => process.kill(pid, 0), 'the browser still runs');
       assert.deepEqual(readdirSync(join(dir, 'p')), []);
-      assert.equal(errandOpen(), false);
+      await browserGone();
       const said = k.texts(since).join('\n');
       if (how === '/stop') assert.match(said, /The errand stopped: you sent \/stop/);
       else assert.equal(said, '');
@@ -682,11 +701,11 @@ test('LS-14: a shutdown while one errand still closes and the next one waits: th
     k.fake.script(BOOK_STEPS([{ tool: 'press_final', args: { n: { label: 'Book now' }, what: 'books it' } }]));
     await k.ask('book it', { task: BOOK_TASK });
     await k.tapPress((await k.waitPressCard())!, 'approve');
-    assert.ok(await until(() => writing, 30_000), 'the first errand is closing');
+    assert.ok(await until(() => writing, WAIT_MS), 'the first errand is closing');
     const since = k.channel.sent.length;
     await k.ask('and look up the price', { task: 'Find the price on book.test' });
     await k.app.stopErrand();
-    assert.equal(errandOpen(), false);
+    await browserGone();
     assert.match(k.texts(since).join('\n'), /Pressed "Book now" on book\.test|Page: /, JSON.stringify(k.texts(since)));
     assert.match(k.store.getKv(ERRAND_KEY) ?? '', /Find the price/, 'the restart line tells of the second');
   } finally {
@@ -720,17 +739,17 @@ test('E8-c shutdown sends nothing and keeps the record; after a restart one line
     const say = async (text: string) => (await a1.enqueue({ channel: 'telegram', senderId: OWNER, chatId: OWNER, text, at: new Date() }), await a1.idle());
     await say('/start');
     await say(code);
-    fake.script(BOOK_STEPS([{ tool: 'press_final', args: { n: { label: 'Book now' }, what: 'books it' } }, { sleep: 30_000 }]));
+    fake.script(BOOK_STEPS([{ tool: 'press_final', args: { n: { label: 'Book now' }, what: 'books it' } }, { sleep: 120_000 }]));
     hands.steps.push(async (call) => (await call('run_errand', { task: BOOK_TASK }), 'On it.'));
     await say('book it');
-    assert.ok(await until(() => channel.sent.some((m) => m.buttons?.some((b) => b.data.startsWith('er:'))), 30_000));
+    assert.ok(await until(() => channel.sent.some((m) => m.buttons?.some((b) => b.data.startsWith('er:'))), WAIT_MS));
     const card = channel.sent.find((m) => m.buttons?.some((b) => b.data.startsWith('er:')))!;
     await a1.enqueue({ channel: 'telegram', senderId: OWNER, chatId: OWNER, text: '', at: new Date(), tap: { proposalId: '', choice: 'cancel', data: card.buttons![0]!.data, ackId: 'a1' } });
-    assert.ok(await until(() => channel.edits.some((e) => /Approved and pressed at/.test(e.text)), 20_000));
+    assert.ok(await until(() => channel.edits.some((e) => /Approved and pressed at/.test(e.text)), WAIT_MS));
     const sent = channel.sent.length;
     await a1.stopErrand();
     app = undefined;
-    assert.equal(errandOpen(), false);
+    await browserGone();
     // Read a moment later too: a status step that was waiting must not go out after the shutdown began.
     await new Promise((r) => setTimeout(r, 600));
     assert.equal(channel.sent.length, sent, `shutdown sends nothing: ${JSON.stringify(channel.sent.slice(sent).map((m) => m.text))}`);

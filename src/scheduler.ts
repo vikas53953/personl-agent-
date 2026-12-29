@@ -11,25 +11,39 @@ import type { Friend } from './followups.js';
 import type { Watchers } from './watchers.js';
 import type { Receipts } from './receipts.js';
 import type { ErrandMail } from './errand-mail.js';
-import { BRIEF_MARK, type Dash, type Dashboard } from './dashboard.js';
+import { BRIEF_MARK, EVENING_MARK, type Dash, type Dashboard } from './dashboard.js';
 import type { TrapWatch } from './trap-watch.js';
-import { addWaited, clearWaited } from './poll.js';
+import { addWaited, clearWaited, defaultEvening, EVENING_TIME } from './poll.js';
 
 const TICK_MS = 20_000;
 const SECOND_MS = 1_000;
 const ON_TIME_MS = TICK_MS + 5_000;
 /** A reminder waits this long at most for its mark to be on disk. A reminder that may come twice is better than one that comes much later. */
 const MARK_WAIT_MS = 10_000;
-/** A reminder goes out in the second it is due, so over a minute is late, and it says so (PC run, 25 Dec: one 73 s late did not). */
-const LATE_MS = 60_000;
+const LATE_MS = 120_000;
 const BRIEF_LATEST_H = 12;
 export const DEFAULT_BRIEF = '07:30';
 /** The last day whose brief had nothing in it, so none was sent. `brief_last` holds that day too: nothing is tried again. */
 export const BRIEF_EMPTY = 'brief_empty';
+/** The same two for his evening brief. */
+export const EVENING_LAST = 'evening_last';
+export const EVENING_EMPTY = 'evening_empty';
+
+/**
+ * His two briefs of the day. `lastStart`: none is started from this minute of the day on (for the evening: two hours after
+ * its time, as a brief at midnight is of no use); `lastSend`: one already written is not sent any more from this one on.
+ */
+type Slot = 'morning' | 'evening';
+const SLOTS: Record<Slot, { time: string; def: () => string; last: string; empty: string; mark: string; lastStart: (at: number) => number; lastSend: number }> = {
+  morning: { time: 'brief_time', def: () => DEFAULT_BRIEF, last: 'brief_last', empty: BRIEF_EMPTY, mark: BRIEF_MARK, lastStart: () => BRIEF_LATEST_H * 60, lastSend: (BRIEF_LATEST_H + 1) * 60 },
+  evening: { time: EVENING_TIME, def: defaultEvening, last: EVENING_LAST, empty: EVENING_EMPTY, mark: EVENING_MARK, lastStart: (at) => at + 120, lastSend: 24 * 60 },
+};
 
 export interface SchedulerOptions {
   /** M3: a reminder that goes out on Telegram carries [Done] [10 min] [1 hour]. Off by default, on in src/main.ts. */
   buttons?: boolean;
+  /** From how much on a reminder says that it is late. With AGENT_CARRY_ON=1 a minute (PC run, 25 Dec: one that came 73 s late after a restart did not say so). */
+  lateMs?: number;
   /**
    * Page v10, C4 (trap and poll): Jigri texts first only for a trap he set (and his own reminders). A follow-up
    * that comes due is not sent: it waits for the morning brief. Off by default, on in src/main.ts.
@@ -65,8 +79,7 @@ export class Scheduler {
   /** A brief that was written but not yet sent, so a failed send does not pay for a second model call. */
   private ready: (Brief & { day: string }) | undefined;
   /** The dashboard brief of a day, written and drawn (or found empty) and waiting for its time. */
-  private dash: { day: string; made: Dash | undefined; from: Date } | undefined;
-  private dashFails = 0;
+  private dash: Partial<Record<Slot, { day: string; made: Dash | undefined; from: Date; fails: number }>> = {};
   /** Reminders that went out but whose store update failed, so they are not sent twice. */
   private sent = new Set<string>();
   /** Reminders this run of the bot marked as on their way. */
@@ -128,7 +141,7 @@ export class Scheduler {
 
       if (this.opts.buttons) await this.expireButtons(owner, now);
       // A trap he set goes out the moment it fires. Not waited for: a slow price page must not hold a reminder.
-      void this.opts.traps?.tick(async (text) => void (await this.send(owner, text)));
+      void this.opts.traps?.tick(async (text) => void (await this.send(owner, text, text, undefined, { what: 'alert' })));
       // The id of the message on Telegram, so his thumbs on a line sent on its own can find it (S5-F5). With the poll on, the line waits for his brief instead.
       await this.friend?.tick(
         now,
@@ -138,27 +151,30 @@ export class Scheduler {
               return undefined;
             }
           : async (text) => {
-              const went = await this.send(owner, text);
+              const went = await this.send(owner, text, text, undefined, { what: 'follow-up' });
               return went.channel === 'telegram' ? went.id : undefined;
             },
       );
       // S5-W9: the checks themselves run off to the side and are never waited for here; this only starts them
       // and sends the lines that are ready. An alert is kept in the chat marked as written from outside text.
       await this.watchers?.tick(now, async (text, how) => {
-        await this.send(owner, text, how?.kept ?? text, undefined, how);
+        await this.send(owner, text, how?.kept ?? text, undefined, { ...how, what: 'watcher' });
       });
       // S5-R2: the same way: the inbox checks run off to the side; a correction that is ready goes out, kept in the chat as an app line,
       // marked as written from outside text when the mail's card was (it carries that card's address).
       await this.receipts?.tick(now, async (text, how) => {
-        await this.send(owner, text, text, undefined, how?.outside ? { outside: true } : {});
+        await this.send(owner, text, text, undefined, { ...(how?.outside ? { outside: true } : {}), what: 'receipt' });
       });
       // S6-A4: the look for new mail at its own address runs off to the side; a line that is ready goes out in the app's own words,
       // kept in the chat marked as written from outside text (a sender and a subject are other people's words), so it never acts.
       await this.errandMail?.tick(now, async (text) => {
-        await this.send(owner, text, text, undefined, { outside: true });
+        await this.send(owner, text, text, undefined, { outside: true, what: 'errand mail' });
       });
-      if (this.opts.dashboard) await this.maybeDash(owner, now, quiet, this.opts.dashboard);
-      else await this.maybeBrief(owner, now, quiet);
+      if (this.opts.dashboard) {
+        await this.maybeDash(owner, now, quiet, this.opts.dashboard, 'morning');
+        // His own chosen hour, so the quiet hours do not hold it, as with a reminder.
+        await this.maybeDash(owner, now, false, this.opts.dashboard, 'evening');
+      } else await this.maybeBrief(owner, now, quiet);
     } catch (e) {
       this.store.audit('error', `scheduler: ${e instanceof Error ? e.name : 'error'}`);
     } finally {
@@ -202,7 +218,7 @@ export class Scheduler {
       // On its way when the bot was stopped: the chat app may or may not have taken it. Sent, and said so.
       const going = `going:${job.id}`;
       const cut = !this.going.has(jobKey(job)) && this.store.getKv(going) === job.dueAt.toISOString();
-      if (lateBy > LATE_MS) text = `Reminder (late, was due ${formatWhen(job.dueAt, this.tz)}): ${job.text}`;
+      if (lateBy > (this.opts.lateMs ?? LATE_MS)) text = `Reminder (late, was due ${formatWhen(job.dueAt, this.tz)}): ${job.text}`;
       if (cut) text = `Reminder (I restarted while sending it, so you may have it already): ${job.text}`;
       const sentKey = jobKey(job);
       if (!this.sent.has(sentKey)) {
@@ -249,7 +265,7 @@ export class Scheduler {
     const about = this.store.getKv(aboutKey(job.id));
     // A text too long for one message goes out as before: buttons can only sit under one message.
     if (!this.opts.buttons || text.length > ONE_MESSAGE) {
-      await this.send(owner, text, text, undefined, { about });
+      await this.send(owner, text, text, undefined, { about, what: 'reminder' });
       return;
     }
     const token = newToken();
@@ -257,7 +273,7 @@ export class Scheduler {
     noteFired(this.store, token, { text: job.text, shown: text, at: now.getTime(), urgent: job.urgent, ...(job.outside ? { outside: true } : {}), ...(about ? { about } : {}), state: 'open' });
     let went: { channel: Channel; id: string | undefined; buttons: boolean };
     try {
-      went = await this.send(owner, text, text, firedButtons(token), { about });
+      went = await this.send(owner, text, text, firedButtons(token), { about, what: 'reminder' });
     } catch (e) {
       dropFired(this.store, token);
       throw e;
@@ -321,7 +337,7 @@ export class Scheduler {
     const jobs = this.store.pendingJobs();
     const text = briefText(jobs, now, this.tz, extra?.text);
     if (this.emptyDay(text, today)) return;
-    await this.send(owner, text, briefText(jobs, now, this.tz, extra?.kept));
+    await this.send(owner, text, briefText(jobs, now, this.tz, extra?.kept), undefined, { what: 'brief' });
     this.store.setKv('brief_last', today); // only after it really went out
   }
 
@@ -330,60 +346,58 @@ export class Scheduler {
    * waits for it. A morning with nothing to tell sends nothing. A failed send is tried again each tick with
    * the same picture.
    */
-  private async maybeDash(owner: string, now: Date, quiet: boolean, board: Dashboard): Promise<void> {
-    const at = this.store.getKv('brief_time') ?? DEFAULT_BRIEF;
+  private async maybeDash(owner: string, now: Date, quiet: boolean, board: Dashboard, slot: Slot): Promise<void> {
+    const kind = SLOTS[slot];
+    const at = this.store.getKv(kind.time) ?? kind.def();
     if (at === 'off') return;
     const today = dayKey(now, this.tz);
-    if (this.store.getKv('brief_last') === today) return;
+    if (this.store.getKv(kind.last) === today) return;
     const [h, mi] = at.split(':').map(Number) as [number, number];
     const w = wall(now, this.tz);
     const mins = w.h * 60 + w.mi;
+    const due = h * 60 + mi;
     const ahead = Math.ceil((this.opts.dashAheadMs ?? DASH_AHEAD_MS) / 60_000);
-    if (mins < h * 60 + mi - ahead) return;
-    if (this.dash?.day !== today) {
+    if (mins < due - ahead) return;
+    const ready = this.dash[slot];
+    if (ready?.day !== today) {
       // The 12:00 cut-off stops a brief from being started, never one already written or being written:
       // a brief set for 11:59 that took minutes to write still goes (until 13:00).
-      if (this.briefing || w.h >= BRIEF_LATEST_H) return;
+      if (this.briefing || mins >= kind.lastStart(due)) return;
       const from = now;
       this.briefing = board
-        .compose()
-        .then((made) => void (this.dash = { day: today, made, from }))
+        .compose(undefined, { evening: slot === 'evening' })
+        .then((made) => void (this.dash[slot] = { day: today, made, from, fails: 0 }))
         .catch((e) => this.noteFailure(e, 'brief'))
         .finally(() => (this.briefing = undefined));
       return;
     }
-    if (w.h > BRIEF_LATEST_H) {
-      this.dash = undefined;
-      return;
-    }
-    if (mins < h * 60 + mi || quiet) return;
-    const made = this.dash.made;
+    if (mins >= kind.lastSend) return void delete this.dash[slot];
+    if (mins < due || quiet) return;
     try {
-      if (made) await this.sendDash(owner, made);
-      else this.store.setKv(BRIEF_EMPTY, today);
-      this.store.setKv('brief_last', today); // only after it really went out, or when there was nothing to send
-      board.sent(this.dash.from);
-      clearWaited(this.store, this.dash.from);
-      this.dash = undefined;
+      if (ready.made) await this.sendDash(owner, ready.made, ready, kind.mark);
+      else this.store.setKv(kind.empty, today);
+      this.store.setKv(kind.last, today); // only after it really went out, or when there was nothing to send
+      board.sent(ready.from);
+      clearWaited(this.store, ready.from);
+      delete this.dash[slot];
     } catch (e) {
       this.noteFailure(e, 'brief');
     }
   }
 
   /** As a picture with its caption where the chat app takes one (Telegram), as text anywhere else. */
-  private async sendDash(owner: string, made: Dash): Promise<void> {
+  private async sendDash(owner: string, made: Dash, tries: { fails: number }, mark: string): Promise<void> {
     // Kept in the chat as written from outside text (law 4): he can ask about it, and nothing in it can act.
-    const kept = `${BRIEF_MARK}\n${made.text}`;
+    const kept = `${mark}\n${made.text}`;
     const here = deliveryChannel(this.store);
     // A picture the chat app has turned down three times goes as text instead: the brief is not lost to an upload.
-    if (made.png && this.dashFails < 3 && this.channel.sendPhoto && this.channel.channel === 'telegram' && (here === 'telegram' || !this.store.getOwner(here))) {
+    if (made.png && tries.fails < 3 && this.channel.sendPhoto && this.channel.channel === 'telegram' && (here === 'telegram' || !this.store.getOwner(here))) {
       try {
         await this.channel.sendPhoto(owner, made.png, made.caption || undefined, 'telegram');
       } catch (e) {
-        this.dashFails++;
+        tries.fails++;
         throw e;
       }
-      this.dashFails = 0;
       try {
         this.store.addMessage('telegram', { role: 'assistant', text: kept, tainted: true }, this.now());
       } catch {
@@ -392,8 +406,7 @@ export class Scheduler {
       this.store.audit('job', `telegram brief picture ${made.png.length} bytes`);
       return;
     }
-    await this.send(owner, made.text, kept, undefined, true);
-    this.dashFails = 0;
+    await this.send(owner, made.text, kept, undefined, { outside: true, what: 'brief' });
   }
 
   /**
@@ -426,7 +439,7 @@ export class Scheduler {
         this.ready = brief;
       }
       if (this.emptyDay(brief.text, today)) return void (this.ready = undefined);
-      await this.send(owner, brief.text, brief.kept);
+      await this.send(owner, brief.text, brief.kept, undefined, { what: 'brief' });
       this.store.setKv('brief_last', today); // only after it really went out
       this.ready = undefined;
     } catch (e) {
@@ -450,9 +463,9 @@ export class Scheduler {
     kept = text,
     rows?: Button[][],
     /** How it is kept; `true` alone means written from outside text. */
-    mark: { outside?: boolean; sources?: boolean; unkept?: boolean; about?: string } | boolean = {},
+    mark: { outside?: boolean; sources?: boolean; unkept?: boolean; about?: string; what?: string } | boolean = {},
   ): Promise<{ channel: Channel; id: string | undefined; buttons: boolean }> {
-    const how = typeof mark === 'boolean' ? { outside: mark } : mark;
+    const how = typeof mark === 'boolean' ? { outside: mark, what: undefined } : mark;
     let channel = this.channel.channel;
     let to = owner;
     const here = deliveryChannel(this.store);
@@ -476,7 +489,7 @@ export class Scheduler {
     } catch {
       // It went out. A store that is busy must not make it go out a second time.
     }
-    this.store.audit('job', `${channel} ${text.length} chars`);
+    this.store.audit('job', `${channel} ${text.length} chars${how.what ? ` (${how.what})` : ''}`);
     return { channel, id, buttons };
   }
 }

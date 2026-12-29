@@ -53,6 +53,8 @@ export class AppCards {
     private now: () => Date,
     private tz: string,
     private waitMs = APP_CARD_MS,
+    /** Whether a card's id is kept for the next start, so that a tap on it then says that it is dead. */
+    private keeps = false,
   ) {}
 
   /** True while a card waits for his tap. */
@@ -66,6 +68,7 @@ export class AppCards {
   }
 
   private left(): string[] {
+    if (!this.keeps) return [];
     try {
       const v = JSON.parse(this.store.getKv(OPEN_KEY) ?? '[]') as unknown;
       return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
@@ -75,6 +78,7 @@ export class AppCards {
   }
 
   private note(id: string, open: boolean): void {
+    if (!this.keeps) return;
     try {
       const rest = this.left().filter((x) => x !== id);
       this.store.setKv(OPEN_KEY, JSON.stringify((open ? [...rest, id] : rest).slice(-OPEN_MAX)));

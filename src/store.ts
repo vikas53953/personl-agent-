@@ -662,6 +662,14 @@ export class Store {
     return rows.map((r) => ({ id: Number(r.id), text: r.text, at: new Date(r.at) }));
   }
 
+  /** This chat row, when he typed it himself and it is not put away. Never a forward, a command, or a photo's or file's row. */
+  ownLine(id: number): string | undefined {
+    const row = this.db
+      .prepare("SELECT text FROM messages WHERE id = ? AND role = 'user' AND tainted = 0 AND away_fact IS NULL AND text NOT LIKE '/%' AND text NOT LIKE '[%'")
+      .get(id) as { text: string } | undefined;
+    return row?.text;
+  }
+
   /** All or nothing: what `work` writes reaches the disk whole or not at all; an error undoes it and is passed on. On disk: see `saved`. */
   atOnce<T>(work: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
@@ -760,6 +768,28 @@ export class Store {
     return rows.map((r) => ({ id: Number(r.id), text: r.text, at: r.at }));
   }
 
+  /** His own typed lines that are in the chat, put away or not, oldest first. */
+  ownRows(): { id: number; text: string; at: Date }[] {
+    const rows = this.db.prepare("SELECT id, text, at FROM messages WHERE role = 'user' AND tainted = 0 AND text NOT LIKE '/%' AND text NOT LIKE '[%' ORDER BY id").all() as unknown as { id: number; text: string; at: string }[];
+    return rows.map((r) => ({ id: Number(r.id), text: r.text, at: new Date(r.at) }));
+  }
+
+  /** The first chat row from this time on. */
+  rowFrom(at: Date): number | undefined {
+    const r = this.db.prepare('SELECT MIN(id) AS id FROM messages WHERE at >= ?').get(at.toISOString()) as { id: number | null } | undefined;
+    return r?.id == null ? undefined : Number(r.id);
+  }
+
+  /** The agent's rows that went out with a line of his, for the ones that are not about it: `keep` says which stay in the chat. */
+  freeRows(factId: number, keep: (row: { text: string; at: Date }, line: Date | undefined) => boolean): void {
+    const rows = this.db.prepare('SELECT id, role, text, at FROM messages WHERE away_fact = ? ORDER BY id').all(factId) as unknown as { id: number; role: string; text: string; at: string }[];
+    let line: Date | undefined;
+    for (const r of rows) {
+      if (r.role === 'user') line = new Date(r.at);
+      else if (keep({ text: r.text, at: new Date(r.at) }, line)) this.db.prepare('UPDATE messages SET away_fact = NULL WHERE id = ?').run(r.id);
+    }
+  }
+
   /** "Erase it for good": its lines are deleted. */
   eraseLinesOf(factId: number): number {
     return Number(this.db.prepare('DELETE FROM messages WHERE away_fact = ?').run(factId).changes);
@@ -832,6 +862,12 @@ export class Store {
     return rows.map((r) => ({ at: r.at, kind: r.kind, detail: r.detail }));
   }
 
+  /** How many log lines of one kind since then end with these words. */
+  auditCount(kind: string, end: string, since: Date): number {
+    const row = this.db.prepare('SELECT COUNT(*) AS n FROM audit WHERE kind = ? AND at >= ? AND substr(detail, -length(?)) = ?').get(kind, since.toISOString(), end, end) as unknown as { n: number };
+    return row.n;
+  }
+
   auditTail(limit: number): AuditRow[] {
     const rows = this.db
       .prepare('SELECT at, kind, detail FROM audit ORDER BY id DESC LIMIT ?')
@@ -864,6 +900,11 @@ export class Store {
 
   setJobDue(id: number, dueAt: Date): void {
     this.db.prepare('UPDATE jobs SET due_at = ? WHERE id = ?').run(dueAt.toISOString(), id);
+  }
+
+  /** A moved reminder goes on repeating as the old one did. */
+  setRepeat(id: number, repeat: Repeat, dueAt: Date): void {
+    this.db.prepare('UPDATE jobs SET repeat = ?, due_at = ? WHERE id = ?').run(repeat, dueAt.toISOString(), id);
   }
 
   deleteJob(id: number): void {
@@ -1001,6 +1042,11 @@ export class Store {
   getWork(id: number): WorkRow | undefined {
     const r = this.db.prepare('SELECT * FROM work WHERE id = ?').get(id) as unknown as WorkDbRow | undefined;
     return r ? toWork(r) : undefined;
+  }
+
+  /** Its message is no longer in the chat the model reads: a restart puts it there again. */
+  workRowOut(id: number): void {
+    this.db.prepare("UPDATE work SET row_in = 0 WHERE id = ? AND status = 'open'").run(id);
   }
 
   /** The message as it now stands (lines read as one, a voice note's transcript), and whether it is in the chat the model reads. */

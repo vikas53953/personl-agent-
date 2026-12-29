@@ -1,10 +1,10 @@
-import { mkdtempSync } from 'node:fs';
-import { removeDir } from '../temp-sweep.js';
-import { tmpdir } from 'node:os';
+import { removeDir, workDir } from '../temp-sweep.js';
 import { join } from 'node:path';
 import { findClaude } from './find-claude.js';
-import { ClaudeProc, STREAM_ARGS, resultOf, whyFailed } from './claude-proc.js';
+import { cliArgs, plainSpawn, type ClaudeOptions } from './claude-options.js';
+import { ClaudeProc, resultOf, whyFailed } from './claude-proc.js';
 import { EndWatch } from './steps.js';
+import { runError } from '../plan-limit.js';
 import type { Attachment, Brain, BrainOptions, BrainReply, ChatTurn } from '../types.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 
@@ -17,7 +17,7 @@ const TIMEOUT_MS = 90_000;
  * the login; this program never sees a credential.
  */
 export class ClaudeCodeBrain implements Brain {
-  private cwd = mkdtempSync(join(tmpdir(), 'agent-brain-'));
+  private cwd = workDir('agent-brain-');
 
   private proc: ClaudeProc;
   /** The answer is taken when the model's message ends, not at Claude Code's closing line about 2 s later. Set before the first process starts. */
@@ -31,37 +31,36 @@ export class ClaudeCodeBrain implements Brain {
     /** 18 Dec (page v10, G5): started processes kept waiting. Two: the check of his own words and a second check seconds later both find one ready. */
     keep = 1,
   ) {
-    this.proc = new ClaudeProc(this.bin, () => this.args(), this.cwd, 'Claude Code', warm, keep);
+    this.proc = new ClaudeProc(this.bin, () => plainSpawn(this.bin, this), this.cwd, 'Claude Code', warm, keep);
   }
 
   args(): string[] {
-    const a = [
-      '-p',
-      '--tools', '',
-      '--disallowedTools', 'mcp__*',
-      '--strict-mcp-config',
+    return cliArgs(this.limits());
+  }
+
+  limits(): ClaudeOptions {
+    return {
+      tools: [],
+      disallowedTools: ['mcp__*'],
+      strictMcpConfig: true,
       // Only settings from the empty working folder: the owner's own plugins and hooks stay out.
-      '--setting-sources', 'project',
-      '--disable-slash-commands',
-      '--no-session-persistence',
-      '--permission-prompts', 'none',
-      '--max-turns', '1',
-      '--effort', this.effort,
-      '--system-prompt', SYSTEM_PROMPT,
-      ...STREAM_ARGS,
-    ];
-    if (this.earlyEnd) a.push('--include-partial-messages');
-    if (this.model) a.push('--model', this.model);
-    return a;
+      settingSources: ['project'],
+      permissionPrompts: 'none',
+      maxTurns: 1,
+      effort: this.effort,
+      systemPrompt: SYSTEM_PROMPT,
+      includePartialMessages: this.earlyEnd,
+      model: this.model,
+    };
   }
 
   async reply(history: ChatTurn[], opts: BrainOptions = {}): Promise<BrainReply> {
     const watch = this.earlyEnd ? new EndWatch() : undefined;
-    const out = await this.proc.run(renderConversation(history, opts.note), opts.signal, TIMEOUT_MS, mediaBlocks(opts.attachments), watch ? () => undefined : undefined, undefined, watch ? (line) => watch.see(line) : undefined);
+    const out = await this.proc.run(renderConversation(history, opts.note, opts.check), opts.signal, TIMEOUT_MS, mediaBlocks(opts.attachments), watch ? () => undefined : undefined, undefined, watch ? (line) => watch.see(line) : undefined);
     const parsed = resultOf(out);
     if (!parsed) throw new Error('claude -p returned something that is not JSON');
     const text = (parsed.result ?? '').trim();
-    if (parsed.is_error || !text) throw new Error(text ? `claude -p failed${whyFailed(parsed)}` : 'claude -p failed: empty reply'); // never carry model text into logs
+    if (parsed.is_error || !text) throw text ? runError(`claude -p failed${whyFailed(parsed)}`, parsed, out) : new Error('claude -p failed: empty reply'); // never carry model text into logs
     return {
       text,
       model: Object.keys(parsed.modelUsage ?? {})[0] ?? this.model ?? 'claude-code-default',
@@ -82,14 +81,20 @@ export class ClaudeCodeBrain implements Brain {
   }
 }
 
-/** One prompt holding the recent chat. The owner's lines are data to answer, in order. */
-export function renderConversation(history: ChatTurn[], note?: string): string {
+/**
+ * One prompt holding the recent chat. The owner's lines are data to answer, in order. `check`: the app asks its own question
+ * about those lines ("answer YES or NO"), so the prompt ends with that question and not with a request for a message to him:
+ * with both, the model could write to him instead ("I can't browse"), which the app reads as a no.
+ */
+export function renderConversation(history: ChatTurn[], note?: string, check = false): string {
   const lines = history.map((t) => {
     const tag = t.role === 'user' ? 'owner' : 'you';
     return `<${tag}>\n${escapeTags(t.text)}\n</${tag}>`;
   });
   const context = note ? `<context>\n${escapeTags(note, true)}\n</context>\n\n` : '';
-  return `${context}This is your text conversation with your owner so far, oldest first.\n\n${lines.join('\n')}\n\nWrite your next message to the owner, with any directive lines, ending with your REACT line, and nothing else.`;
+  const chat = `${context}This is your text conversation with your owner so far, oldest first.\n\n${lines.join('\n')}\n\n`;
+  if (check) return `${chat}Now answer the app's check in <context>, in exactly the form it asks for, and nothing else. Your answer goes to the app, not to the owner: no message to him and no REACT line.`;
+  return `${chat}Write your next message to the owner, with any directive lines, ending with your REACT line, and nothing else.`;
 }
 
 /**

@@ -332,3 +332,11 @@ test('AL-11 (26 Dec): only the first try has the short limit for the model to st
   assert.deepEqual(limits, [true, undefined]);
   assert.deepEqual(texts(), ['120']);
 });
+
+test('LEAD-ZW: a character nobody sees beside the dot or the emoji leaves it the reaction line, never a bubble (29 Dec, golden chat 52)', () => {
+  for (const c of ['\u200B', '\u2060', '\uFEFF']) {
+    assert.deepEqual(leadReaction(`${c}.\nset, 24,100`, true), leadReaction('.\nset, 24,100', true));
+    assert.deepEqual(leadReaction(`👍${c}\nset, 24,100`, true), leadReaction('👍\nset, 24,100', true));
+  }
+  assert.equal(leadReaction('\u200B.\nset, 24,100', true)?.rest.trim(), 'set, 24,100');
+});

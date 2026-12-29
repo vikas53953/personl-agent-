@@ -119,6 +119,8 @@ test('D-2 pickSources: with no site named, each search gives its best link befor
   const two = page('x', [['a', TC], ['b', again]], [['TechCrunch', TC], ['TechCrunch', again], ['Forbes', FORBES]]);
   assert.deepEqual(pickSources('techcrunch says so', [two]), [TC, FORBES, again]);
   // A word inside another word names no site: "informal" is not Forbes, "decoded" is not The Decoder.
+  assert.deepEqual(pickSources('techcrunch says so', [two], true), [TC], 'only the site that is named');
+  assert.deepEqual(pickSources('nothing named', [SEARCH_3], true), readerLinks(SEARCH_3), 'none named: as before');
   assert.deepEqual(pickSources('informally decoded, forbesque', [SEARCH_2, SEARCH_3]).slice(0, 2), [FORBES, OPENAI]);
 });
 
@@ -217,8 +219,7 @@ test('D-7 sentRow, sentSays: the delivery line holds what was sent, the time of 
   assert.ok(row.length < 160 && row.endsWith('..."]'), row);
   // The lines the prompt names as written by the app still start the same way.
   assert.ok(row.startsWith('[file sent') && sentRow('picture', '', long, T0, at, TZ).startsWith('[picture sent'));
-  assert.match(sentSays('file', T0, at), /^The file is in the chat now, 6 minutes after he asked\./);
-  assert.match(sentSays('file', T0, at), /need not be said again/);
+  assert.match(sentSays('file', T0, at), /^The file is in the chat now, 6 minutes after he asked\. He sees it with your caption: what is in it need not be said again\. At most one more line of about ten words from you, or nothing\.$/);
   assert.match(sentSays('picture', T0, at), /^The picture is in the chat now, 6 minutes after he asked\. He sees it with your caption: what it shows need not be said again\. At most one more line of about ten words from you, or nothing\.$/);
 });
 
@@ -322,7 +323,12 @@ test('D-10: the workings part says how words and deliveries reach him, stays sho
   // Sprint 6, milestone 3 (S6-V9): the one line on logins in the workings (never ask for a password, PIN or card number; point to save_login), 229 characters with its line end.
   // Sprint 6, milestone 3 fixes (S6R-6 on his PC): the errand line says the app itself asks for a code or a login in the middle, so the task holds no stop rule for those, 147 characters.
   // Memory lane: one line for the diary look-up (recall) and no / command, about 200.
-  assert.ok(AGENT_PROMPT.length <= 12_040 + 650 + 280 + 156 + 136 + 244 + 112 + 264 + 229 + 147 + 200 + 110, `the prompt is now ${AGENT_PROMPT.length} characters`);
+  // 26 Dec: a price question goes to live_price, 61 characters in the look-up line (a web page gave him a rate an hour and a half old).
+  // 26 Dec (errands, a joke that leaned on him not to cancel): the one line that a card is his own choice, 162 characters with its line end.
+  // 27 Dec: the brain called "web_search" without its prefix, which Claude Code does not know (194, both plays): 119 characters.
+  // 28 Dec: "source?" after a web answer got "the link is in the message above" (250): 85 characters.
+  // 29 Dec: "ping me when a new bitcoin news story is out" went to the news of his brief (215, both plays): what is a watcher and what is the brief's news, 130 characters, only where watchers are on.
+  assert.ok(AGENT_PROMPT.length <= 12_040 + 650 + 280 + 156 + 136 + 244 + 112 + 264 + 229 + 147 + 200 + 110 + 61 + 162 + 119 + 85 + 130, `the prompt is now ${AGENT_PROMPT.length} characters`);
   // Nothing from his chat is wired in as a phrase to avoid.
   assert.ok(!/take your time|page is ready|broken on your side|one word|stil on/i.test(workings));
   // No "never say" list of its own: the only one is in his part.

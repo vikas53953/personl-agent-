@@ -40,15 +40,14 @@ export function sentRow(kind: 'picture' | 'file', label: string, what: string, s
   return `[${kind} sent${label ? `: ${label}` : ''} | ${hm}, ${span(now.getTime() - startedAt.getTime())} ${afterWhat(what)}${text}]`;
 }
 
-/** S5-L2: what goes beside a delivery. Said at the moment it matters, in the tool's answer (first PC run: three remarks and a question came beside each one). */
-const BESIDE = 'Beside it your final message is a line or two at most: the detail is in what he just got.';
-
-/** The tool's answer after a picture or file went out: that he has it, and how long he waited for it. */
-export function sentSays(kind: 'picture' | 'file', startedAt: Date, now: Date, beside = true): string {
+/**
+ * The tool's answer after a picture or file went out: that he has it, how long he waited, and what may still go beside it.
+ * Said here, at the moment it matters. The same for both kinds and in every build: a csv of 26 Dec 2026 came with its caption
+ * and two remarks, because the words about what goes beside a file were only given with the PDF extra switched on.
+ */
+export function sentSays(kind: 'picture' | 'file', startedAt: Date, now: Date): string {
   const waited = `${span(now.getTime() - startedAt.getTime())} after he asked`;
-  return kind === 'picture'
-    ? `The picture is in the chat now, ${waited}. He sees it with your caption: what it shows need not be said again. At most one more line of about ten words from you, or nothing.`
-    : `The file is in the chat now, ${waited}. He has it with your caption: what is in it need not be said again in your final message.${beside ? ` ${BESIDE}` : ''}`;
+  return `The ${kind} is in the chat now, ${waited}. He sees it with your caption: what ${kind === 'picture' ? 'it shows' : 'is in it'} need not be said again. At most one more line of about ten words from you, or nothing.`;
 }
 
 /**
