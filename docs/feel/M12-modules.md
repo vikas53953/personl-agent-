@@ -58,21 +58,25 @@ The brain reasons; these four are the fixed part around it. `app.ts` keeps the q
 | `cancelled` (the reminders this run dropped) | cancelledOne | carryPhoto, after the wait |
 | stop: `epoch`, `open`, `job.cancelled` | /stop, stop_job, the end of the run | every question, after its answer |
 | his notes and reminders in the store | any run | `sameFact`, after the wait |
+| `meant`, `saidYes`, `yesTo` | the start of the turn (his message, the answer before it) | ownWords; applyOwnDirectives: its four guards on erase, bring back and put away go by it |
 | `alertCheck` | the start of the turn | earlyLines |
 
 Only decide's own: `checked`, `asking`, `checkFacts`, `checkAway`. (`keepRepeat` rewrites the lines `checked` gave; it moves with decide.)
 
 ## What holds decide in place before it moves (30 Dec)
 
-- `tests/unit/decide.test.ts`, DEC-1 to DEC-17: every function of decide, reached through a tool of the test's own, for each kind of message, each kind of
+- `tests/unit/decide.test.ts`, DEC-1 to DEC-20: every function of decide, reached through a tool of the test's own, for each kind of message, each kind of
   failing check, and each shared variable changed while the check is on its way. It runs in one second.
-- 54 guards were taken out of the built code in turn (forward, photo without words, tap, outside text, marked answer, stop during the wait, only a plain yes, his
-  typed lines only, secret, a number he was not shown, and so on). 48 turn a test red. The other six stand behind a second guard that refuses the same
+- 61 guards were taken out of the built code in turn (forward, photo without words, tap, outside text, marked answer, stop during the wait, only a plain yes, his
+  typed lines only, secret, a number he was not shown, and so on). 54 turn a test red. The other seven stand behind a second guard that refuses the same
   message first, so taking one out alone changes nothing: a forward and a marked answer in ownOnly (the run counts as having outside text in view from its start),
-  a message without words in wordless (a photo came with it), a forward and a photo in readBeside (hisWords has refused them), and the catch of askOwn (`ask` gives
+  a message without words in wordless (a photo came with it), a forward and a photo in readBeside (hisWords has refused them), a forwarded "yes" (a forward is never asked
+  about), and the catch of askOwn (`ask` gives
   nothing back when the model fails). They move as they are.
+- DEC-18 to 20 (the checker's second look): nothing erased, brought back or put away unless this message asks; a bare "yes" to a question and to nothing; a
+  voice note, a button press.
 - Everything the brain, the checks and he are given in eleven made-up turns is written to a file and compared before and after (bar 3).
-- The scripts, the list of guards and the file from before the move are in the project's files, harness-split/modules.
+- The scripts, the list of guards and the file from before the move (to be written anew from the build that decide moves on) are in the project's files, harness-split/modules.
 
 ## Other branches
 
