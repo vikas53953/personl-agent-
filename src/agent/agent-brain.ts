@@ -51,6 +51,8 @@ const warmDeepLanes = (): number => spareCounts().deep;
 
 /** What answers a message with real tools: the app passes `call`, the runner lets the model use it while it works. */
 export interface HandsRunner {
+  /** The groups of tools offered as one, so a note names the tool that is there. */
+  joined?: readonly Joined[];
   /**
    * `deep`: this run thinks harder (the brain asked for it with think_deeper).
    * `stall`: a run whose model does not start in time fails early, so it can be started again.
@@ -250,7 +252,7 @@ export class AgentBrain implements HandsRunner, Brain {
       permissionPrompts: 'none',
       maxTurns: MAX_STEPS,
       effort,
-      systemPrompt: agentPrompt(this.poke, this.lead, this.style, this.without, this.leadDot),
+      systemPrompt: agentPrompt(this.poke, this.lead, this.style, this.without, this.leadDot, this.joined),
       // Live status: the output also says when the model starts a tool call, not only when the call is written out in full.
       // A long picture page then shows its step while it is still being written.
       includePartialMessages: true,
@@ -301,7 +303,7 @@ export class AgentBrain implements HandsRunner, Brain {
       permissionPrompts: 'none',
       maxTurns: 1,
       effort: this.effort,
-      systemPrompt: agentPrompt(this.poke, this.lead, this.style, this.without),
+      systemPrompt: agentPrompt(this.poke, this.lead, this.style, this.without, false, this.joined),
       model: this.model,
     };
   }

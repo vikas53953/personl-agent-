@@ -5,7 +5,7 @@ import { readTraps, TRAP_CHECK, s } from '../shared.js';
 import type { Tool } from '../tool-run.js';
 
 /** The tool set_trap. */
-export const setTrapTool: Tool = async ({ jigri, checkable, state, earlyLines, stopped, askAlone, trapsDone, job, ownerText }, a) => {
+export const setTrapTool: Tool = async ({ jigri, checkable, state, earlyLines, stopped, askAlone, trapsDone, job, ownerText }, a, name) => {
   const traps = jigri.traps;
   const feed = jigri.feed;
   if (!traps || !feed) throw new ToolRefused('Price traps are not switched on in this setup. Tell him so in a few words.');
@@ -32,7 +32,7 @@ export const setTrapTool: Tool = async ({ jigri, checkable, state, earlyLines, s
   const pick = left.find((x) => x.sym?.symbol === wantSym && x.f.level === wantLevel) ?? (left.length === 1 && named.length === 1 ? left[0] : undefined);
   if (!pick) {
     if (left.length === 0) return 'Already handled in this message: nothing more to arm.';
-    throw new ToolRefused(`Nothing was armed by this call: his own words ask for ${left.map((x) => `${x.sym?.shown ?? x.f.what} at ${showPrice(x.f.level)}`).join(' and ')}. Call set_trap once for each of those, with that name and level.`);
+    throw new ToolRefused(`Nothing was armed by this call: his own words ask for ${left.map((x) => `${x.sym?.shown ?? x.f.what} at ${showPrice(x.f.level)}`).join(' and ')}. Call ${name === 'price_alert' ? 'price_alert with action set' : 'set_trap'} once for each of those, with that name and level.`);
   }
   trapsDone.add(pick.f);
   const found = pick.f;
