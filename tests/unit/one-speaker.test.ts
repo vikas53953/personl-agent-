@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { App } from '../../src/app.js';
 import { Store } from '../../src/store.js';
-import { ALIVE_ON, plainList, reminderVoice, type Feel } from '../../src/feel.js';
+import { ALIVE_ON, plainList, type Feel } from '../../src/feel.js';
 import { agentPrompt } from '../../src/agent/agent-prompt.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { asksForListInScript, asksForReminderList } from '../../src/reminders.js';
@@ -56,20 +56,18 @@ const remind = (at: string, text: string, repeat = 'none'): string => `[[REMIND 
 const count = (s: string, re: RegExp): number => (s.match(re) ?? []).length;
 
 test('brain: a reminder the check did not find in his own words is a card, and nothing says it is set', async () => {
-  for (const reminderVoice of [undefined, 'brain'] as const) {
-    const s = await setup(reminderVoice ? { reminderVoice } : {});
-    const out = await s.ask('nice weather today', 'indeed', async (call) => {
-      assert.match(await call('set_reminder', { at: '2026-12-26T21:00', text: 'stretch', lang: 'english', rest: '' }), /not set yet/);
-      return 'it waits for your tap';
-    });
-    assert.equal(out[0], 'it waits for your tap');
-    assert.equal(s.store.pendingJobs().length, 0);
-  }
+  const s = await setup({});
+  const out = await s.ask('nice weather today', 'indeed', async (call) => {
+    assert.match(await call('set_reminder', { at: '2026-12-26T21:00', text: 'stretch', lang: 'english', rest: '' }), /not set yet/);
+    return 'it waits for your tap';
+  });
+  assert.equal(out[0], 'it waits for your tap');
+  assert.equal(s.store.pendingJobs().length, 0);
 });
 
 test('brain: its words are the only teller, whatever they say, and the tool gives the stored day and time', async () => {
   for (const words of ['11:40, done', 'done', 'oven kal hai']) {
-    const s = await setup({ reminderVoice: 'brain' });
+    const s = await setup({});
     let said = '';
     const out = await s.ask('remind me tomorrow at 9 am to call the bank', remind('2026-12-27T09:00', 'call the bank'), async (call) => {
       said = await call('set_reminder', { at: '2026-12-27T09:00', text: 'call the bank' });
@@ -82,7 +80,7 @@ test('brain: its words are the only teller, whatever they say, and the tool give
 });
 
 test('brain: B4, a change with nothing else asked is one message; two changes are one message of two lines', async () => {
-  const s = await setup({ reminderVoice: 'brain' });
+  const s = await setup({});
   s.store.addJob(ist('2026-12-26T19:00'), 'none', 'go to the gym', false);
   const set = async (call: ToolCall, rest: unknown): Promise<string> => call('set_reminder', { at: '2026-12-26T23:00', text: 'leave for the airport', ...(rest === undefined ? {} : { rest }) });
   const ask = (rest: unknown, words: string) => s.ask('my flight lands at 11:40 pm, remind me at 11 pm to leave for the airport', remind('2026-12-26T23:00', 'leave for the airport'), async (call) => (await set(call, rest), words));
@@ -101,7 +99,7 @@ test('brain: B4, a change with nothing else asked is one message; two changes ar
 });
 
 test('brain: B4 is not used beside a look-up, a list, a long answer or a question with buttons', async () => {
-  const s = await setup({ reminderVoice: 'brain' });
+  const s = await setup({});
   const run = (words: string, more?: Step) => s.ask('remind me at 9 pm to stretch', remind('2026-12-26T21:00', 'stretch'), async (call) => {
     await call('set_reminder', { at: '2026-12-26T21:00', text: 'stretch', rest: '' });
     if (more) await more(call);
@@ -113,7 +111,7 @@ test('brain: B4 is not used beside a look-up, a list, a long answer or a questio
 });
 
 test('brain: with no words from it the app says it in one line', async () => {
-  const s = await setup({ reminderVoice: 'brain' });
+  const s = await setup({});
   const out = await s.ask('kal 9 baje bank ko call karna yaad dilana', remind('2026-12-27T09:00', 'bank ko call karna'), async (call) => {
     await call('set_reminder', { at: '2026-12-27T09:00', text: 'bank ko call karna' });
     return '';
@@ -179,20 +177,13 @@ test('the one line the app has when the brain wrote no words does not look like 
   assert.equal(listSays([], NOW, TZ, 'hi'), 'अभी कोई रिमाइंडर नहीं है');
 });
 
-test('the way "app" is gone: its name switches nothing on', () => {
-  assert.equal(reminderVoice('app'), undefined);
-  assert.equal(reminderVoice(' brain '), 'brain');
-});
-
-test('the prompt and the tools change with the way, and not at all without one', () => {
-  assert.equal(agentPrompt(true, true, 'd', [], true, undefined), agentPrompt(true, true, 'd', [], true));
-  assert.match(agentPrompt(true, true, 'd', [], true, 'brain'), /only your own words tell him/);
-  const tool = (name: string, reminderVoice?: 'brain') => handTools(['👍'], { poke: true, reminderVoice }).find((t) => t.name === name)!;
-  for (const name of ['set_reminder', 'cancel_reminder']) {
-    assert.deepEqual(tool(name), handTools(['👍'], { poke: true }).find((t) => t.name === name));
-    // 29 Dec, B4: this way needs to know if anything else was asked; the language is its own matter.
-    assert.deepEqual((tool(name, 'brain').inputSchema as { required: string[] }).required.slice(-1), ['rest']);
-    assert.ok(!('lang' in (tool(name, 'brain').inputSchema as { properties: object }).properties));
+test('the prompt and the reminder tools leave the telling to the brain, and ask it what else the message holds', () => {
+  assert.match(agentPrompt(true, true, 'd', [], true), /only your own words tell him/);
+  assert.doesNotMatch(agentPrompt(true, true, 'd', [], true), /only where your words leave the time out/);
+  for (const name of ['set_reminder', 'cancel_reminder', 'reminder']) {
+    const tool = (poke: boolean) => handTools(['👍'], { poke, joined: name === 'reminder' ? ['reminder'] : [] }).find((t) => t.name === name)!;
+    assert.equal((tool(true).inputSchema as { required: string[] }).required.at(-1), 'rest');
+    assert.ok(!('rest' in (tool(false).inputSchema as { properties: object }).properties), 'the look before M11 is as it was');
   }
 });
 

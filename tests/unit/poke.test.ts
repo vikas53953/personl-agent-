@@ -10,7 +10,6 @@ import type { ToolCall } from '../../src/agent/hands-host.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { MAX_BUBBLES_POKE, bubbles, plain } from '../../src/bubbles.js';
 import { textOf } from '../../src/agent/steps.js';
-import { namesDay, saysTime, withoutOldTimes, shortWhen, tellsReminder } from '../../src/time.js';
 import { Friend } from '../../src/followups.js';
 import { looksLikeStop, saysStopped, withoutStillGoing } from '../../src/stop-says.js';
 import { unevenRow } from '../../src/csv-look.js';
@@ -89,45 +88,12 @@ test('P-1: a reminder for today whose reply carries the time goes out as one sho
     return 'done, 10am';
   });
   await app.enqueue(say('remind me to sign it at 10am'));
-  assert.match(result, /^Done: Reminder set: Tue 15 Dec, 10:00 am IST: sign the contract\./, 'the model is given the time the app stored');
+  assert.match(result, /^Stored: "sign the contract" for Tue 15 Dec, 10:00 am IST\./, 'the model is given the time the app stored');
   assert.equal(store.pendingJobs().length, 1);
   assert.deepEqual(out().map((m) => m.text), ['done, 10am']);
   assert.equal(out()[0]!.buttonRows, undefined, 'no Undo button');
   assert.equal(out()[0]!.replyTo, undefined, 'no quote box');
   assert.ok(chat(store).some((t) => t.includes('Reminder set: Tue 15 Dec, 10:00 am IST: sign the contract')), 'the chat the model reads keeps the full line');
-});
-
-test('P-2: when the reply leaves the time out, the app adds the stored time as its own small bubble', async () => {
-  const { app, hands, brain, texts } = await paired();
-  brain.script.push(REMIND('2026-12-15T00:05', 'drink water'));
-  hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T00:05', text: 'drink water' }), 'done'));
-  await app.enqueue(say('remind me in 5 min to drink water'));
-  assert.deepEqual(texts(), ['done', '12:05 am']);
-});
-
-test('P-3: a reminder for another day always shows the day and time the app stored, the short way', async () => {
-  const { app, hands, brain, texts, out } = await paired();
-  brain.script.push(REMIND('2026-12-16T09:00', 'call the plumber'));
-  hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-16T09:00', text: 'call the plumber' }), 'done, 9am'));
-  await app.enqueue(say('remind me tomorrow 9 am to call the plumber'));
-  assert.deepEqual(texts(), ['done, 9am', 'tomorrow 9:00 am: call the plumber']);
-  assert.ok(out().every((m) => m.buttonRows === undefined));
-});
-
-test('P-3b: a repeating reminder and one a week away are shown with what the app stored', async () => {
-  const { app, hands, brain, texts } = await paired();
-  brain.script.push(REMIND('2026-12-22T07:30', 'gym', 'daily'));
-  hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-22T07:30', text: 'gym', repeat: 'daily' }), 'done, 7:30'));
-  await app.enqueue(say('remind me every day from next tuesday 7:30 am gym'));
-  assert.deepEqual(texts(), ['done, 7:30', 'tue 22 dec, 7:30 am, every day: gym']);
-});
-
-test('P-4: a time in the reply that is not the stored one does not hide the app\'s line', async () => {
-  const { app, hands, brain, texts } = await paired();
-  brain.script.push(REMIND('2026-12-15T10:00', 'sign the contract'));
-  hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T10:00', text: 'sign the contract' }), 'done, 11am'));
-  await app.enqueue(say('remind me to sign it at 10am'));
-  assert.deepEqual(texts(), ['done, 11am', '10:00 am']);
 });
 
 test('P-5: a fact he asked to keep gets the app\'s own line only when the reply has no words of its own (25 Dec: no app lines in chat)', async () => {
@@ -215,106 +181,6 @@ test('P-7: never more than 3 bubbles', async () => {
   assert.ok(texts().length <= 3);
 });
 
-test('P-8: saysTime is strict: one clock time in digits, the right half of the day, and nothing that could be read another way', () => {
-  const at = (iso: string) => new Date(`${iso}:00+05:30`);
-  const ten = at('2026-12-15T10:00');
-  for (const ok of ['done, 10am', 'done, 10 am', '10:00 it is', 'theek hai, 10 baje', 'Done, 10AM.', 'set for 10:00 a.m.']) assert.equal(saysTime(ok, ten, TZ), true, ok);
-  for (const no of [
-    'done', 'done, 11am', 'in 10 minutes', '10 things first', 'done, 110am', '2026-12-10', 'at 1:10 am',
-    'done, 10pm', 'done, 10:00 pm', 'not 10am, too late', 'costs 10.00 rupees, set', 'set for 10.00', 'done, 10am or 11am', 'no, 10am',
-  ]) assert.equal(saysTime(no, ten, TZ), false, no);
-  const late = at('2026-12-15T22:04');
-  for (const ok of ['22:04', 'done, 10:04 pm', 'done, 10:04pm']) assert.equal(saysTime(ok, late, TZ), true, ok);
-  for (const no of ['done, 10pm', '10:40', '110:04', '10:045', 'done, 10:04', 'done, 10:04 am']) assert.equal(saysTime(no, late, TZ), false, no);
-  const night = at('2026-12-15T22:00');
-  for (const no of ['done, 10am', 'raat 10 baje', '10:00']) assert.equal(saysTime(no, night, TZ), false, no);
-  assert.equal(saysTime('done, 10pm', night, TZ), true);
-  const midnight = at('2026-12-15T00:04');
-  assert.equal(saysTime('done, 12:04 am', midnight, TZ), true);
-  assert.equal(saysTime('done, 0:04', midnight, TZ), true);
-  assert.equal(saysTime('done, 12:04', midnight, TZ), false, 'without am it reads as just after noon');
-  assert.equal(saysTime('done, 12:04 pm', midnight, TZ), false);
-  const noon = at('2026-12-15T12:00');
-  assert.equal(saysTime('done, 12pm', noon, TZ), true);
-  assert.equal(saysTime('done, 12am', noon, TZ), false);
-  assert.equal(saysTime('done for 15.12', at('2026-12-15T15:12'), TZ), false, 'a date is not a time');
-});
-
-test('P-8c: with the time it is now, a bare 12 hour time counts when it is the next one; a "not" on another line is about something else', () => {
-  const at = (iso: string) => new Date(`${iso}:00+05:30`);
-  // The two replies of the real chat of 25 Dec that got the time a second time.
-  assert.equal(saysTime('ho gaya, 5:25 pe dobara paani yaad dila dunga', at('2026-12-25T17:25'), TZ, at('2026-12-25T17:23')), true);
-  assert.equal(saysTime('done, 11:50 pm, stretch time\nthen straight to bed, not "one more episode"', at('2026-12-25T23:50'), TZ, at('2026-12-25T17:23')), true);
-  assert.equal(saysTime('done, 05:25', at('2026-12-25T17:25'), TZ, at('2026-12-25T17:23')), false, '05:25 is 24 hour writing');
-  // The real run of 25 Dec on Opus 5.5.
-  assert.equal(saysTime('done, 11:50 tonight', at('2026-12-25T23:50'), TZ, at('2026-12-25T10:00')), true);
-  for (const ok of ['raat 11:50 baje', 'done, 11:50 at night']) assert.equal(saysTime(ok, at('2026-12-25T23:50'), TZ, at('2026-12-25T10:00')), true, ok);
-  assert.equal(saysTime('shaam 6 baje', at('2026-12-25T18:00'), TZ, at('2026-12-25T10:00')), true);
-  assert.equal(saysTime('done, 10:00 tonight', at('2026-12-25T10:00'), TZ, at('2026-12-25T08:00')), false, 'stored for the morning');
-  assert.equal(saysTime('done, 11:50 am tonight', at('2026-12-25T11:50'), TZ, at('2026-12-25T10:00')), false);
-  assert.equal(saysTime('done, 5:00 in the morning', at('2026-12-25T17:00'), TZ, at('2026-12-25T13:00')), false);
-  assert.equal(saysTime('raat ko 2 baje', at('2026-12-25T14:00'), TZ, at('2026-12-25T11:00')), false);
-  assert.equal(saysTime('done, 11:50 tonight, early', at('2026-12-25T23:50'), TZ, at('2026-12-25T10:00')), false);
-  // Chat 126, 25 Dec: "no." for number is not a "no".
-  const seven = at('2026-12-25T19:00');
-  for (const ok of ['done, 7pm\nit\'s the Rs 340 parking receipt from city centre, no. 88213, so keep the photo handy', 'done, 7pm\nreceipt no. 12 is in the photo']) assert.equal(saysTime(ok, seven, TZ, at('2026-12-25T13:00')), true, ok);
-  for (const no of ['done, 7pm\nno. 6 is better', 'done, 7pm\nwait no, 830 it is', 'done, 7pm\nwait no 830 it is', 'done, 7pm\nno 730pm']) assert.equal(saysTime(no, seven, TZ, at('2026-12-25T13:00')), false, no);
-  // The word must stand at the time: elsewhere it says nothing about which 9:00 is meant.
-  for (const no of ['done, 9:00. sleep well tonight', '9:00 pe yaad dila dunga, raat ko achhe se so jao', 'set for 9:00. good night', 'set for 9:00, so you have it before the evening party']) {
-    assert.equal(saysTime(no, at('2026-12-25T21:00'), TZ, at('2026-12-25T01:30')), false, no);
-  }
-  assert.equal(saysTime('tonight at 9:00', at('2026-12-25T21:00'), TZ, at('2026-12-25T01:30')), true);
-  const night = at('2026-12-25T22:00');
-  assert.equal(saysTime('done, 10 baje', night, TZ, at('2026-12-25T18:00')), true);
-  assert.equal(saysTime('done, 12:04', at('2026-12-26T00:04'), TZ, at('2026-12-25T23:50')), true);
-  assert.equal(saysTime('done, 10:00', night, TZ, at('2026-12-25T08:00')), false, 'at 8 am the next 10:00 is the morning one');
-  assert.equal(saysTime('done, 10:00', night, TZ, at('2026-12-25T10:00')), false, 'exactly 12 hours away could be either');
-  assert.equal(saysTime('done, 10:00', night, TZ, at('2026-12-25T22:01')), false, 'already past');
-  for (const no of ['subah 10 baje', 'done, 10:00 in the morning', 'done, 10 am', 'done, 10:05', 'not 10:00', 'done, 10:00\nno, wait', 'done, 10:00\nnahi yaar',
-    'done, saade 10 baje', 'done, sawa 10 baje', 'done, paune 10 baje', 'done, 10 baje se 10 min pehle', 'done, 10 min before 10:00', 'done, 10:00 or 11',
-    'done, subeh 10 baje', 'done, 10:00 a.m', 'done, 10 baje, fajr ke time', 'done, 10:00 pm\nwait no, make that 11', 'done, 10 pm\nset nahi hua yaar']) {
-    assert.equal(saysTime(no, night, TZ, at('2026-12-25T18:00')), false, no);
-  }
-});
-
-test('P-8d: the time it is now said in passing, and a "wait" that takes nothing back, do not bring the time a second time (26 Dec)', () => {
-  const at = (iso: string) => new Date(`${iso}:00+05:30`);
-  const three = at('2026-12-26T03:01');
-  const now = at('2026-12-26T02:58');
-  assert.equal(saysTime("done, 3:01. it's 3am and you're still up, so drink a big glass", three, TZ, now), true);
-  assert.equal(saysTime("done, 5:11am for mom\nudp's faster: no handshake, no acks, it just fires packets and doesn't wait", at('2026-12-26T05:11'), TZ, now), true);
-  for (const no of ["done, 3:01. it's 5am though", "it's 3am", 'done, 3:01\nwait no', 'done, 3:01\nno wait', 'done, 3:01\nnahi, wait', "done, 3:01. it's 3pm there"]) {
-    assert.equal(saysTime(no, three, TZ, now), false, no);
-  }
-  // The reminder's own time, said this way, still counts.
-  assert.equal(saysTime("done, it's 3:01am", three, TZ, now), true);
-});
-
-test('P-8e: the old time of a moved reminder, named beside the new one, does not bring the time a second time (26 Dec, chat 168)', () => {
-  const at = (iso: string) => new Date(`${iso}:00+05:30`);
-  const now = at('2026-12-26T10:01');
-  const next = at('2026-12-26T10:03');
-  const old = [at('2026-12-26T10:40')];
-  const says = (t: string, gone = old) => saysTime(withoutOldTimes(t, next, gone, TZ), next, TZ, now);
-  for (const ok of ["moved it to 10:03. the 10:40 one's cancelled", 'done, 10:03 am\n10:40 is gone', '10:40 wala hata diya, ab 10:03', 'moved it from 10:40 to 10:03', '10:40 se 10:03 kar diya', 'ok, 10:03 instead of 10:40', 'was 10:40, now 10:03']) assert.equal(says(ok), true, ok);
-  for (const no of ["10:03 is cancelled, 10:40 it is", 'moved it to 10:40', 'done, 10:04. 10:40 is gone', 'cancelled 10:40 and set 10:03', 'moved it from 10:03 to 10:40', 'ok, 10:40 instead of 10:03', '10:03 se 10:40 kar diya', 'was 10:03, now 10:40', '10:03, 10:40', '10:03 or 10:15', 'not 10:03']) assert.equal(says(no), false, no);
-  assert.equal(says("moved it to 10:03. the 10:40 one's cancelled", []), false, 'nothing was cancelled');
-  assert.equal(says('done, 10:03. 10:40 pm is gone'), false, 'another half of the day than the cancelled one');
-});
-
-test('P-8b: namesDay', () => {
-  assert.equal(namesDay('done, agle din 5 baje'), true);
-  for (const yes of ['done, tomorrow 10am', 'kal 10 baje', 'wed 10am', 'done, 17 Dec 5pm', '17/12 at 5pm', 'on the 17th']) assert.equal(namesDay(yes), true, yes);
-  for (const no of ['done, 10am', 'done, 12:04 am', 'you may go', 'set']) assert.equal(namesDay(no), false, no);
-});
-
-test('P-9: shortWhen', () => {
-  const at = (iso: string) => new Date(`${iso}:00+05:30`);
-  assert.equal(shortWhen(at('2026-12-15T00:04'), T0, TZ), '12:04 am');
-  assert.equal(shortWhen(at('2026-12-16T09:00'), T0, TZ), 'tomorrow 9:00 am');
-  assert.equal(shortWhen(at('2026-12-23T18:30'), T0, TZ), 'wed 23 dec, 6:30 pm');
-});
-
 test('P-10: the Poke prompt keeps his Sharp Friend lines and changes only how replies are sent', () => {
   const p = agentPrompt(true);
   assert.equal(agentPrompt(false), AGENT_PROMPT);
@@ -325,7 +191,7 @@ test('P-10: the Poke prompt keeps his Sharp Friend lines and changes only how re
   assert.ok(!p.includes('its own short line under your reply, and shows a card'));
   assert.ok(p.includes('a task that is done needs no comment, joke or question after it'));
   // Nothing of his persona is removed: the Poke prompt is the old one with three passages replaced.
-  assert.ok(Math.abs(p.length - AGENT_PROMPT.length) < 1500);
+  assert.ok(Math.abs(p.length - AGENT_PROMPT.length) < 1800);
 });
 
 test('P-11: the reminder tool tells the model to say the time itself only when texting like Poke', () => {
@@ -343,30 +209,24 @@ const today = async (reply: string, at = '2026-12-15T10:00') => {
   return k;
 };
 
-test('P-12: the wrong half of the day, another day named, or a "not" in the reply never hides the stored time', async () => {
-  assert.deepEqual((await today('done, 10pm')).texts(), ['done, 10pm', '10:00 am']);
-  assert.deepEqual((await today('done, 10am', '2026-12-15T22:00')).texts(), ['done, 10am', '10:00 pm']);
-  assert.deepEqual((await today('done, tomorrow 10am')).texts(), ['done, tomorrow 10am', 'today, 10:00 am']);
-  assert.deepEqual((await today('not 10am, too late')).texts(), ['not 10am, too late', '10:00 am']);
-});
-
 test('P-13: an empty reply after a reminder still says what was set', async () => {
-  assert.deepEqual((await today('')).texts(), ['10:00 am: sign']);
+  assert.deepEqual((await today('')).texts(), ['sign at 10 am, done']);
 });
 
-test('P-14: an urgent reminder and two reminders show the app\'s lines; a kept fact beside a reminder shows none', async () => {
+test('P-14: an urgent reminder, two reminders and a kept fact beside one: the reply\'s own words alone, and the tool gives it every stored time', async () => {
   const u = await paired();
   u.brain.script.push('[[REMIND {"at":"2026-12-15T10:00","repeat":"none","text":"sign","urgent":true}]]');
   u.hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T10:00', text: 'sign', urgent: true }), 'done, 10am'));
   await u.app.enqueue(say('remind me at 10am to sign, urgent'));
-  assert.equal(u.texts().length, 2, JSON.stringify(u.texts()));
-  assert.match(u.texts()[1]!, /^10:00 am.*sign/);
+  assert.deepEqual(u.texts(), ['done, 10am']);
 
   const two = await paired();
   two.brain.script.push(`${REMIND('2026-12-15T10:00', 'sign')}\n${REMIND('2026-12-15T11:00', 'call')}`);
-  two.hands.steps.push(async (call) => (await call('set_reminder', { at: '2026-12-15T10:00', text: 'sign' }), 'done, 10am'));
+  let stored = '';
+  two.hands.steps.push(async (call) => ((stored = await call('set_reminder', { at: '2026-12-15T10:00', text: 'sign' })), 'done, sign at 10, call at 11'));
   await two.app.enqueue(say('remind me at 10 to sign and at 11 to call'));
-  assert.deepEqual(two.texts(), ['done, 10am', '10:00 am: sign\n11:00 am: call']);
+  assert.deepEqual(two.texts(), ['done, sign at 10, call at 11']);
+  assert.match(stored, /"sign" for .*10:00 am IST \| "call" for .*11:00 am IST/);
   assert.equal(two.store.pendingJobs().length, 2);
 
   const both = await paired();
@@ -874,25 +734,6 @@ test('P-35: eyes: a line still waiting keeps them; lines read as one turn all lo
 
 // ---- From the first real-AI run on the owner's PC ----
 
-test('P-36: the model is told who says the time: itself for a plain reminder today, the app for a daily one or another day', async () => {
-  const tell = async (at: string, repeat = 'none') => {
-    const k = await paired();
-    k.brain.script.push(REMIND(at, 'vitamins', repeat));
-    let result = '';
-    k.hands.steps.push(async (call) => ((result = await call('set_reminder', { at, text: 'vitamins', repeat })), 'done'));
-    await k.app.enqueue(say('remind me'));
-    return { result, texts: k.texts() };
-  };
-  const plainOne = await tell('2026-12-15T10:00');
-  assert.match(plainOne.result, /carry that time/);
-  const daily = await tell('2026-12-15T07:30', 'daily');
-  assert.match(daily.result, /The app shows him this under your reply: 7:30 am, every day: vitamins\./);
-  assert.match(daily.result, /no time and no day from you/);
-  assert.deepEqual(daily.texts, ['done', '7:30 am, every day: vitamins']);
-  const later = await tell('2026-12-16T09:00');
-  assert.match(later.result, /tomorrow 9:00 am: vitamins/);
-});
-
 test('P-37: a kept fact: the model is told a word or two is enough', async () => {
   const k = await paired();
   k.brain.script.push('[[REMEMBER {"fact":"Car service is due in March."}]]');
@@ -927,11 +768,6 @@ test('P-37c: a secret he asked to keep still shows its line, and a save with no 
   e.hands.steps.push(async (call) => (await call('remember', { fact: 'Car service is due in March.' }), ''));
   await e.app.enqueue(say('remember my car service is due in march'));
   assert.ok(e.texts().some((t) => /Saved: /.test(t)), JSON.stringify(e.texts()));
-});
-
-test('P-38: the right time beside a wrong day gets "today, ..." from the app, not a stray time; beside the right day (15 Dec 2026 is a Tuesday) nothing', async () => {
-  assert.deepEqual((await today('done, 10am this morning, wednesday')).texts(), ['done, 10am this morning, wednesday', 'today, 10:00 am']);
-  assert.deepEqual((await today('done, 10am this morning, tuesday')).texts(), ['done, 10am this morning, tuesday']);
 });
 
 test('P-39: words, a block, words, a block is one answer: never more than 3 messages', () => {
@@ -993,15 +829,6 @@ test('P-42: "forget that" about a line that was never noted takes that line out 
   assert.match(result, /Nothing he wrote matches/);
 });
 
-test('P-8c: the date on a receipt is not the day of the reminder; a day beside the time, tomorrow or a date to come still is', () => {
-  const now = new Date('2026-12-25T06:00:00Z');
-  const at = new Date('2026-12-25T13:30:00Z'); // 7 pm IST
-  const names = (t: string): boolean => !tellsReminder(t, { text: 'pick up the car', at, repeat: 'none' }, 'Asia/Kolkata', now);
-  assert.equal(names("done, 7pm\nthat's the parking receipt, ₹340 from 22 dec. keep the photo handy"), false);
-  for (const yes of ['done, 7pm on 22 dec', "done, 7pm\nthat's for tomorrow", 'done, 7pm\nfor 28 dec', 'done, 7pm\nfor 14 march']) assert.equal(names(yes), true, yes);
-});
-
-/** `jobs` pieces of work are running; the next line stops all of them, and `answer` is what the reply says. */
 async function stopped(jobs: number, answer: string) {
   const k = await paired();
   let open = () => {};
@@ -1323,9 +1150,3 @@ test('P-70: with no work going on, the run is told so, for a "stop" that has not
   assert.match(notes[0]!, /No work of yours for him is going on now\./);
 });
 
-test('P-71: "10 pm, not 9" says 10 pm, so the time is not added under it', () => {
-  const at = new Date('2026-12-26T16:30:00Z');
-  const now = new Date('2026-12-26T07:09:31Z');
-  for (const t of ["I set it for 10 pm, not 9. I'll remind you to call the bank then.", '10 pm (not 9 pm)', '10 pm not 9 pm']) assert.ok(saysTime(t, at, TZ, now), t);
-  for (const t of ['9 pm, not 10', '9 pm, not 10 pm', 'not 10 pm', '11 pm, not 9', 'done, 10 pm. not 10']) assert.ok(!saysTime(t, at, TZ, now), t);
-});

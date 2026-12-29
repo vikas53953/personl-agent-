@@ -1,6 +1,6 @@
 # M12: the tools, reshaped (step 4)
 
-Built so far: the first group, `reminder`, off unless AGENT_JOINED_TOOLS=reminder. The other groups are a plan.
+Built so far: the first group, `reminder`, on by itself in the build after 69ae413 (AGENT_JOINED_TOOLS=0 = the two old tools). The other groups are a plan.
 
 Source: Anthropic, "Writing tools for agents" and the tool definition page. "Consolidate related operations into fewer tools",
 with an `action`; names that say what they are for; answers that hold only what the model needs next.

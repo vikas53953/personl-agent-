@@ -72,19 +72,9 @@ export interface Feel {
    * message the moment that line is written, about as fast as the first word, and it costs no tool call and no second model turn.
    */
   lead?: boolean;
-  /**
-   * M12 (26 Dec 2026): who tells him about a reminder that was set, moved or cancelled, with `poke`. 'brain': the brain's words
-   * alone, never read or added to. (The other way, a ready line of the app's, lost on 29 Dec and is gone.)
-   * Absent: as before, the brain's words and a line of the app's where they seem to leave the time out.
-   */
-  reminderVoice?: ReminderVoice;
   /** M12: a bare "show my reminders" gets the list from the app, with no model call, also with the brain that has tools. */
   plainList?: boolean;
 }
-
-export type ReminderVoice = 'brain';
-/** AGENT_REMINDER_VOICE. Anything else: as before M12. */
-export const reminderVoice = (raw: string | undefined): ReminderVoice | undefined => (raw?.trim() === 'brain' ? 'brain' : undefined);
 
 /** AGENT_PLAIN_LIST: on by itself since 29 Dec 2026 (right in every real ask, about 2 s); 0 gives the list back to the brain. */
 export const plainList = (raw: string | undefined): boolean => raw?.trim() !== '0';

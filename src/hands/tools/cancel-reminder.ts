@@ -54,7 +54,6 @@ export const cancelReminderTool: Tool = async (run, a) => {
   besideIt(run, a);
   const job = await hisToDrop(run, a);
   const { words, line } = dropIt(run, job);
-  if (jigri.feel.poke && jigri.feel.reminderVoice === 'brain') return `Cancelled: ${words}, due ${formatWhen(job.dueAt, jigri.tz)}. He sees only what you write. If he is moving it, set the new one and tell him only the new time; if not, tell him in a few words that it is gone.`;
-  if (jigri.feel.poke) return `Cancelled: ${words}. Tell him in a few words of your own ("done, 7pm one is gone"). When he was moving it to another time, set the new one and say only the new time ("8pm it is").`;
+  if (jigri.feel.poke) return `Cancelled: ${words}, due ${formatWhen(job.dueAt, jigri.tz)}. He sees only what you write. If he is moving it, set the new one and tell him only the new time; if not, tell him in a few words that it is gone.`;
   return `Cancelled. The app shows him this line under your reply, so do not repeat it: ${line}`;
 };
