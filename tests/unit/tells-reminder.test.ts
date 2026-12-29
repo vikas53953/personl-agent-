@@ -181,3 +181,17 @@ test('RT-9 (29 Dec, a test chat): "first one on the 4th" is the day of the remin
   assert.equal(tellsReminder('done, 8am on the 4th', plan('call the bank', new Date('2027-02-04T02:30:00Z')), tz, early), false, 'the next 4th is in january');
   assert.equal(tellsReminder('bank is set for the 4th at 8am\nbank moved to the 6th', once, tz, early), false);
 });
+
+test('RT-10 (29 Dec, a test chat): two reminders in one line, one of them without am or pm', () => {
+  const early = new Date('2026-12-29T04:31:00Z');
+  const said = 'remind me in 10 minutes to make tea and at 9 pm about dinner';
+  const tea = plan('make tea', new Date('2026-12-29T04:41:00Z'));
+  const dinner = plan('dinner', new Date('2026-12-29T15:30:00Z'));
+  for (const t of ['done, tea at 10:11, dinner at 9 tonight', 'done, tea at 10:11 and dinner at 9 tonight', 'both set: dinner at 9, tea at 10:11', 'tea at 10:11 am, dinner at 9 in the evening', 'done, tea in 10 minutes at 10:11, and dinner at 9']) {
+    assert.equal(tellsReminder(t, tea, tz, early, [dinner], said), true, `tea: ${t}`);
+    assert.equal(tellsReminder(t, dinner, tz, early, [tea], said), true, `dinner: ${t}`);
+  }
+  assert.equal(tellsReminder('done, tea at 10:21, dinner at 9 tonight', tea, tz, early, [dinner], said), false);
+  assert.equal(tellsReminder('done, tea at 10:11, dinner at 8 tonight', dinner, tz, early, [tea], said), false);
+  assert.equal(tellsReminder('done, dinner at 10:11, tea at 9 tonight', tea, tz, early, [dinner], said), false);
+});
