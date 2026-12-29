@@ -69,7 +69,7 @@ test('JOIN-1: one tool in place of two, only when switched on, and the rest of t
     assert.equal(now.length, was.length - 1);
     assert.deepEqual(now.filter((t) => t.name !== 'reminder'), was.filter((t) => !/^(set|cancel)_reminder$/.test(t.name)));
     const one = now.find((t) => t.name === 'reminder')!;
-    assert.deepEqual(one.inputSchema.required, reminderVoice === 'app' ? ['action', 'lang', 'rest'] : ['action']);
+    assert.deepEqual(one.inputSchema.required, reminderVoice === 'app' ? ['action', 'lang', 'rest'] : reminderVoice === 'brain' ? ['action', 'rest'] : ['action']);
     // Every field of the two tools is still there, and each has words or a list of answers.
     const old = was.filter((t) => /^(set|cancel)_reminder$/.test(t.name)).flatMap((t) => Object.keys(t.inputSchema.properties));
     assert.deepEqual(Object.keys(one.inputSchema.properties).sort(), [...new Set(['action', ...old])].sort());

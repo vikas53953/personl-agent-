@@ -86,6 +86,9 @@ export type ReminderVoice = 'app' | 'brain';
 /** AGENT_REMINDER_VOICE. Anything else: as before M12. */
 export const reminderVoice = (raw: string | undefined): ReminderVoice | undefined => (raw?.trim() === 'app' || raw?.trim() === 'brain' ? (raw.trim() as ReminderVoice) : undefined);
 
+/** AGENT_PLAIN_LIST: on by itself since 29 Dec 2026 (right in every real ask, about 2 s); 0 gives the list back to the brain. */
+export const plainList = (raw: string | undefined): boolean => raw?.trim() !== '0';
+
 /** What the live bot runs with. */
 export const FEEL_ON: Feel = { burstMs: 2000, searching: true, stopSays: true, replyTo: true, sources: true, reminderButtons: true, choices: true, friend: true, bubbles: true, bubbleMs: 700, oneReaction: true, quietWait: true, webBubbles: true };
 

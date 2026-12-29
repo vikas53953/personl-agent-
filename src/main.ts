@@ -18,7 +18,7 @@ import { watchHolds } from './hold-watch.js';
 import { App, TEXT } from './app.js';
 import { formatTime } from './time.js';
 import { joinedFrom } from './agent/joined-tools.js';
-import { ALIVE_ON, FEEL_ON, POKE_ON, reminderVoice, type Feel } from './feel.js';
+import { ALIVE_ON, FEEL_ON, POKE_ON, plainList, reminderVoice, type Feel } from './feel.js';
 import { ClaudeBrain } from './agent/brain.js';
 import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
 import { ClaudeCodeReader } from './agent/reader.js';
@@ -176,10 +176,10 @@ async function main(): Promise<void> {
   // M11: texting like Poke. AGENT_POKE=0 goes back to the look before it.
   // 18 Dec (page v10): no eyes on every message, the brain's own reaction tapped as it starts to write. AGENT_ALIVE=0 goes back to M11 as it was.
   const look = process.env.AGENT_POKE?.trim() === '0' ? FEEL_ON : process.env.AGENT_ALIVE?.trim() === '0' ? POKE_ON : ALIVE_ON;
-  // M12: who tells him about a reminder (AGENT_REMINDER_VOICE=app or brain), and the list without a model call (AGENT_PLAIN_LIST=1).
-  // Both off until their real tests have picked one (docs/feel/M12-one-speaker.md).
+  // M12: who tells him about a reminder (AGENT_REMINDER_VOICE=app or brain; off until its extra rounds are right), and the bare list
+  // without a model call (AGENT_PLAIN_LIST=0 gives it back to the brain). docs/feel/M12-one-speaker.md.
   const teller = look.poke ? reminderVoice(process.env.AGENT_REMINDER_VOICE) : undefined;
-  const feel: Feel = { ...look, ...(teller ? { reminderVoice: teller } : {}), ...(process.env.AGENT_PLAIN_LIST?.trim() === '1' ? { plainList: true } : {}) };
+  const feel: Feel = { ...look, ...(teller ? { reminderVoice: teller } : {}), ...(plainList(process.env.AGENT_PLAIN_LIST) ? { plainList: true } : {}) };
   if (hands) hands.reminderVoice = teller;
   // M12, step 4: groups of tools joined into one (AGENT_JOINED_TOOLS=reminder). Off until its golden chats did no worse than before.
   if (hands) hands.joined = joinedFrom(process.env.AGENT_JOINED_TOOLS);

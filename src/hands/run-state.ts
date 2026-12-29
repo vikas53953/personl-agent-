@@ -38,6 +38,8 @@ export class RunState {
   readonly movedTo = new Set<number>();
   /** A move is between its two halves: nothing of it is told yet. */
   moving = false;
+  /** M12, way "brain": what else his message asks beside its reminders, as the brain wrote it with its calls. '' is nothing, undefined is not said. */
+  beside: string | undefined;
   /** How many times the run was started for this message. */
   tries = 0;
   /** Which of those starts put the reaction. */

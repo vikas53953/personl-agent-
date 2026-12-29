@@ -258,8 +258,8 @@ export class ReminderNews {
   /** What the brain wrote beside its call: his language, and what else his message asks. */
   heard(lang: unknown, rest: unknown): void {
     if (typeof lang === 'string') this.hint = lang;
-    const r = typeof rest === 'string' ? rest.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
-    if (r && !/^(?:none|nothing|no|n\/a|-|\.)\.?$/i.test(r) && !this.rest.includes(r)) this.rest.push(r);
+    const r = restOf(rest);
+    if (r && !this.rest.includes(r)) this.rest.push(r);
   }
   /** `line`: the app's own full line for it, which the chat the model reads keeps. */
   wasSet(r: Told, id: number, line: string): void {
@@ -293,6 +293,12 @@ export class ReminderNews {
       },
     };
   }
+}
+
+/** What the brain wrote as `rest`: '' when it says that nothing else was asked. */
+export function restOf(rest: unknown): string {
+  const r = typeof rest === 'string' ? rest.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+  return /^(?:none|nothing|no|n\/a|-|\.)\.?$/i.test(r) ? '' : r;
 }
 
 /** What the tool's answer holds in way "brain": the stored day, time and words, in plain English for the model. */
