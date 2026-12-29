@@ -59,7 +59,7 @@ const LOOKS = ['poke', 'before'] as const;
 const feelOf = (v: (typeof LOOKS)[number]): Partial<Feel> => (v === 'poke' ? {} : { poke: false });
 
 test('JOIN-1: one tool in place of two, only when switched on, and the rest of the list untouched', () => {
-  assert.deepEqual(joinedFrom(undefined), ['reminder', 'price_alert']);
+  assert.deepEqual(joinedFrom(undefined), ['reminder', 'price_alert', 'memory']);
   assert.deepEqual(joinedFrom('0'), []);
   assert.deepEqual(joinedFrom(' Reminder,nonsense'), ['reminder']);
   for (const look of LOOKS) {

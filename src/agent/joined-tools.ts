@@ -2,13 +2,13 @@ import type { HandTool } from './hands-tools.js';
 
 /**
  * M12, step 4 (docs/feel/M12-tools.md): tools that belong together offered as one, with an `action`, as Anthropic's "Writing tools
- * for agents" advises. One group per build, on by itself once its golden chats did no worse than before (reminder and price_alert: 29 Dec 2026). AGENT_JOINED_TOOLS=0 is the way back.
+ * for agents" advises. One group per build, on by itself once its golden chats did no worse than before (reminder and price_alert: 29 Dec 2026, memory: 30 Dec). AGENT_JOINED_TOOLS=0 is the way back.
  * Only what the brain is offered changes here: the checks of each action are those of the tool it replaces (src/hands/tools).
  */
 export const JOINED = ['reminder', 'price_alert', 'memory'] as const;
 export type Joined = (typeof JOINED)[number];
 /** Joined with nothing set: the groups whose golden chats have passed. A new one is off until then. */
-const PASSED: readonly Joined[] = ['reminder', 'price_alert'];
+const PASSED: readonly Joined[] = ['reminder', 'price_alert', 'memory'];
 
 /** Which joined tool, and which action of it, stands for a tool. */
 const NOW: Record<string, [Joined, string]> = {
