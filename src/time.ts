@@ -259,6 +259,8 @@ const MONTH = 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec';
 const DATED = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${MONTH})[a-z]*\\b|\\b(${MONTH})[a-z]*\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?!\\s*(?::|am|pm))`, 'gi');
 const NEXT_DAY = /\b(?:tomorrow|tmrw|tmr|next day|agle din|kal)\b/gi;
 const NAMED_DAY = new RegExp(`\\b${DAY_NAME}s?\\b`, 'gi');
+/** "first one on the 4th": a day of the month with no month beside it. Not "the 4th reminder" or "the 4th hike". */
+const DAY_OF_MONTH = /\b(?:on|from|starting|the)\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b(?=\s*(?:$|[,.;!)\n]|(?:at|from|for|and|then|onwards?)\b))/gi;
 
 /** Does `text` name the day of `at`? 'none' when it names no day, 'wrong' when any day it names is another one or can't be read. */
 function dayIn(text: string, at: Date, tz: string, now: Date): 'none' | 'right' | 'wrong' {
@@ -273,6 +275,8 @@ function dayIn(text: string, at: Date, tz: string, now: Date): 'none' | 'right' 
   };
   const rest = text
     .replace(DATED, (_all, d1?: string, m1?: string, m2?: string, d2?: string) => is(Number(d1 ?? d2) === a.d && MONTHS.indexOf((m1 ?? m2)!.toLowerCase()) + 1 === a.mo))
+    // The next such day is meant: a reminder more than a month away is not plain from its number alone.
+    .replace(DAY_OF_MONTH, (_all, d: string) => is(Number(d) === a.d && at.getTime() - now.getTime() < 31 * 24 * 3600_000))
     .replace(NEXT_DAY, () => is(dayKey(at, tz) === dayKey(new Date(now.getTime() + 24 * 3600_000), tz)))
     .replace(NAMED_DAY, (d: string) => is(d.toLowerCase().startsWith(weekday)));
   if (wrong || namesDay(rest)) return 'wrong';

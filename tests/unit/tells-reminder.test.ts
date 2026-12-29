@@ -165,3 +165,19 @@ test('RT-6: what he wrote himself need not be said back', () => {
   assert.equal(tellsReminder('done, 9 it is', bank, tz, early, [], 'remind me tomorrow at 9 am to call the bank'), false);
   assert.equal(tellsReminder('done, tomorrow at 9', bank, tz, early, [], 'remind me tomorrow at 9 am to call the bank'), true);
 });
+
+test('RT-9 (29 Dec, a test chat): "first one on the 4th" is the day of the reminder, with no month beside it', () => {
+  const early = new Date('2026-12-29T04:31:00Z');
+  const said = 'every monday at 8 am remind me to review the firewall rules';
+  const weekly = plan('review the firewall rules', new Date('2027-01-04T02:30:00Z'), 'weekly');
+  for (const t of ['done, mondays 8am, first one on the 4th', 'done, mondays 8am from the 4th', 'done, every monday at 8am. first one on the 4th, no excuses', 'every monday 8am, starting the 4th'])
+    assert.equal(tellsReminder(t, weekly, tz, early, [], said), true, t);
+  for (const t of ['done, mondays 8am, first one on the 11th', 'done, mondays 9am, first one on the 4th', 'done, on the 4th at 8am'])
+    assert.equal(tellsReminder(t, weekly, tz, early, [], 'remind me at 8 am to review the firewall rules'), false, t);
+  const once = plan('call the bank', new Date('2027-01-04T02:30:00Z'));
+  assert.equal(tellsReminder('done, 8am on the 4th', once, tz, early), true);
+  assert.equal(tellsReminder('done, 8am on the 5th', once, tz, early), false);
+  assert.equal(tellsReminder('done, 8am. your 4th reminder', once, tz, early), false, 'a count is no day');
+  assert.equal(tellsReminder('done, 8am on the 4th', plan('call the bank', new Date('2027-02-04T02:30:00Z')), tz, early), false, 'the next 4th is in january');
+  assert.equal(tellsReminder('bank is set for the 4th at 8am\nbank moved to the 6th', once, tz, early), false);
+});
