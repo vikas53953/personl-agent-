@@ -91,3 +91,14 @@ export function inQuietHours(date: Date, tz: string): boolean {
   const h = wall(date, tz).h;
   return h >= QUIET_START_H || h < QUIET_END_H;
 }
+
+/**
+ * M11: a reminder's time the short way a person texts it. "12:04 am" on the same day,
+ * "tomorrow 9:00 am" for the next day, "wed 23 dec, 9:00 am" after that.
+ */
+export function shortWhen(at: Date, now: Date, tz: string): string {
+  const time = formatTime(at, tz);
+  if (dayKey(at, tz) === dayKey(now, tz)) return time;
+  if (dayKey(at, tz) === dayKey(new Date(now.getTime() + 24 * 3600_000), tz)) return `tomorrow ${time}`;
+  return formatWhen(at, tz).replace(/\s+\S+$/, '').toLowerCase();
+}

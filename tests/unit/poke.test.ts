@@ -1,3 +1,4 @@
+import { shortWhen } from '../../src/time.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { App, DRAFT_MIN_CHARS, draftText } from '../../src/app.js';
@@ -179,6 +180,13 @@ test('P-7: never more than 3 bubbles', async () => {
   hands.steps.push(async () => 'one\ntwo\nthree\nfour');
   await app.enqueue(say('hey'));
   assert.ok(texts().length <= 3);
+});
+
+test('P-9: shortWhen', () => {
+  const at = (iso: string) => new Date(`${iso}:00+05:30`);
+  assert.equal(shortWhen(at('2026-12-15T00:04'), T0, TZ), '12:04 am');
+  assert.equal(shortWhen(at('2026-12-16T09:00'), T0, TZ), 'tomorrow 9:00 am');
+  assert.equal(shortWhen(at('2026-12-23T18:30'), T0, TZ), 'wed 23 dec, 6:30 pm');
 });
 
 test('P-10: the Poke prompt keeps his Sharp Friend lines and changes only how replies are sent', () => {
