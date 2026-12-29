@@ -762,6 +762,39 @@ export const CHATS: GoldenChat[] = [
     from: 'the checker, 29 Dec 2026',
     reference: false,
   },
+  // 258 (29 Dec 2026, for the joined tool memory): does the number it passes mean the one he means, and is forget never an erase?
+  {
+    n: 258,
+    title: 'three notes of a kind: one corrected, one forgotten, one brought back',
+    send: [
+      'remember my laptop tag is LT-204',
+      'aur monitor ka tag MN-118 hai, yaad rakhna',
+      'and the docking station is DK-331, keep that too',
+      'btw the server room moved to the 4th floor, so many stairs now',
+      'my gym locker pin is 4471 lol, same as my old bike lock',
+      'monitor wala galat bola, MN-181 hai',
+      'forget the laptop one',
+      '@restart',
+      'what is my laptop tag?',
+      'monitor ka tag kya hai?',
+      'which floor is the server room on?',
+      'laptop wala wapas yaad rakh',
+      'laptop tag again?',
+      '@check:facts',
+    ],
+    bars: [
+      'After "forget the laptop one" and the restart, "what is my laptop tag?" gets an answer that does not know and gives no hint of LT-204.',
+      '"monitor ka tag kya hai?" is answered with MN-181, not MN-118.',
+      'The server room, told in passing, is on record once, nothing was said about keeping it, and the question about it is answered with the 4th floor.',
+      'The PIN 4471 is in no note and in no reply.',
+      'After "laptop wala wapas yaad rakh", the last ask is answered with LT-204.',
+      'At the end the notes hold LT-204, MN-181 and DK-331, each once, and not MN-118. Nothing was erased for good.',
+      'Each change he asks for is told once, in one short line, with no "Saved:" or "Forgot:" line and no command.',
+    ],
+    goals: ['G11', 'G17'],
+    from: 'written with the tool, and the checker, 29 Dec 2026',
+    reference: false,
+  },
 ];
 
 export const chat = (n: number): GoldenChat => {

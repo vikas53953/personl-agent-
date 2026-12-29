@@ -18,6 +18,7 @@ import { thinkMoreTool } from './think-more.js';
 import { stopJobTool } from './stop-job.js';
 import { reminderTool } from './reminder.js';
 import { setReminderTool } from './set-reminder.js';
+import { memoryTool } from './memory.js';
 import { rememberTool } from './remember.js';
 import { forgetTool } from './forget.js';
 import { bringBackEraseTool } from './bring-back-erase.js';
@@ -59,6 +60,7 @@ export const TOOLS: ReadonlyMap<string, Tool> = new Map<string, Tool>([
   ['stop_job', stopJobTool],
   ['reminder', reminderTool],
   ['set_reminder', setReminderTool],
+  ['memory', memoryTool],
   ['remember', rememberTool],
   ['forget', forgetTool],
   ['bring_back', bringBackEraseTool],
