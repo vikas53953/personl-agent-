@@ -420,6 +420,7 @@ test('P4-i: a line for another reminder, another time, or inside a sentence coun
     await app.enqueue(say('hmm, pune is nice'));
     assert.match(out, /^REFUSED: Nothing was changed/, said);
     assert.equal(brain.asked.length, 1, said);
+    if (said.includes('CANCEL')) assert.match(store.auditRows().map((r) => r.detail).join('\n'), /did not name this one \(\d+ as its last lines, 1 in all\)/, said);
     unchanged(store, [gym, mom]);
   }
 });
