@@ -82,6 +82,7 @@ import {
   type VoiceOut,
 } from './voice/voice.js';
 import { TEXT } from './app-text.js';
+import { toolName, type Joined } from './agent/joined-tools.js';
 import { TOOLS } from './hands/tools/index.js';
 import type { JigriParts, ToolRun } from './hands/tool-run.js';
 import { MAX_QUERY, LOOKED_UP, FRESH_RULE, googleAsk, type GoogleAsk, appsSay, ALREADY_SENT, readTraps, type AskedTrap, TRAP_CHECK } from './hands/shared.js';
@@ -108,7 +109,7 @@ const NOT_ALL_GONE = 'Maybe not all of it is gone.';
 /** The same when the next line of his may belong to it. */
 const ONE_LINE_STAYS = 'What you named is erased for good.';
 /** The tools whose "done" is about something kept: a reminder, a note, an alert, the brief, a skill. */
-export const KEEPS = /^(reminder$|price_alert$|set_|cancel_|save_|stop_watch$|watch$|remember$|forget|bring_back$|erase$|follow_up$|work_note$)/;
+export const KEEPS = /^(reminder$|price_alert$|set_|cancel_|save_|stop_watch$|watch$|memory$|remember$|forget|bring_back$|erase$|follow_up$|work_note$)/;
 /** How long such an answer waits for the disk, counted from when the file began to be held. */
 const KEPT_MS = 20_000;
 const NOT_SAVED_NOTE = "(His PC is slow to save this: it is done, but not on disk yet. Tell him in a few words that it is noted, and to check it if the PC restarts in the next few minutes.)";
@@ -426,7 +427,7 @@ const STATUS_BEAT_MS = 10_000;
 /** S6-V4: the /help line for saved logins, shown only where they are switched on. */
 const LOGINS_HELP = '/logins  sites I have a saved login for. /logins add irctc.co.in gives you a secure page to type one, /logins remove 1 deletes one';
 
-const OWN_WORDS_TOOLS = new Set(['reminder', 'set_reminder', 'remember', 'forget']);
+const OWN_WORDS_TOOLS = new Set(['reminder', 'set_reminder', 'memory', 'remember', 'forget']);
 
 const SEARCH = /\[\[SEARCH\s+(\{.*?\})\s*\]\]/s;
 /** Longer model output is cut before parsing, which also bounds the directive scan. */
@@ -710,6 +711,10 @@ export class App implements JigriParts {
   private skips = new Set<() => void>();
   /** Hands: the brain with real tools, and what draws its pictures. Undefined: the text-only path, unchanged. */
   private hands: HandsRunner | undefined;
+  /** M12, step 4: the groups of tools the brain is offered as one. */
+  get joined(): readonly Joined[] {
+    return this.hands?.joined ?? [];
+  }
   apps: AppRunner | undefined;
   appCards: AppCards | undefined;
   appsLookOnly = false;
@@ -2958,13 +2963,13 @@ export class App implements JigriParts {
     // S6-V4: the sites with a saved login (names only, never a user name or a password), beside his own words only.
     const loginSites = this.logins ? this.logins.vault.sites() : [];
     const savedLogins = loginSites.length ? `\nSites with a saved login (errands use them by themselves; you never see a user name or password): ${loginSites.join(', ')}.` : '';
-    const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts().map((f) => (f.said && this.store.saidIsHidden(f.said) ? { ...f, said: undefined } : f)), this.tz)}${awayCountNote(this.store.awayFacts().length, this.store.getKv(ERASED_KV) !== undefined)}${saidYes ? ` His "${ownerText}" answers your question whether to ${asksToBringBack(meant) ? 'bring back what he had put away: call bring_back' : 'erase for good what he had put away: call erase with no number'}.` : ''}\n\n${settingsNote(shownJobs, this.tz, this.store.getKv('brief_time') ?? DEFAULT_BRIEF, briefCity(this.store), this.eveningAt())}${watching}${savedLogins}`;
+    const memory = fwd || media ? '' : `\n\n${memoryNote(this.store.facts().map((f) => (f.said && this.store.saidIsHidden(f.said) ? { ...f, said: undefined } : f)), this.tz)}${awayCountNote(this.store.awayFacts().length, this.store.getKv(ERASED_KV) !== undefined, toolName('bring_back', this.joined))}${saidYes ? ` His "${ownerText}" answers your question whether to ${asksToBringBack(meant) ? `bring back what he had put away: call ${toolName('bring_back', this.joined)}` : 'erase for good what he had put away: call erase with no number'}.` : ''}\n\n${settingsNote(shownJobs, this.tz, this.store.getKv('brief_time') ?? DEFAULT_BRIEF, briefCity(this.store), this.eveningAt())}${watching}${savedLogins}`;
     const trapLines =
       fwd || media || !this.traps
         ? ''
         : `\n\n${
             shownTraps.length
-              ? `Price traps he set (the app watches them live and texts him once when one happens; ${this.hands?.joined?.includes('price_alert') ? 'price_alert with action cancel' : 'cancel_trap'} takes the number):\n${shownTraps.map((t, i) => `${i + 1}. ${shownSymbol(t.symbol)} ${t.side ?? 'crossing'} ${showPrice(t.level)}${t.lastPrice !== undefined ? `, last seen ${showPrice(t.lastPrice)}` : ''}`).join('\n')}`
+              ? `Price traps he set (the app watches them live and texts him once when one happens; ${toolName('cancel_trap', this.joined)} takes the number):\n${shownTraps.map((t, i) => `${i + 1}. ${shownSymbol(t.symbol)} ${t.side ?? 'crossing'} ${showPrice(t.level)}${t.lastPrice !== undefined ? `, last seen ${showPrice(t.lastPrice)}` : ''}`).join('\n')}`
               : 'Price traps he set: none.'
           }\nNews he follows in his briefs: ${newsTopics(this.store).join(', ') || 'none named yet'}.`;
     const googleLine = this.google?.connected() ? (this.google.writeAllowed() ? 'Mail and calendar: connected.' : 'Mail and calendar: connected, read-only. Sending mail or adding events needs one more permission; the tool tells him how.') : 'Mail and calendar: not connected. To connect, he sends /connect google.';

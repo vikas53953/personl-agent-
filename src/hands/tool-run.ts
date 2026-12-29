@@ -1,4 +1,5 @@
 import type { WriteRequest } from '../actions/google-write.js';
+import type { Joined } from '../agent/joined-tools.js';
 import type { Job, Turn } from '../app.js';
 import type { AppCards } from '../apps/app-cards.js';
 import type { AppRunner } from '../apps/app-runner.js';
@@ -34,6 +35,8 @@ export interface JigriParts {
   /** M5. Undefined unless feel.friend is on: then nothing here changes. */
   readonly friend: Friend | undefined;
   readonly feel: Feel;
+  /** The groups of tools offered as one: a text that names a tool asks toolName with it. */
+  readonly joined: readonly Joined[];
   readonly choices: Choices | undefined;
   readonly apps: AppRunner | undefined;
   readonly appCards: AppCards | undefined;
