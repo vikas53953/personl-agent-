@@ -18,7 +18,7 @@ import { asksToKeep, awayCountNote, ERASED_KV, extractMemory, memoryList, memory
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { DEFAULT_BRIEF } from './scheduler.js';
-import { langOf, listSays, setSays, storedSays } from './reminder-says.js';
+import { langOf, listSays, setSays, storedSays, withoutTheirHour } from './reminder-says.js';
 import { formatWhen, localIso } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type HeldSignIn, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
@@ -3256,6 +3256,9 @@ export class App implements JigriParts {
       if (now !== text) this.store.audit('job', `hands: ${text.length - now.length} chars about work that is over or being stopped were not sent`);
       text = now;
     }
+    // M12: the app no longer reads what the brain says of a reminder. The log says in numbers when an hour is missing, so that a week shows if that is missed.
+    const hourless = this.feel.poke && !fwd && text ? withoutTheirHour(state.asked ? `${text} ${state.asked.question}` : text, own.set, this.tz) : 0;
+    if (hourless > 0) this.store.audit('job', `reminder told without its hour (${hourless} of ${own.set.length})`);
     const tail = own.lines.filter(Boolean);
     /** As shown to him: the look-up line is for the chat the model reads only. */
     const tailShown = tail.filter((l) => !LOOKED_UP.test(l));

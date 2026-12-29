@@ -143,6 +143,19 @@ export function restOf(rest: unknown): string {
   return /^(?:none|nothing|no|n\/a|-|\.)\.?$/i.test(r) ? '' : r;
 }
 
+/**
+ * For the log only: how many of these reminders were told without their hour, as 9 or 21 in any of the scripts he reads. A sign to look at,
+ * never a verdict: "in ten minutes" and "noon" count too. Nothing in the chat hangs on it.
+ */
+export function withoutTheirHour(sent: string, set: readonly { at: Date }[], tz: string): number {
+  const plain = sent.replace(/[\u0966-\u096F]/g, (d) => String(d.charCodeAt(0) - 0x966)).replace(/[\u0A66-\u0A6F]/g, (d) => String(d.charCodeAt(0) - 0xa66));
+  const numbers = new Set((plain.match(/\d+/g) ?? []).map(Number));
+  return set.filter((r) => {
+    const { h } = wall(r.at, tz);
+    return !numbers.has(h) && !numbers.has(h % 12 || 12);
+  }).length;
+}
+
 /** What the tool's answer holds in way "brain": the stored day, time and words, in plain English for the model. */
 export const storedSays = (r: ReminderRequest, tz: string): string =>
   `${JSON.stringify(r.text)} for ${formatWhen(r.at, tz)}${r.repeat === 'none' ? '' : `, ${r.repeat === 'weekdays' ? 'every weekday' : r.repeat === 'daily' ? 'every day' : 'every week'}`}${r.urgent ? ', urgent' : ''}`;

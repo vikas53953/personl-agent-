@@ -7,7 +7,7 @@ import { ALIVE_ON, plainList, type Feel } from '../../src/feel.js';
 import { agentPrompt } from '../../src/agent/agent-prompt.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { asksForListInScript, asksForReminderList } from '../../src/reminders.js';
-import { langOf, listSays, setSays, whenSays, type Lang } from '../../src/reminder-says.js';
+import { langOf, listSays, setSays, whenSays, withoutTheirHour, type Lang } from '../../src/reminder-says.js';
 import type { BrainOptions, BrainReply, ChatTurn } from '../../src/types.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
@@ -175,6 +175,19 @@ test('the one line the app has when the brain wrote no words does not look like 
     assert.doesNotMatch(l, /:\s|\{/, l);
   }
   assert.equal(listSays([], NOW, TZ, 'hi'), 'अभी कोई रिमाइंडर नहीं है');
+});
+
+test('the log says in numbers when a reminder was told without its hour, and the chat stays as it was', async () => {
+  const s = await setup({});
+  const logged = (): string[] => s.store.auditRows().map((r) => r.detail).filter((d) => d.includes('without its hour'));
+  const run = (words: string) => s.ask('remind me at 9 pm to stretch', remind('2026-12-26T21:00', 'stretch'), async (call) => (await call('set_reminder', { at: '2026-12-26T21:00', text: 'stretch', rest: '' }), words));
+  for (const ok of ['done, 9pm', 'ho gaya, raat 9 baje', 'हो गया, रात ९ बजे', 'ਹੋ ਗਿਆ, ਰਾਤ ੯ ਵਜੇ', 'done, 21:00', '']) await run(ok);
+  assert.deepEqual(logged(), []);
+  assert.deepEqual(await run('done, 8pm'), ['done, 8pm']);
+  assert.deepEqual(await run('done'), ['done']);
+  assert.deepEqual(logged(), Array(2).fill('reminder told without its hour (1 of 1)'));
+  const two = [{ at: ist('2026-12-26T21:00') }, { at: ist('2026-12-26T23:40') }];
+  assert.equal(withoutTheirHour('done, 11:40 and the other', two, TZ), 1);
 });
 
 test('the prompt and the reminder tools leave the telling to the brain, and ask it what else the message holds', () => {
