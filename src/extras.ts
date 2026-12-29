@@ -30,7 +30,8 @@ export function leftOut(on: Extras): Extra[] {
   return EXTRAS.filter((e) => !on[e]);
 }
 
-const TRIAL_KV = 'watch_trial_from';
+/** One name for each day he has allowed: the first day's (28 to 29 Dec 2026) was 'watch_trial_from'. A new day needs his yes and a new name here. */
+const TRIAL_KV = 'watch_trial_2_from';
 const TRIAL_MS = 24 * 3_600_000;
 
 /**

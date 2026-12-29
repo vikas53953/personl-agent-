@@ -74,3 +74,15 @@ test('X-6: the one-day trial of watchers: a day from the first start, a restart 
   assert.equal(watchTrial(store, at(25), undefined), undefined);
   assert.equal(watchTrial(store, at(400), undefined), undefined, 'and it never comes back by itself');
 });
+
+test('X-7: the second day of watchers starts although the first is over, runs 24 hours, and leaves the record of the first alone', () => {
+  const first = '2026-12-28T13:11:35.000Z';
+  const kv = new Map<string, string>([['watch_trial_from', first]]);
+  const store = { getKv: (k: string) => kv.get(k), setKv: (k: string, v: string) => void kv.set(k, v) };
+  const at = (h: number) => new Date(Date.UTC(2026, 11, 30, 5) + h * 3_600_000);
+  assert.deepEqual(watchTrial(store, at(0), undefined), at(24));
+  assert.deepEqual(watchTrial(store, at(23), undefined), at(24), 'a restart in the day keeps its end');
+  assert.equal(watchTrial(store, at(24), undefined), undefined);
+  assert.equal(watchTrial(store, at(400), undefined), undefined, 'and there is no third day by itself');
+  assert.equal(kv.get('watch_trial_from'), first);
+});
