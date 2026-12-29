@@ -72,10 +72,11 @@ async function setup(joined: readonly Joined[]) {
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 const ALERT = 'TRAP {"what":"NIFTY","level":24000,"side":"any","line":"Nifty crossed 24,000"}';
 
-test('PA-1: price_alert is off until its real test; asked for, it stands in place of the two and nothing else changes', () => {
-  assert.deepEqual(joinedFrom(undefined), ['reminder']);
+test('PA-1: price_alert is on by itself and can be left out; it stands in place of the two and nothing else changes', () => {
+  assert.deepEqual(joinedFrom(undefined), BOTH);
   assert.deepEqual(joinedFrom('reminder, Price_Alert'), BOTH);
   assert.deepEqual(joinedFrom('0'), []);
+  assert.deepEqual(joinedFrom('reminder'), ['reminder']);
   const o = { poke: true, lead: true, jigri: true, apps: 'only' as const, skills: true };
   const was = handTools(['👍'], { ...o, joined: ['reminder'] });
   const now = handTools(['👍'], { ...o, joined: BOTH });
