@@ -2,7 +2,7 @@ import { NO_PAGE } from './agent/web-pages.js';
 import type { Brain, WebReader } from './types.js';
 import type { ProposalKind, Store } from './store.js';
 import type { GoogleAuth } from './google/oauth.js';
-import type { Renderer } from './picture.js';
+import { FIRST_MS, type Renderer } from './picture.js';
 import type { Traps } from './traps.js';
 import { showPrice } from './traps.js';
 import { withoutLinks } from './links.js';
@@ -34,7 +34,11 @@ import { formatTime, formatWhen, localIso, wall } from './time.js';
 
 const READER_MS = 150_000;
 const MODEL_MS = 300_000;
-const DRAW_MS = 120_000;
+/**
+ * The brief's picture: two whole tries of FIRST_MS and the look below the edge. 29 Dec (his live brief, two minutes after the PC woke):
+ * with 120 s the first try took 90 and the second was cut off at 30, so the brief came as text. Nobody sits waiting for a brief.
+ */
+export const DRAW_MS = 2 * FIRST_MS + 60_000;
 const NEWS_CHARS = 1800;
 const WEATHER_CHARS = 1200;
 const CHAT_MAX = 120;
