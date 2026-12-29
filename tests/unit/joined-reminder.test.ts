@@ -54,22 +54,23 @@ const remind = (at: string, text: string, repeat = 'none'): string => `[[REMIND 
 const refused = async (p: Promise<string>): Promise<string> => p.then(() => assert.fail('was carried out'), (e: Error) => e.message);
 const due = (s: { store: Store }): string[] => s.store.pendingJobs().map((j) => `${j.dueAt.toISOString()} ${j.text}`);
 const at = (s: string, text: string): string => `${ist(s).toISOString()} ${text}`;
-const VOICES = [undefined, 'brain'] as const;
-const feelOf = (v: (typeof VOICES)[number]): Partial<Feel> => (v ? { reminderVoice: v } : {});
+/** Texting like Poke, as live runs, and the look before it. */
+const LOOKS = ['poke', 'before'] as const;
+const feelOf = (v: (typeof LOOKS)[number]): Partial<Feel> => (v === 'poke' ? {} : { poke: false });
 
 test('JOIN-1: one tool in place of two, only when switched on, and the rest of the list untouched', () => {
-  assert.deepEqual(joinedFrom(undefined), []);
+  assert.deepEqual(joinedFrom(undefined), ['reminder']);
   assert.deepEqual(joinedFrom('0'), []);
   assert.deepEqual(joinedFrom(' Reminder,nonsense'), ['reminder']);
-  for (const reminderVoice of VOICES) {
-    const o = { poke: true, lead: true, jigri: true, apps: 'only' as const, skills: true, reminderVoice };
+  for (const look of LOOKS) {
+    const o = { poke: look === 'poke', lead: true, jigri: true, apps: 'only' as const, skills: true };
     const was = handTools(['👍'], o);
     assert.deepEqual(handTools(['👍'], { ...o, joined: [] }), was);
     const now = handTools(['👍'], { ...o, joined: ['reminder'] });
     assert.equal(now.length, was.length - 1);
     assert.deepEqual(now.filter((t) => t.name !== 'reminder'), was.filter((t) => !/^(set|cancel)_reminder$/.test(t.name)));
     const one = now.find((t) => t.name === 'reminder')!;
-    assert.deepEqual(one.inputSchema.required, reminderVoice === 'brain' ? ['action', 'rest'] : ['action']);
+    assert.deepEqual(one.inputSchema.required, look === 'poke' ? ['action', 'rest'] : ['action']);
     // Every field of the two tools is still there, and each has words or a list of answers.
     const old = was.filter((t) => /^(set|cancel)_reminder$/.test(t.name)).flatMap((t) => Object.keys(t.inputSchema.properties));
     assert.deepEqual(Object.keys(one.inputSchema.properties).sort(), [...new Set(['action', ...old])].sort());
@@ -77,8 +78,8 @@ test('JOIN-1: one tool in place of two, only when switched on, and the rest of t
   }
 });
 
-for (const v of VOICES) {
-  test(`JOIN-2: set and cancel end as with the two tools (${v ?? 'as before M12'})`, async () => {
+for (const v of LOOKS) {
+  test(`JOIN-2: set and cancel end as with the two tools (${v})`, async () => {
     const play = async (joined: boolean): Promise<unknown> => {
       const s = await setup(feelOf(v));
       const more = { lang: 'english', rest: '' };
@@ -98,8 +99,9 @@ for (const v of VOICES) {
     assert.deepEqual([now.mid, now.end], [[at('2026-12-26T21:00', 'stretch')], []]);
   });
 
-  for (const early of [true, false])
-    test(`JOIN-3: a move is one call, one reminder left and the new time told once (${v ?? 'as before M12'}, ${early ? 'check beside the run' : 'check when asked'})`, async () => {
+  // The look before M11 shows the app's lines for both halves, as it always did.
+  for (const early of v === 'poke' ? [true, false] : [])
+    test(`JOIN-3: a move is one call, one reminder left and the new time told once (${early ? 'check beside the run' : 'check when asked'})`, async () => {
       const s = await setup(feelOf(v), { early });
       s.store.addJob(ist('2026-12-26T19:00'), 'none', 'go to the gym', false);
       const set = remind('2026-12-26T20:00', 'gym');
@@ -207,7 +209,7 @@ test('JOIN-10: a forwarded message moves and cancels nothing', async () => {
 // The checker's two faults in dc24981 (28 Dec, 4:12 am).
 test('JOIN-11: another reminder at the very time asked for does not take the place of the old one', async () => {
   for (const [old, other] of [['go to the gym', 'call the dentist'], ['call the CA', 'call the dentist']] as const)
-    for (const v of VOICES) {
+    for (const v of LOOKS) {
       const s = await setup(feelOf(v));
       s.store.addJob(ist('2026-12-26T19:00'), 'none', old, false);
       await s.ask('move it to 8', `${remind('2026-12-26T20:00', other)}\nCANCEL 1`, async (call) => {
@@ -220,7 +222,7 @@ test('JOIN-11: another reminder at the very time asked for does not take the pla
 });
 
 test('JOIN-12: a repeating reminder goes on repeating at its new time, and he is told so', async () => {
-  for (const v of VOICES)
+  for (const v of LOOKS)
     for (const [repeat, says] of [['daily', /every ?day|daily/i], ['weekdays', /weekday/i], ['weekly', /every (?:week|sat)/i]] as const) {
       const s = await setup(feelOf(v));
       s.store.addJob(ist('2026-12-26T19:00'), repeat, 'go to the gym', false);
@@ -231,7 +233,7 @@ test('JOIN-12: a repeating reminder goes on repeating at its new time, and he is
       });
       const left = s.store.pendingJobs();
       assert.deepEqual(left.map((j) => [j.repeat, j.dueAt.toISOString()]), [[repeat, ist(repeat === 'weekdays' ? '2026-12-28T20:00' : '2026-12-26T20:00').toISOString()]]);
-      assert.match(v === 'brain' ? said : out.join('\n'), says, `${v} ${repeat}: ${said} // ${out.join(' / ')}`);
+      assert.match(v === 'poke' ? said : out.join('\n'), says, `${v} ${repeat}: ${said} // ${out.join(' / ')}`);
       assert.match(s.store.recentMessages(2).map((t) => t.text).join('\n') + said, says);
     }
 });

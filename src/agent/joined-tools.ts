@@ -1,27 +1,25 @@
-import type { ReminderVoice } from '../feel.js';
 import type { HandTool } from './hands-tools.js';
 
 /**
  * M12, step 4 (docs/feel/M12-tools.md): tools that belong together offered as one, with an `action`, as Anthropic's "Writing tools
- * for agents" advises. One group per build, each behind AGENT_JOINED_TOOLS until its golden chats did no worse than before.
+ * for agents" advises. One group per build, on by itself once its golden chats did no worse than before (reminder: 29 Dec 2026). AGENT_JOINED_TOOLS=0 is the way back.
  * Only what the brain is offered changes here: the checks of each action are those of the tool it replaces (src/hands/tools).
  */
 export const JOINED = ['reminder'] as const;
 export type Joined = (typeof JOINED)[number];
 
-/** AGENT_JOINED_TOOLS (and HANDS_JOINED, which the app writes for its tool server): names separated by commas. An unknown one switches nothing on. */
+/** AGENT_JOINED_TOOLS (and HANDS_JOINED, which the app writes for its tool server): names separated by commas, all of them when unset. An unknown one, as "0", joins nothing. */
 export function joinedFrom(raw: string | undefined): Joined[] {
-  const names = new Set((raw ?? '').split(',').map((s) => s.trim().toLowerCase()));
+  if (raw === undefined || raw.trim() === '') return [...JOINED];
+  const names = new Set(raw.split(',').map((s) => s.trim().toLowerCase()));
   return JOINED.filter((j) => names.has(j));
 }
 
 /** The two reminder tools as one. Its fields are those of set_reminder and cancel_reminder, so a word changed there changes here. */
-function reminder(set: HandTool, cancel: HandTool, voice: ReminderVoice | undefined, poke: boolean): HandTool {
+function reminder(set: HandTool, cancel: HandTool, poke: boolean): HandTool {
   const told =
-    voice === 'brain'
+    poke
         ? 'Nothing but your own words tells him, once and in a few words: for set and move the day and time the answer gives ("done, 10am"), for cancel that it is gone.'
-        : poke
-          ? 'For set and move the answer gives you the time it is stored for: tell him in a few words of your own that carry that time, the way a friend texts back "done, 10am". For cancel, say in a few words that it is gone.'
           : 'The app confirms each change with its own line under your reply. That line is the confirmation, so your words need not say it or repeat the details.';
   const fields = set.inputSchema.properties;
   return {
@@ -45,9 +43,9 @@ function reminder(set: HandTool, cancel: HandTool, voice: ReminderVoice | undefi
 }
 
 /** The tools as offered, with the joined groups in place of the tools they replace. */
-export function joinTools(tools: HandTool[], joined: readonly Joined[], voice: ReminderVoice | undefined, poke: boolean): HandTool[] {
+export function joinTools(tools: HandTool[], joined: readonly Joined[], poke: boolean): HandTool[] {
   if (!joined.includes('reminder')) return tools;
   const set = tools.find((t) => t.name === 'set_reminder')!;
   const cancel = tools.find((t) => t.name === 'cancel_reminder')!;
-  return tools.filter((t) => t !== cancel).map((t) => (t === set ? reminder(set, cancel, voice, poke) : t));
+  return tools.filter((t) => t !== cancel).map((t) => (t === set ? reminder(set, cancel, poke) : t));
 }

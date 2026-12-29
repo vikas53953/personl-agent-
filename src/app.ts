@@ -19,7 +19,7 @@ import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { DEFAULT_BRIEF } from './scheduler.js';
 import { langOf, listSays, setSays, storedSays } from './reminder-says.js';
-import { dayKey, formatWhen, localIso, saysTime, withoutOldTimes, shortWhen, tellsReminder } from './time.js';
+import { formatWhen, localIso } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type HeldSignIn, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
 import { eventsText, listEvents, type Day } from './google/calendar.js';
@@ -2466,7 +2466,7 @@ export class App implements JigriParts {
     /** What each search of this message found, by its words: the same search is not sent twice. */
     const searched = new Map<string, string>();
     // Its own lines and the reminders it set are also the job's, so /stop and a run beside it can see them.
-    const own: { lines: string[]; set: ReminderRequest[]; ids: number[]; gone: Date[] } = { lines: job.done, set: job.set, ids: [], gone: [] };
+    const own: { lines: string[]; set: ReminderRequest[]; ids: number[] } = { lines: job.done, set: job.set, ids: [] };
     t.ownDone = own.lines;
     const cards: ReminderRequest[] = [];
     /** S5-W3: a watcher asked for with outside text in view and no clear yes from his own words. It becomes a card. */
@@ -2587,7 +2587,6 @@ export class App implements JigriParts {
     };
     /** cancel_reminder's last step: the reminder goes, and what a new one in this message needs of it is kept. */
     const cancelledOne = (was: { id: number; text: string; dueAt: Date }): void => {
-      own.gone.push(was.dueAt);
       cancelled.push({ text: was.text, about: this.store.getKv(aboutKey(was.id)) });
       this.dropReminder(was.id);
       carryPhoto();
@@ -2661,20 +2660,13 @@ export class App implements JigriParts {
       if (done) {
         state.acted = true;
         // M12: one speaker. The answer holds the stored day and time and he sees the brain's words alone.
-        if (this.feel.poke && this.feel.reminderVoice && !fwd && own.set.length > 0) {
+        if (this.feel.poke && !fwd && own.set.length > 0) {
           const set = done.filter((l) => l.startsWith('Reminder set'));
           const beside = done.filter((l) => !set.includes(l) && !MEMORY_LINE.test(l));
           const also = beside.length > 0 ? ` The app shows him this under your reply, so do not repeat it: ${beside.join(' | ')}` : '';
-          if (kind === 'REMIND') return `Stored: ${own.set.map((r) => storedSays(r, this.tz)).join(' | ')}. He sees only what you write: tell him that, day and time once, in a few words.${also}`;
+          if (kind === 'REMIND') return `Stored: ${own.set.map((r) => storedSays(r, this.tz)).join(' | ')}. He sees only what you write: tell him that, day and time once, in a few words.${fresh && m.channel === 'telegram' ? ' The reminder will come as a reply to this photo or file, so he sees what it is about.' : ''}${also}`;
         }
         if (!state.outside && this.feel.poke && done.length > 0) {
-          // M11: the model is told which of the two will happen, so the time is said once: by its own words, or by the app's short line.
-          const r = own.set.length === 1 ? own.set[0]! : undefined;
-          const plainOne = r !== undefined && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(this.now(), this.tz);
-          if (kind === 'REMIND' && done.every((l) => l.startsWith('Reminder set')))
-            return plainOne
-              ? `Done: ${done.join(' | ')}. Tell him in a few words of your own that carry that time and nothing else about the day, the way a friend texts back ("done, 10am"). ${fresh && m.channel === 'telegram' ? 'The reminder will come as a reply to this photo or file, so he sees what it is about. ' : ''}Nothing more is needed.`
-              : `Done. The app shows him this under your reply: ${this.pokeTail('', own).join(' | ')}. So a word or two from you is enough ("done"): no time and no day from you, and nothing after it.`;
           // Goal page v10, C1: a memory change shows no line of the app's, so the reply's own words carry it when he asked for it.
           // Something was saved or forgotten and another part was turned down (often the same change written twice): the model
           // is told what was done, not a doubt it would pass on to him.
@@ -3269,9 +3261,9 @@ export class App implements JigriParts {
     const tailShown = tail.filter((l) => !LOOKED_UP.test(l));
     // 25 Dec (real run): a watcher was confirmed in three messages: "done", a remark, the app's line. His own few words go as one.
     if (tailShown.length > 0 && tailShown.every((l) => l.startsWith('Watching: '))) text = oneLine(text);
-    // M12, way "brain" (B4): reminders and nothing else asked, so what it says of them is one message.
+    // M12 (B4): reminders and nothing else asked, so what it says of them is one message.
     const onlyReminders = own.lines.length > 0 && own.lines.every((l) => l.startsWith('Reminder set') || l.startsWith('Cancelled: '));
-    if (this.feel.reminderVoice === 'brain' && state.beside === '' && onlyReminders && !state.lookedUp && state.delivered === 0 && !state.asked && cards.length + watchCards.length + errandCards.length === 0 && !state.write)
+    if (this.feel.poke && !fwd && state.beside === '' && onlyReminders && !state.lookedUp && state.delivered === 0 && !state.asked && cards.length + watchCards.length + errandCards.length === 0 && !state.write)
       text = oneMessage(text, own.lines.length - state.movedTo.size);
     if (state.webText !== undefined) {
       // A web answer: the app, not the model, decides which links are shown (src/links.ts).
@@ -3348,58 +3340,41 @@ export class App implements JigriParts {
 
   /**
    * M11: the app's own lines that are still shown under a reply when texting like Poke.
-   * A reminder's "Reminder set: ..." line is left out when it is the only reminder, for today, with no repeat and not
-   * urgent, and the reply's own words carry its clock time. Any other reminder is shown the short way
-   * ("tomorrow 9:00 am: pay rent"), with the time as the app stored it, so a wrong day or time is always seen.
+   * A reminder set or cancelled is told by the reply's own words alone (M12); only a reply with no words gets a line of the app's.
    * `said`: his own words of this message.
    * Notes kept or dropped ("Saved: ...", "Forgot: ...") are left out when the reply has words, but for one that holds a secret.
    * "Stopped: ..." is left out when the reply's own words say so and one piece of work was stopped.
    * Every other line ("not saved") is shown as it is.
    */
-  private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[]; gone?: Date[] }, said = ''): string[] {
+  private pokeTail(text: string, own: { lines: string[]; set: ReminderRequest[] }, said = ''): string[] {
     const now = this.now();
     const byLine = new Map(own.set.map((r) => [confirmation(r, this.tz), r] as const));
-    const alone = own.set.length === 1;
     const out: string[] = [];
     for (const line of own.lines.filter(Boolean)) {
       const r = byLine.get(line);
       if (LOOKED_UP.test(line)) continue;
-      // M12, way "brain": its words are the only teller and are not read. With none at all the app says it, so nothing is silent.
-      if (this.feel.reminderVoice === 'brain' && (r || line.startsWith('Cancelled: '))) {
-        if (text.trim() !== '') continue;
-        out.push(r ? setSays(r, now, this.tz, langOf(said)) : line);
+      // M12: the brain's words are the only teller of a reminder set or cancelled, and they are not read. With none at all the app
+      // says it, so nothing is silent. The chat the model reads keeps the app's full lines.
+      if (r || line.startsWith('Cancelled: ')) {
+        if (text.trim() === '') out.push(r ? setSays(r, now, this.tz, langOf(said)) : line);
         continue;
       }
-      if (!r) {
-        // Goal page v10, C1 (18 Dec 2026): no "Saved:" or "Forgot:" line. His memory changes silently and the reply's own
-        // words say so when he asked for it. Still shown: a line about a secret (never kept unseen), and any line when the
-        // reply has no words at all, so he is never left with nothing.
-        if (MEMORY_LINE.test(line) && text.trim() !== '' && !holdsSecret(line)) continue;
-        // 18 Dec (page v10, C1 and G8): a reminder cancelled on his ask is told in the reply's own few words, not by a form line under it.
-        // The chat the model reads keeps the line. With no words in the reply the line is shown, so a cancel is never silent.
-        if (line.startsWith('Cancelled: ') && text.trim() !== '') continue;
-        // The tool's answer told the model that part of a memory change did not go through; its own words say so. No form line (C1).
-        if (line === TEXT.memoryRejected && text.trim() !== '') continue;
-        // 26 Dec (feature 10, one short line): one piece of work he had stopped is told once. The app's line is left out only when the
-        // reply's own words plainly say it stopped; "ok" alone, an emoji, no words, or more than one piece of work keeps it.
-        if (line.startsWith('Stopped: ') && saysStopped(text) && own.lines.filter((l) => l.startsWith('Stopped: ')).length === 1) continue;
-        // 28 Dec (golden chat 215): the same for a watcher he had stopped, "gone" and "Stopped watching: ..." under it.
-        if (line.startsWith('Stopped watching: ') && saysWatchOff(text) && own.lines.filter((l) => l.startsWith('Stopped watching: ')).length === 1) continue;
-        if (line.startsWith(ALREADY_SENT) && text.trim() !== '') continue;
-        // 25 Dec (real run, C1): a brief time he asked for is confirmed once. When the reply's own words carry the new time,
-        // the app's "Morning brief: 07:20." under it is a second confirm and is left out. A reply without the time keeps it.
-        if (saysBriefTime(text, line)) continue;
-        out.push(line);
-        continue;
-      }
-      const plain = alone && r.repeat === 'none' && !r.urgent && dayKey(r.at, this.tz) === dayKey(now, this.tz);
-      // The time a moved reminder had before is no second time.
-      const told = withoutOldTimes(text, r.at, own.gone ?? [], this.tz);
-      if (!r.urgent && tellsReminder(told, r, this.tz, now, own.set.filter((x) => x !== r), said)) continue;
-      const rest = line.slice(line.indexOf(formatWhen(r.at, this.tz)) + formatWhen(r.at, this.tz).length);
-      // The reply named a day beside the right time ("9am this morning, thursday"): the app's line says the day too, so it reads as an answer and not a stray time.
-      const when = plain && saysTime(told, r.at, this.tz, now) ? `today, ${shortWhen(r.at, now, this.tz)}` : shortWhen(r.at, now, this.tz);
-      out.push(plain && text.trim() !== '' ? when : `${shortWhen(r.at, now, this.tz)}${rest}`);
+      // Goal page v10, C1 (18 Dec 2026): no "Saved:" or "Forgot:" line. His memory changes silently and the reply's own
+      // words say so when he asked for it. Still shown: a line about a secret (never kept unseen), and any line when the
+      // reply has no words at all, so he is never left with nothing.
+      if (MEMORY_LINE.test(line) && text.trim() !== '' && !holdsSecret(line)) continue;
+      // The tool's answer told the model that part of a memory change did not go through; its own words say so. No form line (C1).
+      if (line === TEXT.memoryRejected && text.trim() !== '') continue;
+      // 26 Dec (feature 10, one short line): one piece of work he had stopped is told once. The app's line is left out only when the
+      // reply's own words plainly say it stopped; "ok" alone, an emoji, no words, or more than one piece of work keeps it.
+      if (line.startsWith('Stopped: ') && saysStopped(text) && own.lines.filter((l) => l.startsWith('Stopped: ')).length === 1) continue;
+      // 28 Dec (golden chat 215): the same for a watcher he had stopped, "gone" and "Stopped watching: ..." under it.
+      if (line.startsWith('Stopped watching: ') && saysWatchOff(text) && own.lines.filter((l) => l.startsWith('Stopped watching: ')).length === 1) continue;
+      if (line.startsWith(ALREADY_SENT) && text.trim() !== '') continue;
+      // 25 Dec (real run, C1): a brief time he asked for is confirmed once. When the reply's own words carry the new time,
+      // the app's "Morning brief: 07:20." under it is a second confirm and is left out. A reply without the time keeps it.
+      if (saysBriefTime(text, line)) continue;
+      out.push(line);
     }
     return out;
   }
