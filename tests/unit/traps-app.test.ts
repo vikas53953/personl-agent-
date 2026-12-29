@@ -4,7 +4,8 @@ import { App, priceLine, saysBriefTime } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { Scheduler } from '../../src/scheduler.js';
 import { Friend } from '../../src/followups.js';
-import { Dashboard } from '../../src/dashboard.js';
+import { Dashboard, DRAW_MS } from '../../src/dashboard.js';
+import { FIRST_MS } from '../../src/picture.js';
 import { FEEL_ON, type Feel } from '../../src/feel.js';
 import { Traps, type PriceFeed, type Quote } from '../../src/traps.js';
 import { TrapWatch } from '../../src/trap-watch.js';
@@ -495,6 +496,10 @@ test('A15 a brief picture that fails is drawn once more; when both fail he gets 
     const log = s.store.auditRows().map((a) => a.detail).join('\n');
     assert.match(log, /picture not drawn \(drawing the picture took too long after \d+ ms\), tried once more/);
   }
+});
+
+test('A15b a first try of the brief picture that takes its whole time leaves the second its whole time too', () => {
+  assert.ok(DRAW_MS >= 2 * FIRST_MS, `two tries of ${FIRST_MS} ms do not fit in ${DRAW_MS} ms`);
 });
 
 test('A-early (26 Dec, speed): the price check is made once, at the start of a message that sounds like an alert, and without his notes', async () => {

@@ -4,6 +4,7 @@ import { FileFeed, FreeFeed, shownSymbol } from './price-feed.js';
 import { TrapWatch } from './trap-watch.js';
 import { Dashboard } from './dashboard.js';
 import { allGone, leave } from './agent/off-thread.js';
+import { sdkOn } from './agent/claude-options.js';
 import { procNotes, spareCounts, stopWarming } from './agent/claude-proc.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,7 +17,8 @@ import { ApartStops } from './aside-db.js';
 import { watchHolds } from './hold-watch.js';
 import { App, TEXT } from './app.js';
 import { formatTime } from './time.js';
-import { ALIVE_ON, FEEL_ON, POKE_ON, reminderVoice, type Feel } from './feel.js';
+import { joinedFrom } from './agent/joined-tools.js';
+import { ALIVE_ON, FEEL_ON, POKE_ON, plainList, type Feel } from './feel.js';
 import { ClaudeBrain } from './agent/brain.js';
 import { ClaudeCodeBrain } from './agent/claude-code-brain.js';
 import { ClaudeCodeReader } from './agent/reader.js';
@@ -174,11 +176,10 @@ async function main(): Promise<void> {
   // M11: texting like Poke. AGENT_POKE=0 goes back to the look before it.
   // 18 Dec (page v10): no eyes on every message, the brain's own reaction tapped as it starts to write. AGENT_ALIVE=0 goes back to M11 as it was.
   const look = process.env.AGENT_POKE?.trim() === '0' ? FEEL_ON : process.env.AGENT_ALIVE?.trim() === '0' ? POKE_ON : ALIVE_ON;
-  // M12: who tells him about a reminder (AGENT_REMINDER_VOICE=app or brain), and the list without a model call (AGENT_PLAIN_LIST=1).
-  // Both off until their real tests have picked one (docs/feel/M12-one-speaker.md).
-  const teller = look.poke ? reminderVoice(process.env.AGENT_REMINDER_VOICE) : undefined;
-  const feel: Feel = { ...look, ...(teller ? { reminderVoice: teller } : {}), ...(process.env.AGENT_PLAIN_LIST?.trim() === '1' ? { plainList: true } : {}) };
-  if (hands) hands.reminderVoice = teller;
+  // M12: the bare list without a model call (AGENT_PLAIN_LIST=0 gives it back to the brain). docs/feel/M12-one-speaker.md.
+  const feel: Feel = { ...look, ...(plainList(process.env.AGENT_PLAIN_LIST) ? { plainList: true } : {}) };
+  // M12, step 4: groups of tools joined into one. AGENT_JOINED_TOOLS=0 offers them apart again, as before.
+  if (hands) hands.joined = joinedFrom(process.env.AGENT_JOINED_TOOLS);
   if (hands) hands.poke = feel.poke === true;
   if (hands) hands.lead = feel.lead === true;
   if (hands) hands.without = leftOut(extras);
@@ -204,6 +205,7 @@ async function main(): Promise<void> {
   if (hands) hands.timing = (line) => store.audit('job', `hands process: ${line}`);
   folderNotes.note = (line) => store.audit('job', line);
   procNotes.note = (line) => store.audit('job', `process: ${line}`);
+  store.audit('job', `start: Claude runs through ${sdkOn() ? "Anthropic's Agent SDK" : 'claude -p'}`);
   // A bot that cannot move (its own work, or the PC holding it) shows him nothing and reads no answer. Said in the log, numbers only.
   let working = (): number => 0;
   watchHolds((line) => store.audit('job', line), undefined, () => working());

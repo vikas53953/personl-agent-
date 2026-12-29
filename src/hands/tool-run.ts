@@ -13,10 +13,9 @@ import type { GoogleAuth } from '../google/oauth.js';
 import type { LoginDesk } from '../logins.js';
 import type { Printer } from '../pdf.js';
 import type { Renderer } from '../picture.js';
-import type { ReminderNews } from '../reminder-says.js';
 import type { ReminderRequest } from '../reminders.js';
 import type { StatusLine } from '../status-line.js';
-import type { Fact, Store, Watcher } from '../store.js';
+import type { Fact, Repeat, Store, Watcher } from '../store.js';
 import type { PriceFeed, Traps } from '../traps.js';
 import type { Attachment, BrainReply, Channel, ChannelAdapter, ChatTurn, InboundMessage, WebReader } from '../types.js';
 import type { WatchRequest, Watchers } from '../watchers.js';
@@ -123,8 +122,6 @@ export interface ToolRun {
   readonly watchAsked: Set<string>;
   /** S6-E2: an errand asked for with outside text in view and no clear yes from his own words. It becomes a card. */
   readonly errandCards: ErrandRequest[];
-  /** M12, way "app": what changed in his reminders and is still to be told by the app. Never beside a forwarded message. */
-  readonly news: ReminderNews | undefined;
   /** The facts as the model was shown them: a number it gives means that list, whatever was dropped since. */
   readonly shownFacts: Fact[];
   /** The diary look-up reads what he wrote before this message. */
@@ -156,12 +153,10 @@ export interface ToolRun {
   readonly shownErrand: { e: Errand; channel: Channel; to: string; outside: boolean; done: Promise<void>; status: StatusLine | undefined; } | undefined;
   /** Law 4: a forwarded message, or a photo or file with no words typed with it, holds no words of his own to go by. */
   readonly checkable: boolean;
-  /** M12, way "app": he is told now, or at the end of the run (`last`) when more is still to come. False: not told yet. */
-  readonly tellNews: (last?: boolean) => Promise<boolean>;
-  /** What the brain is told after such a change. */
-  readonly afterNews: (what: string) => string;
-  /** One reminder, memory change or follow-up, as the line the app's own checks already read. */
-  readonly act: (kind: "REMIND" | "REMEMBER" | "FORGET", json: object) => Promise<string>;
+  /** One reminder, memory change or follow-up, as the line the app's own checks already read. `noCard`: refused, not put on a card, when his own words do not ask for it. */
+  readonly act: (kind: "REMIND" | "REMEMBER" | "FORGET", json: object, noCard?: boolean) => Promise<string>;
+  /** A reminder of this run goes on repeating as the one it stands for: in the store, and in every line that tells of it. */
+  readonly keepRepeat: (id: number, repeat: Repeat) => Promise<void>;
   /**
    * As many lookups as the answer needs (his choice, 15 Dec). A web search also works beside a photo or file he sent himself;
    * never with a forwarded message in view, and his mail and calendar are not read beside a photo or file.

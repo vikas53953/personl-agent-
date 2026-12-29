@@ -34,6 +34,10 @@ export class RunState {
   acted = false;
   /** A reminder or memory tool has been called, so the own-words check is in use. Such a run is never started again. */
   wanted = false;
+  /** The reminders that a move of this run ended in: one new reminder stands for one old one only. */
+  readonly movedTo = new Set<number>();
+  /** M12, way "brain": what else his message asks beside its reminders, as the brain wrote it with its calls. '' is nothing, undefined is not said. */
+  beside: string | undefined;
   /** How many times the run was started for this message. */
   tries = 0;
   /** Which of those starts put the reaction. */

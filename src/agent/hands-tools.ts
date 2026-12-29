@@ -6,8 +6,8 @@
  * the descriptions only tell the model what each one is for.
  */
 
-import type { ReminderVoice } from '../feel.js';
 import type { Extra } from '../extras.js';
+import { joinTools, type Joined } from './joined-tools.js';
 
 export interface HandTool {
   name: string;
@@ -78,7 +78,7 @@ export function skillTools(): HandTool[] {
  * `apps`: his connected apps ('only': without the tools of the old Google link). `skills`: what he taught it once.
  * The second value is `poke` itself, or the settings as one object.
  */
-export function handTools(reactions: readonly string[], how: boolean | { poke?: boolean; lead?: boolean; reminderVoice?: ReminderVoice | undefined; jigri?: boolean; without?: readonly Extra[]; apps?: boolean | 'only'; skills?: boolean } = false, leadToo = false): HandTool[] {
+export function handTools(reactions: readonly string[], how: boolean | { poke?: boolean; lead?: boolean; joined?: readonly Joined[]; jigri?: boolean; without?: readonly Extra[]; apps?: boolean | 'only'; skills?: boolean } = false, leadToo = false): HandTool[] {
   const o = typeof how === 'object' ? how : { poke: how, lead: leadToo };
   const poke = o.poke === true;
   const lead = o.lead === true;
@@ -86,16 +86,9 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
   const off = new Set<Extra>('without' in o ? (o.without ?? []) : []);
   const apps: boolean | 'only' = typeof how === 'object' ? (how.apps ?? false) : false;
   const skills = typeof how === 'object' && how.skills === true;
-  const voice = poke && typeof how === 'object' ? how.reminderVoice : undefined;
-  /** M12, way "app": what the app needs from the brain to tell him itself. */
-  const forTheApp: Record<string, unknown> =
-    voice === 'app'
-      ? {
-          lang: { type: 'string', enum: ['english', 'hinglish', 'punjabi'], description: 'The language of his message ("hinglish" for Hindi too). The app tells him in it.' },
-          rest: str('What else his message asks or says that needs words from you, beside its reminders, in a few words. Empty when there is nothing else.'),
-        }
-      : {};
-  const alsoNeeds = voice === 'app' ? ['lang', 'rest'] : [];
+  /** M12: with it the app sends what the brain says of his reminders as one message when nothing else was asked. */
+  const rest: Record<string, unknown> =
+    poke ? { rest: str('What else his message asks or says that needs words from you, beside its reminders, in a few words. Empty when there is nothing else.') } : {};
   const all: HandTool[] = [
     {
       name: 'react',
@@ -178,12 +171,8 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     },
     {
       name: 'set_reminder',
-      description: voice === 'app'
-        ? 'Set a reminder he asked for. The app itself tells him it is set, with its day and time, in one line in his language. So never say it yourself.'
-        : voice === 'brain'
+      description: poke
         ? 'Set a reminder he asked for. The answer gives the day and time it is stored for. Nothing but your own words tells him, so say that day and time once, in a few words, the way a friend texts back "done, 10am".'
-        : poke
-        ? 'Set a reminder he asked for. The answer gives you the time it is stored for. Tell him in a few words of your own that carry that time, the way a friend texts back "done, 10am".'
         : 'Set a reminder he asked for. The app confirms it to him with its own "Reminder set" line under your reply. That line is the confirmation, so your words need not say it is set or repeat the details.',
       inputSchema: {
         type: 'object',
@@ -193,9 +182,9 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
           text: str('What to remind him of, in his words.'),
           repeat: { type: 'string', enum: ['none', 'daily', 'weekdays', 'weekly'], description: 'Default none.' },
           urgent: { type: 'boolean', description: 'True only when he said it must not be missed.' },
-          ...forTheApp,
+          ...rest,
         },
-        required: ['at', 'text', ...alsoNeeds],
+        required: ['at', 'text', ...Object.keys(rest)],
       },
     },
     {
@@ -227,13 +216,11 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     {
       name: 'cancel_reminder',
       description: `Cancel one of his pending reminders when he asks, by its number in the list in <context>. ${
-        voice === 'app'
-          ? 'To move one, cancel it and set the new one. The app itself tells him, in one line in his language. So never say it yourself.'
-          : voice === 'brain'
+        poke
             ? 'To move one, cancel it and set the new one. Nothing but your own words tells him, in a few words.'
             : 'The app shows its own "Cancelled" line under your reply.'
       }`,
-      inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'Number of the reminder in the list in <context>.' }, ...forTheApp }, required: ['n', ...alsoNeeds] },
+      inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'Number of the reminder in the list in <context>.' }, ...rest }, required: ['n', ...Object.keys(rest)] },
     },
     {
       name: 'set_brief',
@@ -349,7 +336,8 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
       const schema = JSON.parse(JSON.stringify(t.inputSchema).replace('The answers, the likeliest first, each', 'The answers, each')) as HandTool['inputSchema'];
       return { ...t, description, inputSchema: schema };
     });
-  return [...kept, ...(apps ? appTools() : []), ...(skills ? skillTools() : [])];
+  const offered = [...kept, ...(apps ? appTools() : []), ...(skills ? skillTools() : [])];
+  return typeof how === 'object' && how.joined?.length ? joinTools(offered, how.joined, poke) : offered;
 }
 
 /** The names as Claude Code shows them to the model. */
