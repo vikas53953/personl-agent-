@@ -309,7 +309,7 @@ function saidHalf(said: string, at: Date, tz: string): boolean {
   return plain.length > 0 || (same.length > 0 && PART_AT_TIME.test(said) && !UNSETTLED.test(said) && PARTS.every(([word, fits]) => !word.test(said) || fits(w.h)));
 }
 /** A time without am or pm: "11:55", and "at 9" when nothing after it makes the number a count of something. */
-const BARE_TIME = /(?<![\d:.,/$\u20B9-])(?:([1-9]|1[0-2]):(\d{2})|(?<=\bat )([1-9]|1[0-2])(?=\s*(?:$|[,.;!?)\n]|(?:and|aur|for|on|to|today|tonight|tomorrow|every|starting|from|then)\b)))(?![\d:]|[.,]\d|\s*(?:am|pm|a\.m|p\.m)\b)/gim;
+const BARE_TIME = /(?<![\d:.,/$\u20B9-])(?:([1-9]|1[0-2]):(\d{2})|(?<=\bat )([1-9]|1[0-2])(?=\s*(?:$|[,.;!?)\n]|(?:and|aur|for|on|to|today|tonight|tomorrow|every|starting|from|then|in the)\b)))(?![\d:]|[.,]\d|\s*(?:am|pm|a\.m|p\.m)\b)/gim;
 
 /** "from 10 pm to 11:55 pm", "11:55 pm instead of 10": the time it was before is not a second time. */
 const OLD_TIME = /\b(?:from|instead of)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?(?=\s|$|[,.)])/gi;
@@ -363,6 +363,8 @@ export function tellsReminder(text: string, r: TellWhat, tz: string, now: Date, 
 
   const sentences = filled(text.replace(OLD_TIME, ' ')).split(/\n|(?<=[.!?])\s+/).filter((p) => p.trim() !== '');
   // "tea at 5:45 pm and dinner at 9 pm": a sentence with more than one time is read clause by clause.
-  const parts = sentences.flatMap((p) => (clockTimes(p).length > 1 ? p.split(/[,;]\s+|\s+(?:and|aur|then|phir|&|\+)\s+/i).filter((c) => c.trim() !== '') : [p]));
+  // A time without am or pm counts too: "tea at 10:11, dinner at 9 tonight" (a test chat, 29 Dec: "tonight" was held against the tea).
+  const timesIn = (p: string): number => clockTimes(p).length + [...p.matchAll(BARE_TIME)].filter((m) => m[3] !== undefined).length;
+  const parts = sentences.flatMap((p) => (timesIn(p) > 1 ? p.split(/[,;]\s+|\s+(?:and|aur|then|phir|&|\+)\s+/i).filter((c) => c.trim() !== '') : [p]));
   return parts.some((p, i) => tells(p) && !parts.some((o, j) => j !== i && saysOtherwise(o)));
 }
