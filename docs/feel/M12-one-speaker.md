@@ -15,7 +15,7 @@ Whatever Jigri tells about a reminder (set, moved, cancelled, listed) is right, 
 - `app`: the app writes one ready line the moment the change is stored, before a slow answer. The brain is told so, and answers only the rest of his message.
 - `brain`: the brain alone tells him. The tool's answer holds the stored day and time. The app never reads its sentence; it writes a line only when the brain sent no words at all.
 
-`AGENT_PLAIN_LIST=1`: a bare "show my reminders" is answered with the list, with no model call. Works with either way.
+A bare "show my reminders" is answered with the list, with no model call. Works with either way, and on by itself since 29 Dec (right in every real ask of 28 and 29 Dec); `AGENT_PLAIN_LIST=0` gives it back to the brain.
 
 One run per chat per way first. What decides (the checker, 26 Dec):
 - a. A way is out for: a wrong time or day, a time told twice, a change not told (in `brain`: a time left out), the wrong language or script, or a lost answer.

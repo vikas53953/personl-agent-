@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { App } from '../../src/app.js';
 import { Store } from '../../src/store.js';
-import { ALIVE_ON, type Feel } from '../../src/feel.js';
+import { ALIVE_ON, plainList, type Feel } from '../../src/feel.js';
 import { agentPrompt } from '../../src/agent/agent-prompt.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { asksForListInScript, asksForReminderList } from '../../src/reminders.js';
@@ -240,6 +240,11 @@ test('the bare ask for the list is answered with no model call; anything more go
   assert.equal(s.runs(), 1);
   const off = await setup({});
   assert.deepEqual(await off.ask('show my reminders', undefined, async () => 'none, all clear'), ['none, all clear'], 'switched off: the brain, as before');
+});
+
+test('the plain list is on by itself, and 0 is its way back', () => {
+  for (const raw of [undefined, '', '1']) assert.equal(plainList(raw), true);
+  for (const raw of ['0', ' 0 ']) assert.equal(plainList(raw), false);
 });
 
 test('the list is asked for in his own script too, and only as the whole message', () => {
