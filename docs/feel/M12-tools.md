@@ -67,4 +67,6 @@ that does worse on any chat goes back.
 - Unit tests first: the offered list with the group on and off; set, cancel and a wrong action end as with the two tools (same store, same answer);
   a forward, a photo without words and a level that is not in his words arm nothing.
 - Golden chats, off and on, each once: 50 (set in Hinglish, then the break), 51 (never fires, dropped in words), 52 (right after a web answer),
-  53 (already past the level), 56 (two in one message), 215 (beside a reminder and a watcher).
+  53 (already past the level), 56 (two in one message), 215 (beside a reminder and a watcher),
+  256 (three alerts: one dropped, one changed, then all; the checker's, 29 Dec: does the number it passes mean the one he means?).
+- A bar of 256 that fails with the group off as well is no fault of the tool and goes on the later list; on may not be worse than off.
