@@ -74,3 +74,31 @@ test('X-6: the one-day trial of watchers: a day from the first start, a restart 
   assert.equal(watchTrial(store, at(25), undefined), undefined);
   assert.equal(watchTrial(store, at(400), undefined), undefined, 'and it never comes back by itself');
 });
+
+test('X-7: the second day of watchers starts only with his yes in the settings, runs 24 hours once, and leaves the record of the first alone', () => {
+  const first = '2026-12-28T13:11:35.000Z';
+  const kv = new Map<string, string>([['watch_trial_from', first]]);
+  const store = { getKv: (k: string) => kv.get(k), setKv: (k: string, v: string) => void kv.set(k, v) };
+  const at = (h: number) => new Date(Date.UTC(2026, 11, 30, 5) + h * 3_600_000);
+  assert.equal(watchTrial(store, at(-1), undefined), undefined, 'without his yes the first day stays over and no second one begins');
+  assert.equal(kv.size, 1);
+  assert.deepEqual(watchTrial(store, at(0), '2'), at(24));
+  assert.deepEqual(watchTrial(store, at(23), '2'), at(24), 'a restart in the day keeps its end');
+  assert.deepEqual(watchTrial(store, at(23), undefined), at(24), 'and so does a build that comes without the setting');
+  assert.equal(watchTrial(store, at(23), '0'), undefined);
+  assert.equal(watchTrial(store, at(24), '2'), undefined);
+  assert.equal(watchTrial(store, at(400), '2'), undefined, 'and there is no third day by itself');
+  assert.equal(kv.get('watch_trial_from'), first);
+});
+
+test('X-8: a watcher and the news of his briefs are told apart where both are offered; with watchers off nothing speaks of them', () => {
+  const news = (without: readonly (typeof EXTRAS)[number][]) => handTools(['👍'], { without }).find((t) => t.name === 'set_news')!.description;
+  const on = EXTRAS.filter((e) => e !== 'watch');
+  assert.match(news(on), /never texts him when something comes out.*that is watch\.$/);
+  assert.match(news(EXTRAS), /His briefs carry news on these\.$/);
+  assert.match(handTools(['👍'], { without: on }).find((t) => t.name === 'watch')!.description, /a new story on a subject.*one message and not one for every story/);
+  for (const [poke, lead] of [[false, false], [true, false], [false, true], [true, true]] as const) {
+    assert.match(agentPrompt(poke, lead, 'd', on), /a new story on a subject included: watch, .*\n- You text him first only for his traps, watchers and reminders\./);
+    assert.match(agentPrompt(poke, lead, 'd', EXTRAS), /the moment it happens\. News for his briefs: set_news\.\n- You text him first only for his traps and reminders\./);
+  }
+});
