@@ -23,6 +23,13 @@ export const PICTURE_DEFAULT = { width: 1080, height: 1350 } as const;
 /** The longest page that is drawn or printed, in characters. */
 export const HTML_MAX = 400_000;
 const RENDER_MS = 45_000;
+/**
+ * 28 Dec 2026: on the owner's PC a drawing took 7 s in the middle, 20 to 43 s when the PC was busy, and 4 of 23 test drawings were ended
+ * at 45 s with no picture, while the next start needed 8 to 19 s for the same page. So a start that has given nothing after RACE_AFTER_MS
+ * gets a second one beside it (in the other browser of the PC when it has two), the first picture wins, and the one he waits for has FIRST_MS.
+ */
+export const RACE_AFTER_MS = 20_000;
+export const FIRST_MS = 90_000;
 /** How long the picture file is waited for after the started browser process has ended. */
 export const AFTER_EXIT_MS = 30_000;
 
@@ -36,8 +43,19 @@ export class NoBrowser extends Error {
 export function findBrowser(env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = existsSync): string | undefined {
   const named = env.AGENT_BROWSER?.trim();
   if (named) return exists(named) ? named : undefined;
+  return browsersFor(env, exists).find(exists);
+}
+
+/** Another browser of this PC than `first`, of another make, for a drawing that hangs in the first. None when AGENT_BROWSER names the one to use. */
+export function otherBrowser(first: string | undefined, env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = existsSync): string | undefined {
+  if (!first || env.AGENT_BROWSER?.trim()) return undefined;
+  const make = (p: string) => p.split(/[\\/]/).pop();
+  return browsersFor(env, exists).find((p) => make(p) !== make(first) && exists(p));
+}
+
+function browsersFor(env: NodeJS.ProcessEnv, exists: (p: string) => boolean): string[] {
   const pf = [env['ProgramFiles(x86)'], env.ProgramFiles, env.LOCALAPPDATA].filter((p): p is string => !!p);
-  const candidates = [
+  return [
     ...pf.map((p) => join(p, 'Microsoft', 'Edge', 'Application', 'msedge.exe')),
     ...pf.map((p) => join(p, 'Google', 'Chrome', 'Application', 'chrome.exe')),
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -48,7 +66,6 @@ export function findBrowser(env: NodeJS.ProcessEnv = process.env, exists: (p: st
     '/usr/bin/microsoft-edge',
     ...playwrightChromium(exists),
   ];
-  return candidates.find(exists);
 }
 
 /** A Chromium that Playwright downloaded, when there is one (the build and test machines). */
@@ -334,8 +351,10 @@ function finder(text: string, pattern: () => RegExp): (from: number) => { start:
 /**
  * `warm`: a browser kept running (src/warm-browser.ts). Each drawing is then a picture taken by it, in well under a
  * second, in place of a browser started for that one drawing. A drawing it cannot make is made the old way.
+ *
+ * `race`: the other browser to start beside a drawing that hangs, and after how long (RACE_AFTER_MS).
  */
-export function browserRenderer(bin: string | undefined = findBrowser(), warm?: WarmBrowser, note?: (line: string) => void): Renderer {
+export function browserRenderer(bin: string | undefined = findBrowser(), warm?: WarmBrowser, note?: (line: string) => void, race: { other?: string; afterMs?: number } = {}): Renderer {
   return async (html, width, height, signal) => {
     if (!bin) throw new NoBrowser();
     if (html.length > HTML_MAX) throw new Error('the page is too long to draw');
@@ -344,13 +363,14 @@ export function browserRenderer(bin: string | undefined = findBrowser(), warm?: 
     const keep = process.env.AGENT_KEEP_PAGES?.trim();
     if (keep) await writeFile(join(keep, `page-${Date.now()}-${size.width}x${size.height}.html`), html).catch(() => undefined);
     const kind = pageKind(html);
-    const at = (s: { width: number; height: number }) => drawBest((motion) => drawOnce(bin, wrapHtml(html, s, motion), s, signal, warm, note), kind);
-    if (size.height >= PICTURE_MAX.height) return await at(size);
+    const second = { bin: race.other ?? bin, afterMs: race.afterMs ?? RACE_AFTER_MS };
+    const at = (s: { width: number; height: number }, limitMs = RENDER_MS) => drawBest((motion) => drawOnce(bin, wrapHtml(html, s, motion), s, second, limitMs, signal, warm, note), kind);
+    if (size.height >= PICTURE_MAX.height) return await at(size, FIRST_MS);
     // The brain guesses the height of its page. A page longer than the guess was cut off at the bottom:
     // it is drawn once more on a taller sheet to see where it really ends, and then at that height.
     const tall = { width: size.width, height: Math.min(PICTURE_MAX.height, Math.max(size.height * 2, size.height + 1200)) };
     // Taken again while the browser had not drawn the frame yet: an empty tall sheet would pass a cut-off page as fitting.
-    const drawTall = () => drawPainted(() => drawOnce(bin, wrapHtml(html, tall, 'end'), tall, signal, warm), PAINT_TRIES);
+    const drawTall = () => drawPainted(() => drawOnce(bin, wrapHtml(html, tall, 'end'), tall, second, RENDER_MS, signal, warm), PAINT_TRIES);
     // 25 Dec 2026: both sheets are drawn side by side (two browsers may draw at once, DRAWING_MAX). On his PC one start
     // of the browser took 2 to 18 s, and the two one after the other were the largest part of a picture's wait.
     // Only with AGENT_DRAW_TOGETHER=1, until a run on his PC shows it is no worse: without it, one after the other as before.
@@ -358,7 +378,7 @@ export function browserRenderer(bin: string | undefined = findBrowser(), warm?: 
     const ahead = together ? drawTall().then((r) => ({ r }), (e: unknown) => ({ e })) : undefined;
     let first: Uint8Array;
     try {
-      first = await at(size);
+      first = await at(size, FIRST_MS);
     } catch (e) {
       await ahead; // never left running behind a failed picture
       throw e;
@@ -471,8 +491,14 @@ async function drawTurn(signal: AbortSignal | undefined): Promise<() => void> {
   };
 }
 
-/** One start of the browser: the wrapped page in, the PNG out. */
-async function drawOnce(bin: string, page: string, size: { width: number; height: number }, signal?: AbortSignal, warm?: WarmBrowser, note?: (line: string) => void): Promise<Uint8Array> {
+/** The browser started beside a drawing that has given nothing for `afterMs`. */
+interface Second {
+  bin: string;
+  afterMs: number;
+}
+
+/** One drawing: the wrapped page in, the PNG out. */
+async function drawOnce(bin: string, page: string, size: { width: number; height: number }, second: Second, limitMs: number, signal?: AbortSignal, warm?: WarmBrowser, note?: (line: string) => void): Promise<Uint8Array> {
   const done = await drawTurn(signal);
   /** Set when the caller goes on before the browser is gone: its place in the line is given up only then. */
   let still: Promise<void> | undefined;
@@ -490,7 +516,8 @@ async function drawOnce(bin: string, page: string, size: { width: number; height
       }
     }
     const began = Date.now();
-    const png = await drawNow(bin, page, size, (gone) => (still = gone), signal);
+    const later = (gone: Promise<void>) => (still = still ? Promise.all([still, gone]).then(() => undefined) : gone);
+    const png = await drawRaced(bin, page, size, second, limitMs, later, signal, note);
     note?.(`drawing by a browser started for it in ${Date.now() - began} ms`);
     return png;
   } finally {
@@ -512,7 +539,59 @@ async function drawWarm(warm: WarmBrowser, page: string, size: { width: number; 
   }
 }
 
-async function drawNow(bin: string, page: string, size: { width: number; height: number }, later: (gone: Promise<void>) => void, signal?: AbortSignal): Promise<Uint8Array> {
+/**
+ * One start of the browser, and a second one beside it when the first has given nothing after a while. The first picture wins and the
+ * other start is ended. A first start that fails at once is told as before; one that fails while the second runs leaves the word to it.
+ */
+async function drawRaced(
+  bin: string,
+  page: string,
+  size: { width: number; height: number },
+  second: Second,
+  limitMs: number,
+  later: (gone: Promise<void>) => void,
+  signal?: AbortSignal,
+  note?: (line: string) => void,
+): Promise<Uint8Array> {
+  const began = Date.now();
+  const ctls: AbortController[] = [];
+  const stopAll = () => ctls.forEach((c) => c.abort());
+  signal?.addEventListener('abort', stopAll, { once: true });
+  const start = (which: string, program: string, ms: number): Promise<Uint8Array> => {
+    const ctl = new AbortController();
+    ctls.push(ctl);
+    if (signal?.aborted) ctl.abort();
+    return drawNow(program, page, size, ms, later, ctl.signal).catch((e: unknown) => {
+      if (!ctl.signal.aborted) note?.(`the ${which} start of the browser gave no picture after ${Date.now() - began} ms (${e instanceof Error && OWN_WORDS.test(e.message) ? e.message : 'no reason given'})`);
+      throw e;
+    });
+  };
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const first = start('first', bin, limitMs);
+    const slow = new Promise<undefined>((go) => (timer = setTimeout(() => go(undefined), Math.min(second.afterMs, limitMs))));
+    const png = await Promise.race([first, slow]);
+    if (png) return png;
+    const left = limitMs - (Date.now() - began);
+    if (left <= 0) return await first;
+    note?.(`no picture after ${Date.now() - began} ms: a second start of the browser runs beside the first${second.bin === bin ? '' : ', in the other browser'}`);
+    try {
+      return await Promise.any([first, start('second', second.bin, left)]);
+    } catch (e) {
+      if (signal?.aborted) throw new Error('stopped');
+      throw e instanceof AggregateError ? e.errors[0] : e;
+    }
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stopAll);
+    stopAll(); // the start that did not win
+  }
+}
+
+/** The app's own words for a drawing that failed: nothing else of an error goes into the log. */
+const OWN_WORDS = /^(?:drawing the picture took too long|the browser (?:did not start|made (?:no|an empty) picture))$/;
+
+async function drawNow(bin: string, page: string, size: { width: number; height: number }, limitMs: number, later: (gone: Promise<void>) => void, signal?: AbortSignal): Promise<Uint8Array> {
   if (signal?.aborted) throw new Error('stopped');
   const dir = await mkdtemp(join(tmpdir(), 'agent-picture-'));
   let still: Promise<void> | undefined;
@@ -532,7 +611,7 @@ async function drawNow(bin: string, page: string, size: { width: number; height:
         fail(why);
       };
       const onAbort = () => (end(), stop(new Error('stopped')));
-      const timer = setTimeout(() => (end(), stop(new BrowserSlow())), RENDER_MS);
+      const timer = setTimeout(() => (end(), stop(new BrowserSlow())), limitMs);
       signal?.addEventListener('abort', onAbort, { once: true });
       const end = () => (clearTimeout(timer), signal?.removeEventListener('abort', onAbort));
       void child.exited.then(() => (end(), child.pid === undefined ? fail(new Error('the browser did not start')) : done()));
@@ -543,7 +622,7 @@ async function drawNow(bin: string, page: string, size: { width: number; height:
     let png = await readWhole(pngPath);
     while (!png) {
       if (signal?.aborted) throw new Error('stopped');
-      if (Date.now() - began > RENDER_MS || Date.now() - ended > AFTER_EXIT_MS) throw new Error(existsSync(pngPath) ? 'the browser made an empty picture' : 'the browser made no picture');
+      if (Date.now() - began > limitMs || Date.now() - ended > AFTER_EXIT_MS) throw new Error(existsSync(pngPath) ? 'the browser made an empty picture' : 'the browser made no picture');
       await new Promise((r) => setTimeout(r, 150));
       png = await readWhole(pngPath);
     }

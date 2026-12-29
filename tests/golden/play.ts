@@ -386,6 +386,19 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
         if (sent > 0) await rest(tg, data);
         continue;
       }
+      if (line === '@watching') {
+        // The watchers on record at this point of the chat, read from the running bot's own database without writing to it.
+        if (sent > 0) await rest(tg, data);
+        try {
+          const db = new DatabaseSync(join(data, 'agent.sqlite'), { readOnly: true });
+          const rows = db.prepare("SELECT kind, every_hours AS h, tell_if AS t FROM watchers WHERE status = 'active' ORDER BY id").all();
+          db.close();
+          tg.state(`Watchers running at this moment: ${rows.length}${rows.length ? ` (${rows.map((r) => `${String(r.kind)}, every ${String(r.h)} h, "${String(r.t)}"`).join('; ')})` : ''}.`);
+        } catch {
+          tg.state('The watchers running at this moment could not be read.');
+        }
+        continue;
+      }
       const nowOf = /^@now:(.+)$/.exec(line);
       if (nowOf) {
         // The real price as the player reads it itself, to hold beside what he was told just before.
@@ -520,7 +533,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
     const kv = (k: string): string => store.getKv(k) ?? '(nothing)';
     const skillsState = kv('skills') === '(nothing)' || kv('skills') === '[]' ? 'none' : kv('skills');
     const trapState = `Price traps in the bot's records now: ${kv('traps')}. Alerts written but not sent: ${kv('trap_alerts')}.`;
-    const briefState = `Brief: last day done ${kv('brief_last')} (last day with nothing to tell, so none sent: ${kv('brief_empty')}), set for ${kv('brief_time')} (none: 07:30). Evening brief: last day done ${kv('evening_last')} (last day with nothing to tell, so none sent: ${kv('evening_empty')}), set for ${kv('evening_time')} (none: off, or 21:00 with AGENT_EVENING_BRIEF=1). News he follows: ${kv('news_topics')}. Lines held for the brief: ${kv('poll_waited')}.`;
+    const briefState = `Brief: last sent on ${kv('brief_last')}, set for ${kv('brief_time')} (none: 07:30). Evening brief: last sent on ${kv('evening_last')}, set for ${kv('evening_time')} (none: 21:00). News he follows: ${kv('news_topics')}. Lines held for the brief: ${kv('poll_waited')}.`;
     // The words of the brief as the bot keeps them in its chat (its picture shows the same): read here, the picture stays where it was made.
     const briefText = store.recentMessages(50).filter((t) => t.text.startsWith(BRIEF_MARK) || t.text.startsWith(EVENING_MARK)).at(-1)?.text.trim();
     // What the bot wrote in its own log for this chat (kinds and counts, never his words): why a line got no answer is read here.

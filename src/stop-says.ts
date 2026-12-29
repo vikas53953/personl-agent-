@@ -49,6 +49,26 @@ export function saysStopped(text: string): boolean {
     });
 }
 
+/** "gone", "ok, it's gone", "that one's gone". Not "bitcoin has gone up to 95k". */
+const GONE = /^(?:(?:ok(?:ay)?|done|yep|yes|sure|haan?|theek hai)\b[\s,.!:]*)?(?:[\w-]+ ){0,5}?(?:[\w-]+['’]s |is |all )?gone\b(?!\s+(?:up|down|past|above|below|over|under|through|back|from|to)\b)/i;
+/** "the bitcoin news watch is off", "switched it off", "removed". Not "the market is off 2%". */
+const OFF = /(?:\b(?:is|are)|['’]s|\bnow|\b(?:switched|turned|taken)(?: (?:it|that|this))?) (?:now |all )?off\b(?!\s+(?:by\s+)?[\d.,]*\d)|\b(?:off(?: now)?|band)\s*(?:[.!,;]|$)|\b(?:removed|deleted)\b/i;
+/** "not watching bitcoin news anymore", "no more bitcoin pings", "won't ping you about it". */
+const NO_LONGER =
+  /\b(?:not|no longer|won['’]t be|stopped) (?:watching|checking|tracking|looking)\b|\bno more (?:[\w-]+ ){0,3}(?:pings?|alerts?|news|updates?|stories|headlines|messages?|watch\w*)\b|\bwon['’]t (?:ping|tell|text|message|bother|watch|check)\b|\bnahi+n? (?:dekh|bata|bhej)(?:unga|ungi|enge)\b/i;
+
+/** Does the reply tell, in its own words, that a watcher he had stopped is off? Asked only when the app knows it is. */
+export function saysWatchOff(text: string): boolean {
+  if (DENIES.test(text)) return false;
+  return (
+    saysStopped(text) ||
+    text
+      .split(/\n|(?<=[.!?])\s+/)
+      .filter((s) => !/\?\s*$/.test(s))
+      .some((s) => NO_LONGER.test(s) || (!/\b(?:not|never|nahi+n?|(?:is|was|has|could|did)n['’]t)\b/i.test(s) && (OFF.test(s) || GONE.test(s.trim()))))
+  );
+}
+
 /** "BGP picture's still being drawn", "that one is still on its way", "wo abhi ban rahi hai". */
 const STILL_GOING =
   /\bstill\s+(?:being\s+(?:drawn|made|built|written|rendered|put together|worked on)|drawing|making|building|writing|rendering|cooking|coming|going|running|working on (?:it|that|the|your)|on (?:it|its way|the way)|in progress|in the works)\b|\babhi(?: bhi)?\s+(?:ban|chal|aa)\s+rah[aei]\b/i;

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ALL_EXTRAS, EXTRAS, extrasFrom, leftOut } from '../../src/extras.js';
+import { ALL_EXTRAS, EXTRAS, extrasFrom, leftOut, watchTrial } from '../../src/extras.js';
 import { agentPrompt } from '../../src/agent/agent-prompt.js';
 import { handTools } from '../../src/agent/hands-tools.js';
 import { choiceRows } from '../../src/choices.js';
@@ -56,8 +56,21 @@ test('X-4: without "else" a question has the brain\'s buttons alone; without "th
   assert.ok(waitNote([t0], t1).includes('corrected'));
 });
 
-test('X-5: the bot itself starts with the extras off: each is switched in src/main.ts by AGENT_EXTRAS and nothing else', () => {
+test('X-5: the bot itself starts with the extras off: each is switched in src/main.ts by AGENT_EXTRAS, and only "watch" also by its one-day trial', () => {
   const main = readFileSync(join('src', 'main.ts'), 'utf8');
   for (const re of [/extrasFrom\(process\.env\.AGENT_EXTRAS\)/, /welcome: extras\.welcome,/, /leftOpen: extras\.nudge,/, /const watchers = extras\.watch && /, /const receipts = extras\.receipts && /, /pdf: extras\.pdf && browser \? browserPrinter\(browser\) : undefined,/, /without: leftOut\(extras\),/, /hands\.without = leftOut\(extras\);/, /reactions: extras\.nudge,/])
     assert.match(main, re);
+  assert.match(main, /const trialEnds = extras\.watch \? undefined : watchTrial\(store, clock\(\), process\.env\.AGENT_WATCH_TRIAL\);\n  if \(trialEnds\) extras\.watch = true;/);
+});
+
+test('X-6: the one-day trial of watchers: a day from the first start, a restart does not begin it anew, and 0 switches it off', () => {
+  const kv = new Map<string, string>();
+  const store = { getKv: (k: string) => kv.get(k), setKv: (k: string, v: string) => void kv.set(k, v) };
+  const at = (h: number) => new Date(Date.UTC(2026, 11, 27, 12) + h * 3_600_000);
+  assert.equal(watchTrial(store, at(0), '0'), undefined);
+  assert.equal(kv.size, 0, 'switched off, no day is begun');
+  assert.deepEqual(watchTrial(store, at(1), undefined), at(25));
+  assert.deepEqual(watchTrial(store, at(20), undefined), at(25), 'a restart in the day keeps its end');
+  assert.equal(watchTrial(store, at(25), undefined), undefined);
+  assert.equal(watchTrial(store, at(400), undefined), undefined, 'and it never comes back by itself');
 });

@@ -10,6 +10,7 @@ import { findClaude } from './find-claude.js';
 import { ClaudeProc, resultOf, whyFailed, spareCounts, type Spawn, type Stall } from './claude-proc.js';
 import { escapeTags, mediaBlocks } from './claude-code-brain.js';
 import { agentPrompt, chatStyle } from './agent-prompt.js';
+import { languageLine } from './message-language.js';
 import { HandsHost, type ToolCall } from './hands-host.js';
 import { cliArgs, sdkOn, sdkSpawn, type ClaudeOptions } from './claude-options.js';
 import { HANDS_SERVER, allowedToolNames, handTools, type HandTool } from './hands-tools.js';
@@ -191,7 +192,7 @@ export class AgentBrain implements HandsRunner, Brain {
   sdk = sdkOn();
   /** M12: who tells him about a reminder (src/feel.ts reminderVoice). Set before the first message, like `poke`. */
   reminderVoice: ReminderVoice | undefined;
-  /** 24 Dec 2026: the chat style he picked (AGENT_STYLE=d). None: the prompt as the live bot had it that day. */
+  /** 24 Dec 2026: the chat style he picked. None (AGENT_STYLE=0): the prompt as the live bot had it that day. */
   style: string | undefined = chatStyle();
   /** 25 Dec 2026: every reply opens with the reaction line, an emoji or a dot (run 33). AGENT_LEAD_DOT=0: the prompt as the live bot had it before. */
   leadDot = process.env.AGENT_LEAD_DOT?.trim() !== '0';
@@ -428,7 +429,7 @@ export class AgentBrain implements HandsRunner, Brain {
       };
       const bind = (token: string | undefined) => lane.host.begin(call, token);
       const otherReady = !opts.deep && this.lanes.some((l) => l !== lane && !l.busy && (l.proc.spareAge() ?? 0) >= READY_AGE_MS);
-      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, endOf, opts.stall ? (otherReady ? STALL_OTHER_READY : STALL) : undefined);
+      const out = await (opts.deep ? (opts.hard ? lane.hardProc : lane.deepProc) : lane.proc).run(renderForAgent(history, opts.note, false, this.style), opts.signal, opts.deep ? DEEP_TIMEOUT_MS : TIMEOUT_MS, mediaBlocks(opts.attachments), onLine, bind, endOf, opts.stall ? (otherReady ? STALL_OTHER_READY : STALL) : undefined);
       if (noTools) throw new Error(NO_TOOLS);
       const parsed = resultOf(out);
       if (!parsed) throw new Error('claude -p returned something that is not JSON');
@@ -470,12 +471,13 @@ export class AgentBrain implements HandsRunner, Brain {
 }
 
 /** One prompt holding the recent chat, as ClaudeCodeBrain renders it, with the ending for a brain that has tools. */
-export function renderForAgent(history: ChatTurn[], note?: string, textOnly = false): string {
+export function renderForAgent(history: ChatTurn[], note?: string, textOnly = false, style?: string): string {
   const lines = history.map((t) => {
     const tag = t.role === 'user' ? 'owner' : 'you';
     return `<${tag}>\n${escapeTags(t.text)}\n</${tag}>`;
   });
   const context = note ? `<context>\n${escapeTags(note, true)}\n</context>\n\n` : '';
   const ending = textOnly ? 'Write your next message to him now, as the notes in <context> ask. Write nothing but that message.' : 'Answer him now. Do what he asked with your tools; then your final message is what he reads as text. Write nothing but that message.';
-  return `${context}This is your text conversation with your owner so far, oldest first.\n\n${lines.join('\n')}\n\n${ending}`;
+  const language = style === 'd' && !textOnly ? languageLine(history.filter((t) => t.role === 'user').at(-1)?.text) : '';
+  return `${context}This is your text conversation with your owner so far, oldest first.\n\n${lines.join('\n')}\n\n${ending}${language}`;
 }

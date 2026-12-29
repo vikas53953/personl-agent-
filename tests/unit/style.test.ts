@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AgentBrain } from '../../src/agent/agent-brain.js';
+import { AgentBrain, renderForAgent } from '../../src/agent/agent-brain.js';
 import { agentPrompt, chatStyle, STYLE_D } from '../../src/agent/agent-prompt.js';
 import { CHATS } from '../golden/chats.js';
 import { leadReaction, leadSettled, withoutNotes } from '../../src/feel.js';
 
-// The chat style he picked on 24 Dec ("D. Hinglish yaar") is off unless asked for: without it the prompt is the live one.
+// The chat style he picked on 24 Dec ("D. Hinglish yaar") is on since 28 Dec; AGENT_STYLE=0 is the way back to the prompt without it.
 
 test('ST-1 without the style the prompt is word for word what it was', () => {
   for (const poke of [false, true])
@@ -25,12 +25,10 @@ test('ST-2 with the style its lines stand after his own persona and before the w
   assert.equal(p.replace(`\n\n${STYLE_D}`, ''), agentPrompt(true, true));
 });
 
-test('ST-3 only "d" turns it on', () => {
-  assert.equal(chatStyle('d'), 'd');
-  assert.equal(chatStyle(' D '), 'd');
-  assert.equal(chatStyle(undefined), undefined);
-  assert.equal(chatStyle(''), undefined);
-  assert.equal(chatStyle('1'), undefined);
+test('ST-3 style D is on unless the settings say 0', () => {
+  assert.equal(chatStyle('0'), undefined);
+  assert.equal(chatStyle(' 0 '), undefined);
+  for (const on of [undefined, '', 'd', ' D ', '1']) assert.equal(chatStyle(on), 'd', String(on));
 });
 
 test('ST-4 the style holds none of the locked test messages', () => {
@@ -83,9 +81,46 @@ test('ST-8 (run 33) the dot is asked for by default, but never in a message it w
     b.lead = true;
     assert.equal(b.leadDot, true);
     const a = b.textArgs();
-    assert.equal(a[a.indexOf('--system-prompt') + 1], agentPrompt(true, true));
-    assert.ok(!agentPrompt(true, true).includes('a single dot instead'));
+    assert.equal(a[a.indexOf('--system-prompt') + 1], agentPrompt(true, true, 'd'));
+    assert.ok(!agentPrompt(true, true, 'd').includes('a single dot instead'));
   } finally {
     b.close();
   }
+});
+
+test('ST-9 the way back: with AGENT_STYLE=0 the bot has the prompt without the style, and no word on the language of his message', () => {
+  const was = process.env.AGENT_STYLE;
+  const promptOf = (value: string | undefined): [string, string | undefined] => {
+    if (value === undefined) delete process.env.AGENT_STYLE;
+    else process.env.AGENT_STYLE = value;
+    const b = new AgentBrain(undefined, 'low', process.execPath);
+    try {
+      b.poke = true;
+      b.lead = true;
+      const a = b.textArgs();
+      return [a[a.indexOf('--system-prompt') + 1]!, b.style];
+    } finally {
+      b.close();
+    }
+  };
+  try {
+    const [on, onStyle] = promptOf(undefined);
+    const [off, offStyle] = promptOf('0');
+    assert.equal(off, agentPrompt(true, true));
+    assert.equal(on.replace(`\n\n${STYLE_D}`, ''), off);
+    assert.notEqual(on, off);
+    const his = [{ role: 'user' as const, text: 'can you tell me what the plan is for this week?' }];
+    assert.equal(renderForAgent(his, undefined, false, offStyle), renderForAgent(his));
+    assert.notEqual(renderForAgent(his, undefined, false, onStyle), renderForAgent(his));
+  } finally {
+    if (was === undefined) delete process.env.AGENT_STYLE;
+    else process.env.AGENT_STYLE = was;
+  }
+});
+
+test('ST-10 the style says how far a jab may go: no vulgar phrase and no stand-in for one, also when he starts it', () => {
+  const line = STYLE_D.split('\n').find((l) => l.startsWith('- He is rude for fun')) ?? '';
+  assert.match(line, /read out in front of his mother/);
+  assert.match(line, /nothing that stands in for a vulgar phrase/);
+  assert.match(line, /also when he uses them/);
 });

@@ -10,7 +10,7 @@ import { FEEL_ON, type Feel } from '../../src/feel.js';
 import type { BrainOptions, BrainReply, ChatTurn, InboundFile, InboundMessage, WebReader } from '../../src/types.js';
 import type { HandsRunner } from '../../src/agent/agent-brain.js';
 import { AgentBrain, renderForAgent } from '../../src/agent/agent-brain.js';
-import { AGENT_PROMPT, persona } from '../../src/agent/agent-prompt.js';
+import { AGENT_PROMPT, agentPrompt, persona } from '../../src/agent/agent-prompt.js';
 import { SYSTEM_PROMPT } from '../../src/agent/prompt.js';
 import { HandsHost, type ToolCall } from '../../src/agent/hands-host.js';
 import { answer } from '../../src/agent/hands-mcp.js';
@@ -438,7 +438,7 @@ test('H-21: the brain is started with only the app\'s own tools: no shell, no fi
     assert.deepEqual(a.slice(a.indexOf('--allowedTools') + 1, a.indexOf('--allowedTools') + 1 + names.length), names);
     assert.ok(names.every((n) => n.startsWith('mcp__hands__')));
     assert.ok(!a.includes('--dangerously-skip-permissions'));
-    assert.equal(a[a.indexOf('--system-prompt') + 1], AGENT_PROMPT);
+    assert.equal(a[a.indexOf('--system-prompt') + 1], agentPrompt(false, false, 'd'));
   } finally {
     brain.close();
   }
@@ -638,7 +638,7 @@ test('H-36: the check-in and the brief are written by the same brain with every 
     assert.equal(a[a.indexOf('--disallowedTools') + 1], 'mcp__*');
     assert.ok(!a.includes('--mcp-config') && !a.includes('--allowedTools'));
     assert.equal(a[a.indexOf('--max-turns') + 1], '1');
-    assert.equal(a[a.indexOf('--system-prompt') + 1], AGENT_PROMPT);
+    assert.equal(a[a.indexOf('--system-prompt') + 1], agentPrompt(false, false, 'd'));
     const deep = brain.args('high');
     assert.equal(deep[deep.indexOf('--effort') + 1], 'high');
     assert.equal(brain.args()[brain.args().indexOf('--effort') + 1], 'low');
