@@ -28,13 +28,53 @@ The brain reasons; these four are the fixed part around it. `app.ts` keeps the q
 1. All unit tests give the result they gave before the move; no test is changed but for an import path.
 2. The moved code is the old code: compared token by token with its old lines, as in step 1. Each difference that a move needs (a variable that now
    comes in as a field) is listed in the commit.
-3. The prompt, the tool list and the context note for a fixed set of made-up turns have the same hash before and after.
+3. The prompt, the tool list and the context note for a fixed set of made-up turns have the same hash before and after. Among the turns: two messages at
+   once, a forward, a photo with a caption, a run after a restart, his notes with one put away.
 4. Each module has tests of its own that need no App: for decide at least his own ask, no ask, a forward, a photo without words, a check that fails, a check that comes late.
 5. Structure: a module takes nothing from `app.ts` but types; decide and understand never send; only speak sends his answer.
-6. After steps 1 and 4 real AI on the PC, chats that use many parts, before and after: 62, 109, 111, 135, 200, 251, 256. After 2 and 3 only if bar 3 shows a difference.
-7. The size test comes last: `app.ts` may not grow past what it is then, plus 50 lines. It says where new code belongs.
+6. Shared variables. Each module's list names every variable that is written after a wait, who writes it and who reads it. It goes by reference (one object, read
+   when it is needed), never as a copy taken at the start. One unit test for each: changed while the check is on its way, the new value counts.
+7. decide fails closed: a check that throws, never answers or answers nonsense changes nothing. Proof that the tests guard it: each guard is taken out of
+   the code in turn and at least one test has to turn red. The commit lists guard and test.
+8. Real AI on the PC, before and after: 62, 109, 111, 135, 200, 251, 256 after decide and after speak. Beside them, after decide 113, 64, 129, 126; after do
+   230 and 135; after speak 175 or 176, 182, 194. After understand only if bar 3 shows a difference.
+9. One module at a time in live: the next one is released when the one before has run a full day there with no new kind of error line in the log.
+10. The size test comes last: `app.ts` may not grow past what it is then, plus 50 lines. It says where new code belongs.
+
+(6 to 9 and the turns in 3 are the checker's additions of 30 Dec.)
+
+## What decide shares with the rest
+
+| Variable | Written by, and when | Read by |
+| --- | --- | --- |
+| `state.outside` | tools (web, mail, app, an outside reminder that goes), at any time | ownOnly and afterOutside at the start of a change, `act` after the check has come back |
+| `state.lookedUp`, `state.recalledBesideOutside` | the look-up tools, recall | hisWords, noLeak; tooLate |
+| `state.skillInUse` | use_skill | taughtNote, when a question is written |
+| `state.wanted`, `state.acted` | decide, before and after its wait; tools | tooLate (no second start of the run) |
+| `own.lines`, `own.set`, `own.ids` | ownWords and keepRepeat after the wait; reminder tool | speak, a run beside this one (through `job.set`) |
+| `cards` | `act` after the wait | speak, tooLate |
+| `job.kept` | ownWords after the wait | the look at a correction |
+| `job.peers`, their `set` | other runs, at any time | ownWords after the wait (not a second time) |
+| `cancelled` (the reminders this run dropped) | cancelledOne | carryPhoto, after the wait |
+| stop: `epoch`, `open`, `job.cancelled` | /stop, stop_job, the end of the run | every question, after its answer |
+| his notes and reminders in the store | any run | `sameFact`, after the wait |
+| `alertCheck` | the start of the turn | earlyLines |
+
+Only decide's own: `checked`, `asking`, `checkFacts`, `checkAway`. (`keepRepeat` rewrites the lines `checked` gave; it moves with decide.)
+
+## What holds decide in place before it moves (30 Dec)
+
+- `tests/unit/decide.test.ts`, DEC-1 to DEC-17: every function of decide, reached through a tool of the test's own, for each kind of message, each kind of
+  failing check, and each shared variable changed while the check is on its way. It runs in one second.
+- 54 guards were taken out of the built code in turn (forward, photo without words, tap, outside text, marked answer, stop during the wait, only a plain yes, his
+  typed lines only, secret, a number he was not shown, and so on). 48 turn a test red. The other six stand behind a second guard that refuses the same
+  message first, so taking one out alone changes nothing: a forward and a marked answer in ownOnly (the run counts as having outside text in view from its start),
+  a message without words in wordless (a photo came with it), a forward and a photo in readBeside (hisWords has refused them), and the catch of askOwn (`ask` gives
+  nothing back when the model fails). They move as they are.
+- Everything the brain, the checks and he are given in eleven made-up turns is written to a file and compared before and after (bar 3).
+- The scripts, the list of guards and the file from before the move are in the project's files, harness-split/modules.
 
 ## Other branches
 
 `claude/project-thread-pf37qw` (picks up after a restart) changes `app.ts` by about 480 lines, jnjko9 (errands) by about 60. They were started before the split of the tools.
-Each module that moves makes their merge harder. So: the persistent agent joins first, or it accepts to be merged into the last commit before step 5 and moved from there.
+Each module that moves makes their merge harder. So the persistent agent joins first (under way on 30 Dec, on 25d3530); nothing moves before that.
