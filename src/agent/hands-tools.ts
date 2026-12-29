@@ -88,13 +88,9 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
   const apps: boolean | 'only' = typeof how === 'object' ? (how.apps ?? false) : false;
   const skills = typeof how === 'object' && how.skills === true;
   const voice = poke && typeof how === 'object' ? how.reminderVoice : undefined;
-  /** M12: what the app needs from the brain: all of it to tell him itself (way "app"), `rest` to send its words as one message (way "brain"). */
-  const rest = str('What else his message asks or says that needs words from you, beside its reminders, in a few words. Empty when there is nothing else.');
-  const forTheApp: Record<string, unknown> =
-    voice === 'app'
-      ? { lang: { type: 'string', enum: ['english', 'hinglish', 'punjabi'], description: 'The language of his message ("hinglish" for Hindi too). The app tells him in it.' }, rest }
-      : voice === 'brain' ? { rest } : {};
-  const alsoNeeds = Object.keys(forTheApp);
+  /** M12: with it the app sends what the brain says of his reminders as one message when nothing else was asked. */
+  const rest: Record<string, unknown> =
+    voice === 'brain' ? { rest: str('What else his message asks or says that needs words from you, beside its reminders, in a few words. Empty when there is nothing else.') } : {};
   const all: HandTool[] = [
     {
       name: 'react',
@@ -177,9 +173,7 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     },
     {
       name: 'set_reminder',
-      description: voice === 'app'
-        ? 'Set a reminder he asked for. The app itself tells him it is set, with its day and time, in one line in his language. So never say it yourself.'
-        : voice === 'brain'
+      description: voice === 'brain'
         ? 'Set a reminder he asked for. The answer gives the day and time it is stored for. Nothing but your own words tells him, so say that day and time once, in a few words, the way a friend texts back "done, 10am".'
         : poke
         ? 'Set a reminder he asked for. The answer gives you the time it is stored for. Tell him in a few words of your own that carry that time, the way a friend texts back "done, 10am".'
@@ -192,9 +186,9 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
           text: str('What to remind him of, in his words.'),
           repeat: { type: 'string', enum: ['none', 'daily', 'weekdays', 'weekly'], description: 'Default none.' },
           urgent: { type: 'boolean', description: 'True only when he said it must not be missed.' },
-          ...forTheApp,
+          ...rest,
         },
-        required: ['at', 'text', ...alsoNeeds],
+        required: ['at', 'text', ...Object.keys(rest)],
       },
     },
     {
@@ -226,13 +220,11 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     {
       name: 'cancel_reminder',
       description: `Cancel one of his pending reminders when he asks, by its number in the list in <context>. ${
-        voice === 'app'
-          ? 'To move one, cancel it and set the new one. The app itself tells him, in one line in his language. So never say it yourself.'
-          : voice === 'brain'
+        voice === 'brain'
             ? 'To move one, cancel it and set the new one. Nothing but your own words tells him, in a few words.'
             : 'The app shows its own "Cancelled" line under your reply.'
       }`,
-      inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'Number of the reminder in the list in <context>.' }, ...forTheApp }, required: ['n', ...alsoNeeds] },
+      inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'Number of the reminder in the list in <context>.' }, ...rest }, required: ['n', ...Object.keys(rest)] },
     },
     {
       name: 'set_brief',

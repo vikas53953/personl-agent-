@@ -18,7 +18,7 @@ import { asksToKeep, awayCountNote, ERASED_KV, extractMemory, memoryList, memory
 import { escapeTags } from './agent/claude-code-brain.js';
 import { DIRECTIVES, UNCLOSED, clean, cut, findDirectives, type Directive } from './agent/directives.js';
 import { DEFAULT_BRIEF } from './scheduler.js';
-import { ReminderNews, changeSays, langOf, listSays, storedSays, withoutRetelling } from './reminder-says.js';
+import { langOf, listSays, setSays, storedSays } from './reminder-says.js';
 import { dayKey, formatWhen, localIso, saysTime, withoutOldTimes, shortWhen, tellsReminder } from './time.js';
 import { isBareCode, isRedirect, type GoogleAuth, type HeldSignIn, type SignIn } from './google/oauth.js';
 import { listMail, mailText } from './google/gmail.js';
@@ -2479,10 +2479,6 @@ export class App implements JigriParts {
     const watchAsked = new Set<string>();
     /** S6-E2: an errand asked for with outside text in view and no clear yes from his own words. It becomes a card. */
     const errandCards: ErrandRequest[] = [];
-    /** M12, way "app": what changed in his reminders and is still to be told by the app. Never beside a forwarded message. */
-    const news = this.feel.poke && this.feel.reminderVoice === 'app' && !fwd ? new ReminderNews() : undefined;
-    /** What the own-words check wrote: it says whether a move is still half done. Undefined until it has come back. */
-    let checkSaid: string | undefined;
     let checked: Promise<string[] | undefined> | undefined;
     /** The model call of the own-words check. Asked once per message: beside the run from its start, or by the first tool that needs it. */
     let asking: Promise<BrainReply | undefined> | undefined;
@@ -2573,7 +2569,6 @@ export class App implements JigriParts {
         const clean = await this.ask(m, epoch, `${fresh ? CAPTION_NOTE : media ? AGAIN_NOTE : HIDDEN_NOTE}${apart}${skillsOwn}${changes}`, true, undefined, hisLines, true, job.check.signal);
         // A call that came back is in the log, used or not: it was made on his plan.
         if (clean && epoch === this.epoch) this.store.audit('model', `${clean.model} in=${clean.inputTokens} out=${clean.outputTokens}`);
-        checkSaid = clean?.text;
         return clean;
       })().catch(() => undefined));
 
@@ -2639,52 +2634,9 @@ export class App implements JigriParts {
         // Law 4 keeps what is inside a photo or file out of a reminder's words. So the reminder answers his message with it, and he sees which one is meant.
         if (fresh && m.messageId && m.channel === 'telegram') for (const id of r.ids) this.store.setKv(aboutKey(id), m.messageId);
         carryPhoto();
-        r.set.forEach((x, i) => news?.wasSet(x, r.ids[i]!, confirmation(x, this.tz)));
         return [...r.lines, ...r.also];
       })());
 
-    /** M12: his message asks for another change that has not happened yet (the other half of a move, the second of two): it is told together. */
-    const halfDone = (): boolean => {
-      if (state.moving) return true;
-      // Without the CANCEL lines (src/app.ts OWN_CHANGES) the check cannot say whether an old one is still to go.
-      if (checkSaid === undefined || (shownJobs.length > 0 && (!this.earlyCheck || m.viaTap === true || media !== undefined))) return true;
-      if (checked === undefined && /\[\[REMIND\b/.test(checkSaid)) return true;
-      return [...checkSaid.matchAll(/^CANCEL (\d{1,2})\s*$/gm)].some((c) => {
-        const j = shownJobs[Number(c[1]) - 1];
-        return j !== undefined && this.store.getJob(j.id) !== undefined;
-      });
-    };
-    /** M12, way "app": he is told now, or at the end of the run (`last`) when more is still to come. False: not told yet. */
-    const tellNews = async (last = false): Promise<boolean> => {
-      if (!news?.waiting || (!last && halfDone())) return false;
-      // "Done" goes out once it is on disk.
-      const kept = await this.store.savedSoon(KEPT_MS);
-      if (epoch !== this.epoch || job.cancelled || !news.waiting) return false;
-      const n = news.take(ownerText, this.now(), this.tz);
-      const says = kept ? n.says : `${n.says}\n${TEXT.notSaved}`;
-      // Off the run's own lines before it goes out, so that a /stop meanwhile does not tell it as well.
-      for (const l of n.lines) if (own.lines.includes(l)) own.lines.splice(own.lines.indexOf(l), 1);
-      this.between(m);
-      const quote = this.quoteThing(m);
-      try {
-        await this.channel.send({ channel: m.channel, to: m.senderId, text: says, ...(quote ? { replyTo: quote } : {}) });
-      } catch (e) {
-        this.store.audit('error', `reminder line not sent: ${errText(e)}`);
-        n.undo();
-        own.lines.push(...n.lines);
-        return false;
-      }
-      if (m.channel === 'telegram') this.lastOutFor = m.messageId ?? '';
-      t.speech?.said.push(says);
-      this.store.audit('send', `${m.channel} ${says.length} chars, a reminder told by the app`);
-      this.store.addMessage(m.channel, { role: 'assistant', text: [says, ...n.lines].join('\n'), ...(state.outside ? { tainted: true } : {}) }, this.now());
-      return true;
-    };
-    /** What the brain is told after such a change. */
-    const afterNews = (what: string): string => {
-      const left = news!.rest.length > 0 ? `Your reply answers only the rest of his message: ${news!.rest.join('; ')}.` : 'If his message holds nothing else, your reply has no words.';
-      return `${news!.told.length > 0 && !news!.waiting ? `Done, and the app has just texted him: ${JSON.stringify(news!.told.at(-1))}` : `Done: ${what}. The app texts him that itself, in one line`}. Never say it again in any form, no time, no day, no "done". ${left}`;
-    };
     /** A reminder of this run goes on repeating as the one it stands for: in the store, and in every line that tells of it. */
     const keepRepeat = async (id: number, repeat: Repeat): Promise<void> => {
       const i = own.ids.indexOf(id);
@@ -2697,7 +2649,6 @@ export class App implements JigriParts {
       own.set[i] = now;
       const said = confirmation(now, this.tz);
       for (const lines of [own.lines, (await checked) ?? []]) if (lines.includes(line)) lines[lines.indexOf(line)] = said;
-      news?.repeats(id, now, said);
     };
     /** One reminder, memory change or follow-up, as the line the app's own checks already read. */
     const act = async (kind: 'REMIND' | 'REMEMBER' | 'FORGET', json: object, noCard = false): Promise<string> => {
@@ -2709,13 +2660,11 @@ export class App implements JigriParts {
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       if (done) {
         state.acted = true;
-        // M12: one speaker. Way "app": the app tells him. Way "brain": the answer holds the stored day and time and he sees the brain's words alone.
+        // M12: one speaker. The answer holds the stored day and time and he sees the brain's words alone.
         if (this.feel.poke && this.feel.reminderVoice && !fwd && own.set.length > 0) {
-          await tellNews();
           const set = done.filter((l) => l.startsWith('Reminder set'));
           const beside = done.filter((l) => !set.includes(l) && !MEMORY_LINE.test(l));
           const also = beside.length > 0 ? ` The app shows him this under your reply, so do not repeat it: ${beside.join(' | ')}` : '';
-          if (kind === 'REMIND' && news) return `${afterNews(own.set.map((r) => confirmation(r, this.tz)).join(' | '))}${also}`;
           if (kind === 'REMIND') return `Stored: ${own.set.map((r) => storedSays(r, this.tz)).join(' | ')}. He sees only what you write: tell him that, day and time once, in a few words.${also}`;
         }
         if (!state.outside && this.feel.poke && done.length > 0) {
@@ -3001,7 +2950,7 @@ export class App implements JigriParts {
         throw e;
       }
     };
-    const tools: ToolRun = { jigri: this, state, m, epoch, t, job, fwd, media, ownerText, appsRead, webTexts, searched, own, watchCards, watchStarted, watchesUsed, watchAsked, errandCards, news, shownFacts, diaryBefore, shownJobs, shownWatchers, shownTraps, trapsDone, stopped, history, meant, hisLines, others, shownErrand, checkable, tellNews, afterNews, cancelledOne, act, keepRepeat, noLeak, lookupGate, wordless, ownYes, afterOutside, hisWords, askAlone, earlyLines, ownAsks, ownSays, ownSkill, tooLate, stillTyping, lineFor, tap, handOver };
+    const tools: ToolRun = { jigri: this, state, m, epoch, t, job, fwd, media, ownerText, appsRead, webTexts, searched, own, watchCards, watchStarted, watchesUsed, watchAsked, errandCards, shownFacts, diaryBefore, shownJobs, shownWatchers, shownTraps, trapsDone, stopped, history, meant, hisLines, others, shownErrand, checkable, cancelledOne, act, keepRepeat, noLeak, lookupGate, wordless, ownYes, afterOutside, hisWords, askAlone, earlyLines, ownAsks, ownSays, ownSkill, tooLate, stillTyping, lineFor, tap, handOver };
     const call = async (name: string, a: Record<string, unknown>): Promise<string> => {
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       const tool = TOOLS.get(name);
@@ -3284,13 +3233,6 @@ export class App implements JigriParts {
     if (epoch !== this.epoch) return;
     if (!reply) {
       // What was done is still said; the rest is one honest line.
-      await tellNews(true);
-      if (epoch !== this.epoch) return;
-      // The reminder was all he asked for and he has been told: nothing failed that he needs to know of.
-      if (news && news.told.length > 0 && news.rest.length === 0 && !state.lookedUp && own.lines.length === 0 && cards.length + watchCards.length + errandCards.length === 0 && !state.write) {
-        t.answered = true;
-        return;
-      }
       if (own.lines.length > 0) await this.say(m, own.lines.join('\n'), state.fromUntrusted);
       if (limit) await this.sayLimit(m, limit);
       else if (state.delivered === 0 || own.lines.length === 0) await this.send(m, TEXT.brainDown);
@@ -3321,18 +3263,6 @@ export class App implements JigriParts {
       const now = withoutStillGoing(text, stopAsked && state.delivered > 0);
       if (now !== text) this.store.audit('job', `hands: ${text.length - now.length} chars about work that is over or being stopped were not sent`);
       text = now;
-    }
-    if (news) {
-      // What was held back for its other half, or did not go out the first time.
-      await tellNews(true);
-      if (epoch !== this.epoch) return;
-      // The app has told him: the parts of the reply that tell it again would be the second speaker. Every other word stays.
-      const alone = news.told.length > 0 && news.rest.length === 0 && !state.lookedUp && state.delivered === 0 && !state.asked && own.lines.length === 0 && cards.length === 0;
-      if (alone && text) {
-        const left = withoutRetelling(text, news.about, this.now(), this.tz);
-        if (left !== text) this.store.audit('job', `reminder told by the app, ${text.length - left.length} chars of the brain's not sent`);
-        text = left;
-      }
     }
     const tail = own.lines.filter(Boolean);
     /** As shown to him: the look-up line is for the chat the model reads only. */
@@ -3365,7 +3295,7 @@ export class App implements JigriParts {
     if (state.webText !== undefined && text) {
       // said above
     } else if (!text && tail.length === 0) {
-      if (state.delivered > 0 || (news?.told.length ?? 0) > 0 || cards.length > 0 || watchCards.length > 0 || errandCards.length > 0 || state.write || question) t.answered = true;
+      if (state.delivered > 0 || cards.length > 0 || watchCards.length > 0 || errandCards.length > 0 || state.write || question) t.answered = true;
       else if (state.reacted) {
         // The reaction it tapped is the whole answer. Law 5: with a card waiting, a bare emoji on "theek hai bhej do" would read as done.
         if (this.cardWaits() && this.tapHintDue()) await this.say(m, m.channel === 'whatsapp' || m.channel === 'imessage' ? WA_COMMAND_TEXT.typedApproval : CARD.typedApproval, state.fromUntrusted);
@@ -3437,7 +3367,7 @@ export class App implements JigriParts {
       // M12, way "brain": its words are the only teller and are not read. With none at all the app says it, so nothing is silent.
       if (this.feel.reminderVoice === 'brain' && (r || line.startsWith('Cancelled: '))) {
         if (text.trim() !== '') continue;
-        out.push(r ? changeSays([r], [], now, this.tz, langOf(said)) : line);
+        out.push(r ? setSays(r, now, this.tz, langOf(said)) : line);
         continue;
       }
       if (!r) {

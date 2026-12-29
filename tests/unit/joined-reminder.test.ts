@@ -54,7 +54,7 @@ const remind = (at: string, text: string, repeat = 'none'): string => `[[REMIND 
 const refused = async (p: Promise<string>): Promise<string> => p.then(() => assert.fail('was carried out'), (e: Error) => e.message);
 const due = (s: { store: Store }): string[] => s.store.pendingJobs().map((j) => `${j.dueAt.toISOString()} ${j.text}`);
 const at = (s: string, text: string): string => `${ist(s).toISOString()} ${text}`;
-const VOICES = [undefined, 'app', 'brain'] as const;
+const VOICES = [undefined, 'brain'] as const;
 const feelOf = (v: (typeof VOICES)[number]): Partial<Feel> => (v ? { reminderVoice: v } : {});
 
 test('JOIN-1: one tool in place of two, only when switched on, and the rest of the list untouched', () => {
@@ -69,7 +69,7 @@ test('JOIN-1: one tool in place of two, only when switched on, and the rest of t
     assert.equal(now.length, was.length - 1);
     assert.deepEqual(now.filter((t) => t.name !== 'reminder'), was.filter((t) => !/^(set|cancel)_reminder$/.test(t.name)));
     const one = now.find((t) => t.name === 'reminder')!;
-    assert.deepEqual(one.inputSchema.required, reminderVoice === 'app' ? ['action', 'lang', 'rest'] : reminderVoice === 'brain' ? ['action', 'rest'] : ['action']);
+    assert.deepEqual(one.inputSchema.required, reminderVoice === 'brain' ? ['action', 'rest'] : ['action']);
     // Every field of the two tools is still there, and each has words or a list of answers.
     const old = was.filter((t) => /^(set|cancel)_reminder$/.test(t.name)).flatMap((t) => Object.keys(t.inputSchema.properties));
     assert.deepEqual(Object.keys(one.inputSchema.properties).sort(), [...new Set(['action', ...old])].sort());
@@ -84,12 +84,12 @@ for (const v of VOICES) {
       const more = { lang: 'english', rest: '' };
       const a = await s.ask('remind me at 9 pm to stretch', remind('2026-12-26T21:00', 'stretch'), async (call) => {
         await call(joined ? 'reminder' : 'set_reminder', { ...(joined ? { action: 'set' } : {}), at: '2026-12-26T21:00', text: 'stretch', ...more });
-        return v === 'app' ? '' : 'done, 9pm';
+        return 'done, 9pm';
       });
       const mid = due(s);
       const b = await s.ask('cancel that one', 'CANCEL 1', async (call) => {
         await call(joined ? 'reminder' : 'cancel_reminder', { ...(joined ? { action: 'cancel' } : {}), n: 1, ...more });
-        return v === 'app' ? '' : 'gone';
+        return 'gone';
       });
       return { a, mid, b, end: due(s), kept: s.store.recentMessages(4) };
     };
@@ -107,13 +107,13 @@ for (const v of VOICES) {
       let said = '';
       const out = await s.ask('make the gym one 8', undefined, async (call) => {
         said = await call('reminder', { action: 'move', n: 1, at: '2026-12-26T20:00', lang: 'english', rest: '' });
-        return v === 'app' ? '' : 'done, 8pm it is';
+        return 'done, 8pm it is';
       });
       assert.deepEqual(due(s), [at('2026-12-26T20:00', 'gym')]);
       assert.equal(out.length, 1, JSON.stringify(out));
       assert.match(out[0]!, /8 ?pm/);
       assert.doesNotMatch(out[0]!, /7|cancel|dropped/i);
-      if (v !== 'app') assert.match(said, /8:00 pm[\s\S]*the old time/);
+      assert.match(said, /8:00 pm[\s\S]*the old time/);
     });
 }
 
@@ -227,7 +227,7 @@ test('JOIN-12: a repeating reminder goes on repeating at its new time, and he is
       let said = '';
       const out = await s.ask('make the gym one 8', `${remind('2026-12-26T20:00', 'gym')}\nCANCEL 1`, async (call) => {
         said = await call('reminder', { action: 'move', n: 1, at: '2026-12-26T20:00', lang: 'english', rest: '' });
-        return v === 'app' ? '' : 'done';
+        return 'done';
       });
       const left = s.store.pendingJobs();
       assert.deepEqual(left.map((j) => [j.repeat, j.dueAt.toISOString()]), [[repeat, ist(repeat === 'weekdays' ? '2026-12-28T20:00' : '2026-12-26T20:00').toISOString()]]);
