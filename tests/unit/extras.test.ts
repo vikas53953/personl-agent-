@@ -86,3 +86,15 @@ test('X-7: the second day of watchers starts although the first is over, runs 24
   assert.equal(watchTrial(store, at(400), undefined), undefined, 'and there is no third day by itself');
   assert.equal(kv.get('watch_trial_from'), first);
 });
+
+test('X-8: a watcher and the news of his briefs are told apart where both are offered; with watchers off nothing speaks of them', () => {
+  const news = (without: readonly (typeof EXTRAS)[number][]) => handTools(['👍'], { without }).find((t) => t.name === 'set_news')!.description;
+  const on = EXTRAS.filter((e) => e !== 'watch');
+  assert.match(news(on), /never texts him when something comes out.*that is watch\.$/);
+  assert.match(news(EXTRAS), /His briefs carry news on these\.$/);
+  assert.match(handTools(['👍'], { without: on }).find((t) => t.name === 'watch')!.description, /a new story on a subject.*one message and not one for every story/);
+  for (const [poke, lead] of [[false, false], [true, false], [false, true], [true, true]] as const) {
+    assert.match(agentPrompt(poke, lead, 'd', on), /a new story on a subject included: watch, .*\n- You text him first only for his traps, watchers and reminders\./);
+    assert.match(agentPrompt(poke, lead, 'd', EXTRAS), /the moment it happens\. News for his briefs: set_news\.\n- You text him first only for his traps and reminders\./);
+  }
+});

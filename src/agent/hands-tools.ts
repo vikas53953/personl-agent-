@@ -19,6 +19,7 @@ export const HANDS_SERVER = 'hands';
 
 /** A tool's words without an extra (src/extras.ts): as they were before it. Extra, tool, the words with it, the words without. */
 const PLAIN_WORDS: [Extra, string, string, string][] = [
+  ['watch', 'set_news', ' It never texts him when something comes out: for that he asks to be told, and that is watch.', ''],
   ['else', 'ask_choice', ' short answers he can tap, the likeliest first. Use it', ' short answers he can tap. Use it'],
   ['else', 'ask_choice', ' The app adds a last button "Something else" itself, so do not give one; when he picks it, ask him in plain words.', ''],
   ['thread', 'stop_job', 'when he asks to cancel it, corrects what he asked for, or wants something else instead of it', 'when he asks to cancel it or wants something else instead of it'],
@@ -230,7 +231,7 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     {
       name: 'watch',
       description:
-        'Keep checking something for him and text him only when it happens: a reply he is waiting for in his mail ("tell me when Sharma ji replies"), or something on the web ("tell me if the price drops below 50k"). The app runs your search words again as often as you set in every_hours, read only, tells him once when it happened and then stops; it also stops when the days run out. It is not live and not every minute, so never say so. The app confirms with its own "Watching" line under your reply: that line is the confirmation, so write a word or two and nothing about its details.',
+        'Keep checking something for him and text him only when it happens: a reply he is waiting for in his mail ("tell me when Sharma ji replies"), or something on the web: a new story on a subject, a booking that opens, a price on a page ("tell me if the price drops below 50k"). He gets one message and not one for every story, so a subject with much news is fine too. The app runs your search words again as often as you set in every_hours, read only, tells him once when it happened and then stops; it also stops when the days run out. It is not live and not every minute, so never say so. The app confirms with its own "Watching" line under your reply: that line is the confirmation, so write a word or two and nothing about its details.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -280,7 +281,7 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     },
     {
       name: 'set_news',
-      description: 'He names what news he follows, or changes it ("follow bitcoin and Nifty", "drop the AI news"). The app works the new list out from his own words and the list in <context>; the answer tells you what it is now. His briefs carry news on these.',
+      description: 'He names what news he follows, or changes it ("follow bitcoin and Nifty", "drop the AI news"). The app works the new list out from his own words and the list in <context>; the answer tells you what it is now. His briefs carry news on these. It never texts him when something comes out: for that he asks to be told, and that is watch.',
       inputSchema: { type: 'object', properties: {} },
     },
     {
