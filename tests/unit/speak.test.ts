@@ -945,9 +945,44 @@ test('SPK-33: a thing he had erased, named again in the reply and in the full li
       return 'the zebra code is gone\ndone, 6 pm';
     });
     assert.ok(o.sent.join().includes('zebra'), name);
-    await s.turn('ok', () => '.');
+    // Right away, not at his next message: that may come days later.
     assert.doesNotMatch(JSON.stringify([s.store.recentMessages(50), s.store.openWorkRows()]), /zebra|4821/, name);
-    // In a plain answer not even until his next message.
-    if (name === 'plain') assert.deepEqual(o.kept, ['done, 6 pm']);
+    assert.ok(o.kept.join().includes('done, 6 pm'), name);
+    // What an answer beside the erase brings back goes at his next message.
+    s.store.addMessage('telegram', { role: 'assistant', text: 'your locker code is 4821 zebra' }, NOW);
+    s.app.erasedNow.push({ matter, ask: 'erase it', askId: undefined });
+    await s.turn('ok', () => '.');
+    assert.doesNotMatch(JSON.stringify(s.store.recentMessages(50)), /zebra|4821/, name);
   }
+});
+
+test('SPK-34: the same when that reply is cut short by /stop, does not go out, or is stopped before it begins', async () => {
+  const matter = { named: ['the locker code is 4821 zebra'], all: ['the locker code is 4821 zebra'], said: ['the locker code is 4821 zebra'] };
+  const answer = (s: Awaited<ReturnType<typeof setup>>) => (r: ToolRun): string => {
+    s.app.erasedNow.push({ matter, ask: 'erase it', askId: undefined });
+    setOne(r, reminder('change the locker code 4821 zebra'));
+    return 'first line\nsecond line\nthird line';
+  };
+  const clean = (s: Awaited<ReturnType<typeof setup>>, o: Out, note: string): void => {
+    assert.ok(o.sent.some((x) => /zebra/.test(x)), 'he is still told of the reminder');
+    assert.ok(o.kept.includes(note), o.kept.join(' | '));
+    assert.doesNotMatch(JSON.stringify(s.store.recentMessages(50)), /zebra|4821/);
+  };
+  const a = await setup();
+  const stop = stopAt(a);
+  const cut = await a.turn(ASK, answer(a));
+  await stop();
+  clean(a, cut, STOPPED_MID_NOTE);
+  const b = await setup();
+  const plain = b.channel.send;
+  let n = 0;
+  Object.assign(b.channel, { send: async (x: OutboundMessage) => { if (++n === 2) throw new Error('no net'); return plain(x); } });
+  clean(b, await b.turn(ASK, answer(b)), UNSENT_NOTE);
+  const c = await setup();
+  let halt: Promise<void> | undefined;
+  const o = await c.turn(ASK, async (r) => { answer(c)(r); halt = c.send({ text: '/stop' }); await wait(20); return 'never sent'; });
+  await halt;
+  assert.ok(o.sent.some((x) => /zebra/.test(x)));
+  assert.ok(o.kept.length > 0);
+  assert.doesNotMatch(JSON.stringify(c.store.recentMessages(50)), /zebra|4821/);
 });
