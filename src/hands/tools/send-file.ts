@@ -7,12 +7,13 @@ import { s } from '../shared.js';
 import type { Tool } from '../tool-run.js';
 
 /** The tool send_file. */
-export const sendFileTool: Tool = async ({ jigri, state, m, handOver, job, t, stillTyping }, a) => {
+export const sendFileTool: Tool = async ({ jigri, heldBack, state, m, handOver, job, t, stillTyping }, a) => {
   const content = typeof a.content === 'string' ? a.content : '';
   // Any ending he may want (his choice, 15 Dec). The name is still only a name: no folder, nothing a file system refuses.
   const fileName = s(a.name, 80).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '');
   if (!content || !fileName) throw new ToolRefused('A file needs a name and its content.');
   if (content.length > 1_000_000) throw new ToolRefused('That file is too long to send. Make it shorter.');
+  heldBack('file', fileName);
   // A csv whose rows do not line up opens broken in Excel. He once got such a file and a "fixed version" 6 s later (real Telegram, 26 Dec 2026).
   // Said once in a run: a file that is meant to be uneven goes out the second time.
   const uneven = /\.csv$/i.test(fileName) && !state.unevenTold ? unevenRow(content) : undefined;
@@ -22,7 +23,7 @@ export const sendFileTool: Tool = async ({ jigri, state, m, handOver, job, t, st
   }
   if (!jigri.channel.sendFile || m.channel !== 'telegram') throw new ToolRefused('This chat app cannot take a file from here. Tell him so once.');
   const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
-  await handOver(job.flight, plainName(fileName), () => jigri.channel.sendFile!(m.senderId, fileName, new TextEncoder().encode(content), caption || undefined, m.channel, jigri.quoteThing(m)));
+  await handOver(job.flight, plainName(fileName), ['file', fileName.replace(/[^\w.\- ]/g, '_')], () => jigri.channel.sendFile!(m.senderId, fileName, new TextEncoder().encode(content), caption || undefined, m.channel, jigri.quoteThing(m)));
   state.delivered++;
   t.answered = true;
   jigri.store.audit('send', `${m.channel} file ${content.length} chars`);

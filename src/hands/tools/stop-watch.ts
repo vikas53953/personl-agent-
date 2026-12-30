@@ -24,7 +24,7 @@ const typedByHim = (run: ToolRun): string[] => [...run.history.filter((h) => h.r
 
 /** The tool stop_watch. */
 export const stopWatchTool: Tool = async (run, a) => {
-  const { jigri, wordless, hisWords, shownWatchers, state, afterOutside, checkable, ownYes, own } = run;
+  const { jigri, m, wordless, hisWords, shownWatchers, before, holdOnce, state, afterOutside, checkable, ownYes, own } = run;
   const watchers = jigri.watchers;
   if (!watchers) throw new ToolRefused('Watchers are not switched on in this setup. Tell him so once.');
   const n = typeof a.n === 'number' && Number.isInteger(a.n) ? a.n : undefined;
@@ -37,6 +37,11 @@ export const stopWatchTool: Tool = async (run, a) => {
   if (!w || w.status !== 'active') throw new ToolRefused(`There is no such number in the list you were shown, or that watcher is already gone. Nothing was changed. He can also send ${cmd}.`);
   // Text that came in with this very message (a photo, a page read for it) still refuses, as for cancel_reminder.
   hisWords(cmd);
+  // Carried on after a restart: the run that was cut off had already ended one for these same words of his. Held back once.
+  const had = before.dropped?.watcher;
+  if (had && holdOnce('stop watch', String(w.id))) {
+    throw new ToolRefused(`Not stopped. Before the restart this same message of his already had ${had === 1 ? 'one watcher' : `${had} watchers`} ended: gone from the list you were shown. Only if his message asks for a further one to go, call the tool once more.`);
+  }
   // 28 Dec 2026, in his real Telegram: a news answer hours earlier in the chat made "drop that india news one" a refusal. As for
   // cancel_reminder since 25 Dec, an earlier answer written from the web is no reason to refuse what he types now: the check
   // reads his own typed lines alone, goes by his last message, and only its plain yes stops anything.
@@ -50,13 +55,20 @@ export const stopWatchTool: Tool = async (run, a) => {
     jigri.store.audit('approval', 'hands: stopping a watcher was not found in his own words; nothing changed');
     throw new ToolRefused(`Nothing was changed: the app did not find him asking for this in his own words. If he did ask in his last message, tell him in a few words to send ${cmd}, which always works. If he did not, say nothing about it.`);
   }
-  if (!watchers.end(w.id)) throw new ToolRefused('That watcher is already gone. Nothing was changed.');
+  // Gone and on record in one step, as for a reminder.
+  let gone = false;
+  jigri.store.together(() => {
+    gone = watchers.end(w.id) !== undefined;
+    if (gone) jigri.work.dropped(m, 'watcher');
+  });
+  if (!gone) throw new ToolRefused('That watcher is already gone. Nothing was changed.');
   state.acted = true;
   const line = WATCH_TEXT.stopped(w.tellIf);
   own.lines.push(line);
   jigri.store.audit('job', 'hands: a watcher stopped on his ask');
   if (w.outside) {
     // Its words came from text he did not write: the reply that carries them is kept marked, and they are not handed to this run.
+    jigri.work.sawOutside(m);
     state.outside = true;
     state.fromUntrusted = true;
     return 'Stopped. The app shows him its own "Stopped watching" line under your reply, so do not repeat it.';

@@ -14,7 +14,7 @@ Rule for steps 1 and 2: code moves, nothing changes. No tool is joined, dropped 
 | 2 | Real AI on the PC, a short set of chats that use many tools | the checker reads them as he reads any build |
 | 3 | A small proof: the same chats with Anthropic's Agent SDK in place of our own process handling | the bars below; decides steps 4 and 5 |
 | 4 | Tools reshaped by Anthropic's guidance, one group at a time | nothing he can do today is lost, no check gets looser |
-| 5 | Four modules: understand, decide, do, speak (docs/feel/M12-modules.md). Then a test that keeps `app.ts` from growing back | each has its own tests |
+| 5 | Four modules: understand, decide, do, speak. Then a test that keeps `app.ts` from growing back | each has its own tests |
 
 No size limit on `app.ts` before step 5: other branches still add to it, and the limit would stop their merges.
 

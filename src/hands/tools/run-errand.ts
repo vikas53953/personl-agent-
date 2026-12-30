@@ -3,7 +3,7 @@ import { ERRAND_CARD_ANSWER, ERRAND_NO_STEER, ERRAND_TEXT, parseErrand } from '.
 import type { Tool } from '../tool-run.js';
 
 /** The tool run_errand. */
-export const runErrandTool: Tool = async ({ jigri, m, wordless, errandCards, state, history, checkable, ownYes, own }, a) => {
+export const runErrandTool: Tool = async ({ jigri, m, wordless, errandCards, before, state, history, checkable, ownYes, own }, a) => {
   // S6-E10: where it cannot run, refused with the reason (the note in <context> said so up front).
   const cannot = jigri.errandCannot(m);
   if (cannot) throw new ToolRefused(`Nothing was started: ${cannot}. Tell him so once.`);
@@ -17,6 +17,8 @@ export const runErrandTool: Tool = async ({ jigri, m, wordless, errandCards, sta
   const busy = busyNow();
   if (busy) throw new ToolRefused(busy);
   if (errandCards.length > 0) throw new ToolRefused('One errand card at a time. Nothing more was prepared.');
+  // Carried on after a restart: the errand this message started was ended by it. It is never started again without a new word of his.
+  if (before.errand) throw new ToolRefused('Nothing was started: this same message of his already started an errand before the restart. The chat shows whether it finished or was cut off; if it shows neither, say that you do not know. It is started again only when he says so.');
   // S6-E2 (changed after the real-AI run of 16 Dec): with text he did not write in view (read in this run, or still
   // in the chat this run was given), code decides and no model: always the start card with the whole task and the
   // start address, and nothing is opened until he taps. The own-words check is asked only when nothing outside is in view.
@@ -40,6 +42,7 @@ export const runErrandTool: Tool = async ({ jigri, m, wordless, errandCards, sta
     }
     const line = jigri.beginErrand(req, m.channel, m.senderId, false);
     if (!line) throw new ToolRefused('Nothing was started: an errand is already running. He can end it with /stop.');
+    jigri.work.errandBegun(m);
     state.acted = true;
     own.lines.push(line);
     // The facts as they stand at this moment (25 Dec: "I've filled in the fake pizza order" was said 17 s before the

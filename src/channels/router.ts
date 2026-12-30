@@ -34,6 +34,11 @@ export class ChannelRouter implements ChannelAdapter {
     for (const a of this.all) a.stop();
   }
 
+  /** A message with files, made again by the adapter it came through. */
+  revive(raw: string, channel: Channel = this.main.channel): InboundMessage | undefined {
+    return this.all.find((x) => x.channel === channel)?.revive?.(raw);
+  }
+
   private pick(channel: Channel): ChannelAdapter {
     const a = this.all.find((x) => x.channel === channel);
     if (!a) throw new Error(`no ${channel} adapter`);

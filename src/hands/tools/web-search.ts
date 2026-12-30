@@ -5,7 +5,7 @@ import { MAX_QUERY, FRESH_RULE, s } from '../shared.js';
 import type { Tool } from '../tool-run.js';
 
 /** The tool web_search. */
-export const webSearchTool: Tool = async ({ jigri, noLeak, lookupGate, lineFor, job, searched, epoch, stopped, state, webTexts }, a, name) => {
+export const webSearchTool: Tool = async ({ jigri, noLeak, lookupGate, lineFor, job, searched, epoch, stopped, state, webTexts, m }, a, name) => {
   noLeak('lookup');
   if (!jigri.reader) throw new ToolRefused('Web lookup is not available now. Say so if he asked for it.');
   const queries = (Array.isArray(a.queries) ? a.queries : typeof a.q === 'string' ? [a.q] : []).map((q) => s(q, MAX_QUERY)).filter(Boolean).slice(0, 3);
@@ -40,6 +40,7 @@ export const webSearchTool: Tool = async ({ jigri, noLeak, lookupGate, lineFor, 
   if (texts.length === 0) throw new ToolRefused('The search failed just now. Tell him it did not work; do not answer from memory as if it had.');
   state.webText = texts.join('\n');
   webTexts.push(...texts);
+  jigri.work.sawOutside(m);
   state.outside = true;
   state.fromUntrusted = true;
   state.untrustedElsewhere = true;

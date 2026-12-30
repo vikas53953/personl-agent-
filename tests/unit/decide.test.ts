@@ -2,6 +2,8 @@
 // The functions are reached through a tool of the test's own, which is given the same ToolRun as every tool. Scripted stand-ins: a pre-check, never the proof.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { App } from '../../src/app.js';
 import { Store } from '../../src/store.js';
 import { ALIVE_ON } from '../../src/feel.js';
@@ -456,4 +458,10 @@ test('DEC-20: a voice note and a button press: their words count as his; the app
     ['tap, Something else', tap(SOMETHING_ELSE), ERASE, {}, 'kept', 1],
   ];
   for (const [name, m, says, o, where, asked] of cases) assert.deepEqual(await noteAfter(m, says, o), { where, asked }, name);
+});
+
+test('DEC-21: the module takes nothing from app.ts but types, and sends nothing', () => {
+  const code = readFileSync(join('src', 'turn', 'decide.ts'), 'utf8');
+  for (const line of code.split('\n').filter((l) => /^import .*'\.\.\/app\.js'/.test(l))) assert.match(line, /^import type /);
+  assert.doesNotMatch(code, /\bchannel\.|\.send\w*\(|\.react\(|\.edit\(/);
 });

@@ -434,7 +434,7 @@ export class Friend {
    * reply. Nothing is ever said to the owner about a follow-up, planned, cancelled or refused.
    * Never throws.
    */
-  take(replyText: string, act = true): { text: string; saved: number } {
+  take(replyText: string, act = true): { text: string; saved: number; dropped?: boolean } {
     const listed = this.listed;
     this.listed = undefined;
     try {
@@ -442,19 +442,20 @@ export class Friend {
       if (found.length === 0) return { text: replyText, saved: 0 };
       const text = cut(replyText, found).replace(/\n{3,}/g, '\n\n').trim();
       let saved = 0;
+      let dropped = false;
       if (!act) return { text, saved };
       try {
         const lines = found.map((d) => object(d.json));
         const isCancel = (o: Record<string, unknown> | undefined) => o !== undefined && 'cancel' in o;
         // The cancel goes first: its number is from the list the model was shown, and it makes room.
         const cancel = lines.find(isCancel);
-        if (cancel) this.cancel(cancel.cancel, listed);
+        if (cancel) dropped = this.cancel(cancel.cancel, listed);
         const at = lines.findIndex((o) => !isCancel(o));
         if (at >= 0) saved = this.plan(lines[at]) ? 1 : 0;
       } catch (e) {
         this.store.audit('error', `follow-up not planned (${errName(e)})`);
       }
-      return { text, saved };
+      return { text, saved, ...(dropped ? { dropped } : {}) };
     } catch {
       return { text: replyText, saved: 0 };
     }
@@ -478,19 +479,21 @@ export class Friend {
   }
 
   /** The model cancels a planned follow-up by its number in the list it was shown. A wrong number does nothing. */
-  private cancel(n: unknown, listed: (number | Waited)[] | undefined): void {
-    if (!this.enabled()) return;
-    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) return;
+  private cancel(n: unknown, listed: (number | Waited)[] | undefined): boolean {
+    if (!this.enabled()) return false;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) return false;
     const pending = this.store.pendingFollowups();
     const id = (listed ?? [...pending.map((f) => f.id), ...this.held()])[n - 1];
     if (typeof id === 'object') {
-      if (this.unhold((w) => w.text === id.text && w.at === id.at)) this.store.audit('job', 'follow-up held for the brief cancelled by the model');
-      return;
+      if (!this.unhold((w) => w.text === id.text && w.at === id.at)) return false;
+      this.store.audit('job', 'follow-up held for the brief cancelled by the model');
+      return true;
     }
     // A row that went out or was cancelled since the list was shown is not there to cancel.
-    if (id === undefined || !pending.some((f) => f.id === id)) return;
+    if (id === undefined || !pending.some((f) => f.id === id)) return false;
     this.store.deleteFollowup(id);
     this.store.audit('job', 'follow-up cancelled by the model');
+    return true;
   }
 
   /**

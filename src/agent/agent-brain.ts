@@ -195,6 +195,8 @@ export class AgentBrain implements HandsRunner, Brain {
   sdk = sdkOn();
   /** M12, step 4: the groups of tools joined into one (src/agent/joined-tools.ts). Set before the first message, like `poke`. */
   joined: readonly Joined[] = [];
+  /** Persistence (AGENT_CARRY_ON=1): the brain may keep notes on work that takes several messages. Set before the first message. */
+  workNote = false;
   /** 24 Dec 2026: the chat style he picked. None (AGENT_STYLE=0): the prompt as the live bot had it that day. */
   style: string | undefined = chatStyle();
   /** 25 Dec 2026: every reply opens with the reaction line, an emoji or a dot (run 33). AGENT_LEAD_DOT=0: the prompt as the live bot had it before. */
@@ -261,14 +263,14 @@ export class AgentBrain implements HandsRunner, Brain {
   }
 
   private tools(): HandTool[] {
-    return handTools([...TELEGRAM_REACTIONS], { jigri: this.jigri, poke: this.poke, lead: this.lead, joined: this.joined, without: this.without, apps: this.appsNow?.() ?? this.apps, skills: this.skills });
+    return handTools([...TELEGRAM_REACTIONS], { jigri: this.jigri, poke: this.poke, lead: this.lead, joined: this.joined, workNote: this.workNote, without: this.without, apps: this.appsNow?.() ?? this.apps, skills: this.skills });
   }
 
   /** Writes a settings file for one process: where its tool server is, which folder it shares with the app, and its token. */
   private settings(lane: number, token: string): string {
     const host = (this.lanes[lane] ?? this.lanes[0]!).host;
     const config = join(this.cwd, `hands-${lane}-${++this.spawned}.json`);
-    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.jigri ? { HANDS_TOOLS: 'jigri' } : {}), ...(this.poke ? { HANDS_POKE: '1' } : {}), ...(this.lead ? { HANDS_LEAD: '1' } : {}), HANDS_JOINED: this.joined.join(',') || '0', ...(this.without.length ? { HANDS_WITHOUT: this.without.join(',') } : {}), ...((apps) => (apps ? { HANDS_APPS: apps === 'only' ? 'only' : '1' } : {}))(this.appsNow?.() ?? this.apps), ...(this.skills ? { HANDS_SKILLS: '1' } : {}) } };
+    const server = { command: process.execPath, args: [this.serverFile], env: { HANDS_DIR: host.dir, HANDS_TOKEN: token, ...(this.jigri ? { HANDS_TOOLS: 'jigri' } : {}), ...(this.poke ? { HANDS_POKE: '1' } : {}), ...(this.lead ? { HANDS_LEAD: '1' } : {}), HANDS_JOINED: this.joined.join(',') || '0', ...(this.workNote ? { HANDS_WORK_NOTE: '1' } : {}), ...(this.without.length ? { HANDS_WITHOUT: this.without.join(',') } : {}), ...((apps) => (apps ? { HANDS_APPS: apps === 'only' ? 'only' : '1' } : {}))(this.appsNow?.() ?? this.apps), ...(this.skills ? { HANDS_SKILLS: '1' } : {}) } };
     writeFileSync(config, JSON.stringify({ mcpServers: { [HANDS_SERVER]: server } }), { mode: 0o600 });
     return config;
   }

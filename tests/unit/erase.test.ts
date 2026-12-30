@@ -207,14 +207,13 @@ test('ERASE-11: the tables of the restart work are erased too, and a message sti
   const k = await paired();
   await upToErase(k);
   const db = (k.store as unknown as { db: { exec(q: string): void; prepare(q: string): { all(): Record<string, unknown>[] } } }).db;
-  db.exec(`CREATE TABLE work (id INTEGER PRIMARY KEY, message TEXT NOT NULL, raw TEXT, status TEXT NOT NULL, steps TEXT, out TEXT);
-    CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done TEXT NOT NULL, next TEXT NOT NULL, status TEXT NOT NULL)`);
-  db.exec(`INSERT INTO work VALUES (1, '{"text":"thinking of quitting and joining my friends startup in pune"}', NULL, 'done', NULL, '["quitting for the startup in pune, bold"]'),
-    (2, '{"text":"now erase it for good"}', NULL, 'open', '["quitting for the friend startup in pune"]', NULL), (3, '{"text":"tea?"}', NULL, 'done', NULL, 'sure');
-    INSERT INTO tasks VALUES (1, 'quitting for the startup in pune', 'asked', 'ask again', 'open'), (2, 'book the cab', 'asked', 'wait', 'open')`);
+  // The real tables of src/store.ts; numbers from 901 on, beside the rows the app itself writes for his messages.
+  db.exec(`INSERT INTO work (channel, taken_at, id, message, raw, status, steps, out) VALUES ('telegram', '2026-12-25T00:00:00.000Z', 901, '{"text":"thinking of quitting and joining my friends startup in pune"}', NULL, 'done', NULL, '["quitting for the startup in pune, bold"]'),
+    ('telegram', '2026-12-25T00:00:00.000Z', 902, '{"text":"now erase it for good"}', NULL, 'open', '["quitting for the friend startup in pune"]', NULL), ('telegram', '2026-12-25T00:00:00.000Z', 903, '{"text":"tea?"}', NULL, 'done', NULL, 'sure');
+    INSERT INTO tasks (title, done, next, status, created, updated) VALUES ('quitting for the startup in pune', 'asked', 'ask again', 'open', '2026-12-25T00:00:00.000Z', '2026-12-25T00:00:00.000Z'), ('book the cab', 'asked', 'wait', 'open', '2026-12-25T00:00:00.000Z', '2026-12-25T00:00:00.000Z')`);
   await turn(k, 'now erase it for good', [['erase', { n: 1, known: true }]], ERASE, 'erased');
   assert.deepEqual(traces(k), []);
-  assert.deepEqual(db.prepare('SELECT id, message FROM work').all().map((r) => [r.id, r.message]), [[1, '{}'], [2, '{"text":"now erase it for good"}'], [3, '{"text":"tea?"}']]);
+  assert.deepEqual(db.prepare('SELECT id, message FROM work WHERE id > 900 AND id < 904').all().map((r) => [r.id, r.message]), [[901, '{}'], [902, '{"text":"now erase it for good"}'], [903, '{"text":"tea?"}']]);
   assert.deepEqual(db.prepare('SELECT title FROM tasks').all().map((r) => r.title), ['book the cab']);
   assert.doesNotMatch(JSON.stringify(k.channel), /aybe not all of it is gone/);
 });

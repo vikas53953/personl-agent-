@@ -2,13 +2,13 @@ import { escapeTags } from '../../agent/claude-code-brain.js';
 import { ToolRefused } from '../../agent/hands-host.js';
 import { readerClock } from '../../agent/reader.js';
 import { pickApp, GATE_SKIPPED, APP_BLOCKED } from '../../apps/app-runner.js';
-import { appKey, judge, parseTool, callCard, actionWords } from '../../apps/policy.js';
+import { appKey, judge, parseTool, actionWords, callCard } from '../../apps/policy.js';
 import { errText } from '../../errors.js';
 import { USE_APP_MS, APPS_PER_MESSAGE_MS, APPS_LIST_MS, appsWithin, appsSay, APP_LOOK_MS, s } from '../shared.js';
 import type { Tool } from '../tool-run.js';
 
 /** The tool use_app. */
-export const useAppTool: Tool = async ({ jigri, state, lookupGate, lineFor, job, stopped, appsRead, m, stillTyping }, a, name) => {
+export const useAppTool: Tool = async ({ jigri, state, lookupGate, lineFor, job, stopped, appsRead, before, approvedBefore, holdOnce, m, stillTyping, appsApproved }, a, name) => {
   const runner = jigri.apps;
   const cards = jigri.appCards;
   if (!runner || !cards) throw new ToolRefused('Connected apps are switched off.');
@@ -55,7 +55,7 @@ export const useAppTool: Tool = async ({ jigri, state, lookupGate, lineFor, job,
     state.appSpent += Date.now() - began;
     jigri.store.audit('app', `${picked.label}: not started, text he did not write is in view (lookups only)`);
     const others = [...appsRead].filter((k) => k !== key).length > 0;
-    throw new ToolRefused(`${picked.label} was not opened. For his safety only one ${others ? 'app' : 'outside source'} is read for one message, and ${others ? 'another app' : 'a web page or other outside text'} was already read for this one. Give him what you have, say plainly that ${picked.label} is not in it, and that he can ask for ${picked.label} in his next message.`);
+    throw new ToolRefused(`${picked.label} was not opened. For his safety only one ${others ? 'app' : 'outside source'} is read for one message, and ${others ? 'another app' : 'a web page or other outside text'} was already read for this one. Give him what you have, say plainly that ${picked.label} is not in it, and that he can ask for ${picked.label} in his next message.${before.outside ? ' Some of it was read before the restart and you do not have it: for that part say plainly that the restart cut it off, and that he can ask again.' : ''}`);
   }
   /** What his tap let through, by its plain words. Named to him if the run then fails, so he checks before asking again. */
   const approved: string[] = [];
@@ -115,9 +115,16 @@ export const useAppTool: Tool = async ({ jigri, state, lookupGate, lineFor, job,
           jigri.store.audit('app', `${picked.label} ${tool}: not a plain lookup, refused (lookups only)`);
           return { allow: false, message: v.kind === 'look' ? 'Not now: text he did not write is in view, and only plain lookups are switched on. Stop and tell him to ask again in a fresh message.' : 'Saving, sending or changing things in his apps is not switched on yet; only looking things up is. Nothing was done. Stop and tell him exactly that.' };
         }
+        const step = actionWords(tool, picked.name);
+        // Carried on after a restart: he had already approved this step for this same message, and it may have gone through. Held back once.
+        if (v.kind !== 'look' && approvedBefore.includes(step) && holdOnce('app', step)) {
+          return { allow: false, message: `Not done. Before a restart he had already approved for this same message: ${approvedBefore.join(', ')}. That may have gone through. If this is that one, stop and say exactly that, and that he should check in the app first. Only if the task asks for a further, different one, make the call once more: he then gets a card.` };
+        }
         // Anything that is not plainly a lookup waits for his tap, on a card the app writes from the call itself.
         if (m.channel !== 'telegram') return { allow: false, message: 'This needs his tap on a card, and this chat app cannot show one. Tell him to ask on Telegram.' };
-        const body = callCard(picked.name, tool, c.input);
+        const shown = callCard(picked.name, tool, c.input);
+        // Whatever is asked for after that, his tap is an informed one: the card itself says what may already be done.
+        const body = shown && v.kind !== 'look' && approvedBefore.length > 0 ? `${shown}\n\nBefore I restarted you had already approved: ${approvedBefore.join(', ')}. It may have gone through. Check the app first.` : shown;
         if (!body) {
           jigri.store.audit('app', `${picked.label} ${tool}: too long to show whole on a card, not done`);
           return { allow: false, message: 'This is too long to show him whole on a card, so it was not done. Make it shorter, with fewer people or less text, or do it in parts. Stop and tell him so.' };
@@ -128,17 +135,25 @@ export const useAppTool: Tool = async ({ jigri, state, lookupGate, lineFor, job,
         if (left < 15_000) return { allow: false, message: 'There was no time left to ask him, so it was not done. Stop and tell him he can ask again.' };
         carded = true;
         cardUp = true;
+        if (v.kind !== 'look') jigri.work.appStep(m, step, 'waiting');
         const said = await cards.ask(m.channel, m.senderId, picked.name, tool, body, read, { waitMs: left, signal: life.signal, live }).finally(() => (cardUp = false));
         stillTyping();
         if (said === 'approved' && live()) {
           if (v.kind === 'look') read = true;
-          else if (!(await jigri.store.saved(30_000))) return { allow: false, message: 'The app could not note his tap, so it was not done. Stop and say that he can ask again.' };
-          if (!live()) return { allow: false, message: 'He stopped this. Do nothing more.' }; // during that wait
-          approved.push(actionWords(tool, picked.name));
+          else {
+            // On record before it is let through, or not let through: a restart must never do it twice unseen.
+            if (!jigri.work.appStep(m, step, 'approved') || !(await jigri.store.saved(30_000))) return { allow: false, message: 'The app could not note his tap, so it was not done. Stop and say that he can ask again.' };
+            if (!live()) return { allow: false, message: 'He stopped this. Do nothing more.' }; // during that wait
+            if (jigri.work.on) appsApproved.push(step);
+          }
+          approved.push(step);
           jigri.store.audit('app', `${picked.label} ${tool}: approved by his tap`);
           return { allow: true };
         }
-        if (said === 'cancelled' || said === 'expired') state.appDeclined = said;
+        if (said === 'cancelled' || said === 'expired') {
+          state.appDeclined = said;
+          if (v.kind !== 'look') jigri.work.appStep(m, step, said);
+        }
         return { allow: false, message: said === 'cancelled' ? 'He tapped Cancel, so it was not done. Stop and say it was cancelled.' : said === 'expired' ? 'He did not tap in time, so it was not done and the card has expired. Stop and say that he can ask again.' : 'It was not done. Stop and say so.' };
       },
     });
@@ -166,6 +181,7 @@ export const useAppTool: Tool = async ({ jigri, state, lookupGate, lineFor, job,
   }
   if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
   jigri.store.audit('app', `${picked.label}: task done in ${Date.now() - began} ms (the list of apps after ${listed} ms, the first call after ${firstCall} ms, ${calls} calls)`);
+  jigri.work.sawOutside(m, key);
   state.outside = true;
   state.fromUntrusted = true;
   appsRead.add(key);

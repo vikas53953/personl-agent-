@@ -86,6 +86,44 @@ export class Approvals {
     private executors: Executors,
   ) {}
 
+  /**
+   * After a restart: a card for exactly this reached the chat at or after `since`, so it is not made again. A copy that was
+   * stored but never reached the chat is withdrawn first: only cards he can see wait.
+   */
+  seen(kind: ProposalKind, payload: unknown, since: Date): boolean {
+    const json = canonical(payload);
+    for (const p of this.store.proposalsWith('pending')) {
+      if (p.kind === kind && p.payload === json && p.created.getTime() >= since.getTime() && !p.messageId && this.store.moveProposal(p.id, 'pending', 'expired')) {
+        this.store.audit('approval', `expired ${p.kind} ${p.id} at restart: it never reached the chat`);
+      }
+    }
+    return this.shown(kind, payload, since);
+  }
+
+  /** A card for exactly this reached the chat at or after `since`. */
+  shown(kind: ProposalKind, payload: unknown, since: Date): boolean {
+    const json = canonical(payload);
+    return (['pending', 'executing', 'sent', 'cancelled', 'expired', 'replaced', 'failed', 'unknown'] as const).some((st) =>
+      this.store.proposalsWith(st).some((p) => p.kind === kind && p.payload === json && p.created.getTime() >= since.getTime() && p.messageId !== undefined),
+    );
+  }
+
+  /**
+   * After a restart, for a kind of card that is never shown late (an errand): one stored at or after `since` that never
+   * reached the chat is withdrawn, so it can never be approved. True when one of that kind did reach him since then.
+   */
+  withdrawUnseen(kind: ProposalKind, since: Date): boolean {
+    let shown = false;
+    for (const st of ['pending', 'executing', 'sent', 'cancelled', 'expired', 'replaced', 'failed', 'unknown'] as const) {
+      for (const p of this.store.proposalsWith(st)) {
+        if (p.kind !== kind || p.created.getTime() < since.getTime()) continue;
+        if (p.messageId) shown = true;
+        else if (st === 'pending' && this.store.moveProposal(p.id, 'pending', 'expired')) this.store.audit('approval', `expired ${p.kind} ${p.id} at restart: it never reached the chat`);
+      }
+    }
+    return shown;
+  }
+
   /** Cards waiting for a tap whose time has not run out. */
   open(): Proposal[] {
     const t = this.now().getTime();
@@ -126,10 +164,15 @@ export class Approvals {
     watches: WatchRequest[] = [],
     /** Sprint 6 (S6-E2): an errand asked for while text he did not write was in view, with no clear yes from his own words. */
     errands: ErrandRequest[] = [],
+    /** After a restart: these cards are shown beside whatever waits. The order of his messages is not known any more, so nothing he can see is replaced. */
+    beside = false,
   ): Promise<void> {
     if (requests.length === 0 && !write && watches.length === 0 && errands.length === 0) return;
     const turn = newProposalId();
-    const replaced = this.replaceOlder(turn, place);
+    const replaced = beside ? [] : this.replaceOlder(turn, place);
+    // Its place is known all the same, so a reply to an older message of his does not take these cards away.
+    if (beside && place !== undefined) this.places.set(turn, place);
+    if (beside && !live()) write = undefined;
     if (write?.kind === 'mail') {
       const first = firstTimeAddresses(this.store, write.payload.to);
       await this.propose(channel, to, 'mail', write.payload, turn, tainted, (expires) => mailCard(write.payload, expires, this.tz, tainted, first), writeShown(write));

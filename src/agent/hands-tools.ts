@@ -72,6 +72,23 @@ export function skillTools(): HandTool[] {
   ];
 }
 
+/** Offered with AGENT_CARRY_ON=1 only (src/work.ts). */
+const WORK_NOTE: HandTool = {
+  name: 'work_note',
+  description:
+    'Your own short note on work for him that will not be finished in this one answer: a plan built over several messages, research in parts, a list you are working through together. Note it when such work starts and again each time a part is done, so that days later, after other talk or a restart, "continue" takes it up at the right part. title names the work; done lists the parts finished; next is the one part that comes next. Give n (its number in the open-work list in <context>) to change a note, and close:true with n when the work is finished or he drops it. Not for a one-off request, a reminder or a fact about him. He never sees the note.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      title: str('What the work is, a few words.'),
+      done: str('The parts finished so far, short.'),
+      next: str('The one part that comes next.'),
+      n: { type: 'number', description: 'Number of the open work in <context> to change or close.' },
+      close: { type: 'boolean', description: 'True with n: the work is finished or dropped.' },
+    },
+  },
+};
+
 /**
  * The brain's tools. `lead`: the reaction is the first line of the reply (src/feel.ts), so there is no react tool to
  * spend a step on. `jigri`: Sprint 6, milestone 4 (S6-A4): read_mail gets the box "jigri" (its own mail address). Left
@@ -79,7 +96,7 @@ export function skillTools(): HandTool[] {
  * `apps`: his connected apps ('only': without the tools of the old Google link). `skills`: what he taught it once.
  * The second value is `poke` itself, or the settings as one object.
  */
-export function handTools(reactions: readonly string[], how: boolean | { poke?: boolean; lead?: boolean; joined?: readonly Joined[]; jigri?: boolean; without?: readonly Extra[]; apps?: boolean | 'only'; skills?: boolean } = false, leadToo = false): HandTool[] {
+export function handTools(reactions: readonly string[], how: boolean | { poke?: boolean; lead?: boolean; joined?: readonly Joined[]; workNote?: boolean; jigri?: boolean; without?: readonly Extra[]; apps?: boolean | 'only'; skills?: boolean } = false, leadToo = false): HandTool[] {
   const o = typeof how === 'object' ? how : { poke: how, lead: leadToo };
   const poke = o.poke === true;
   const lead = o.lead === true;
@@ -289,6 +306,7 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
       description: 'Keep one question to ask him afterwards. Use it in the same turn when he tells you of something that matters to him and is still to come (a presentation, an interview, a drive, a doctor visit, a decision he is stuck on), also when your reply asks him something about it now; or for something real he left open. The app asks it for you once that time has passed (in his next brief, morning or evening, when that is how your own lines reach him). Or cancel a kept one by its number.',
       inputSchema: { type: 'object', properties: { at: str('Local time when the outcome is known, YYYY-MM-DDTHH:MM: the same day it happens, soon after it is over (two hours after a meeting, the evening of a drive), not the next morning'), text: str('The line you will send.'), cancel: { type: 'number', description: 'Number of a planned follow-up to cancel.' } } },
     },
+    ...(typeof how === 'object' && how.workNote ? [WORK_NOTE] : []),
     o.jigri
       ? {
           name: 'read_mail',

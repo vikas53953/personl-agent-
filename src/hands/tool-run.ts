@@ -16,10 +16,12 @@ import type { Printer } from '../pdf.js';
 import type { Renderer } from '../picture.js';
 import type { ReminderRequest } from '../reminders.js';
 import type { StatusLine } from '../status-line.js';
-import type { Fact, Repeat, Store, Watcher } from '../store.js';
+import type { Fact, Repeat, Store, Task, Watcher } from '../store.js';
 import type { PriceFeed, Traps } from '../traps.js';
+import type { Steps } from '../work.js';
 import type { Attachment, BrainReply, Channel, ChannelAdapter, ChatTurn, InboundMessage, WebReader } from '../types.js';
 import type { WatchRequest, Watchers } from '../watchers.js';
+import type { WorkLog } from '../work.js';
 import type { RunState } from './run-state.js';
 
 /** The parts of the app that tools use. App has them all; a tool sees no more of it than this. */
@@ -60,6 +62,8 @@ export interface JigriParts {
   readonly errand: { e: Errand; channel: Channel; to: string; outside: boolean; done: Promise<void>; status: StatusLine | undefined } | undefined;
   /** The chat app with every new message noted (see watched). Everything in the app sends through it. */
   readonly channel: ChannelAdapter;
+  /** Persistence (src/work.ts): each message of his from arrival to the end of its turn, kept in the store across a restart. */
+  readonly work: WorkLog;
   readonly store: Store;
   readonly now: () => Date;
   /** S4-T1: the quote for a picture, a file or a question with buttons. Before Sprint 4 only words quoted. */
@@ -131,6 +135,22 @@ export interface ToolRun {
   readonly diaryBefore: number;
   /** The same for his reminders (S4-P2): cancel_reminder's number means the list this run was shown, whatever was set or cancelled since. */
   readonly shownJobs: ReturnType<Store['pendingJobs']>;
+  /** The same for open work (src/work.ts): work_note's number means the list this run was shown. */
+  readonly shownTasks: Task[];
+  /** Carried on after a restart: what the run that was cut off had already done for this same message. */
+  readonly before: Steps;
+  /** "In 10 minutes" counts from when he asked, not from when the app was back. */
+  readonly sentAt: Date | undefined;
+  readonly carriedOn: boolean;
+  /** The moment a span counts from: when he asked, for a message carried on; else the start of this run. */
+  readonly spansFrom: Date;
+  /** Steps in his apps he approved before the restart: how they ended is not known. */
+  readonly approvedBefore: string[];
+  /** The same, with those of this run: named to him if the brain fails before it could say how they went. */
+  readonly appsApproved: string[];
+  readonly holdOnce: (kind: string, which: string) => boolean;
+  /** A picture or file asked for again on a carried-on message is held back once: the run is told what he already has. */
+  readonly heldBack: (kind: "picture" | "file", label: string) => void;
   /**
    * And for his watchers (S5-W7): stop_watch's number means this list. Beside a forwarded message, photo or file no list is shown, so there is none to pick from.
    * The same while he has watchers switched off (WA4): the run is shown no numbers, so none of them means anything.
@@ -204,7 +224,7 @@ export interface ToolRun {
   /** The brain's one reaction goes on his message: asked for with the react tool, or (feel.lead) as the first line of its reply. */
   readonly tap: (emoji: string) => void;
   /** Just before a finished picture or file goes out: a "stop that" he wrote meanwhile comes first. From here on a stop is too late for it. */
-  readonly handOver: (flight: AbortController | undefined, name: string, send: () => Promise<unknown>) => Promise<void>;
+  readonly handOver: (flight: AbortController | undefined, name: string, record: ["picture" | "file", string], send: () => Promise<unknown>) => Promise<void>;
 }
 
 /** One tool. What it returns is told to the brain; a ToolRefused is told to it as a refusal. `name` is for the files that serve two tools. */

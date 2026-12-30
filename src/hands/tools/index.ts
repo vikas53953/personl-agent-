@@ -33,6 +33,7 @@ import { stopWatchTool } from './stop-watch.js';
 import { saveLoginTool } from './save-login.js';
 import { runErrandTool } from './run-errand.js';
 import { followUpTool } from './follow-up.js';
+import { workNoteTool } from './work-note.js';
 import { proposeTool } from './propose.js';
 import type { Tool } from '../tool-run.js';
 
@@ -76,6 +77,7 @@ export const TOOLS: ReadonlyMap<string, Tool> = new Map<string, Tool>([
   ['save_login', saveLoginTool],
   ['run_errand', runErrandTool],
   ['follow_up', followUpTool],
+  ['work_note', workNoteTool],
   ['propose_mail', proposeTool],
   ['propose_event', proposeTool],
 ]);

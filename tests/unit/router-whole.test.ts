@@ -10,7 +10,7 @@ import type { ChannelAdapter } from '../../src/types.js';
 
 test('RW-1: everything the Telegram adapter can do, the router the live bot uses can do too', () => {
   const own = (o: object): string[] => Object.getOwnPropertyNames(o).filter((n) => n !== 'constructor');
-  const isPublic = (n: string): boolean => !['loop', 'call', 'retrying', 'upload', 'download', 'filesOf', 'soundOf', 'log'].includes(n);
+  const isPublic = (n: string): boolean => !['loop', 'call', 'retrying', 'upload', 'download', 'filesOf', 'soundOf', 'log', 'inbound'].includes(n);
   const router = new Set(own(ChannelRouter.prototype));
   const missing = own(TelegramAdapter.prototype).filter(isPublic).filter((n) => !router.has(n));
   assert.deepEqual(missing, [], `the router does not pass on: ${missing.join(', ')}`);

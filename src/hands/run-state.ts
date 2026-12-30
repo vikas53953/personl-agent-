@@ -52,6 +52,9 @@ export class RunState {
   deep = false;
   /** E3 (his pick, 21 Dec): research, a plan or a hard question thinks at the highest level; a picture at the picture level. */
   hard = false;
+  /** It wrote or closed a note of open work. */
+  noted = false;
+  cancelLine: Promise<void> = Promise.resolve();
   /** What his own words of this message ask to be trapped: worked out once, however many set_trap calls the run makes. */
   trapCheck: Promise<ReturnType<typeof readTraps>> | undefined;
   /**

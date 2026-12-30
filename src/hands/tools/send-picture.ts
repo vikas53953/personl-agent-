@@ -7,11 +7,12 @@ import { s } from '../shared.js';
 import type { Tool } from '../tool-run.js';
 
 /** The tool send_picture. */
-export const sendPictureTool: Tool = async ({ jigri, m, job, stopped, handOver, state, t, stillTyping }, a) => {
+export const sendPictureTool: Tool = async ({ jigri, m, heldBack, job, stopped, handOver, state, t, stillTyping }, a) => {
   const html = typeof a.html === 'string' ? a.html : '';
   if (!html.trim()) throw new ToolRefused('No page given to draw.');
   if (!jigri.channel.sendPhoto || m.channel !== 'telegram') throw new ToolRefused('This chat app cannot take a picture from here. Tell him so once.');
   if (!jigri.picture) throw new ToolRefused('No browser was found on the PC to draw with. Tell him: Edge or Chrome is needed, or AGENT_BROWSER in .env must point to one.');
+  heldBack('picture', s(a.caption, 600));
   const ctl = new AbortController();
   const onStop = () => ctl.abort();
   const flight = job.flight;
@@ -43,7 +44,7 @@ export const sendPictureTool: Tool = async ({ jigri, m, job, stopped, handOver, 
   const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
   // Every status line now sits above the picture: the channel notes that itself, as for every message out.
   try {
-    await handOver(flight, 'the picture', () => jigri.channel.sendPhoto!(m.senderId, png, caption || undefined, m.channel, jigri.quoteThing(m)));
+    await handOver(flight, 'the picture', ['picture', caption], () => jigri.channel.sendPhoto!(m.senderId, png, caption || undefined, m.channel, jigri.quoteThing(m)));
   } catch (e) {
     if (e instanceof ToolRefused) throw e;
     // The picture was drawn and the chat app did not take it: said in the log, so a lost picture is never silent.

@@ -42,6 +42,8 @@ const SLOTS: Record<Slot, { time: string; def: () => string; last: string; empty
 export interface SchedulerOptions {
   /** M3: a reminder that goes out on Telegram carries [Done] [10 min] [1 hour]. Off by default, on in src/main.ts. */
   buttons?: boolean;
+  /** From how much on a reminder says that it is late. With AGENT_CARRY_ON=1 a minute (PC run, 25 Dec: one that came 73 s late after a restart did not say so). */
+  lateMs?: number;
   /**
    * Page v10, C4 (trap and poll): Jigri texts first only for a trap he set (and his own reminders). A follow-up
    * that comes due is not sent: it waits for the morning brief. Off by default, on in src/main.ts.
@@ -216,7 +218,7 @@ export class Scheduler {
       // On its way when the bot was stopped: the chat app may or may not have taken it. Sent, and said so.
       const going = `going:${job.id}`;
       const cut = !this.going.has(jobKey(job)) && this.store.getKv(going) === job.dueAt.toISOString();
-      if (lateBy > LATE_MS) text = `Reminder (late, was due ${formatWhen(job.dueAt, this.tz)}): ${job.text}`;
+      if (lateBy > (this.opts.lateMs ?? LATE_MS)) text = `Reminder (late, was due ${formatWhen(job.dueAt, this.tz)}): ${job.text}`;
       if (cut) text = `Reminder (I restarted while sending it, so you may have it already): ${job.text}`;
       const sentKey = jobKey(job);
       if (!this.sent.has(sentKey)) {

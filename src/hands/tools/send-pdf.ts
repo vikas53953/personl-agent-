@@ -12,13 +12,14 @@ import type { Tool } from '../tool-run.js';
 const PDF_TEXT_MAX = 12_000;
 
 /** The tool send_pdf. */
-export const sendPdfTool: Tool = async ({ jigri, m, job, stopped, handOver, state, t, history, stillTyping }, a) => {
+export const sendPdfTool: Tool = async ({ jigri, heldBack, m, job, stopped, handOver, state, t, history, stillTyping }, a) => {
   // S5-L1: a page printed to an A4 PDF by the browser that draws the pictures, under the same lock, and sent as a file is.
   const html = typeof a.html === 'string' ? a.html : '';
   // The name is cleaned as a file's name is, and it always ends in .pdf.
   const stem = s(a.name, 80).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').replace(/\.pdf$/i, '').slice(0, 76).replace(/[. ]+$/, '');
   // A name with no letter or digit in it (dots, dashes, what the cleaning left) names nothing.
   if (!html.trim() || !/[\p{L}\p{N}]/u.test(stem)) throw new ToolRefused('A PDF needs a name and its page.');
+  heldBack('file', stem);
   if (!jigri.channel.sendFile || m.channel !== 'telegram') throw new ToolRefused('This chat app cannot take a file from here. Tell him so once.');
   if (!jigri.pdf) throw new ToolRefused('No browser was found on the PC to make a PDF with. Tell him: Edge or Chrome is needed, or AGENT_BROWSER in .env must point to one.');
   const fileName = `${stem}.pdf`;
@@ -67,7 +68,7 @@ export const sendPdfTool: Tool = async ({ jigri, m, job, stopped, handOver, stat
   // A run that failed or was stopped while this was being printed has been given up on: its PDF is not sent.
   if (stopped() || ctl.signal.aborted) throw new ToolRefused('He stopped this. Do nothing more.');
   const caption = clean(s(a.caption, 600)).replace(/https?:\/\/\S+/gi, '').trim();
-  await handOver(flight, plainName(fileName), () => jigri.channel.sendFile!(m.senderId, fileName, pdf, caption || undefined, m.channel, jigri.quoteThing(m)));
+  await handOver(flight, plainName(fileName), ['file', fileName.replace(/[^\w.\- ]/g, '_')], () => jigri.channel.sendFile!(m.senderId, fileName, pdf, caption || undefined, m.channel, jigri.quoteThing(m)));
   state.delivered++;
   t.answered = true;
   jigri.store.audit('send', `${m.channel} pdf ${pdf.length} bytes`);

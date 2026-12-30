@@ -9,7 +9,7 @@ import { googleAsk } from '../shared.js';
 import type { Tool } from '../tool-run.js';
 
 /** The tools read_mail and read_calendar. */
-export const readMailCalendarTool: Tool = async ({ jigri, lookupGate, lineFor, stopped, state }, a, name) => {
+export const readMailCalendarTool: Tool = async ({ jigri, lookupGate, lineFor, stopped, m, state }, a, name) => {
   // S6-A4: the mail at Jigri's own address. In way (a) the search is tied to that address by the app. It is mail
   // like his own: outside text, and the turn is marked as after a mail.
   if (name === 'read_mail' && a.box !== undefined && a.box !== 'mine') {
@@ -35,6 +35,7 @@ export const readMailCalendarTool: Tool = async ({ jigri, lookupGate, lineFor, s
     } finally {
       jigri.landed(ctl);
     }
+    jigri.work.sawOutside(m);
     state.outside = true;
     state.fromUntrusted = true;
     // B8: in way (a) the address is his own Gmail with "+jigri", and its mail lands in his own inbox: said as it is.
@@ -70,6 +71,7 @@ export const readMailCalendarTool: Tool = async ({ jigri, lookupGate, lineFor, s
   } finally {
     jigri.landed(ctl);
   }
+  jigri.work.sawOutside(m);
   state.outside = true;
   state.fromUntrusted = true;
   state.untrustedElsewhere = true;

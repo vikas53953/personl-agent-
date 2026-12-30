@@ -180,6 +180,9 @@ async function main(): Promise<void> {
   const feel: Feel = { ...look, ...(plainList(process.env.AGENT_PLAIN_LIST) ? { plainList: true } : {}) };
   // M12, step 4: groups of tools joined into one. AGENT_JOINED_TOOLS=0 offers them apart again, as before.
   if (hands) hands.joined = joinedFrom(process.env.AGENT_JOINED_TOOLS);
+  // Persistence (src/work.ts): off by default. AGENT_CARRY_ON=1 carries on after a restart what it cut off, and lets the brain keep notes on longer work.
+  const carryOn = process.env.AGENT_CARRY_ON?.trim() === '1';
+  if (hands) hands.workNote = carryOn;
   if (hands) hands.poke = feel.poke === true;
   if (hands) hands.lead = feel.lead === true;
   if (hands) hands.without = leftOut(extras);
@@ -330,6 +333,8 @@ async function main(): Promise<void> {
     without: leftOut(extras),
     // Sprint 5, milestone 1: one line the next day about a question or card he left open, and his thumbs on such lines.
     leftOpen: extras.nudge,
+    // Persistence: what a restart cuts off is carried on (src/work.ts).
+    carryOn,
     // Sprint 5, milestone 2: "tell me when ..." watchers, each checked as often as it was set, and a heads-up when two events overlap.
     watchers,
     // Sprint 5, milestone 3: a mail that comes back undelivered gets one correction, by itself.
@@ -358,7 +363,7 @@ async function main(): Promise<void> {
     clock,
     google,
     brief,
-    { buttons: true, poll: trapsOn, ...(traps ? { traps: new TrapWatch(store, traps, config.timeZone, shownSymbol, clock) } : {}), ...(dashboard ? { dashboard } : {}) },
+    { buttons: true, ...(carryOn ? { lateMs: 60_000 } : {}), poll: trapsOn, ...(traps ? { traps: new TrapWatch(store, traps, config.timeZone, shownSymbol, clock) } : {}), ...(dashboard ? { dashboard } : {}) },
     friend,
     watchers,
     receipts,
@@ -418,6 +423,8 @@ async function main(): Promise<void> {
     // A message already taken from Telegram will not be sent again, so it is answered before leaving, within reason.
     const wait = new Promise((r) => setTimeout(r, 20_000));
     void Promise.race([Promise.all([app.idle(), errandDown]), wait]).finally(() => {
+      // Work of his still running stays on record: the next start carries it on (src/work.ts).
+      app.freeze();
       if (brain instanceof ClaudeCodeBrain) brain.close();
       reactor?.close();
       hands?.close();

@@ -7,7 +7,7 @@ import { s } from '../shared.js';
 import type { Tool } from '../tool-run.js';
 
 /** The tool set_brief. */
-export const setBriefTool: Tool = async ({ jigri, hisWords, afterOutside, ownerText, ownAsks, state, own }, a) => {
+export const setBriefTool: Tool = async ({ jigri, hisWords, afterOutside, ownerText, before, holdOnce, ownAsks, m, state, own }, a) => {
   hisWords('/brief and a time from 07:00 to 11:59, /brief off, /brief city and the city, or /brief city off');
   const time = s(a.time, 20);
   const city = s(a.city, 100);
@@ -23,9 +23,14 @@ export const setBriefTool: Tool = async ({ jigri, hisWords, afterOutside, ownerT
   const place = !city ? undefined : city.toLowerCase() === 'off' ? 'off' : validCity(city);
   if (city && !place) throw new ToolRefused('Nothing was changed: a city is letters, spaces and hyphens only, up to 40 characters.');
   if (afterOutside() && place && place !== 'off' && !ownerText.toLowerCase().includes(place.toLowerCase())) throw new ToolRefused('Nothing was changed: he did not write that city in his message. If he asked for a time or for off as well, call this again without the city. If the city is what he asked for, tell him in a few words to send /brief city and its name, which always works.');
-  await ownAsks(`${at === 'off' ? `switch his ${which} brief off` : at ? `have his ${which} brief come at ${at}` : `change his ${which} brief`}${place ? (place === 'off' ? ', with no weather' : `, with the weather for ${place}`) : ''}.`, evening ? '/brief evening and a time from 16:00 to 23:00, or /brief evening off' : '/brief and a time from 07:00 to 11:59, /brief off, /brief city and the city, or /brief city off', true, at && !place && !evening ? [`BRIEF ${at}`] : []);
+  // Carried on after a restart: "one hour later" would be added to a time the cut-off run has moved already. Held back once.
+  if (before.brief && holdOnce('brief', `${which} ${at} ${place}`)) {
+    throw new ToolRefused('Not changed. Before the restart this same message of his already changed when his brief comes: what you were shown is the changed setting. Only if his message asks for something about the brief that is not in it yet, call the tool once more.');
+  }
+  await ownAsks(`${at === 'off' ? `switch his ${which} brief off` : at ? `have his ${which} brief come at ${at}` : `change his ${which} brief`}${place ? (place === 'off' ? ', with no weather' : `, with the weather for ${place}`) : ''}.${before.brief ? ' For this same message the app has already changed when his brief comes once: say YES only when it asks for one more change than that.' : ''}`, evening ? '/brief evening and a time from 16:00 to 23:00, or /brief evening off' : '/brief and a time from 07:00 to 11:59, /brief off, /brief city and the city, or /brief city off', true, at && !place && !evening && !before.brief ? [`BRIEF ${at}`] : []);
   jigri.storeBrief(evening ? undefined : at, place);
   if (evening && at) jigri.store.setKv(EVENING_TIME, at);
+  jigri.work.briefSet(m);
   state.acted = true;
   const line = `${Which} brief: ${[at, place && (place === 'off' ? 'no weather' : `weather for ${place}`)].filter(Boolean).join(', ')}.`;
   own.lines.push(line);

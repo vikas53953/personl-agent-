@@ -94,6 +94,34 @@ CREATE TABLE IF NOT EXISTS logins (
   secret   TEXT NOT NULL,
   created  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS work (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel    TEXT NOT NULL,
+  message_id TEXT,
+  message    TEXT NOT NULL,
+  raw        TEXT,
+  taken_at   TEXT NOT NULL,
+  status     TEXT NOT NULL CHECK (status IN ('open','done','stopped','merged','gave_up')),
+  row_in     INTEGER NOT NULL DEFAULT 0,
+  said       INTEGER NOT NULL DEFAULT 0,
+  tries      INTEGER NOT NULL DEFAULT 0,
+  ended_at   TEXT,
+  steps      TEXT,
+  out        TEXT
+);
+CREATE INDEX IF NOT EXISTS work_by_message ON work (channel, message_id);
+CREATE INDEX IF NOT EXISTS work_by_status ON work (status);
+CREATE TABLE IF NOT EXISTS tasks (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  title   TEXT NOT NULL,
+  done    TEXT NOT NULL,
+  next    TEXT NOT NULL,
+  status  TEXT NOT NULL CHECK (status IN ('open','closed')),
+  outside INTEGER NOT NULL DEFAULT 0,
+  created TEXT NOT NULL,
+  updated TEXT NOT NULL,
+  away_fact INTEGER
+);
 `;
 
 export type ProposalKind = 'mail' | 'event' | 'reminder' | 'watch' | 'errand';
@@ -157,6 +185,85 @@ export interface AuditRow {
   kind: AuditKind;
   detail: string;
 }
+
+/** One message of his from the moment it arrives until its turn is over (src/work.ts). A row still open at start was cut off. */
+export type WorkStatus = 'open' | 'done' | 'stopped' | 'merged' | 'gave_up';
+
+export interface WorkRow {
+  id: number;
+  channel: Channel;
+  messageId?: string;
+  /** The message as JSON, without bytes or functions. Emptied when the row is closed: the chat history keeps his words. */
+  message: string;
+  /** What the chat app's adapter needs to make the message again with its files (src/work.ts). */
+  raw?: string;
+  takenAt: Date;
+  status: WorkStatus;
+  /** His message is in the chat the model reads. */
+  rowIn: boolean;
+  /** Its answer has been written into the chat and had started going out. */
+  said: boolean;
+  /** How many times it was carried on after a restart. */
+  tries: number;
+  /** JSON: what its run has done so far that must not be done twice (src/work.ts). */
+  steps?: string;
+  /** JSON: the answer going out, part by part, and how many parts have gone (src/work.ts). */
+  out?: string;
+}
+
+interface WorkDbRow {
+  id: number;
+  channel: Channel;
+  message_id: string | null;
+  message: string;
+  raw: string | null;
+  taken_at: string;
+  status: WorkStatus;
+  row_in: number;
+  said: number;
+  tries: number;
+  steps: string | null;
+  out: string | null;
+}
+
+const toWork = (r: WorkDbRow): WorkRow => ({
+  id: Number(r.id),
+  channel: r.channel,
+  ...(r.message_id ? { messageId: r.message_id } : {}),
+  message: r.message,
+  ...(r.raw ? { raw: r.raw } : {}),
+  takenAt: new Date(r.taken_at),
+  status: r.status,
+  rowIn: r.row_in === 1,
+  said: r.said === 1,
+  tries: Number(r.tries),
+  ...(r.steps ? { steps: r.steps } : {}),
+  ...(r.out ? { out: r.out } : {}),
+});
+
+/** Work that runs over days, as the brain itself noted it (src/work.ts). Never his words. */
+export interface Task {
+  id: number;
+  title: string;
+  done: string;
+  next: string;
+  /** Noted while text he did not write was in view (law 4). */
+  outside: boolean;
+  created: Date;
+  updated: Date;
+}
+
+interface TaskRow {
+  id: number;
+  title: string;
+  done: string;
+  next: string;
+  outside: number;
+  created: string;
+  updated: string;
+}
+
+const toTask = (r: TaskRow): Task => ({ id: Number(r.id), title: r.title, done: r.done, next: r.next, outside: r.outside === 1, created: new Date(r.created), updated: new Date(r.updated) });
 
 export type Repeat = 'none' | 'daily' | 'weekdays' | 'weekly';
 
@@ -363,6 +470,13 @@ export class Store {
     // Sprint 4: a reminder whose words came from a card made with outside text in view keeps that mark.
     const jobs = this.db.prepare('PRAGMA table_info(jobs)').all() as unknown as { name: string }[];
     if (!jobs.some((c) => c.name === 'outside')) this.db.exec('ALTER TABLE jobs ADD COLUMN outside INTEGER NOT NULL DEFAULT 0');
+    // Persistence: a file made by the first build of the work table gets its two later columns.
+    const work = this.db.prepare('PRAGMA table_info(work)').all() as unknown as { name: string }[];
+    if (!work.some((c) => c.name === 'steps')) this.db.exec('ALTER TABLE work ADD COLUMN steps TEXT');
+    if (!work.some((c) => c.name === 'out')) this.db.exec('ALTER TABLE work ADD COLUMN out TEXT');
+    // And the notes on open work the fact they were put away with (30 Dec 2026).
+    const tasks = this.db.prepare('PRAGMA table_info(tasks)').all() as unknown as { name: string }[];
+    if (!tasks.some((c) => c.name === 'away_fact')) this.db.exec('ALTER TABLE tasks ADD COLUMN away_fact INTEGER');
     // Sprint 5, milestone 2 review (WB5, WB6): a mail watcher keeps which mail it has read. A file from the first build has no such column.
     const watchers = this.db.prepare('PRAGMA table_info(watchers)').all() as unknown as { name: string }[];
     if (!watchers.some((c) => c.name === 'mail')) this.db.exec('ALTER TABLE watchers ADD COLUMN mail TEXT');
@@ -645,9 +759,12 @@ export class Store {
     return rows.map((r) => ({ rowid: Number(r.rowid_), text: r.text }));
   }
 
-  /** The last answer of Jigri's, also one that left the chat with a forgotten matter; undefined when he has written two lines since. */
-  answerBefore(): (ChatTurn & { away?: number }) | undefined {
-    const rows = this.db.prepare('SELECT role, text, tainted, away_fact FROM messages ORDER BY id DESC LIMIT 2').all() as unknown as { role: string; text: string; tainted: number; away_fact: number | null }[];
+  /**
+   * The last answer of Jigri's, also one that left the chat with a forgotten matter; undefined when he has written two lines since.
+   * `upTo`: only the chat as it stood when he wrote (a message carried on after a restart: the app's own lines about that come later).
+   */
+  answerBefore(upTo?: Date): (ChatTurn & { away?: number }) | undefined {
+    const rows = this.db.prepare('SELECT role, text, tainted, away_fact FROM messages WHERE at <= ? ORDER BY id DESC LIMIT 2').all(upTo ? upTo.toISOString() : '9999') as unknown as { role: string; text: string; tainted: number; away_fact: number | null }[];
     const r = rows.find((x) => x.role === 'assistant');
     return r ? { role: 'assistant', text: r.text, ...(r.tainted ? { tainted: true } : {}), ...(r.away_fact === null ? {} : { away: Number(r.away_fact) }) } : undefined;
   }
@@ -682,6 +799,7 @@ export class Store {
 
   /** "Erase it for good": its lines are deleted. */
   eraseLinesOf(factId: number): number {
+    this.db.prepare('DELETE FROM tasks WHERE away_fact = ?').run(factId);
     return Number(this.db.prepare('DELETE FROM messages WHERE away_fact = ?').run(factId).changes);
   }
 
@@ -834,6 +952,7 @@ export class Store {
   /** "Bring that back": in use again. */
   restoreFact(id: number): void {
     this.db.prepare('UPDATE memory SET away_at = NULL WHERE id = ?').run(id);
+    this.db.prepare('UPDATE tasks SET away_fact = NULL WHERE away_fact = ?').run(id);
   }
 
   /** Gone for good, in use or put away. */
@@ -902,6 +1021,104 @@ export class Store {
   lastOwnerMessageAt(): Date | undefined {
     const row = this.db.prepare("SELECT at FROM messages WHERE role = 'user' ORDER BY id DESC LIMIT 1").get() as { at: string } | undefined;
     return row ? new Date(row.at) : undefined;
+  }
+
+  /** A message of his has arrived. Returns the row's id. */
+  openWork(channel: Channel, messageId: string | undefined, message: string, raw: string | undefined, at: Date): number {
+    const r = this.db
+      .prepare("INSERT INTO work (channel, message_id, message, raw, taken_at, status) VALUES (?, ?, ?, ?, ?, 'open')")
+      .run(channel, messageId ?? null, noNul(message), raw ? noNul(raw) : null, at.toISOString());
+    return Number(r.lastInsertRowid);
+  }
+
+  /** True when a message with this id was taken before, whatever became of it: the chat app delivered it a second time. */
+  workSeen(channel: Channel, messageId: string): boolean {
+    return this.db.prepare('SELECT 1 FROM work WHERE channel = ? AND message_id = ? LIMIT 1').get(channel, messageId) !== undefined;
+  }
+
+  /** The rows still open, in the order his messages arrived. */
+  openWorkRows(): WorkRow[] {
+    const rows = this.db.prepare("SELECT * FROM work WHERE status = 'open' ORDER BY id").all() as unknown as WorkDbRow[];
+    return rows.map(toWork);
+  }
+
+  /** The open row of a message, by the chat app's id of it. */
+  openWorkOf(channel: Channel, messageId: string): WorkRow | undefined {
+    const r = this.db.prepare("SELECT * FROM work WHERE channel = ? AND message_id = ? AND status = 'open' ORDER BY id DESC LIMIT 1").get(channel, messageId) as unknown as WorkDbRow | undefined;
+    return r ? toWork(r) : undefined;
+  }
+
+  getWork(id: number): WorkRow | undefined {
+    const r = this.db.prepare('SELECT * FROM work WHERE id = ?').get(id) as unknown as WorkDbRow | undefined;
+    return r ? toWork(r) : undefined;
+  }
+
+  /** Its message is no longer in the chat the model reads: a restart puts it there again. */
+  workRowOut(id: number): void {
+    this.db.prepare("UPDATE work SET row_in = 0 WHERE id = ? AND status = 'open'").run(id);
+  }
+
+  /** The message as it now stands (lines read as one, a voice note's transcript), and whether it is in the chat the model reads. */
+  setWorkMessage(id: number, message: string, rowIn: boolean, keepRaw: boolean): void {
+    this.db.prepare("UPDATE work SET message = ?, row_in = MAX(row_in, ?), raw = CASE WHEN ? = 1 THEN raw ELSE NULL END WHERE id = ? AND status = 'open'").run(noNul(message), rowIn ? 1 : 0, keepRaw ? 1 : 0, id);
+  }
+
+  /** Its answer is going out. `out`: the parts and how many have gone, or null when it is not to be sent again in any case. */
+  setWorkSaid(id: number, out: string | null): void {
+    this.db.prepare("UPDATE work SET said = 1, out = ? WHERE id = ? AND status = 'open'").run(out ? noNul(out) : null, id);
+  }
+
+  setWorkSteps(id: number, steps: string): void {
+    this.db.prepare("UPDATE work SET steps = ? WHERE id = ? AND status = 'open'").run(noNul(steps), id);
+  }
+
+  /** One more carrying-on after a restart. */
+  bumpWorkTries(id: number): void {
+    this.db.prepare("UPDATE work SET tries = tries + 1 WHERE id = ? AND status = 'open'").run(id);
+  }
+
+  /** Only an open row is closed, once. His words are taken out of the row: the chat history is where they are kept. */
+  closeWork(id: number, status: Exclude<WorkStatus, 'open'>, at: Date): boolean {
+    const r = this.db.prepare("UPDATE work SET status = ?, ended_at = ?, message = '', raw = NULL, steps = NULL, out = NULL WHERE id = ? AND status = 'open'").run(status, at.toISOString(), id);
+    return Number(r.changes) === 1;
+  }
+
+  /** Closed rows are kept only as long as the chat app could deliver the same message again. */
+  pruneWork(before: Date): void {
+    this.db.prepare("DELETE FROM work WHERE status <> 'open' AND ended_at < ?").run(before.toISOString());
+  }
+
+  addTask(title: string, done: string, next: string, outside: boolean, at: Date): number {
+    const r = this.db
+      .prepare("INSERT INTO tasks (title, done, next, status, outside, created, updated) VALUES (?, ?, ?, 'open', ?, ?, ?)")
+      .run(noNul(title), noNul(done), noNul(next), outside ? 1 : 0, at.toISOString(), at.toISOString());
+    return Number(r.lastInsertRowid);
+  }
+
+  /** Open work, oldest first. The position in this list is the number the brain is shown. */
+  openTasks(): Task[] {
+    const rows = this.db.prepare("SELECT * FROM tasks WHERE status = 'open' AND away_fact IS NULL ORDER BY id").all() as unknown as TaskRow[];
+    return rows.map(toTask);
+  }
+
+  /** A note on work about something he had forgotten is put away with it, and is no longer shown. */
+  hideTask(factId: number, id: number): void {
+    this.db.prepare('UPDATE tasks SET away_fact = ? WHERE id = ?').run(factId, id);
+  }
+
+  /** A mark of outside text, once set, stays. */
+  updateTask(id: number, title: string, done: string, next: string, outside: boolean, at: Date): void {
+    this.db.prepare("UPDATE tasks SET title = ?, done = ?, next = ?, outside = MAX(outside, ?), updated = ? WHERE id = ? AND status = 'open'").run(noNul(title), noNul(done), noNul(next), outside ? 1 : 0, at.toISOString(), id);
+  }
+
+  /** Closed work is deleted: nothing about it stays in the file. */
+  closeTask(id: number): void {
+    this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id);
+  }
+
+  /** Open work nobody touched since `before` is dropped, so the list cannot grow for ever. */
+  pruneTasks(before: Date): number {
+    return Number(this.db.prepare('DELETE FROM tasks WHERE updated < ?').run(before.toISOString()).changes);
   }
 
   /** Sprint 5. Returns the new watcher's id. Ids are never used twice. */
