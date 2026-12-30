@@ -1,4 +1,4 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
@@ -136,21 +136,25 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const)
   });
 process.on('exit', cleanup);
 
+/** What the bot had started is ended with it and does not wait for the end of a long run. */
+function sweepUp(): void {
+  try {
+    const { found, left } = programs.sweep();
+    if (found > 0) console.error(`  ${found} helper(s) of this bot were still running and were ended${left.length > 0 ? `, ${left.length} could not be` : ''}`);
+  } catch (e) {
+    console.error(`  programs: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  // The list takes a moment in which this player stands still: that is not the PC's doing.
+  playerBeat = Date.now();
+}
+
 function stopBot(bot: ChildProcess): Promise<void> {
   return new Promise((done) => {
     if (bot.exitCode !== null) return done();
     programs.look();
-    // Whatever the bot had started is ended with it and does not wait for the end of a long run. By number and start time, not by
-    // a tree kill: Windows gives numbers out again, so a tree can hold a program that is not ours.
+    // By number and start time, not by a tree kill: Windows gives numbers out again, so a tree can hold a program that is not ours.
     bot.once('exit', () => {
-      try {
-        const { found, left } = programs.sweep();
-        if (found > 0) console.error(`  ${found} helper(s) of this bot were still running and were ended${left.length > 0 ? `, ${left.length} could not be` : ''}`);
-      } catch (e) {
-        console.error(`  programs: ${e instanceof Error ? e.message : String(e)}`);
-      }
-      // The list takes a moment in which this player stands still: that is not the PC's doing.
-      playerBeat = Date.now();
+      sweepUp();
       done();
     });
     // Windows has no gentle signal for a child.
@@ -162,14 +166,21 @@ function stopBot(bot: ChildProcess): Promise<void> {
   });
 }
 
-/** The bot is ended at once, with no chance to finish or to write anything down: what a power cut or a crash is to it. */
+/**
+ * The bot is ended at once, with no chance to finish or to write anything down: what a power cut or a crash is to it. No tree
+ * kill either, and it is over only when the bot has really gone: two bots never run on the same data.
+ */
 function killBot(bot: ChildProcess): Promise<void> {
-  return new Promise((done) => {
+  return new Promise((done, fail) => {
     if (bot.exitCode !== null || bot.signalCode !== null) return done();
-    bot.once('exit', () => done());
-    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(bot.pid), '/T', '/F'], { stdio: 'ignore' });
-    else bot.kill('SIGKILL');
-    setTimeout(done, 10_000).unref();
+    programs.look();
+    const late = setTimeout(() => fail(new Error('the trial bot did not end within 10 s of being killed: the chat is not played on')), 10_000);
+    bot.once('exit', () => {
+      clearTimeout(late);
+      sweepUp();
+      done();
+    });
+    bot.kill('SIGKILL');
   });
 }
 
