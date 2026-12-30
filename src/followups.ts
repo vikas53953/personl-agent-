@@ -455,7 +455,7 @@ export class Friend {
       } catch (e) {
         this.store.audit('error', `follow-up not planned (${errName(e)})`);
       }
-      return { text, saved, dropped };
+      return { text, saved, ...(dropped ? { dropped } : {}) };
     } catch {
       return { text: replyText, saved: 0 };
     }
