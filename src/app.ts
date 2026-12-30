@@ -1,5 +1,6 @@
 import type { Extra } from './extras.js';
 import { OWN_LINES, HIDDEN_NOTE, CAPTION_NOTE, onlyRefused, decideFor } from './turn/decide.js';
+import { doFor, KEPT_MS } from './turn/do.js';
 import { askedAt, noteFor, timeNote, understand } from './turn/understand.js';
 import type { Attachment, Brain, BrainReply, Channel, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, OutboundMessage, WebReader } from './types.js';
 import type { Fact, Store } from './store.js';
@@ -48,10 +49,9 @@ import type { Vault } from './vault.js';
 import { WELCOME_ASK, WELCOME_NOTE, armNudge, capBubbles, dropNudge, welcomeText } from './welcome.js';
 import { type PriceFeed, type Traps } from './traps.js';
 import { defaultEvening, EVENING_TIME, offeredWaited, validEveningTime } from './poll.js';
-import { LANES, LOST_CALL, LOST_CALL_NOTE, type HandsRunner } from './agent/agent-brain.js';
+import { LANES, type HandsRunner } from './agent/agent-brain.js';
 import type { Step } from './agent/steps.js';
 import { statusText as stepWords } from './live-status.js';
-import { ToolRefused } from './agent/hands-host.js';
 import { TELEGRAM_REACTIONS } from './channels/telegram.js';
 import type { Renderer } from './picture.js';
 import { appHint, type AppRunner } from './apps/app-runner.js';
@@ -84,8 +84,7 @@ import {
 import { ALIVE_EVERY_MS, COMMAND_CUT_TEXT, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_CARD_NOTE, CUT_OFF_NOTE, CUT_PLAIN_NOTE, GAVE_UP_TEXT, WorkLog, appUnsureText, askedNote, resumeNote } from './work.js';
 import { TEXT } from './app-text.js';
 import { type Joined } from './agent/joined-tools.js';
-import { TOOLS } from './hands/tools/index.js';
-import type { JigriParts, ToolRun } from './hands/tool-run.js';
+import type { JigriParts } from './hands/tool-run.js';
 import { MAX_REPLY, NOT_ALL_GONE, ONE_LINE_STAYS, MAX_QUERY, LOOKED_UP, FRESH_RULE, googleAsk, type GoogleAsk, ALREADY_SENT, readTraps, type AskedTrap, TRAP_CHECK, HISTORY_TURNS } from './hands/shared.js';
 export { TEXT } from './app-text.js';
 export { priceLine } from './hands/tools/live-price.js';
@@ -101,12 +100,6 @@ const SLOW_MS = 20_000;
 const CHECK_LATE_MS = 12_000;
 /** How long the welcome may take to write before the fixed one goes. */
 const WELCOME_MS = 60_000;
-
-/** The tools whose "done" is about something kept: a reminder, a note, an alert, the brief, a skill. */
-export const KEEPS = /^(reminder$|price_alert$|set_|cancel_|save_|stop_watch$|watch$|memory$|remember$|forget|bring_back$|erase$|follow_up$|work_note$)/;
-/** How long such an answer waits for the disk, counted from when the file began to be held. */
-const KEPT_MS = 20_000;
-const NOT_SAVED_NOTE = "(His PC is slow to save this: it is done, but not on disk yet. Tell him in a few words that it is noted, and to check it if the PC restarts in the next few minutes.)";
 
 export interface AppOptions {
   timeZone?: string;
@@ -403,13 +396,8 @@ const ERRAND_STATUS_HOLD_MS = 6000;
  */
 const APP_STATUS_HOLD_MS = 6000;
 
-/** Live status: how often the words of a step that is still going are looked at again. */
-const STATUS_BEAT_MS = 10_000;
-/** Hands: the tools that change a reminder or his memory. Each goes through the own-words check (law 4). */
 /** S6-V4: the /help line for saved logins, shown only where they are switched on. */
 const LOGINS_HELP = '/logins  sites I have a saved login for. /logins add irctc.co.in gives you a secure page to type one, /logins remove 1 deletes one';
-
-const OWN_WORDS_TOOLS = new Set(['reminder', 'set_reminder', 'memory', 'remember', 'forget']);
 
 const SEARCH = /\[\[SEARCH\s+(\{.*?\})\s*\]\]/s;
 
@@ -471,10 +459,6 @@ export const STOPPED_MANY_NOTE = 'Stopped: the owner sent /stop. Every request a
 const SETTLE_NOTE = (numbers: string): string =>
   `Do not answer him now, and carry out nothing he asks for. His last lines above came close together and were handled apart, so a note kept from one of them may hold something that another of these lines takes back or corrects ("wrong, it was 5,400"). Look only at the notes with these numbers in the list of what you know about him: ${numbers}. For each matter that a later line of his corrects, write [[FORGET {"n":number}]] for every one of these notes about it, and one [[REMEMBER {"fact":"..."}]] with what is right now, as one short full sentence. Two lines about different things are no correction. When nothing is corrected, reply NONE and nothing else.`;
 
-
-/** Hands: said to a run that was started again because it asked for more thinking time. */
-export const DEEP_NOTE = 'You asked for more thinking time for this message, and this run has it. There is no need to ask for it again.';
-const DEEP_REACTED_NOTE = 'Your reaction is already on his message.';
 
 /** Hands: said to a run that was started again because the first try's reaction line stood after other words. It asks for no workings: Opus declines that. */
 const STRAY_NOTE = 'Your last try at this reply was not sent: its reaction line stood after other words, or its emoji is not one the chat app takes. The first line is the reaction, one emoji from the list or a single dot; after it comes only what you say to him, and an answer he asked for is always said. When nothing needs saying, that one line is the whole reply.';
@@ -667,7 +651,7 @@ export class App implements JigriParts {
   /** Every lookup, download and model call going on now, of every turn. /stop ends them all. */
   private flights = new Set<AbortController>();
   /** Every hands run until its model has stopped or answered. /stop says "Stopped" once these are over. */
-  private running = new Set<Promise<unknown>>();
+  running = new Set<Promise<unknown>>();
   /** Cards of two turns are made one turn after the other. */
   private cardLine: Promise<void> = Promise.resolve();
   private liveStatus: { holdMs: number; steps: StepOptions };
@@ -1276,7 +1260,7 @@ export class App implements JigriParts {
    * own answer, although he wrote nothing new: that answer quotes its message. A status line does not
    * count (it is taken away again), and nothing sent to anyone else does.
    */
-  private between(m: InboundMessage): void {
+  between(m: InboundMessage): void {
     if (this.off.has('thread')) return;
     if (!this.feel.replyTo || m.channel !== 'telegram' || this.open.size + this.lined.size === 0) return;
     if (!this.gate.isPaired(m.channel) || !this.gate.isOwner(m.channel, m.senderId)) return;
@@ -2632,60 +2616,27 @@ export class App implements JigriParts {
     // Each line of his is answered on its own (his choice, 15 Dec): a line he sends while this runs gets its own run beside it.
     const latest = m;
     const heard = understand({ jigri: this, m, taken, job });
-    const { fwd, media, ownerText, typed, fresh, state, appsRead, shownFacts, shownAway, diaryBefore, shownJobs, shownTasks, before, sentAt, carriedOn, spansFrom, approvedBefore, shownWatchers, shownTraps, history, yesTo, saidYes, meant, hisLines, others, shownErrand, checkable } = heard;
+    const { fwd, media, ownerText, typed, fresh, state, shownFacts, shownAway, shownJobs, before, carriedOn, spansFrom, history, yesTo, saidYes, meant, hisLines, others, shownErrand, checkable } = heard;
 
     /** Every search result of this run, each on its own: the Sources block is picked from all of them. */
     const webTexts: string[] = [];
-    /** What each search of this message found, by its words: the same search is not sent twice. */
-    const searched = new Map<string, string>();
     // Its own lines and the reminders it set are also the job's, so /stop and a run beside it can see them.
     const own: { lines: string[]; set: ReminderRequest[]; ids: number[] } = { lines: job.done, set: job.set, ids: [] };
     t.ownDone = own.lines;
     const cards: ReminderRequest[] = [];
     /** S5-W3: a watcher asked for with outside text in view and no clear yes from his own words. It becomes a card. */
     const watchCards: WatchRequest[] = [];
-    /** What this run already started to watch: the own-words check of the next one is told, so one ask cannot become a row of them. */
-    const watchStarted: string[] = [];
-    /** Lines of the early check that a watcher was already made from. */
-    const watchesUsed = new Set<string>();
-    /** What each call that started a watcher had asked for: the watcher can carry the early check's words, and the same call again is no second one. */
-    const watchAsked = new Set<string>();
     /** S6-E2: an errand asked for with outside text in view and no clear yes from his own words. It becomes a card. */
     const errandCards: ErrandRequest[] = [];
     /** False once the run is over, however it ended: a tool call still on its way then does nothing. */
     let open = true;
-    /** A picture or file has started going out. Such a run is never started again. */
-    let sending = false;
     let reactSent: Promise<boolean> | undefined;
-    /** Those steps, and the ones approved in this run: named to him if the brain fails before it could say how they went. */
-    const appsApproved = [...approvedBefore];
-    /**
-     * Carried on after a restart: what this try was already told about work of the cut-off run ("cancel 12", "brief 08:30"). Each
-     * thing is held back once, not each kind: several calls made at the same moment have all not read the answer yet. After three of
-     * a kind the model has read it, and says the same thing in other words.
-     */
-    const toldOnce = new Set<string>();
-    const holdOnce = (kind: string, which: string): boolean => {
-      const key = `${kind} ${which}`;
-      if (toldOnce.has(key) || [...toldOnce].filter((k) => k.startsWith(`${kind} `)).length >= 3) return false;
-      toldOnce.add(key);
-      return true;
-    };
-    /** A picture or file asked for again on a carried-on message is held back once: the run is told what he already has. */
-    const heldBack = (kind: 'picture' | 'file', label: string): void => {
-      const had = before.sent ?? [];
-      if (had.length === 0 || !holdOnce(kind, label)) return;
-      const list = had.map((x) => `a ${x.kind}${x.label && !before.outside ? ` ("${x.label}")` : ''}${x.sent ? '' : ', which was going out when the app stopped and may not have reached him'}`).join('; ');
-      throw new ToolRefused(`Not sent. Before the restart this same message of his already got: ${list}. If this ${kind} is that one again, do not send it: he has it (or ask him in one short line whether it arrived). Only if his message asks for a further, different ${kind} call the tool once more.`);
-    };
-    /** The price traps a call of this run has already dealt with. */
-    const trapsDone = new Set<object>();
+    /** For the log: when this run was started, and when its first step or word came back. Seconds are what page v10 counts. */
+    const times = { run: 0, first: 0 };
     const stopped = () => epoch !== this.epoch || !open || job.cancelled;
     const decide = decideFor({ jigri: this, m, epoch, job, fwd, media, fresh, typed, checkable, ownerText, state, own, cards, shownFacts, shownAway, shownJobs, before, spansFrom, carriedOn, stopped, history, saidYes, yesTo, meant, hisLines });
-    const { askOwn, cancelledOne, act, keepRepeat, noLeak, lookupGate, wordless, ownYes, afterOutside, hisWords, askAlone, earlyLines, ownAsks, ownSays, ownSkill } = decide;
+    const { askOwn, askAlone } = decide;
 
-    /** More thinking time is only for a run that has done nothing yet: one that sent, set or looked up something is not started again. */
-    const tooLate = (): boolean => sending || state.delivered > 0 || state.acted || state.lookedUp || state.wanted || state.noted || cards.length > 0 || watchCards.length > 0 || errandCards.length > 0 || state.write !== undefined || state.asked !== undefined;
     /** "typing" again after something of this run went out while it still works: the chat app takes the sign away with every message that arrives. */
     const stillTyping = (): void => void this.channel.typing?.(m.senderId, m.channel).catch(() => undefined);
 
@@ -2704,14 +2655,6 @@ export class App implements JigriParts {
       const hold = step.kind === 'tool' && /(^|_)(use|my)_apps?$/.test(step.name) ? Math.min(this.liveStatus.holdMs, APP_STATUS_HOLD_MS) : this.liveStatus.holdMs;
       t.status?.step(m, words, quote, Math.max(0, hold - (Date.now() - started)));
     };
-    /**
-     * A lookup is starting. Its words go on the job's one line, under the same rules as every step, when
-     * the step stream has not put any there yet. There is no second line of the lookup's own.
-     */
-    const lineFor = (tool: string): void => {
-      if (!job.step) showStep({ kind: 'tool', name: tool });
-    };
-
     /** The brain's one reaction goes on his message: asked for with the react tool, or (feel.lead) as the first line of its reply. */
     const tap = (emoji: string): void => {
       state.reactedIn = state.tries;
@@ -2731,100 +2674,12 @@ export class App implements JigriParts {
           : Promise.resolve(false);
     };
 
-    /**
-     * The other work this run was told of can end while it works: he stops it in a newer line, or its result goes out. Said with the
-     * next tool answer, once for each. Without it a run ended its own csv with "BGP picture's still being drawn", ten seconds after
-     * he had been told that the picture was stopped (real Telegram, 26 Dec 2026).
-     */
-    const overTold = new Set<Job>();
-    const sinceShown = (tool: string): string => {
-      const over = others.filter((j) => !overTold.has(j) && !this.jobs.has(j));
-      for (const j of over) overTold.add(j);
-      // This run stopped it itself: that tool's own answer says all there is to say.
-      if (tool === 'stop_job' || over.length === 0) return '';
-      const cut = over.filter((j) => j.cancelled).map((j) => j.what);
-      const done = over.filter((j) => !j.cancelled).map((j) => j.what);
-      return `\n(${[
-        ...(cut.length > 0 ? [`Stopped on his word since this run began, nothing comes from it: ${cut.join('; ')}.`] : []),
-        ...(done.length > 0 ? [`No longer running, what it had for him is in the chat: ${done.join('; ')}.`] : []),
-      ].join(' ')} He knows. Never say it is still going on; do not bring it up.)`;
-    };
-    /** For the log: when each tool call of the run arrived and how long the app took to answer it. Tool names are the app's own; numbers only beside them. */
-    const timed = async (name: string, a: Record<string, unknown>): Promise<string> => {
-      const at = Date.now();
-      const safe = /^[a-z_]{1,40}$/.test(name) ? name : 'unknown';
-      try {
-        const said = await call(name, a);
-        const news = sinceShown(name);
-        // "Done" is answered once it is on disk (src/aside-db.ts). Only this step waits.
-        // An erase that is not on disk has said so already.
-        return (!KEEPS.test(name) || said.includes(TEXT.eraseUnsaved) || (await this.store.savedSoon(KEPT_MS)) ? said : `${said} ${NOT_SAVED_NOTE}`) + news;
-      } finally {
-        this.store.audit('job', `hands tool ${safe}: asked ${runAt ? at - runAt : -1} ms into the run, answered after ${Date.now() - at} ms`);
-      }
-    };
-    /** Just before a finished picture or file goes out: a "stop that" he wrote meanwhile comes first. From here on a stop is too late for it. */
-    const handOver = async (flight: AbortController | undefined, name: string, record: ['picture' | 'file', string], send: () => Promise<unknown>): Promise<void> => {
-      await this.newerLineRead(job);
-      if (stopped() || flight?.signal.aborted) throw new ToolRefused('He stopped this. Do nothing more.');
-      sending = true;
-      // The drawing is over: its status words are not shown again by the beat, which once put "drawing the picture, 50s in" under the picture itself (run 26).
-      job.step = undefined;
-      // S4-T1: as the first thing this run sends, it quotes his message when something stands between the two.
-      this.between(m);
-      const mine = [...job.sent, name];
-      job.sent = mine;
-      // On record before it leaves, so a restart in the middle of the upload knows something was on its way.
-      const mark = this.work.sending(m, ...record);
-      try {
-        await send();
-        this.work.delivered(m, mark, true);
-      } catch (e) {
-        this.work.delivered(m, mark, false);
-        // It did not go out after all.
-        job.sent = mine.slice(0, -1);
-        throw e;
-      }
-    };
-    const tools: ToolRun = { jigri: this, state, m, epoch, t, job, fwd, media, ownerText, appsRead, webTexts, searched, own, watchCards, watchStarted, watchesUsed, watchAsked, errandCards, shownFacts, diaryBefore, shownJobs, shownTasks, before, sentAt, carriedOn, spansFrom, approvedBefore, appsApproved, holdOnce, heldBack, shownWatchers, shownTraps, trapsDone, stopped, history, meant, hisLines, others, shownErrand, checkable, cancelledOne, act, keepRepeat, noLeak, lookupGate, wordless, ownYes, afterOutside, hisWords, askAlone, earlyLines, ownAsks, ownSays, ownSkill, tooLate, stillTyping, lineFor, tap, handOver };
-    const call = async (name: string, a: Record<string, unknown>): Promise<string> => {
-      if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
-      // This run is about to be ended and started again: a call made beside the ask for more thinking time would be made a second time.
-      // Not so a reaction: it is his first sign of life in a long answer, and the second start is told that it is on his message.
-      if (state.restart && name !== 'react') throw new ToolRefused('Starting again with more thinking time.');
-      const tool = TOOLS.get(name);
-      if (!tool) throw new ToolRefused('There is no such tool.');
-      if (name !== 'react') job.begun = true;
-      return tool(tools, a, name);
-    };
+    const { appsApproved, changed, didSomething, starts } = doFor({ jigri: this, hands, m, epoch, t, job, heard, decide, own, webTexts, cards, watchCards, errandCards, times, stopped, showStep, stillTyping, tap });
 
     const tell = noteFor(heard, { jigri: this, m, taken, t, job });
     // S6-A2: its own mail address, one line, so it can tell him. Read from Google the first time (waited for briefly).
     const ownAddress = this.errandMail && !fwd && !media ? await this.errandMail.inUseSoon(3000) : undefined;
     const { note, held } = tell(ownAddress);
-    /** For the log: when this run was started, and when its first step or word came back. Seconds are what page v10 counts. */
-    let runAt = 0;
-    let firstAt = 0;
-    const onStep = (step: Step): void => {
-      if (firstAt === 0) firstAt = Date.now();
-      if (stopped()) return;
-      if (step.kind === 'tool' && !/(^|_)react$/.test(step.name)) job.begun = true;
-      // The run has started to write a reminder or memory call: its own-words check is asked for now, not only when the whole call has arrived.
-      if (step.kind === 'tool' && OWN_WORDS_TOOLS.has(step.name) && checkable) void askOwn();
-      showStep(step);
-      // More thinking time (his choice, 15 Dec), taken up the moment the brain starts to ask for it: the run is ended here and started again,
-      // without waiting for the rest of that reply to be written and for the tool call to come round. The same rule as in the tool itself.
-      if (step.kind === 'tool' && (step.name === 'think_deeper' || step.name === 'think_hard') && !state.deep && !state.restart && !tooLate()) {
-        state.restart = true;
-        state.hard = step.name === 'think_hard';
-        job.flight?.abort();
-      }
-    };
-    // During one long step the words can still change (how long it has been going): they are looked at again now and then.
-    const beat = setInterval(() => (job.step ? onStep(job.step) : undefined), STATUS_BEAT_MS);
-    beat.unref();
-    job.beat = beat;
-
     // Problem 8: his own words may ask for a reminder or a memory change, so the check of them is asked for now, beside the run.
     // First, so it gets the process that waits ready: for such a message this is the check a tool will wait for.
     if (this.earlyCheck && checkable && !m.viaTap && !media && ALERT_ASK.test(ownerText) && !NOT_ALERT.test(ownerText)) {
@@ -2903,7 +2758,7 @@ export class App implements JigriParts {
     const onText =
       lead || onDraft
         ? (soFar: string): void => {
-            if (firstAt === 0 && soFar !== '') firstAt = Date.now();
+            if (times.first === 0 && soFar !== '') times.first = Date.now();
             if (soFar === '') block.at = 0;
             else {
               block.last = Date.now();
@@ -2919,40 +2774,15 @@ export class App implements JigriParts {
           }
         : undefined;
 
-    let reply: BrainReply | undefined;
-    /** M13: his Claude plan's limit ended the run. */
-    let limit: Limit | undefined;
     /** He asks for an emoji itself: one alone on its line is then the answer. */
     const emojiAsked = /\b(?:emojis?|emoticons?|smileys?)\b/i.test(ownerText);
     /** A complete reply whose reaction line stood after other words: asked for once more, and used as it is when that fails. */
     let strayed: BrainReply | undefined;
-    /** A run that already sent, set or looked up something is not started again: it would do it twice. */
-    const changed = (): boolean => sending || state.delivered > 0 || state.acted || own.lines.length > 0 || cards.length > 0 || watchCards.length > 0 || errandCards.length > 0 || !!state.write || appsApproved.length > approvedBefore.length;
-    const didSomething = (): boolean => changed() || state.lookedUp || !!state.wanted || state.noted;
-    /** The first try called a tool by a name that does not exist: the second is told the full one. */
-    let lostCall = false;
-    for (let attempt = 1; attempt <= 2 && !reply; attempt++) {
-      if (stopped()) return void clearInterval(beat);
-      const ctl = new AbortController();
-      job.flight = ctl;
-      // An ask for more thinking time that came too late to end the last try (its reply was already there) is not held against this one.
-      state.restart = false;
-      state.asked = undefined;
-      state.spoken = undefined;
-      state.tries++;
-      drafted = 0;
-      // Carried on after a restart: a try that is started again has not read what the one before it was told, so it is held back once too.
-      toldOnce.clear();
-      // A run started again for more thinking time is told so: it does not ask for it, or react, a second time.
-      const noteNow = [note, state.deep ? `${DEEP_NOTE}${state.reacted ? ` ${DEEP_REACTED_NOTE}` : ''}` : '', strayed ? STRAY_NOTE + (state.outside ? '' : strayWords(wordsOf(strayed.text))) : '', lostCall ? LOST_CALL_NOTE : ''].filter(Boolean).join('\n\n');
-      runAt = Date.now();
-      firstAt = 0;
-      try {
-        const running = hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(state.deep ? { deep: true } : {}), ...(state.deep && state.hard ? { hard: true } : {}), ...(attempt === 1 && !media ? { stall: true } : {}), call: timed, onStep, ...(onText ? { onText } : {}) });
-        const over = running.then(() => undefined, () => undefined);
-        this.running.add(over);
-        void over.then(() => this.running.delete(over));
-        reply = await running;
+    const ended = await starts(note, {
+      begins: () => void (drafted = 0),
+      again: () => (strayed ? STRAY_NOTE + (state.outside ? '' : strayWords(wordsOf(strayed.text))) : ''),
+      read: (got, attempt) => {
+        let reply: BrainReply | undefined = got;
         if (lead && attempt === 1 && !state.reacted && !state.asked && !state.spoken && !didSomething() && !stopped() && (emojiAsked ? strayLead(reply.text) : askAgain(reply.text))) {
           this.store.audit('job', strayLead(reply.text) ? 'lead: the reaction line came after other words, the reply is asked for once more' : 'lead: an emoji that cannot be tapped stood alone, the reply is asked for once more');
           // Its emoji is known already, so his message gets it now: the second try can take many seconds (14.7 and 18.9 on 25 Dec).
@@ -2964,46 +2794,32 @@ export class App implements JigriParts {
         }
         // A second try with nothing in it at all is a failed one: the first reply is used.
         else if (strayed && !reply.text.trim() && !state.asked && !state.spoken && !didSomething() && !stopped()) reply = undefined;
-      } catch (e) {
-        if (stopped()) return; // halted by /stop
-        if (state.restart) {
-          // Jigri picked more thinking time for this message (his choice, 15 Dec): the same message once more, thinking harder.
-          state.restart = false;
-          state.deep = true;
-          attempt--;
-          this.store.audit('model', `hands: more thinking time asked for (${state.hard ? 'think_hard' : 'think_deeper'}), run started again`);
-          continue;
+        return reply;
+      },
+      over: (last) => {
+        let reply = last;
+        // The second try failed: the first reply was complete, so he gets that one. Not when the second did something it could not tell of.
+        if (!reply && strayed && !changed()) {
+          reply = strayed;
+          state.asked = undefined; // the failed try's question and spoken words do not belong to this reply
+          state.spoken = undefined;
         }
-        this.store.audit('error', `hands attempt ${attempt}: ${errText(e)}`);
-        lostCall = e instanceof Error && e.message === LOST_CALL;
-        ctl.abort(); // whatever that run still had going (a picture being drawn) is ended
-        if (e instanceof PlanLimit) limit = e.limit;
-        // At the plan's limit a second try is refused like the first.
-        if (limit || didSomething()) break;
-      } finally {
-        if (job.flight === ctl) job.flight = undefined;
-        // Any way out of the loop but a further try ends the look at the step.
-        if (reply || stopped()) clearInterval(beat);
-      }
-    }
-    clearInterval(beat);
-    job.begun = true;
-    // The second try failed: the first reply was complete, so he gets that one. Not when the second did something it could not tell of.
-    if (!reply && strayed && !changed()) {
-      reply = strayed;
-      state.asked = undefined; // the failed try's question and spoken words do not belong to this reply
-      state.spoken = undefined;
-    }
-    // The second try holds an emoji or a dot and no words. What the first one said is an answer when his message asks for one.
-    else if (reply && strayed && !state.asked && !state.spoken && !didSomething() && !wordsOf(reply.text) && wordsOf(strayed.text)) {
-      const kept = asksForWords(ownerText);
-      this.store.audit('job', `lead: the second try has no words, the ${wordsOf(strayed.text).length} chars of the first were ${kept ? 'sent' : 'not sent'}`);
-      if (kept) reply = strayed;
-    }
-    // He had this work stopped from another run while it was between two tries.
-    if (job.cancelled) return;
-    // The run is over. From here a tool call of it that is still on its way is refused, and no further step is shown.
-    open = false;
+        // The second try holds an emoji or a dot and no words. What the first one said is an answer when his message asks for one.
+        else if (reply && strayed && !state.asked && !state.spoken && !didSomething() && !wordsOf(reply.text) && wordsOf(strayed.text)) {
+          const kept = asksForWords(ownerText);
+          this.store.audit('job', `lead: the second try has no words, the ${wordsOf(strayed.text).length} chars of the first were ${kept ? 'sent' : 'not sent'}`);
+          if (kept) reply = strayed;
+        }
+        // He had this work stopped from another run while it was between two tries.
+        if (job.cancelled) return undefined;
+        // The run is over. From here a tool call of it that is still on its way is refused, and no further step is shown.
+        open = false;
+        return { reply };
+      },
+      ...(onText ? { onText } : {}),
+    });
+    if (!ended) return;
+    const { reply, limit } = ended;
     // M11: a preview still on its way lands before the answer, never after it. Not waited for long.
     if (onText) await Promise.race([drafting, new Promise<void>((r) => setTimeout(r, 1500).unref())]);
     if (drafts.sent + drafts.not > 0) this.store.audit('job', `live writing: ${drafts.sent} preview(s) shown, ${drafts.not} not taken${drafts.first ? `, the first ${Date.now() - drafts.first} ms before the answer was complete` : ''}; ${block.chars} characters written in ${block.last - (block.at || block.last)} ms`);
@@ -3024,7 +2840,7 @@ export class App implements JigriParts {
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
     // Cards that follow the answer are on record before it goes out, so a restart in between still shows them.
     if (cards.length > 0 || state.write || watchCards.length > 0 || errandCards.length > 0) this.work.cards(m, JSON.stringify({ requests: cards, ...(state.write ? { write: state.write } : {}), ...(watchCards.length > 0 ? { watches: watchCards } : {}), ...(errandCards.length > 0 ? { errands: errandCards.length } : {}) }));
-    this.store.audit('job', `hands timing: waited ${runAt - started} ms for its turn and earlier tries, first step after ${firstAt ? firstAt - runAt : -1} ms, done after ${Date.now() - runAt} ms, ${state.tries} start(s)${state.deep ? (state.hard ? ', thinking hardest' : ', thinking harder') : ''}`);
+    this.store.audit('job', `hands timing: waited ${times.run - started} ms for its turn and earlier tries, first step after ${times.first ? times.first - times.run : -1} ms, done after ${Date.now() - times.run} ms, ${state.tries} start(s)${state.deep ? (state.hard ? ', thinking hardest' : ', thinking harder') : ''}`);
     // Its own spoken words (his choice, 15 Dec), never from an answer written out of other people's text.
     if (t.speech) t.speech.say = state.fromUntrusted ? undefined : state.spoken;
     // Buttons only under a question that saw his own words only; otherwise it goes out as plain words.
@@ -3438,7 +3254,7 @@ export class App implements JigriParts {
    * answer (all its bubbles: his PC, 26 Dec, a csv came between two of them and "still coming" stood under it) or has stopped this work,
    * and never longer than NEWER_LINE_MS after the line came.
    */
-  private async newerLineRead(j: Job): Promise<void> {
+  async newerLineRead(j: Job): Promise<void> {
     if (!this.feel.poke) return;
     const since = Date.now();
     const unread = (): boolean =>

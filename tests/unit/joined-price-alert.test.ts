@@ -1,7 +1,8 @@
 // M12, step 4, group 2 (docs/feel/M12-tools.md): set_trap and cancel_trap as one tool, price_alert. Scripted stand-ins: a pre-check, never the proof.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { App, KEEPS } from '../../src/app.js';
+import { App } from '../../src/app.js';
+import { KEEPS } from '../../src/turn/do.js';
 import { Store } from '../../src/store.js';
 import { ALIVE_ON } from '../../src/feel.js';
 import { Traps, type Quote } from '../../src/traps.js';
