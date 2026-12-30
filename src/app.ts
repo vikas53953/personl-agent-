@@ -1,6 +1,6 @@
 import type { Extra } from './extras.js';
 import { OWN_LINES, HIDDEN_NOTE, CAPTION_NOTE, onlyRefused, decideFor } from './turn/decide.js';
-import { doFor, KEPT_MS } from './turn/do.js';
+import { doFor, KEPT_MS, type Says } from './turn/do.js';
 import { askedAt, noteFor, timeNote, understand } from './turn/understand.js';
 import type { Attachment, Brain, BrainReply, Channel, ChannelAdapter, ChatTurn, InboundFile, InboundMessage, OutboundMessage, WebReader } from './types.js';
 import type { Fact, Store } from './store.js';
@@ -48,7 +48,7 @@ import { ERRAND_MAIL_TEXT, type ErrandMail } from './errand-mail.js';
 import type { Vault } from './vault.js';
 import { WELCOME_ASK, WELCOME_NOTE, armNudge, capBubbles, dropNudge, welcomeText } from './welcome.js';
 import { type PriceFeed, type Traps } from './traps.js';
-import { defaultEvening, EVENING_TIME, offeredWaited, validEveningTime } from './poll.js';
+import { defaultEvening, EVENING_TIME, offeredWaited, validEveningTime, type Waited } from './poll.js';
 import { LANES, type HandsRunner } from './agent/agent-brain.js';
 import type { Step } from './agent/steps.js';
 import { statusText as stepWords } from './live-status.js';
@@ -2629,11 +2629,11 @@ export class App implements JigriParts {
     /** S6-E2: an errand asked for with outside text in view and no clear yes from his own words. It becomes a card. */
     const errandCards: ErrandRequest[] = [];
     /** False once the run is over, however it ended: a tool call still on its way then does nothing. */
-    let open = true;
+    const going = { open: true };
     let reactSent: Promise<boolean> | undefined;
     /** For the log: when this run was started, and when its first step or word came back. Seconds are what page v10 counts. */
     const times = { run: 0, first: 0 };
-    const stopped = () => epoch !== this.epoch || !open || job.cancelled;
+    const stopped = () => epoch !== this.epoch || !going.open || job.cancelled;
     const decide = decideFor({ jigri: this, m, epoch, job, fwd, media, fresh, typed, checkable, ownerText, state, own, cards, shownFacts, shownAway, shownJobs, before, spansFrom, carriedOn, stopped, history, saidYes, yesTo, meant, hisLines });
     const { askOwn, askAlone } = decide;
 
@@ -2674,6 +2674,277 @@ export class App implements JigriParts {
           : Promise.resolve(false);
     };
 
+    // 18 Dec (page v10, G5/G6): a reply that opens with one emoji alone on its line has reacted. It is tapped the moment that line
+    // is written, in whichever block of the run it comes first, and is never shown as words. One reaction per message, as with the tool.
+    const lead = this.feel.lead === true;
+    /** For the log: whether its words are looked at while it writes, how many previews the chat app took, how many it did not, and when the first one went out. */
+    const drafts = { on: false, sent: 0, not: 0, first: 0 };
+    /** For the log: when the block being written began, when it last grew, and how long it is. */
+    const block = { at: 0, last: 0, chars: 0 };
+    /** The preview calls, one after the other, so an older one cannot land on a newer one or on the answer. */
+    let drafting: Promise<void> = Promise.resolve();
+    /** He asks for an emoji itself: one alone on its line is then the answer. */
+    const emojiAsked = /\b(?:emojis?|emoticons?|smileys?)\b/i.test(ownerText);
+    /** What the starts of the run ask of this part: the previews, and a reaction line that came late. */
+    const says = ({ changed, didSomething }: { changed: () => boolean; didSomething: () => boolean }): Says => {
+      // M11, live writing: a longer answer shows in the chat while it is written, also after news, a look-up, a photo or a file (the owner, 26 Dec
+      // 2026: "if theirs shows it while it writes, ours should too"). It is a preview; the answer is checked and sent as always. So what those
+      // checks could still take out is not shown early: the app's control lines, every link, and words about other work that may just have been
+      // stopped. A message he forwarded is still answered without a preview, and so is an ask to erase, whose words are checked against what was erased.
+      // One preview bubble per message of his. A block of text that a tool call follows was not the answer: the bubble then shows
+      // "..." until the answer is written into it or sent. Telegram takes a preview away by itself after 30 seconds or when a message is sent.
+      const draftId = (Date.now() % 2_000_000_000) + 1;
+      let drafted = 0;
+      let draftAt = 0;
+      let shown = false;
+      /** How many previews were asked for, and the newest one: an older one still waiting its turn is skipped. */
+      let asks = 0;
+      const maySayStillGoing = others.length > 0 || shownErrand !== undefined;
+      const preview = (text: string): void => {
+        job.begun = true;
+        const nth = ++asks;
+        drafting = drafting
+          .then(async () => {
+            // One that waited behind another is not sent any more once a newer one is there, the run is over or he said stop.
+            // After one the chat app did not take none follows: a refusal for too many calls would hold up the answer itself.
+            if (nth !== asks || !going.open || stopped() || drafts.not > 0) return;
+            this.draftCalls.push(Date.now());
+            const took = await this.channel.draft!(m.senderId, draftId, text, m.channel);
+            if (took === false) return void drafts.not++;
+            drafts.first ||= Date.now();
+            drafts.sent++;
+          })
+          .catch(() => void drafts.not++);
+        const now = drafting;
+        this.previewing.add(now);
+        void now.then(() => this.previewing.delete(now));
+      };
+      const onDraft =
+        this.feel.liveWriting && this.channel.draft && m.channel === 'telegram' && !fwd && !asksToEraseIt(meant)
+          ? (soFar: string): void => {
+              if (soFar === '') {
+                // A new block begins: the count starts over, and words already shown give way.
+                drafted = 0;
+                if (shown && going.open && !stopped()) preview('...');
+                shown = false;
+                return;
+              }
+              const at = Date.now();
+              const quick = asks < DRAFT_QUICK && this.jobs.size <= 1;
+              if (!going.open || stopped() || drafts.not > 0 || at - draftAt < (quick ? DRAFT_QUICK_MS : DRAFT_EVERY_MS)) return;
+              this.draftCalls = this.draftCalls.filter((t) => at - t < 30_000);
+              if (this.draftCalls.length >= draftsIn30s(this.jobs.size) || this.draftCalls.filter((t) => at - t < 5000).length >= DRAFTS_IN_5S) return;
+              let text = draftText(soFar);
+              // Beside other work only whole sentences are shown, without those that call it still going on: it may be stopped while he reads.
+              if (maySayStillGoing) text = withoutStillGoing(text.slice(0, Math.max(text.lastIndexOf('\n'), ...['. ', '! ', '? '].map((end) => text.lastIndexOf(end) + 1), 0)), true);
+              if (text.length < DRAFT_MIN_CHARS || text.length <= drafted) return;
+              drafted = text.length;
+              draftAt = Date.now();
+              shown = true;
+              preview(text);
+            }
+          : undefined;
+      const onText =
+        lead || onDraft
+          ? (soFar: string): void => {
+              if (times.first === 0 && soFar !== '') times.first = Date.now();
+              if (soFar === '') block.at = 0;
+              else {
+                block.last = Date.now();
+                block.at ||= block.last;
+                block.chars = soFar.length;
+              }
+              const first = lead && soFar !== '' ? leadReaction(soFar, false) : undefined;
+              if (first && !state.reacted && going.open && !stopped() && m.channel === 'telegram' && TELEGRAM_REACTIONS.has(first.emoji)) tap(first.emoji);
+              // Nothing is previewed before it is known where the answer starts: a line written before the emoji line is never shown.
+              if (first) onDraft?.(first.rest);
+              // '' = a new block starts: the preview is cleared as before.
+              else if (!lead || soFar === '' || leadSettled(soFar)) onDraft?.(soFar);
+            }
+          : undefined;
+
+      /** A complete reply whose reaction line stood after other words: asked for once more, and used as it is when that fails. */
+      let strayed: BrainReply | undefined;
+      drafts.on = onText !== undefined;
+      return {
+        begins: () => void (drafted = 0),
+        again: () => (strayed ? STRAY_NOTE + (state.outside ? '' : strayWords(wordsOf(strayed.text))) : ''),
+        read: (got, attempt) => {
+          let reply: BrainReply | undefined = got;
+          if (lead && attempt === 1 && !state.reacted && !state.asked && !state.spoken && !didSomething() && !stopped() && (emojiAsked ? strayLead(reply.text) : askAgain(reply.text))) {
+            this.store.audit('job', strayLead(reply.text) ? 'lead: the reaction line came after other words, the reply is asked for once more' : 'lead: an emoji that cannot be tapped stood alone, the reply is asked for once more');
+            // Its emoji is known already, so his message gets it now: the second try can take many seconds (14.7 and 18.9 on 25 Dec).
+            // Not with a card waiting: a bare emoji would read as done (law 5).
+            const early = emojiAsked || this.cardWaits() ? undefined : strayLead(reply.text);
+            if (early?.emoji && (m.channel !== 'telegram' || TELEGRAM_REACTIONS.has(early.emoji))) tap(early.emoji);
+            strayed = reply;
+            reply = undefined;
+          }
+          // A second try with nothing in it at all is a failed one: the first reply is used.
+          else if (strayed && !reply.text.trim() && !state.asked && !state.spoken && !didSomething() && !stopped()) reply = undefined;
+          return reply;
+        },
+        over: (last) => {
+          let reply = last;
+          // The second try failed: the first reply was complete, so he gets that one. Not when the second did something it could not tell of.
+          if (!reply && strayed && !changed()) {
+            reply = strayed;
+            state.asked = undefined; // the failed try's question and spoken words do not belong to this reply
+            state.spoken = undefined;
+          }
+          // The second try holds an emoji or a dot and no words. What the first one said is an answer when his message asks for one.
+          else if (reply && strayed && !state.asked && !state.spoken && !didSomething() && !wordsOf(reply.text) && wordsOf(strayed.text)) {
+            const kept = asksForWords(ownerText);
+            this.store.audit('job', `lead: the second try has no words, the ${wordsOf(strayed.text).length} chars of the first were ${kept ? 'sent' : 'not sent'}`);
+            if (kept) reply = strayed;
+          }
+          // He had this work stopped from another run while it was between two tries.
+          if (job.cancelled) return undefined;
+          // The run is over. From here a tool call of it that is still on its way is refused, and no further step is shown.
+          going.open = false;
+          return { reply };
+        },
+        ...(onText ? { onText } : {}),
+      };
+    };
+    /** The run is over: what he gets of it. `held`: the kept question the note showed. */
+    const answer = async ({ reply, limit }: { reply: BrainReply | undefined; limit: Limit | undefined }, held: Waited | undefined, appsApproved: string[]): Promise<void> => {
+      // M11: a preview still on its way lands before the answer, never after it. Not waited for long.
+      if (drafts.on) await Promise.race([drafting, new Promise<void>((r) => setTimeout(r, 1500).unref())]);
+      if (drafts.sent + drafts.not > 0) this.store.audit('job', `live writing: ${drafts.sent} preview(s) shown, ${drafts.not} not taken${drafts.first ? `, the first ${Date.now() - drafts.first} ms before the answer was complete` : ''}; ${block.chars} characters written in ${block.last - (block.at || block.last)} ms`);
+      // Its own-words check, if nothing asked for it, is ended now and not when the answer has gone out.
+      job.check.abort();
+      t.status?.settle();
+      if (epoch !== this.epoch) return;
+      if (!reply) {
+        // What was done is still said; the rest is one honest line.
+        if (own.lines.length > 0) await this.say(m, own.lines.join('\n'), state.fromUntrusted);
+        if (limit) await this.sayLimit(m, limit);
+        // A step in his app that he approved is named: without it "try again in a minute" would have it done twice.
+        if (appsApproved.length > 0) await this.send(m, `${limit ? '' : 'I lost my brain halfway through that. '}${appUnsureText(appsApproved)}`);
+        else if (!limit && (state.delivered === 0 || own.lines.length === 0)) await this.send(m, TEXT.brainDown);
+        if (cards.length > 0 || state.write || watchCards.length > 0 || errandCards.length > 0) await this.propose(m, cards, state.write, true, () => epoch === this.epoch, watchCards, errandCards);
+        return;
+      }
+      this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
+      // Cards that follow the answer are on record before it goes out, so a restart in between still shows them.
+      if (cards.length > 0 || state.write || watchCards.length > 0 || errandCards.length > 0) this.work.cards(m, JSON.stringify({ requests: cards, ...(state.write ? { write: state.write } : {}), ...(watchCards.length > 0 ? { watches: watchCards } : {}), ...(errandCards.length > 0 ? { errands: errandCards.length } : {}) }));
+      this.store.audit('job', `hands timing: waited ${times.run - started} ms for its turn and earlier tries, first step after ${times.first ? times.first - times.run : -1} ms, done after ${Date.now() - times.run} ms, ${state.tries} start(s)${state.deep ? (state.hard ? ', thinking hardest' : ', thinking harder') : ''}`);
+      // Its own spoken words (his choice, 15 Dec), never from an answer written out of other people's text.
+      if (t.speech) t.speech.say = state.fromUntrusted ? undefined : state.spoken;
+      // Buttons only under a question that saw his own words only; otherwise it goes out as plain words.
+      const question = state.asked;
+      const buttons = question !== undefined && !state.outside && !state.fromUntrusted;
+      // It goes out after the answer: on record before that, so a restart in between still asks it.
+      if (question) this.work.question(m, { text: buttons ? `${question.question} (${question.options.join(' / ')})` : question.question, outside: !buttons });
+
+      // feel.lead: the emoji line the answer opens with is its reaction, not words. Tapped here when the stream did not show it.
+      const opened: ReturnType<typeof leadReaction> = lead ? (leadReaction(reply.text, true) ?? strayLead(reply.text)) : undefined;
+      if (opened && opened.emoji && !state.reacted && (m.channel !== 'telegram' || TELEGRAM_REACTIONS.has(opened.emoji))) tap(opened.emoji);
+      if (opened?.dropped) this.store.audit('job', `lead: ${opened.dropped.length} chars written before the reaction line were not sent`);
+      let text = clean(withoutReact((opened ? opened.rest : reply.text).slice(0, MAX_REPLY))).trim();
+      if (lead && !emojiAsked) text = tuckEmoji(text, !!state.reacted);
+      // He asked to have something erased, the reply says it is, and this turn erased nothing: the app says so itself.
+      if (own.set.length === 0 && own.lines.every((l) => /^Forgot: /.test(l) || l === TEXT.memoryRejected) && asksToEraseIt(meant) && saysErased(text) && !(this.now().getTime() - Date.parse(this.store.getKv(ERASED_KV) ?? '') < 10 * 60_000)) own.lines.push(TEXT.nothingErased);
+      // Looked at now, as the words go out: his other work may have been stopped or sent while this answer was being written.
+      // So also when he has asked for a stop in a line that is still being read (his PC, 26 Dec: "still cooking" 3 s after "stop the infographic").
+      // Or in one that still waits a moment for more lines (his PC, 26 Dec, 1.1 s after his stop).
+      const stopAsked = this.unanswered(m).some((x) => (this.arrivedAt.get(x) ?? 0) > job.bornAt && looksLikeStop(x.text ?? '')) || (this.burst?.lines ?? []).some((x) => looksLikeStop(x.text));
+      if (others.length > 0 && (stopAsked || (!others.some((j) => this.jobs.has(j)) && !(shownErrand && !shownErrand.e.over)))) {
+        const now = withoutStillGoing(text, stopAsked && state.delivered > 0);
+        if (now !== text) this.store.audit('job', `hands: ${text.length - now.length} chars about work that is over or being stopped were not sent`);
+        text = now;
+      }
+      // M12: the app no longer reads what the brain says of a reminder. The log says in numbers when an hour is missing, so that a week shows if that is missed.
+      const hourless = this.feel.poke && !fwd && text ? withoutTheirHour(state.asked ? `${text} ${state.asked.question}` : text, own.set, this.tz) : 0;
+      if (hourless > 0) this.store.audit('job', `reminder told without its hour (${hourless} of ${own.set.length})`);
+      const tail = own.lines.filter(Boolean);
+      /** As shown to him: the look-up line is for the chat the model reads only. */
+      const tailShown = tail.filter((l) => !LOOKED_UP.test(l));
+      // 25 Dec (real run): a watcher was confirmed in three messages: "done", a remark, the app's line. His own few words go as one.
+      if (tailShown.length > 0 && tailShown.every((l) => l.startsWith('Watching: '))) text = oneLine(text);
+      // M12 (B4): reminders and nothing else asked, so what it says of them is one message.
+      const onlyReminders = own.lines.length > 0 && own.lines.every((l) => l.startsWith('Reminder set') || l.startsWith('Cancelled: '));
+      if (this.feel.poke && !fwd && state.beside === '' && onlyReminders && !state.lookedUp && state.delivered === 0 && !state.asked && cards.length + watchCards.length + errandCards.length === 0 && !state.write)
+        text = oneMessage(text, own.lines.length - state.movedTo.size);
+      if (state.webText !== undefined) {
+        // A web answer: the app, not the model, decides which links are shown (src/links.ts).
+        // From every search of the run, the pages of the facts the answer uses.
+        const allowed = this.sources ? [...new Set([...state.pricePages, ...sourcesFor(text, webTexts)])] : [];
+        const g = this.sources ? guardLinks(clean(guardRawReply(text, allowed)), allowed) : { text, cited: [] };
+        const block = this.sources && (g.text || g.cited.length > 0) ? sourcesBlock(allowed, MOST_SOURCES) : '';
+        // A reminder set in the same turn is told by the reply's own words here too when they carry the stored time (real Telegram, 26 Dec:
+        // "oven at 11:40 pm, done" and "Reminder set: Sat 26 Dec, 11:40 pm IST: check the oven" under one news answer).
+        const shown = this.feel.poke && !fwd ? this.pokeTail(g.text, own, ownerText) : tail;
+        const out = [[g.text, ...shown].filter(Boolean).join('\n'), block].filter(Boolean).join('\n\n');
+        text = out;
+        if (out) await this.say(m, out, true, undefined, block);
+        const unseen = this.unnamed(tail.filter((l) => !shown.includes(l)).join('\n'));
+        if (out && unseen && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen, tainted: true }, this.now());
+      }
+      // A price he asked the source of, in an answer without a web search: the link goes under it as under a web answer.
+      const priceBlock = state.webText === undefined && this.sources ? sourcesBlock(state.pricePages, MOST_SOURCES) : '';
+      if (priceBlock) text = guardLinks(clean(guardRawReply(text, state.pricePages, true)), state.pricePages, true).text;
+      const linked = (s: string): string => (priceBlock ? `${s}\n\n${priceBlock}` : s);
+      if (state.webText !== undefined && text) {
+        // said above
+      } else if (!text && tail.length === 0) {
+        if (state.delivered > 0 || cards.length > 0 || watchCards.length > 0 || errandCards.length > 0 || state.write || question) t.answered = true;
+        else if (state.reacted) {
+          // The reaction it tapped is the whole answer. Law 5: with a card waiting, a bare emoji on "theek hai bhej do" would read as done.
+          if (this.cardWaits() && this.tapHintDue()) await this.say(m, m.channel === 'whatsapp' || m.channel === 'imessage' ? WA_COMMAND_TEXT.typedApproval : CARD.typedApproval, state.fromUntrusted);
+          else {
+            t.answered = true;
+            this.store.addMessage(m.channel, { role: 'assistant', text: reactedLine(state.reacted), ...(state.fromUntrusted ? { tainted: true } : {}) }, this.now());
+            // A chat app with no reactions, or one that refused this one, gets the emoji as a message.
+            if (!(await (reactSent ?? Promise.resolve(false)))) await this.send(m, state.reacted);
+            else this.store.audit('send', `${m.channel} reaction`);
+          }
+        } else if (opened && !opened.emoji) {
+          // The dot line and nothing after it: it chose to stay silent, with no tap ("ok", "thanks").
+          t.answered = true;
+          this.store.audit('job', 'lead: a dot and no words, nothing sent');
+        } else await this.say(m, TEXT.noAnswer, state.fromUntrusted);
+      } else if (state.fromUntrusted) {
+        // 25 Dec: under the Poke look a reminder set from his own caption is told by the reply's words when they carry the stored time,
+        // as on a plain turn. The chat the model reads keeps the app's full lines.
+        const shown = this.feel.poke && !fwd ? this.pokeTail(text, own, ownerText) : tailShown;
+        await this.say(m, linked([text, ...shown].filter(Boolean).join('\n')), true, undefined, priceBlock || undefined);
+        const unseen = this.unnamed(tail.filter((l) => !shown.includes(l)).join('\n'));
+        if (shown.length < tail.length && unseen && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen, tainted: true }, this.now());
+      } else if (this.feel.poke) {
+        // M11: the reply's own words tell a reminder set. The chat the model reads keeps the app's full lines.
+        const shown = this.pokeTail(text, own, ownerText);
+        const full = [text, ...tail].filter(Boolean).join('\n');
+        const out = [text, ...shown].filter(Boolean).join('\n');
+        await this.say(m, linked(out), false, { set: [], ids: [], lines: shown, full: own.lines }, priceBlock || undefined, out === full ? undefined : unblock(linked(full)));
+      } else {
+        await this.say(m, linked([text, ...tailShown].filter(Boolean).join('\n')), false, { ...own, lines: own.lines.filter((l) => !LOOKED_UP.test(l)) }, priceBlock || undefined);
+      }
+      if (question && epoch === this.epoch) {
+        if (buttons) {
+          t.speech?.said.push(question.question);
+          this.between(m);
+          await this.choices!.ask(m, question.question, question.options, this.quoteThing(m));
+          this.work.question(m, undefined);
+          t.answered = true;
+        } else {
+          this.work.question(m, undefined); // say() puts its words on record itself
+          await this.say(m, question.question, true);
+        }
+      }
+      // M5 law 4: no open loop from a forwarded message, or while the chat holds outside text.
+      if (this.friend && !fwd && !this.historyTainted()) this.friend.afterReply(ownerText, opened?.dropped ? (opened.emoji ? `${opened.emoji}\n${opened.rest}` : opened.rest) : reply.text, own.set.length);
+      // Asked: it is not asked a second time. Until then it stays for his next message (three days at most).
+      if (held && epoch === this.epoch) offeredWaited(this.store, held, question ? `${text}\n${question.question}?` : text, this.now());
+      if (cards.length === 0 && !state.write && watchCards.length === 0 && errandCards.length === 0) return;
+      if (epoch !== this.epoch) return void this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_CARD_NOTE }, this.now());
+      // A watcher or errand card is only ever made with outside text in view of the run, so it is always marked, also when that
+      // text has since left the messages a run reads.
+      await this.propose(m, cards, state.write, state.outside || watchCards.length > 0 || errandCards.length > 0 || this.historyTainted(), () => epoch === this.epoch, watchCards, errandCards);
+      this.work.cards(m, undefined);
+    };
+
     const { appsApproved, changed, didSomething, starts } = doFor({ jigri: this, hands, m, epoch, t, job, heard, decide, own, webTexts, cards, watchCards, errandCards, times, stopped, showStep, stillTyping, tap });
 
     const tell = noteFor(heard, { jigri: this, m, taken, t, job });
@@ -2689,271 +2960,8 @@ export class App implements JigriParts {
     }
     if (this.earlyCheck && checkable) void askOwn();
 
-    // M11, live writing: a longer answer shows in the chat while it is written, also after news, a look-up, a photo or a file (the owner, 26 Dec
-    // 2026: "if theirs shows it while it writes, ours should too"). It is a preview; the answer is checked and sent as always. So what those
-    // checks could still take out is not shown early: the app's control lines, every link, and words about other work that may just have been
-    // stopped. A message he forwarded is still answered without a preview, and so is an ask to erase, whose words are checked against what was erased.
-    // One preview bubble per message of his. A block of text that a tool call follows was not the answer: the bubble then shows
-    // "..." until the answer is written into it or sent. Telegram takes a preview away by itself after 30 seconds or when a message is sent.
-    const draftId = (Date.now() % 2_000_000_000) + 1;
-    let drafted = 0;
-    let draftAt = 0;
-    let shown = false;
-    /** For the log: how many previews the chat app took, how many it did not, and when the first one went out. */
-    const drafts = { sent: 0, not: 0, first: 0 };
-    /** How many previews were asked for, and the newest one: an older one still waiting its turn is skipped. */
-    let asks = 0;
-    /** For the log: when the block being written began, when it last grew, and how long it is. */
-    const block = { at: 0, last: 0, chars: 0 };
-    const maySayStillGoing = others.length > 0 || shownErrand !== undefined;
-    /** The preview calls, one after the other, so an older one cannot land on a newer one or on the answer. */
-    let drafting: Promise<void> = Promise.resolve();
-    const preview = (text: string): void => {
-      job.begun = true;
-      const nth = ++asks;
-      drafting = drafting
-        .then(async () => {
-          // One that waited behind another is not sent any more once a newer one is there, the run is over or he said stop.
-          // After one the chat app did not take none follows: a refusal for too many calls would hold up the answer itself.
-          if (nth !== asks || !open || stopped() || drafts.not > 0) return;
-          this.draftCalls.push(Date.now());
-          const took = await this.channel.draft!(m.senderId, draftId, text, m.channel);
-          if (took === false) return void drafts.not++;
-          drafts.first ||= Date.now();
-          drafts.sent++;
-        })
-        .catch(() => void drafts.not++);
-      const now = drafting;
-      this.previewing.add(now);
-      void now.then(() => this.previewing.delete(now));
-    };
-    const onDraft =
-      this.feel.liveWriting && this.channel.draft && m.channel === 'telegram' && !fwd && !asksToEraseIt(meant)
-        ? (soFar: string): void => {
-            if (soFar === '') {
-              // A new block begins: the count starts over, and words already shown give way.
-              drafted = 0;
-              if (shown && open && !stopped()) preview('...');
-              shown = false;
-              return;
-            }
-            const at = Date.now();
-            const quick = asks < DRAFT_QUICK && this.jobs.size <= 1;
-            if (!open || stopped() || drafts.not > 0 || at - draftAt < (quick ? DRAFT_QUICK_MS : DRAFT_EVERY_MS)) return;
-            this.draftCalls = this.draftCalls.filter((t) => at - t < 30_000);
-            if (this.draftCalls.length >= draftsIn30s(this.jobs.size) || this.draftCalls.filter((t) => at - t < 5000).length >= DRAFTS_IN_5S) return;
-            let text = draftText(soFar);
-            // Beside other work only whole sentences are shown, without those that call it still going on: it may be stopped while he reads.
-            if (maySayStillGoing) text = withoutStillGoing(text.slice(0, Math.max(text.lastIndexOf('\n'), ...['. ', '! ', '? '].map((end) => text.lastIndexOf(end) + 1), 0)), true);
-            if (text.length < DRAFT_MIN_CHARS || text.length <= drafted) return;
-            drafted = text.length;
-            draftAt = Date.now();
-            shown = true;
-            preview(text);
-          }
-        : undefined;
-    // 18 Dec (page v10, G5/G6): a reply that opens with one emoji alone on its line has reacted. It is tapped the moment that line
-    // is written, in whichever block of the run it comes first, and is never shown as words. One reaction per message, as with the tool.
-    const lead = this.feel.lead === true;
-    const onText =
-      lead || onDraft
-        ? (soFar: string): void => {
-            if (times.first === 0 && soFar !== '') times.first = Date.now();
-            if (soFar === '') block.at = 0;
-            else {
-              block.last = Date.now();
-              block.at ||= block.last;
-              block.chars = soFar.length;
-            }
-            const first = lead && soFar !== '' ? leadReaction(soFar, false) : undefined;
-            if (first && !state.reacted && open && !stopped() && m.channel === 'telegram' && TELEGRAM_REACTIONS.has(first.emoji)) tap(first.emoji);
-            // Nothing is previewed before it is known where the answer starts: a line written before the emoji line is never shown.
-            if (first) onDraft?.(first.rest);
-            // '' = a new block starts: the preview is cleared as before.
-            else if (!lead || soFar === '' || leadSettled(soFar)) onDraft?.(soFar);
-          }
-        : undefined;
-
-    /** He asks for an emoji itself: one alone on its line is then the answer. */
-    const emojiAsked = /\b(?:emojis?|emoticons?|smileys?)\b/i.test(ownerText);
-    /** A complete reply whose reaction line stood after other words: asked for once more, and used as it is when that fails. */
-    let strayed: BrainReply | undefined;
-    const ended = await starts(note, {
-      begins: () => void (drafted = 0),
-      again: () => (strayed ? STRAY_NOTE + (state.outside ? '' : strayWords(wordsOf(strayed.text))) : ''),
-      read: (got, attempt) => {
-        let reply: BrainReply | undefined = got;
-        if (lead && attempt === 1 && !state.reacted && !state.asked && !state.spoken && !didSomething() && !stopped() && (emojiAsked ? strayLead(reply.text) : askAgain(reply.text))) {
-          this.store.audit('job', strayLead(reply.text) ? 'lead: the reaction line came after other words, the reply is asked for once more' : 'lead: an emoji that cannot be tapped stood alone, the reply is asked for once more');
-          // Its emoji is known already, so his message gets it now: the second try can take many seconds (14.7 and 18.9 on 25 Dec).
-          // Not with a card waiting: a bare emoji would read as done (law 5).
-          const early = emojiAsked || this.cardWaits() ? undefined : strayLead(reply.text);
-          if (early?.emoji && (m.channel !== 'telegram' || TELEGRAM_REACTIONS.has(early.emoji))) tap(early.emoji);
-          strayed = reply;
-          reply = undefined;
-        }
-        // A second try with nothing in it at all is a failed one: the first reply is used.
-        else if (strayed && !reply.text.trim() && !state.asked && !state.spoken && !didSomething() && !stopped()) reply = undefined;
-        return reply;
-      },
-      over: (last) => {
-        let reply = last;
-        // The second try failed: the first reply was complete, so he gets that one. Not when the second did something it could not tell of.
-        if (!reply && strayed && !changed()) {
-          reply = strayed;
-          state.asked = undefined; // the failed try's question and spoken words do not belong to this reply
-          state.spoken = undefined;
-        }
-        // The second try holds an emoji or a dot and no words. What the first one said is an answer when his message asks for one.
-        else if (reply && strayed && !state.asked && !state.spoken && !didSomething() && !wordsOf(reply.text) && wordsOf(strayed.text)) {
-          const kept = asksForWords(ownerText);
-          this.store.audit('job', `lead: the second try has no words, the ${wordsOf(strayed.text).length} chars of the first were ${kept ? 'sent' : 'not sent'}`);
-          if (kept) reply = strayed;
-        }
-        // He had this work stopped from another run while it was between two tries.
-        if (job.cancelled) return undefined;
-        // The run is over. From here a tool call of it that is still on its way is refused, and no further step is shown.
-        open = false;
-        return { reply };
-      },
-      ...(onText ? { onText } : {}),
-    });
-    if (!ended) return;
-    const { reply, limit } = ended;
-    // M11: a preview still on its way lands before the answer, never after it. Not waited for long.
-    if (onText) await Promise.race([drafting, new Promise<void>((r) => setTimeout(r, 1500).unref())]);
-    if (drafts.sent + drafts.not > 0) this.store.audit('job', `live writing: ${drafts.sent} preview(s) shown, ${drafts.not} not taken${drafts.first ? `, the first ${Date.now() - drafts.first} ms before the answer was complete` : ''}; ${block.chars} characters written in ${block.last - (block.at || block.last)} ms`);
-    // Its own-words check, if nothing asked for it, is ended now and not when the answer has gone out.
-    job.check.abort();
-    t.status?.settle();
-    if (epoch !== this.epoch) return;
-    if (!reply) {
-      // What was done is still said; the rest is one honest line.
-      if (own.lines.length > 0) await this.say(m, own.lines.join('\n'), state.fromUntrusted);
-      if (limit) await this.sayLimit(m, limit);
-      // A step in his app that he approved is named: without it "try again in a minute" would have it done twice.
-      if (appsApproved.length > 0) await this.send(m, `${limit ? '' : 'I lost my brain halfway through that. '}${appUnsureText(appsApproved)}`);
-      else if (!limit && (state.delivered === 0 || own.lines.length === 0)) await this.send(m, TEXT.brainDown);
-      if (cards.length > 0 || state.write || watchCards.length > 0 || errandCards.length > 0) await this.propose(m, cards, state.write, true, () => epoch === this.epoch, watchCards, errandCards);
-      return;
-    }
-    this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
-    // Cards that follow the answer are on record before it goes out, so a restart in between still shows them.
-    if (cards.length > 0 || state.write || watchCards.length > 0 || errandCards.length > 0) this.work.cards(m, JSON.stringify({ requests: cards, ...(state.write ? { write: state.write } : {}), ...(watchCards.length > 0 ? { watches: watchCards } : {}), ...(errandCards.length > 0 ? { errands: errandCards.length } : {}) }));
-    this.store.audit('job', `hands timing: waited ${times.run - started} ms for its turn and earlier tries, first step after ${times.first ? times.first - times.run : -1} ms, done after ${Date.now() - times.run} ms, ${state.tries} start(s)${state.deep ? (state.hard ? ', thinking hardest' : ', thinking harder') : ''}`);
-    // Its own spoken words (his choice, 15 Dec), never from an answer written out of other people's text.
-    if (t.speech) t.speech.say = state.fromUntrusted ? undefined : state.spoken;
-    // Buttons only under a question that saw his own words only; otherwise it goes out as plain words.
-    const question = state.asked;
-    const buttons = question !== undefined && !state.outside && !state.fromUntrusted;
-    // It goes out after the answer: on record before that, so a restart in between still asks it.
-    if (question) this.work.question(m, { text: buttons ? `${question.question} (${question.options.join(' / ')})` : question.question, outside: !buttons });
-
-    // feel.lead: the emoji line the answer opens with is its reaction, not words. Tapped here when the stream did not show it.
-    const opened: ReturnType<typeof leadReaction> = lead ? (leadReaction(reply.text, true) ?? strayLead(reply.text)) : undefined;
-    if (opened && opened.emoji && !state.reacted && (m.channel !== 'telegram' || TELEGRAM_REACTIONS.has(opened.emoji))) tap(opened.emoji);
-    if (opened?.dropped) this.store.audit('job', `lead: ${opened.dropped.length} chars written before the reaction line were not sent`);
-    let text = clean(withoutReact((opened ? opened.rest : reply.text).slice(0, MAX_REPLY))).trim();
-    if (lead && !emojiAsked) text = tuckEmoji(text, !!state.reacted);
-    // He asked to have something erased, the reply says it is, and this turn erased nothing: the app says so itself.
-    if (own.set.length === 0 && own.lines.every((l) => /^Forgot: /.test(l) || l === TEXT.memoryRejected) && asksToEraseIt(meant) && saysErased(text) && !(this.now().getTime() - Date.parse(this.store.getKv(ERASED_KV) ?? '') < 10 * 60_000)) own.lines.push(TEXT.nothingErased);
-    // Looked at now, as the words go out: his other work may have been stopped or sent while this answer was being written.
-    // So also when he has asked for a stop in a line that is still being read (his PC, 26 Dec: "still cooking" 3 s after "stop the infographic").
-    // Or in one that still waits a moment for more lines (his PC, 26 Dec, 1.1 s after his stop).
-    const stopAsked = this.unanswered(m).some((x) => (this.arrivedAt.get(x) ?? 0) > job.bornAt && looksLikeStop(x.text ?? '')) || (this.burst?.lines ?? []).some((x) => looksLikeStop(x.text));
-    if (others.length > 0 && (stopAsked || (!others.some((j) => this.jobs.has(j)) && !(shownErrand && !shownErrand.e.over)))) {
-      const now = withoutStillGoing(text, stopAsked && state.delivered > 0);
-      if (now !== text) this.store.audit('job', `hands: ${text.length - now.length} chars about work that is over or being stopped were not sent`);
-      text = now;
-    }
-    // M12: the app no longer reads what the brain says of a reminder. The log says in numbers when an hour is missing, so that a week shows if that is missed.
-    const hourless = this.feel.poke && !fwd && text ? withoutTheirHour(state.asked ? `${text} ${state.asked.question}` : text, own.set, this.tz) : 0;
-    if (hourless > 0) this.store.audit('job', `reminder told without its hour (${hourless} of ${own.set.length})`);
-    const tail = own.lines.filter(Boolean);
-    /** As shown to him: the look-up line is for the chat the model reads only. */
-    const tailShown = tail.filter((l) => !LOOKED_UP.test(l));
-    // 25 Dec (real run): a watcher was confirmed in three messages: "done", a remark, the app's line. His own few words go as one.
-    if (tailShown.length > 0 && tailShown.every((l) => l.startsWith('Watching: '))) text = oneLine(text);
-    // M12 (B4): reminders and nothing else asked, so what it says of them is one message.
-    const onlyReminders = own.lines.length > 0 && own.lines.every((l) => l.startsWith('Reminder set') || l.startsWith('Cancelled: '));
-    if (this.feel.poke && !fwd && state.beside === '' && onlyReminders && !state.lookedUp && state.delivered === 0 && !state.asked && cards.length + watchCards.length + errandCards.length === 0 && !state.write)
-      text = oneMessage(text, own.lines.length - state.movedTo.size);
-    if (state.webText !== undefined) {
-      // A web answer: the app, not the model, decides which links are shown (src/links.ts).
-      // From every search of the run, the pages of the facts the answer uses.
-      const allowed = this.sources ? [...new Set([...state.pricePages, ...sourcesFor(text, webTexts)])] : [];
-      const g = this.sources ? guardLinks(clean(guardRawReply(text, allowed)), allowed) : { text, cited: [] };
-      const block = this.sources && (g.text || g.cited.length > 0) ? sourcesBlock(allowed, MOST_SOURCES) : '';
-      // A reminder set in the same turn is told by the reply's own words here too when they carry the stored time (real Telegram, 26 Dec:
-      // "oven at 11:40 pm, done" and "Reminder set: Sat 26 Dec, 11:40 pm IST: check the oven" under one news answer).
-      const shown = this.feel.poke && !fwd ? this.pokeTail(g.text, own, ownerText) : tail;
-      const out = [[g.text, ...shown].filter(Boolean).join('\n'), block].filter(Boolean).join('\n\n');
-      text = out;
-      if (out) await this.say(m, out, true, undefined, block);
-      const unseen = this.unnamed(tail.filter((l) => !shown.includes(l)).join('\n'));
-      if (out && unseen && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen, tainted: true }, this.now());
-    }
-    // A price he asked the source of, in an answer without a web search: the link goes under it as under a web answer.
-    const priceBlock = state.webText === undefined && this.sources ? sourcesBlock(state.pricePages, MOST_SOURCES) : '';
-    if (priceBlock) text = guardLinks(clean(guardRawReply(text, state.pricePages, true)), state.pricePages, true).text;
-    const linked = (s: string): string => (priceBlock ? `${s}\n\n${priceBlock}` : s);
-    if (state.webText !== undefined && text) {
-      // said above
-    } else if (!text && tail.length === 0) {
-      if (state.delivered > 0 || cards.length > 0 || watchCards.length > 0 || errandCards.length > 0 || state.write || question) t.answered = true;
-      else if (state.reacted) {
-        // The reaction it tapped is the whole answer. Law 5: with a card waiting, a bare emoji on "theek hai bhej do" would read as done.
-        if (this.cardWaits() && this.tapHintDue()) await this.say(m, m.channel === 'whatsapp' || m.channel === 'imessage' ? WA_COMMAND_TEXT.typedApproval : CARD.typedApproval, state.fromUntrusted);
-        else {
-          t.answered = true;
-          this.store.addMessage(m.channel, { role: 'assistant', text: reactedLine(state.reacted), ...(state.fromUntrusted ? { tainted: true } : {}) }, this.now());
-          // A chat app with no reactions, or one that refused this one, gets the emoji as a message.
-          if (!(await (reactSent ?? Promise.resolve(false)))) await this.send(m, state.reacted);
-          else this.store.audit('send', `${m.channel} reaction`);
-        }
-      } else if (opened && !opened.emoji) {
-        // The dot line and nothing after it: it chose to stay silent, with no tap ("ok", "thanks").
-        t.answered = true;
-        this.store.audit('job', 'lead: a dot and no words, nothing sent');
-      } else await this.say(m, TEXT.noAnswer, state.fromUntrusted);
-    } else if (state.fromUntrusted) {
-      // 25 Dec: under the Poke look a reminder set from his own caption is told by the reply's words when they carry the stored time,
-      // as on a plain turn. The chat the model reads keeps the app's full lines.
-      const shown = this.feel.poke && !fwd ? this.pokeTail(text, own, ownerText) : tailShown;
-      await this.say(m, linked([text, ...shown].filter(Boolean).join('\n')), true, undefined, priceBlock || undefined);
-      const unseen = this.unnamed(tail.filter((l) => !shown.includes(l)).join('\n'));
-      if (shown.length < tail.length && unseen && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen, tainted: true }, this.now());
-    } else if (this.feel.poke) {
-      // M11: the reply's own words tell a reminder set. The chat the model reads keeps the app's full lines.
-      const shown = this.pokeTail(text, own, ownerText);
-      const full = [text, ...tail].filter(Boolean).join('\n');
-      const out = [text, ...shown].filter(Boolean).join('\n');
-      await this.say(m, linked(out), false, { set: [], ids: [], lines: shown, full: own.lines }, priceBlock || undefined, out === full ? undefined : unblock(linked(full)));
-    } else {
-      await this.say(m, linked([text, ...tailShown].filter(Boolean).join('\n')), false, { ...own, lines: own.lines.filter((l) => !LOOKED_UP.test(l)) }, priceBlock || undefined);
-    }
-    if (question && epoch === this.epoch) {
-      if (buttons) {
-        t.speech?.said.push(question.question);
-        this.between(m);
-        await this.choices!.ask(m, question.question, question.options, this.quoteThing(m));
-        this.work.question(m, undefined);
-        t.answered = true;
-      } else {
-        this.work.question(m, undefined); // say() puts its words on record itself
-        await this.say(m, question.question, true);
-      }
-    }
-    // M5 law 4: no open loop from a forwarded message, or while the chat holds outside text.
-    if (this.friend && !fwd && !this.historyTainted()) this.friend.afterReply(ownerText, opened?.dropped ? (opened.emoji ? `${opened.emoji}\n${opened.rest}` : opened.rest) : reply.text, own.set.length);
-    // Asked: it is not asked a second time. Until then it stays for his next message (three days at most).
-    if (held && epoch === this.epoch) offeredWaited(this.store, held, question ? `${text}\n${question.question}?` : text, this.now());
-    if (cards.length === 0 && !state.write && watchCards.length === 0 && errandCards.length === 0) return;
-    if (epoch !== this.epoch) return void this.store.addMessage(m.channel, { role: 'assistant', text: STOPPED_CARD_NOTE }, this.now());
-    // A watcher or errand card is only ever made with outside text in view of the run, so it is always marked, also when that
-    // text has since left the messages a run reads.
-    await this.propose(m, cards, state.write, state.outside || watchCards.length > 0 || errandCards.length > 0 || this.historyTainted(), () => epoch === this.epoch, watchCards, errandCards);
-    this.work.cards(m, undefined);
+    const ended = await starts(note, says({ changed, didSomething }));
+    if (ended) await answer(ended, held, appsApproved);
   }
 
   /**
