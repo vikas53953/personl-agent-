@@ -193,3 +193,12 @@ export function readNews(text: string): string[] | undefined {
   if (topics.some((t) => t === undefined)) return undefined;
   return [...new Set(topics as string[])];
 }
+
+/** Longer model output is cut before parsing, which also bounds the directive scan. */
+export const MAX_REPLY = 8000;
+
+/** The app's own line when it still finds something like the matter after an erase. */
+export const NOT_ALL_GONE = 'Maybe not all of it is gone.';
+
+/** The same when the next line of his may belong to it. */
+export const ONE_LINE_STAYS = 'What you named is erased for good.';
