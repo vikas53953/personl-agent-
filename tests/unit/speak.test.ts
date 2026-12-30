@@ -64,7 +64,10 @@ async function setup(opts: Any = {}) {
   const add = store.addMessage.bind(store);
   Object.assign(store, {
     addMessage: (...a: Parameters<typeof add>) => {
-      if (a[1].role === 'assistant') (kept.push(`${a[1].tainted ? '~' : ''}${a[1].text}`), order.push('keep'));
+      if (a[1].role === 'assistant') {
+        kept.push(`${a[1].tainted ? '~' : ''}${a[1].text}`);
+        order.push('keep');
+      }
       return add(...a);
     },
   });
@@ -569,7 +572,7 @@ test('SPK-20: a message that does not go out: the chat does not claim it did, an
 
 /** A "Searching..." line of the turn: `takes`: the answer may be written over it. */
 const line = (takes: (text: string) => boolean | Promise<boolean>): Any => {
-  const it: Any = { showing: true, over: [] as string[], settled: 0, settle: () => void it.settled++, replace: async (_m: unknown, text: string) => it.showing && (await takes(text)) && (it.over.push(text), (it.showing = false), true) };
+  const it: Any = { showing: true, over: [] as string[], settled: 0, settle: () => void (it.settled += 1), replace: async (_m: unknown, text: string) => it.showing && (await takes(text)) && (it.over.push(text), (it.showing = false), true) };
   return new Proxy(it, { get: (o, k) => (k in o ? o[k as string] : k === 'then' ? undefined : () => undefined) });
 };
 
@@ -597,6 +600,14 @@ test('SPK-21: the answer over the "Searching..." line: settled first, written th
   o = await s.turn(ASK, (r) => (((r.t as Any).status = st), 'all quiet'));
   await stop;
   assert.ok(!o.sent.includes('all quiet'));
+  // The line was gone from view, so he counted as answered: the chat is told that he was not.
+  const g = await setup();
+  st = line(() => false);
+  Object.assign(st, { showing: false, replace: async () => { stop = g.send({ text: '/stop' }); await wait(5); return false; } });
+  o = await g.turn(ASK, (r) => (((r.t as Any).status = st), 'all quiet'));
+  await stop;
+  assert.ok(!o.sent.includes('all quiet'));
+  assert.ok(o.kept.includes(STOPPED_NOTE));
 });
 
 test('SPK-22: words of a thing he had erased are not kept again; a line about something kept waits for the disk', async () => {
@@ -628,13 +639,13 @@ test('SPK-23: after /stop or once the run is over: no words, no late check, no w
   let ended: boolean | undefined;
   const out = s.channel.send;
   Object.assign(s.channel, { send: async (x: OutboundMessage) => ((ended ??= checked?.aborted), out(x)) });
-  let o = await s.turn(ASK, (r) => ((checked = r.job.check.signal), 'all quiet'));
+  await s.turn(ASK, (r) => ((checked = r.job.check.signal), 'all quiet'));
   assert.equal(ended, true, 'before the answer goes out');
   // /stop as the last preview is still landing.
   const d = await setup();
   let stop: Promise<void> | undefined;
   Object.assign(d.channel, { draft: async () => { await wait(10); stop = d.send({ text: '/stop' }); await wait(20); return true; } });
-  o = await d.turn(ASK, (_r, g) => (g.onText!(LONG), 'never sent'));
+  let o = await d.turn(ASK, (_r, g) => (g.onText!(LONG), 'never sent'));
   await stop;
   assert.ok(!o.sent.includes('never sent'));
   // One that hangs holds the answer for a second and a half at most, and the answer never overtakes one that lands.
