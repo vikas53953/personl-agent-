@@ -2795,7 +2795,7 @@ export class App implements JigriParts {
     // a line he sends later, or an answer another run writes meanwhile, belongs to that other run.
     const history = this.store.recentMessages(HISTORY_TURNS);
     // "yes" to "want it back?". Only words he typed or tapped as they are, never a forwarded text.
-    const lastSaid = fwd ? undefined : this.store.answerBefore();
+    const lastSaid = fwd ? undefined : this.store.answerBefore(m.resumed ? m.at : undefined);
     const offered = meantBy(ownerText, lastSaid);
     // What the yes is about: the matter that the answer with the question left the chat with. "Want it back?" asked later means
     // what he put away last; an erase is never guessed that way.

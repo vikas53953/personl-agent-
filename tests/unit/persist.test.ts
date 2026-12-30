@@ -1845,6 +1845,40 @@ test('P-22b (D4): killed while the taken-back line still waited for the next one
   for (const l of ['plan my weekend', 'i like hiking']) assert.equal(his.split(l).length, 2, `${l} once`);
 });
 
+for (const done of [false, true])
+  test(`P-23 (D2): his "yes" to "want me to erase it for good?", killed ${done ? 'after' : 'before'} the erase: that one goes, once, and nothing else he put away`, async () => {
+    const path = dbFile();
+    const a = await boot(path);
+    a.store.addFact('Cousin Jaspreet owes 40,000.', now(), 'my cousin jaspreet owes me 40,000');
+    a.store.addFact('Sister lives in Pune.', now(), 'my sister lives in pune');
+    for (const [say1, answer] of [['forget the cousin thing', 'ok'], ['forget where my sister lives', 'want me to erase it for good?']] as const) {
+      a.brain.script.push('[[FORGET {"n":1}]]');
+      a.hands.steps.push(async (call) => (await call('memory', { action: 'forget', n: 1 }), answer));
+      await a.app.enqueue(say(say1));
+      a.brain.script.length = 0;
+      clock += 5_000;
+    }
+    assert.deepEqual([a.store.facts().length, a.store.awayFacts().length], [0, 2]);
+    let ran = false;
+    a.hands.steps.push(async (call) => {
+      if (done) await call('erase', {});
+      ran = true;
+      return NEVER;
+    });
+    void a.app.enqueue(say('yes'));
+    await until(() => ran, 'the run');
+    assert.equal(a.store.awayFacts().length, done ? 1 : 2);
+    clock += 60_000;
+    a.store.addMessage('telegram', { role: 'assistant', text: ERRAND_CARD_CUT_TEXT }, now()); // a line of the app about the restart
+    const b = await boot(path);
+    // The own-words check at its worst: it writes an erase of the other one.
+    b.brain.script.push('[[FORGET {"away":1,"erase":true}]]');
+    b.hands.steps.push(async (call) => (await call('erase', {}).catch(refused), 'gone for good'));
+    await b.app.idle();
+    assert.equal(b.hands.runs.length, 1);
+    assert.deepEqual(b.store.awayFacts().map((f) => f.fact), ['Cousin Jaspreet owes 40,000.']);
+  });
+
 // The switch (AGENT_CARRY_ON): off by default, and then nothing is different from the release line.
 
 test('SW-1: off: nothing is written down, a kill is not carried on, a second delivery is answered as before', async () => {
