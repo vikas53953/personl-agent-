@@ -41,6 +41,7 @@ The brain reasons; these four are the fixed part around it. `app.ts` keeps the q
    understand's own release all the same: a photo with typed words, a forward, and "cancel number N" with two reminders in the list.
 9. One module at a time in live: the next one is released when the one before has run a full day there with no new kind of error line in the log.
 10. The size test comes last: `app.ts` may not grow past what it is then, plus 50 lines. It says where new code belongs.
+    Written (tests/unit/size.test.ts, at most 3,722 lines). It is released with speak or after it; the number is set again if other work joins before that.
 
 (6 to 9 and the turns in 3 are the checker's additions of 30 Dec.)
 
