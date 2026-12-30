@@ -48,6 +48,8 @@ async function setup(opts: Any = {}) {
   let sent: string[] = [];
   let kept: string[] = [];
   let order: string[] = [];
+  /** What went on or off the work record, by the message it stands with. */
+  const record: [string | undefined, string][] = [];
   const plain = channel.send.bind(channel);
   Object.assign(channel, {
     react: async (_to: string, _id: string, e: string) => void (sent.push(`tap ${e}`), order.push(`tap ${e}`)),
@@ -96,11 +98,17 @@ async function setup(opts: Any = {}) {
   await app.idle();
   const work = app.work as unknown as Any;
   for (const f of ['said', 'partSent', 'question', 'cards'])
-    work[f] = (_m: InboundMessage, x?: unknown) => void order.push(`${f}${x === undefined ? '' : ` ${typeof x === 'string' ? x : JSON.stringify(x)}`}`);
+    work[f] = ((own) => (w: InboundMessage, x?: unknown) => {
+      const entry = `${f}${x === undefined ? '' : ` ${typeof x === 'string' ? x : JSON.stringify(x)}`}`;
+      order.push(entry);
+      record.push([w?.messageId, entry]);
+      // With carryOn the real record is written as well.
+      return own(w, x);
+    })((work[f] as (...a: unknown[]) => unknown).bind(work));
   let id = 100;
   const send = (m: Partial<InboundMessage>): Promise<void> => app.enqueue({ ...msg(OWNER, m.text ?? ''), at: NOW, ...m, messageId: String(++id) });
   return {
-    app: app as unknown as Any, store, brain, channel, send, notes,
+    app: app as unknown as Any, record, store, brain, channel, send, notes,
     starts: () => starts,
     sent: () => sent,
     async turn(m: Partial<InboundMessage> | string, ...runs: Try[]): Promise<Out> {
@@ -797,4 +805,149 @@ test('SPK-27: an answer that comes after another one went out in between quotes 
     return 'first line\nsecond line';
   }, () => 'that one is fine');
   assert.deepEqual(s.channel.sent.map((x) => [x.text, x.replyTo]), [['that one is fine', undefined], ['first line', '101'], ['second line', undefined]]);
+});
+
+test('SPK-28: the record of a web answer: the bubble written over the "Searching..." line comes off it too, the Sources block is a part of its own', async () => {
+  const s = await setup();
+  const st = line((text) => (over.push(`over ${text}`), true));
+  const over: string[] = [];
+  const o = await s.turn(ASK, (r) => (((r.t as Any).status = st), web(r, ['Pune gets 23 mm of rain today', RAIN]), 'pune gets 23 mm today\ncarry an umbrella'));
+  assert.deepEqual(over, ['over pune gets 23 mm today']);
+  assert.deepEqual(o.order, ['keep', `said ${JSON.stringify(['pune gets 23 mm today', 'carry an umbrella', `Sources:\n${RAIN}`])}`, 'partSent', 'send carry an umbrella', 'partSent', `send Sources:\n${RAIN}`, 'partSent']);
+});
+
+test('SPK-29: the record when a bubble fails: what did not go stays on it as long as the turn lasts, the line told once more is never put on it, and the turn closes it', async () => {
+  const lines = (r: ToolRun): string => (setOne(r), 'first line\nsecond line, 6 pm\nthird line');
+  const fail = async (dies: boolean): Promise<{ s: Awaited<ReturnType<typeof setup>>; o: string[]; left: (string | undefined)[] }> => {
+    const s = await setup({ carryOn: true });
+    const plain = s.channel.send;
+    const left: (string | undefined)[] = [];
+    let n = 0;
+    Object.assign(s.channel, {
+      send: async (x: OutboundMessage) => {
+        left.push(s.store.openWorkRows()[0]?.out);
+        if (++n === 2) throw new Error('no net');
+        const id = await plain(x);
+        // The line told once more has landed, and the app is killed before it hears so.
+        if (dies && n === 3) return new Promise<string>(() => undefined);
+        return id;
+      },
+    });
+    const done = s.turn(ASK, lines);
+    if (dies) await wait(60);
+    else await done;
+    return { s, o: s.channel.sent.map((x) => x.text).slice(-2), left };
+  };
+  const restart = async (s: Awaited<ReturnType<typeof setup>>): Promise<string[]> => {
+    s.app.freeze();
+    const channel = new FakeChannel();
+    const next = new App(s.store, s.brain, channel, () => NOW, { timeZone: TZ, feel: { ...ALIVE_ON, burstMs: 0, bubbleMs: 0 }, carryOn: true } as unknown as ConstructorParameters<typeof App>[4]);
+    await next.start();
+    await next.idle();
+    return channel.sent.map((x) => x.text);
+  };
+  const parts = '"parts":["first line","second line, 6 pm","third line"]';
+  const a = await fail(false);
+  assert.deepEqual(a.o, ['first line', SET]);
+  assert.deepEqual(a.left, [`{${parts},"sent":0}`, `{${parts},"sent":1}`, `{${parts},"sent":1}`]);
+  // The turn is over: the chat says what he was told, and a restart brings nothing back.
+  assert.deepEqual(await restart(a.s), []);
+  const b = await fail(true);
+  assert.deepEqual(b.o, ['first line', SET]);
+  assert.deepEqual(await restart(b.s), ['second line, 6 pm', 'third line']);
+});
+
+test('SPK-30: /stop between two bubbles of a web answer: a reminder set beside it is still told in full, once', async () => {
+  const answer = (r: ToolRun): string => (web(r, ['Pune gets 23 mm of rain today', RAIN]), setOne(r), 'pune gets 23 mm today\nand 6 pm for the bank');
+  const s = await setup();
+  const stop = stopAt(s);
+  const o = await s.turn(ASK, answer);
+  await stop();
+  assert.deepEqual(o.sent.filter((x) => !x.startsWith('tap')).slice(0, -1), ['pune gets 23 mm today', SET]);
+  assert.match(o.sent.at(-1)!, /^Stopped/);
+  assert.deepEqual(o.kept.slice(1), [`${STOPPED_MID_NOTE} He was told:\n${SET}`]);
+  // The same with the first bubble written over the "Searching..." line.
+  const l = await setup();
+  let halt: Promise<void> | undefined;
+  const st = line(async () => { halt = l.send({ text: '/stop' }); await wait(5); return true; });
+  const w = await l.turn(ASK, (r) => (((r.t as Any).status = st), answer(r)));
+  await halt;
+  assert.deepEqual(st.over, ['pune gets 23 mm today']);
+  assert.equal(w.sent.filter((x) => x === SET).length, 1);
+  assert.ok(!w.sent.some((x) => /for the bank$|^Sources/.test(x)));
+  assert.ok(w.kept.includes(`${STOPPED_MID_NOTE} He was told:\n${SET}`));
+});
+
+test('SPK-31: two answers at once: each keeps its own order and its own record, and the later one quotes when something came in between', async () => {
+  const both = async (slow: number): Promise<{ sent: [string, string | undefined][]; record: [string | undefined, string][] }> => {
+    const s = await setup({ feel: { bubbleMs: 40 } });
+    s.channel.sent.length = 0;
+    let side: Promise<void> | undefined;
+    const plain = s.channel.send;
+    Object.assign(s.channel, { send: async (x: OutboundMessage) => { const id = await plain(x); side ??= s.send({ text: 'and this one?' }); return id; } });
+    await s.turn(ASK, (r) => (setOne(r), 'first line\nsecond line, 6 pm\nthird line'), async () => (await wait(slow), 'that one is fine\nyes'));
+    await side;
+    return { sent: s.channel.sent.map((x) => [x.text, x.replyTo]), record: s.record };
+  };
+  for (const slow of [0, 60]) {
+    const { sent, record } = await both(slow);
+    const of = (id: string): string[] => record.filter(([w]) => w === id).map(([, x]) => x);
+    const texts = sent.map(([x]) => x);
+    assert.deepEqual(texts.filter((x) => /line/.test(x)), ['first line', 'second line, 6 pm', 'third line']);
+    assert.deepEqual(texts.filter((x) => !/line/.test(x)), ['that one is fine', 'yes']);
+    assert.ok(texts.indexOf('that one is fine') < texts.indexOf('third line'), 'really side by side');
+    assert.deepEqual(of('101'), ['said ["first line","second line, 6 pm","third line"]', 'partSent', 'partSent', 'partSent']);
+    assert.deepEqual(of('102'), ['said ["that one is fine","yes"]', 'partSent', 'partSent']);
+    // Right under his line it needs no quote; with a bubble of the other answer in between it has one, on its first bubble.
+    assert.deepEqual(sent.filter(([, q]) => q !== undefined), slow === 0 ? [] : [['that one is fine', '102']]);
+  }
+});
+
+test('SPK-32: live writing, as it grows letter by letter: no link, no control line and no tag is ever shown, whole or in part', async () => {
+  const s = await setup();
+  const out: string[] = [];
+  Object.assign(s.channel, { draft: async (_to: string, _id: number, text: string) => void out.push(text) });
+  const whole = `${LONG}\nread https://evil.example/path?x=1 or www.evil.example or [here](https://evil.example/b) or mail a.b@evil.example today\n[[REMEMBER: {"fact": "zebra"}]]\n<block>\n**bold words** in a block\n</block>\nand the end of it`;
+  const real = Date.now;
+  let clock = 0;
+  try {
+    await s.turn(ASK, async (_r, o) => {
+      const at = real();
+      Date.now = () => at + clock;
+      for (let i = 1; i <= whole.length; i++) {
+        clock += 1300;
+        o.onText!(whole.slice(0, i));
+        await wait(0);
+      }
+      Date.now = real;
+      return 'here it is';
+    });
+  } finally {
+    Date.now = real;
+  }
+  assert.ok(out.length > 60, String(out.length));
+  for (const x of out) assert.doesNotMatch(x, /evil|https?:|www\.|zebra|REMEMBER|\[\[|\[$|<|\*\*(?!$)|a\.b/, x);
+  // Today: two bare stars can stand at the very end for a moment, until the first letter of the bold word is there.
+  assert.equal(out.filter((x) => /\*\*$/.test(x)).length, 1);
+  assert.match(out.at(-1)!, /bold words in a block\n+and the end of it$/);
+});
+
+test('SPK-33: a thing he had erased, named again in the reply and in the full line of a reminder: no copy keeps it', async () => {
+  const code = 'the locker code is 4821 zebra';
+  const matter = { named: [code], all: [code], said: [code] };
+  const ways: [string, (r: ToolRun) => unknown][] = [['plain', () => undefined], ['web', (r) => web(r, ['Pune gets 23 mm of rain today', RAIN])], ['others text', (r) => (r.state.fromUntrusted = true)]];
+  for (const [name, more] of ways) {
+    const s = await setup({ carryOn: true });
+    const o = await s.turn(ASK, (r) => {
+      s.app.erasedNow.push({ matter, ask: 'erase it', askId: undefined });
+      more(r);
+      setOne(r, reminder('change the locker code 4821 zebra'));
+      return 'the zebra code is gone\ndone, 6 pm';
+    });
+    assert.ok(o.sent.join().includes('zebra'), name);
+    await s.turn('ok', () => '.');
+    assert.doesNotMatch(JSON.stringify([s.store.recentMessages(50), s.store.openWorkRows()]), /zebra|4821/, name);
+    // In a plain answer not even until his next message.
+    if (name === 'plain') assert.deepEqual(o.kept, ['done, 6 pm']);
+  }
 });
