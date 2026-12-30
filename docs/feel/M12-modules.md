@@ -84,9 +84,20 @@ Only decide's own: `checked`, `asking`, `checkFacts`, `checkAway`. (`keepRepeat`
 a script (harness-split/modules/3-decide.mjs); a plain "this." to "jigri." would have changed "He stopped this. Do nothing more." too, and the comparison
 by token found it before any test did. The guards, the eleven turns and the tests give what they gave before.
 
-## Next: understand, held in place before it moves (30 Dec)
+## Done in code: understand (30 Dec, on 4a5da84)
 
-Nothing moves before decide has had its own day in live. Written so far: tests only.
+`src/turn/understand.ts`, 233 lines; `app.ts` 4,588 to 4,426. Written while decide still waits for its day in live; it is released only after that day, and what
+decide shows there is repaired first and carried over. Moved by a script (harness-split/modules/4-understand.mjs).
+
+- `understand()` is part 1 and waits for nothing. `noteFor()` is part 2: it reads what stood before the one wait and gives back the function that makes the
+  rest of the note. The wait itself (his Gmail's "+jigri" address) stays in `app.ts`, so a turn without it takes no extra step.
+- `ago`, `askedAt`, `timeNote` and `appsNote` went with it; `app.ts` takes the first three from there.
+- By token (tokens-understand.py): every run of moved tokens stood in `app.ts` once and in the same order. What is new: the two interfaces, the two heads,
+  what they return, the two calls, seven `private` words less. Nothing else.
+- The 83 notes and the eleven turns are the same bytes. Guards: understand 53 of 54 red, decide 54 of 61, do 75 of 76, speak 172 of 174, the same as before.
+- UND-24 to 26: only types from `app.ts`, no sending and no wait; both parts by themselves with no App round them.
+
+## How understand was held in place before it moved (30 Dec)
 
 Two parts, since decide stands between them:
 1. The message: whose words they are (`fwd`, `media`, `fresh`, `typed`, `ownerText`), what is in view from the start (`state`), the lists as shown, what a "yes" is about.
@@ -110,7 +121,7 @@ Two parts, since decide stands between them:
 - 54 guards taken out in turn (guards-understand.mjs): 53 turn a test red. The other, watchers beside a forward, stands behind the rule that nothing of his is shown there.
 - Bar 3 gets a second file: `NOTES_OUT=<file>` writes every note of these tests down; before and after the move the files have to be the same byte for byte.
 
-## After it: do, held in place (30 Dec)
+## Next: do, held in place (30 Dec)
 
 Tests only. It moves after understand has had its own day in live.
 
