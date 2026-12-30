@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { App } from '../../src/app.js';
@@ -1950,6 +1951,23 @@ test('P-25: "forget" puts the note on open work about it away, "bring that back"
   assert.equal(a.store.awayFacts().length, 0);
   const db = (a.store as unknown as { db: { prepare(q: string): { all(): { title: string }[] } } }).db;
   assert.deepEqual(db.prepare('SELECT title FROM tasks').all().map((r) => r.title), ['CCNA study plan']);
+});
+
+test('P-25b: a database made before notes could be put away gets the column, and forget, bring back and erase work on it', () => {
+  const path = dbFile();
+  const old = new DatabaseSync(path);
+  old.exec("CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done TEXT NOT NULL, next TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('open','closed')), outside INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, updated TEXT NOT NULL); INSERT INTO tasks (title, done, next, status, created, updated) VALUES ('Goa trip', '', 'day 1', 'open', '2026-12-15T00:00:00.000Z', '2026-12-15T00:00:00.000Z')");
+  old.close();
+  const store = new Store(path);
+  assert.deepEqual(store.openTasks().map((t) => t.title), ['Goa trip']);
+  store.hideTask(7, store.openTasks()[0]!.id);
+  assert.equal(store.openTasks().length, 0);
+  store.restoreFact(7);
+  assert.equal(store.openTasks().length, 1);
+  store.hideTask(7, store.openTasks()[0]!.id);
+  store.eraseLinesOf(7);
+  store.restoreFact(7);
+  assert.equal(store.openTasks().length, 0);
 });
 
 test('P-26 (D4): the question with buttons that was to follow an answer is asked after the restart, in words and once', async () => {

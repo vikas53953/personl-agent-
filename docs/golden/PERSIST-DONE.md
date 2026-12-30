@@ -45,3 +45,5 @@ Code checks that never count as done on their own: tests/unit/persist.test.ts.
 - A card for an errand that a restart cut off before it was shown is not shown late: he gets one line that it stopped and nothing was sent. An alert (watcher) card is shown again and waits for his tap.
 - A step in a connected app that he approved just before a restart: the app cannot know whether it went through. It says so, and never does it again without a new tap on a card that says the same. (Only matters with AGENT_APPS=1; lookups are not affected.)
 - The button to connect an app can be sent a second time after a restart. Tapping either one opens the same page.
+- A "drawing the picture" line sent in the very instant the bot is ended stays in the chat: its number never came back from Telegram, so the next start cannot take it away (seen once, chat 151, 30 Dec 2026).
+- A question with buttons that was being sent in the instant of the stop can come a second time, in words. It is never lost.

@@ -474,6 +474,9 @@ export class Store {
     const work = this.db.prepare('PRAGMA table_info(work)').all() as unknown as { name: string }[];
     if (!work.some((c) => c.name === 'steps')) this.db.exec('ALTER TABLE work ADD COLUMN steps TEXT');
     if (!work.some((c) => c.name === 'out')) this.db.exec('ALTER TABLE work ADD COLUMN out TEXT');
+    // And the notes on open work the fact they were put away with (30 Dec 2026).
+    const tasks = this.db.prepare('PRAGMA table_info(tasks)').all() as unknown as { name: string }[];
+    if (!tasks.some((c) => c.name === 'away_fact')) this.db.exec('ALTER TABLE tasks ADD COLUMN away_fact INTEGER');
     // Sprint 5, milestone 2 review (WB5, WB6): a mail watcher keeps which mail it has read. A file from the first build has no such column.
     const watchers = this.db.prepare('PRAGMA table_info(watchers)').all() as unknown as { name: string }[];
     if (!watchers.some((c) => c.name === 'mail')) this.db.exec('ALTER TABLE watchers ADD COLUMN mail TEXT');
