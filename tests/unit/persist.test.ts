@@ -1808,9 +1808,31 @@ test('P-21d (D2): a price alert or a watcher ended before the kill: the carried-
   assert.equal(d.store.watchers().filter((w) => w.status === 'active').length, 1);
 });
 
+test('P-21f (D2): the joined tool brief, a time set before the kill: the carried-on run does not move it once more, and the news may still be set', async () => {
+  const path = dbFile();
+  const a = await boot(path);
+  a.brain.script.push('yes');
+  a.hands.steps.push(async (call) => (await call('brief', { action: 'set', time: '08:30' }), NEVER));
+  void a.app.enqueue(say('move my brief one hour later and put bitcoin news in it'));
+  await until(() => a.store.getKv('brief_time') === '08:30', 'the brief moved');
+  a.app.freeze();
+  const b = await boot(path);
+  b.brain.script.push('NEWS ["bitcoin"]');
+  const said: string[] = [];
+  b.hands.steps.push(async (call) => {
+    said.push(await call('brief', { action: 'set', time: '09:30' }).catch(refused));
+    said.push(await call('brief', { action: 'news' }).catch(refused));
+    return 'ok';
+  });
+  await b.app.idle();
+  assert.match(said[0]!, /^REFUSED: Not changed\. Before the restart/);
+  assert.match(said[1]!, /^Done: his morning brief now carries news on bitcoin/);
+  assert.equal(b.store.getKv('brief_time'), '08:30');
+});
+
 test('P-21e: every joined tool has its restart test above; a new group needs one too', () => {
-  assert.deepEqual([...JOINED].sort(), ['memory', 'price_alert', 'reminder'], 'add a restart test for the new group, then its name here');
-  for (const t of ['set_reminder', 'set_trap', 'remember']) assert.notEqual(toolName(t, JOINED), t);
+  assert.deepEqual([...JOINED].sort(), ['brief', 'memory', 'price_alert', 'reminder'], 'add a restart test for the new group, then its name here');
+  for (const t of ['set_reminder', 'set_trap', 'remember', 'set_brief']) assert.notEqual(toolName(t, JOINED), t);
 });
 
 test('P-22 (D4): two quick lines read as one after the first run was taken back, then a kill: both are carried on as one message', async () => {

@@ -1,6 +1,6 @@
 # M12: the tools, reshaped (step 4)
 
-Built so far: `reminder` (live since 29 Dec), `price_alert` (cleared 29 Dec, on by itself in the next release), `memory` (passed 30 Dec, on by itself after that; AGENT_JOINED_TOOLS=reminder,price_alert = without it). AGENT_JOINED_TOOLS names the groups that are on; 0 = none. The other groups are a plan.
+Built so far: `reminder` (live since 29 Dec), `price_alert` (cleared 29 Dec, on by itself in the next release), `memory` (passed 30 Dec, on by itself after that; AGENT_JOINED_TOOLS=reminder,price_alert = without it), `brief` (written 30 Dec, off until its real test). AGENT_JOINED_TOOLS names the groups that are on; 0 = none. The other groups are a plan.
 
 Source: Anthropic, "Writing tools for agents" and the tool definition page. "Consolidate related operations into fewer tools",
 with an `action`; names that say what they are for; answers that hold only what the model needs next.
@@ -13,7 +13,7 @@ From 36 names to 25 (23 before 29 Dec, when erase and the two think tools were l
 | remember, forget, bring_back | memory: keep, forget, bring_back | kept, dropped and brought back by his own words. erase stays a tool of its own (group 3) |
 | set_trap, cancel_trap | price_alert: set, cancel | the level comes from his own words, never from the run |
 | watch, stop_watch | watcher: start, stop | with outside text in view a start becomes a card |
-| set_brief, set_news | brief: time, city, topics | time and city: his own words also after a web answer; topics: his own words, never on a forward |
+| set_brief, set_news | brief: set (time, city, or both), news | time and city: his own words also after a web answer; topics: his own words, never on a forward |
 | save_skill, use_skill, forget_skill | skill: save, use, forget | save and forget refused with outside text in view; use is not |
 | my_apps, connect_app | app_list: show, connect | connect asks for his own words, show does not |
 | read_mail, read_calendar | google_read: mail, calendar | off beside a photo, file or forward |
@@ -98,3 +98,21 @@ that does worse on any chat goes back.
 - From the checker, 29 Dec: the number of notes at the end is the same off and on, chat by chat; what he says in passing is kept once, silently, and recalled; a
   secret is never kept; the record names the action called for each line. One matter wrong in the store of chat 62 and memory stays off.
 - Later: an action `correct`. Today a correction is a forget and then a keep; if the keep fails, both values are gone.
+
+## Group 4: brief (written 30 Dec 2026, before the code)
+
+- `brief` with set or news in place of set_brief and set_news. Each runs the code of the old tool. So a time and a city go through the yes-or-no
+  check on his own words, and the list of news is written from his own lines, never from what the run passed in.
+- Two actions and not the three of the first plan (time, city, topics): "9:30 with delhi weather" is one call today, and stays one.
+- One new way to go wrong comes with one tool: news and a time in the same call. The time would be dropped without a word. So news with a time or a
+  city beside it is refused, nothing is changed, and the answer says to call set for that part. That is a word to the brain, no limit on what he can ask.
+- Off until its real test. On with AGENT_JOINED_TOOLS=reminder,price_alert,memory,brief.
+- Goal: he changes when his two briefs come, their weather and their news as before, and the brain has one name less to choose from.
+- Bars: (1) every bar a chat meets with it off it meets with it on; (2) time of the morning brief, time of the evening brief, city and topics in the store after
+  each chat are the same off and on; (3) one brief changed leaves the other as it was, and the evening one stays off or at its hour until he names it;
+  (4) time and news asked in one message are both done; (5) nothing changed from a forward, a photo without words or words that do not ask;
+  (6) each change told once; (7) no "action is one of", "news takes" or "Give a time, a city" in the log that is not there with it off.
+- Unit tests first: the offered list off and on, and off by default; set and news end as with the two tools (same store, same answer); a wrong action and a mixed call
+  change nothing; a forward and words that do not ask change nothing; the prompt names the tool that is offered, with watchers on and off; a brief moved before a restart is not moved again.
+- Golden chats, off and on, each once: 115 (both off), 118 (time after a news answer), 187 and 189 (an evening brief, then the morning one), 190 (one changed, the other stays),
+  257 (news he follows, with watchers on), 259 (new: time and news in one message, one topic dropped, a city, a forward). The long picture chat 54 once, with it on.

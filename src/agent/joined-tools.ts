@@ -5,7 +5,7 @@ import type { HandTool } from './hands-tools.js';
  * for agents" advises. One group per build, on by itself once its golden chats did no worse than before (reminder and price_alert: 29 Dec 2026, memory: 30 Dec). AGENT_JOINED_TOOLS=0 is the way back.
  * Only what the brain is offered changes here: the checks of each action are those of the tool it replaces (src/hands/tools).
  */
-export const JOINED = ['reminder', 'price_alert', 'memory'] as const;
+export const JOINED = ['reminder', 'price_alert', 'memory', 'brief'] as const;
 export type Joined = (typeof JOINED)[number];
 /** Joined with nothing set: the groups whose golden chats have passed. A new one is off until then. */
 const PASSED: readonly Joined[] = ['reminder', 'price_alert', 'memory'];
@@ -19,6 +19,8 @@ const NOW: Record<string, [Joined, string]> = {
   remember: ['memory', 'keep'],
   forget: ['memory', 'forget'],
   bring_back: ['memory', 'bring_back'],
+  set_brief: ['brief', 'set'],
+  set_news: ['brief', 'news'],
 };
 
 /** What the brain has to call for `tool`, as the tools are offered. Every text that names one of these to it asks here. */
@@ -101,6 +103,20 @@ function memory(keep: HandTool, forget: HandTool, back: HandTool): HandTool {
   };
 }
 
+/** set_brief and set_news as one: when his briefs come and with whose weather, and the news in them. */
+function brief(set: HandTool, news: HandTool): HandTool {
+  const fields = Object.entries(set.inputSchema.properties).map(([k, v]) => [k, { ...(v as object), description: `set: ${(v as { description: string }).description}` }]);
+  return {
+    name: 'brief',
+    description: `His two daily briefs: when they come, their weather and their news. set, with time, city or both: ${set.description} news, with nothing else: ${news.description} A time and news asked for in one message are two calls, one of each.`,
+    inputSchema: {
+      type: 'object',
+      properties: { action: { type: 'string', enum: ['set', 'news'] }, ...Object.fromEntries(fields) },
+      required: ['action'],
+    },
+  };
+}
+
 /** `one` in the place of the tool `first`, and `second` gone. */
 function inPlace(tools: HandTool[], first: string, second: string, one: (a: HandTool, b: HandTool) => HandTool): HandTool[] {
   const a = tools.find((t) => t.name === first);
@@ -117,5 +133,6 @@ export function joinTools(tools: HandTool[], joined: readonly Joined[], poke: bo
     const back = now.find((t) => t.name === 'bring_back');
     if (back) now = inPlace(now.filter((t) => t !== back), 'remember', 'forget', (a, b) => memory(a, b, back));
   }
+  if (joined.includes('brief')) now = inPlace(now, 'set_brief', 'set_news', brief);
   return now;
 }

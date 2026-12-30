@@ -24,6 +24,7 @@ import { forgetTool } from './forget.js';
 import { bringBackEraseTool } from './bring-back-erase.js';
 import { cancelReminderTool } from './cancel-reminder.js';
 import { setBriefTool } from './set-brief.js';
+import { briefTool } from './brief.js';
 import { priceAlertTool } from './price-alert.js';
 import { setTrapTool } from './set-trap.js';
 import { cancelTrapTool } from './cancel-trap.js';
@@ -67,6 +68,7 @@ export const TOOLS: ReadonlyMap<string, Tool> = new Map<string, Tool>([
   ['bring_back', bringBackEraseTool],
   ['erase', bringBackEraseTool],
   ['cancel_reminder', cancelReminderTool],
+  ['brief', briefTool],
   ['set_brief', setBriefTool],
   ['price_alert', priceAlertTool],
   ['set_trap', setTrapTool],
