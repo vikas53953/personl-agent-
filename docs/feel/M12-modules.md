@@ -155,11 +155,13 @@ What stays in `app.ts`: `send`, `between`, `quoteFor`, `onceKept` and `propose`,
 | `t.answered` | `say`, `sayLast`, the silent answers | /stop: was he answered |
 | `strayed` | the loop, at the first try | the second try's note, and what is used when that fails |
 
-- `tests/unit/speak.test.ts`, SPK-1 to 33 (28 to 33 are the checker's additions), four seconds.
-- 171 guards taken out in turn (guards-speak.mjs, `TESTS=speak`): 169 turn a test red. The other two stand behind another guard: an emoji that cannot be tapped is never
+- `tests/unit/speak.test.ts`, SPK-1 to 34 (28 to 33 are the checker's additions, 34 came with the repair below), four seconds.
+- 174 guards taken out in turn (guards-speak.mjs, `TESTS=speak`): 172 turn a test red. The other two stand behind another guard: an emoji that cannot be tapped is never
   read as a reaction line, and a second late reaction line gives the same answer with or without the count.
 - The order on record is pinned: cards, the chat, the parts, each part off as it goes, the question off, the card shown, the cards off. A restart reads it.
 - When a bubble does not go out, the parts left stay on record only until the turn ends: the chat then says he did not see all of it, and a restart sends nothing.
+- Found by these tests and repaired in a commit of its own, for the release after decide's: the app's full line under a web answer, and the note on a reply cut short,
+  could hold a word he had just erased for good until his next message. Every such line now goes through the same cleaning as the answer (`unnamed`).
 - Seen, not changed: a preview can end with two bare stars for a moment, until the first letter of a bold word is there. For a later build.
 
 ## Other branches

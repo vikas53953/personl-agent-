@@ -1158,7 +1158,7 @@ export class App implements JigriParts {
       const rows = halted.filter((t) => t.rowIn);
       if (rows.length > 0) {
         const head = rows.length > 1 ? STOPPED_MANY_NOTE : done.length > 0 ? STOPPED_PART_NOTE : STOPPED_NOTE;
-        const note = done.length > 0 ? [rows.length > 1 ? `${head} What was done before stays:` : head, ...done].join('\n') : head;
+        const note = done.length > 0 ? [rows.length > 1 ? `${head} What was done before stays:` : head, this.unnamed(done.join('\n'))].filter(Boolean).join('\n') : head;
         this.store.addMessage(rows[0]!.m.channel, { role: 'assistant', text: note }, this.now());
       }
       // A message that waited for a run to end is let go: it sees that it was stopped.
@@ -1895,6 +1895,17 @@ export class App implements JigriParts {
     }
   }
 
+  /** What the chat keeps of the app's or the brain's words: without any line that names what he has just had erased for good. */
+  private unnamed(text: string): string {
+    return this.erasedNow.length === 0 ? text : withoutMatter(text, this.erasedNow.flatMap((e) => e.matter.all), this.erasedNow[0]!.ask);
+  }
+
+  /** The chat's note on a reply that was cut short, with what he was told all the same. */
+  private cutShort(m: InboundMessage, note: string, told: string): void {
+    const kept = this.unnamed(told);
+    this.store.addMessage(m.channel, { role: 'assistant', text: kept ? `${note} He was told:\n${kept}` : note }, this.now());
+  }
+
   /** Stores the reply in the chat and sends it. */
   private async say(
     m: InboundMessage,
@@ -1925,7 +1936,7 @@ export class App implements JigriParts {
     if (stored !== undefined) text = stored;
     // A reply that confirms an erase is kept without any line that names the erased thing (run 5, 25 Dec 2026: "your pune secret is gone with it" stayed stored).
     if (this.erasedNow.length > 0) {
-      text = withoutMatter(text, this.erasedNow.flatMap((e) => e.matter.all), this.erasedNow[0]!.ask) || 'Erased it for good, as he asked.';
+      text = this.unnamed(text) || 'Erased it for good, as he asked.';
     }
     // An answer that takes the place of a "Searching..." line has not reached him until that line is rewritten.
     t.answered = t.status?.showing !== true;
@@ -1952,7 +1963,7 @@ export class App implements JigriParts {
           first = false;
           if (epoch !== this.epoch) {
             // /stop came while the first bubble was being written: the rest stays unsent, a reminder already set is still said.
-            this.store.addMessage(m.channel, { role: 'assistant', text: own ? `${STOPPED_MID_NOTE} He was told:\n${own}` : STOPPED_MID_NOTE }, this.now());
+            this.cutShort(m, STOPPED_MID_NOTE, own);
             if (own) await this.send(m, own);
             return;
           }
@@ -1966,7 +1977,7 @@ export class App implements JigriParts {
       await this.inBubbles(m, parts.slice(0, -1), gone, async (cut) => {
         if (!cut) return void (await this.sayLast(m, parts[parts.length - 1]!, undo), gone());
         // /stop came between two bubbles: the rest of the model's words stay unsent.
-        this.store.addMessage(m.channel, { role: 'assistant', text: own ? `${STOPPED_MID_NOTE} He was told:\n${own}` : STOPPED_MID_NOTE }, this.now());
+        this.cutShort(m, STOPPED_MID_NOTE, own);
         if (own) await this.sayLast(m, own, undo);
       });
     } catch (e) {
@@ -1980,7 +1991,7 @@ export class App implements JigriParts {
           // counted below
         }
       }
-      this.store.addMessage(m.channel, { role: 'assistant', text: told ? `${UNSENT_NOTE} He was told:\n${own}` : UNSENT_NOTE }, this.now());
+      this.cutShort(m, UNSENT_NOTE, told ? own : '');
       throw e;
     } finally {
       t.sourcesNow = undefined;
@@ -3225,8 +3236,8 @@ export class App implements JigriParts {
       const out = [[g.text, ...shown].filter(Boolean).join('\n'), block].filter(Boolean).join('\n\n');
       text = out;
       if (out) await this.say(m, out, true, undefined, block);
-      const unseen = tail.filter((l) => !shown.includes(l));
-      if (out && unseen.length > 0 && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen.join('\n'), tainted: true }, this.now());
+      const unseen = this.unnamed(tail.filter((l) => !shown.includes(l)).join('\n'));
+      if (out && unseen && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen, tainted: true }, this.now());
     }
     // A price he asked the source of, in an answer without a web search: the link goes under it as under a web answer.
     const priceBlock = state.webText === undefined && this.sources ? sourcesBlock(state.pricePages, MOST_SOURCES) : '';
@@ -3256,8 +3267,8 @@ export class App implements JigriParts {
       // as on a plain turn. The chat the model reads keeps the app's full lines.
       const shown = this.feel.poke && !fwd ? this.pokeTail(text, own, ownerText) : tailShown;
       await this.say(m, linked([text, ...shown].filter(Boolean).join('\n')), true, undefined, priceBlock || undefined);
-      const unseen = tail.filter((l) => !shown.includes(l));
-      if (shown.length < tail.length && unseen.length > 0 && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen.join('\n'), tainted: true }, this.now());
+      const unseen = this.unnamed(tail.filter((l) => !shown.includes(l)).join('\n'));
+      if (shown.length < tail.length && unseen && epoch === this.epoch) this.store.addMessage(m.channel, { role: 'assistant', text: unseen, tainted: true }, this.now());
     } else if (this.feel.poke) {
       // M11: the reply's own words tell a reminder set. The chat the model reads keeps the app's full lines.
       const shown = this.pokeTail(text, own, ownerText);
