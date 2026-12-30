@@ -37,7 +37,8 @@ The brain reasons; these four are the fixed part around it. `app.ts` keeps the q
 7. decide fails closed: a check that throws, never answers or answers nonsense changes nothing. Proof that the tests guard it: each guard is taken out of
    the code in turn and at least one test has to turn red. The commit lists guard and test.
 8. Real AI on the PC, before and after: 62, 109, 111, 135, 200, 251, 256 after decide and after speak. Beside them, after decide 113, 64, 129, 126; after do
-   230 and 135; after speak 175 or 176, 182, 194. After understand only if bar 3 shows a difference.
+   230 and 135; after speak 175 or 176, 182, 194. After understand only if bar 3 shows a difference. The checker asks for three short ones before
+   understand's own release all the same: a photo with typed words, a forward, and "cancel number N" with two reminders in the list.
 9. One module at a time in live: the next one is released when the one before has run a full day there with no new kind of error line in the log.
 10. The size test comes last: `app.ts` may not grow past what it is then, plus 50 lines. It says where new code belongs.
 

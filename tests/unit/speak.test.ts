@@ -678,12 +678,15 @@ test('SPK-23: after /stop or once the run is over: no words, no late check, no w
 test('SPK-24: live writing: what is shown while it is written, how often, and where never', async () => {
   const real = Date.now;
   /** Plays what the brain has written so far, step by step, each `ms` after the one before. Gives the previews. */
-  const drafts = async (steps: [ms: number, soFar: string][], more: { m?: Partial<InboundMessage>; opts?: Any; set?: (s: Any, r: ToolRun) => unknown; took?: (n: number) => boolean | undefined; pause?: number } = {}): Promise<string[]> => {
+  const drafts = async (steps: [ms: number, soFar: string][], more: { m?: Partial<InboundMessage>; opts?: Any; set?: (s: Any, r: ToolRun) => unknown; took?: (n: number) => boolean | undefined; held?: boolean } = {}): Promise<string[]> => {
     const s = await setup(more.opts);
     const out: string[] = [];
     let n = 0;
     let clock = 0;
-    Object.assign(s.channel, { draft: async (_to: string, _id: number, text: string) => { out.push(text); if (more.pause) await wait(more.pause); return more.took?.(++n); } });
+    // held: the chat app takes the first one only once everything is written, however long that takes on a busy machine.
+    let letGo = (): void => undefined;
+    const gate = more.held ? new Promise<void>((done) => { letGo = done; }) : Promise.resolve();
+    Object.assign(s.channel, { draft: async (_to: string, _id: number, text: string) => { out.push(text); await gate; return more.took?.(++n); } });
     try {
       await s.turn(more.m ?? ASK, async (r, o) => {
         more.set?.(s, r);
@@ -692,10 +695,11 @@ test('SPK-24: live writing: what is shown while it is written, how often, and wh
         for (const [ms, soFar] of steps) {
           clock += ms;
           o.onText!(soFar);
-          await wait(more.pause ? 1 : 0);
+          await wait(0);
         }
         Date.now = real;
-        if (more.pause) await wait(more.pause * 3);
+        letGo();
+        await wait(0);
         return 'here it is';
       });
     } finally {
@@ -732,9 +736,9 @@ test('SPK-24: live writing: what is shown while it is written, how often, and wh
   assert.deepEqual(await drafts([[0, `${LONG} and more`], [400, ''], [400, LONG]]), [`${LONG} and more`, '...', LONG]);
   assert.deepEqual(await drafts([[0, 'short'], [400, ''], [400, LONG]]), [LONG]);
   // One waiting behind another is skipped for a newer one; after one that was not taken none follows.
-  assert.equal((await drafts(grow(4, 400), { pause: 30 })).length, 2);
+  assert.equal((await drafts(grow(4, 400), { held: true })).length, 2);
   assert.equal((await drafts(grow(4, 400), { took: () => false })).length, 1);
-  assert.equal((await drafts(grow(3, 400), { took: () => false, pause: 30 })).length, 1);
+  assert.equal((await drafts(grow(3, 400), { took: () => false, held: true })).length, 1);
 });
 
 test('SPK-25: live writing beside other work, after /stop, after the run', async () => {
