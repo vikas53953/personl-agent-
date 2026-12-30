@@ -1,10 +1,12 @@
 // M12, step 5 (docs/feel/M12-modules.md): what "understand" does today, written before its code moves: what the brain is told beside each kind of
 // message and in each setup. Scripted stand-ins: a pre-check, never the proof.
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DatabaseSync } from 'node:sqlite';
-import { App } from '../../src/app.js';
+import { App, type Job, type Turn } from '../../src/app.js';
+import { noteFor as noteOf, understand, type UnderstandGiven } from '../../src/turn/understand.js';
 import { Store } from '../../src/store.js';
 import { ALIVE_ON } from '../../src/feel.js';
 import { Friend } from '../../src/followups.js';
@@ -14,7 +16,7 @@ import { Traps, type Quote } from '../../src/traps.js';
 import { ErrandMail } from '../../src/errand-mail.js';
 import { Watchers } from '../../src/watchers.js';
 import { JOINED } from '../../src/agent/joined-tools.js';
-import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../src/types.js';
+import type { Attachment, BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../src/types.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
@@ -398,4 +400,52 @@ test('UND-23: a number means the list the note showed, whatever has gone since',
     },
     after: (s) => assert.deepEqual(watch(s), ['phone z is out']),
   }, [/phone x[^]*phone y[^]*phone z/]);
+});
+
+/** The two parts by themselves, with no App round them: a store, the clock and what the setup lends. */
+function alone(m: Partial<InboundMessage>, over: Record<string, unknown> = {}, rows: (s: Store) => void = () => undefined, taken?: UnderstandGiven['taken']) {
+  const store = new Store(':memory:');
+  rows(store);
+  const job = { what: 'x', startedAt: NOW, cancelled: false } as unknown as Job;
+  const jigri = {
+    store, now: () => NOW, tz: 'Asia/Kolkata', feel: ALIVE_ON, joined: [], jobs: new Set([job]), off: new Set(), carryTaint: true, poll: false, appsLookOnly: false, skillsOn: false,
+    work: { on: false }, channel: {}, historyTainted: () => false, hisLinesOnly: () => [], eveningAt: () => undefined, stepOf: () => undefined, errandCannot: () => undefined, ...over,
+  } as unknown as UnderstandGiven['jigri'];
+  const given = { jigri, m: { ...msg(OWNER, ''), at: NOW, ...m }, taken, job };
+  const heard = understand(given);
+  return { store, heard, tell: () => noteOf(heard, { ...given, t: {} as unknown as Turn }) };
+}
+
+test('UND-24: the module takes nothing from app.ts but types, and sends nothing', () => {
+  const code = readFileSync(join('src', 'turn', 'understand.ts'), 'utf8');
+  for (const line of code.split('\n').filter((l) => /\bfrom '\.\.\/app\.js'/.test(l))) assert.match(line, /^import type /);
+  assert.doesNotMatch(code, /\bchannel\.\w+\??\.?\(|\.send\w*\(|\.react\(|\.edit\(|\bawait\b/);
+});
+
+test('UND-25: whose words they are, with no App round it', () => {
+  const photo = { media: [{ kind: 'image', mime: 'image/png', data: PNG }] as unknown as Attachment[], again: false };
+  const look = (h: ReturnType<typeof understand>) => [h.typed, h.fresh, h.checkable, h.state.outside, h.state.fromUntrusted];
+  assert.deepEqual(look(alone({ text: 'remind me at 6' }).heard), [true, false, true, false, false], 'typed');
+  assert.deepEqual(look(alone({ text: 'remind me at 6', forwarded: true }).heard), [false, false, false, true, true], 'forwarded');
+  assert.deepEqual(look(alone({ text: 'yes', viaTap: true }).heard), [false, false, true, false, false], 'a press');
+  assert.deepEqual(look(alone({ text: `${VOICE_PREFIX}remind me at 6` }).heard), [false, false, true, false, false], 'voice');
+  assert.deepEqual(look(alone({ text: 'keep this' }, {}, undefined, photo).heard), [true, true, true, true, true], 'photo with words');
+  assert.deepEqual(look(alone({ text: '' }, {}, undefined, photo).heard), [false, true, false, true, true], 'photo without');
+  assert.deepEqual(look(alone({ text: 'make it 7' }, {}, undefined, { ...photo, again: true }).heard), [true, false, true, true, true], 'the photo from before');
+  assert.deepEqual(look(alone({ text: 'remind me at 6' }, { historyTainted: () => true }).heard), [true, false, true, true, false], 'outside text further up');
+  assert.deepEqual(look(alone({ text: 'remind me at 6' }, { historyTainted: () => true, carryTaint: false }).heard), [true, false, true, false, false], 'and that rule switched off');
+});
+
+test('UND-26: the lists are taken with the message, the notes when the note is begun, the rest after the wait', () => {
+  const { store, heard, tell } = alone({ text: 'what is on today?' }, { errandMail: {} }, (s) => void s.addJob(new Date(NOW.getTime() + 3_600_000), 'none', 'call the bank', false));
+  store.deleteJob(store.pendingJobs()[0]!.id);
+  assert.equal(heard.shownJobs.length, 1);
+  heard.state.outside = false;
+  const end = tell();
+  heard.state.outside = true;
+  const { note, held } = end({ address: 'jigri@example.com' } as unknown as Parameters<typeof end>[0]);
+  assert.match(note, /call the bank/);
+  assert.match(note, /jigri@example\.com/);
+  assert.match(note, /is still in view in this chat/, 'read after the wait, not kept from before it');
+  assert.equal(held, undefined);
 });

@@ -5,7 +5,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { App, APPS_PAGE, appsNote } from '../../src/app.js';
+import { App, APPS_PAGE } from '../../src/app.js';
+import { appsNote } from '../../src/turn/understand.js';
 import type { WebReader } from '../../src/types.js';
 import { Store } from '../../src/store.js';
 import { FEEL_ON, type Feel } from '../../src/feel.js';
