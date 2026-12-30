@@ -424,5 +424,7 @@ test('30 Dec: the brief is told never to say that something is empty, not in the
   await board.compose();
   assert.match(brain.notes[0]!, /Never write, in the caption, the text or the page, that something is empty or absent: not that nothing is due, set, armed, new or waiting/);
   assert.match(brain.notes[0]!, /<caption>[^<]*With nothing to come, that is what was made, decided or finished; one line is enough then/);
-  assert.match(brain.notes[0]!, /under 100 words, so that it stays under 120 with the caption/);
+  assert.match(brain.notes[0]!, /two exceptions that are always told: news he follows that could not be looked up, and a trap without a live price/);
+  assert.match(brain.notes[0]!, /under 100 words, so that it stays under 120 with the caption; .*never a reminder of today, a question held for this brief or a trap that fired/);
+  assert.match(brain.notes[0]!, /Under 20 words\.<\/caption>/);
 });
