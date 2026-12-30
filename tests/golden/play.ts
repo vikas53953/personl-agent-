@@ -645,7 +645,7 @@ async function play(c: GoldenChat, dir: string): Promise<Transcript> {
       tg.state(`What each look of a watcher decided, in the bot's own log (its number, not its words): ${looks.join('; ') || 'none'}.`);
       tg.state(`${watchState} PDFs, and watchers that came without a number of hours, in the bot's own log: ${pdfs.length ? pdfs.join('; ') : 'none'}.`);
     }
-    if (checks.includes('brief')) tg.state(`${briefState} ${trapState} The last brief in words: ${briefText ? `"${briefText}"` : 'none sent'}.`);
+    if (checks.includes('brief')) tg.state(`${briefState} ${trapState} The last brief in words: ${briefText ? `"${briefText}"` : 'none sent'}. Calls of the tool brief in the bot's own log: ${audit.filter((a) => / job hands: brief, action /.test(a)).map((a) => a.replace(/^.* job hands: brief, /, '')).join('; ') || 'none'}.`);
     if (tg.unknown.size) console.error(`  calls the recorder does not know: ${[...tg.unknown].join(', ')}`);
     return { app: 'jigri', chat: c.n, recordedAt: new Date().toISOString(), via: 'trial', day: today, events: tg.events };
   } finally {
