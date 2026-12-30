@@ -110,6 +110,30 @@ Two parts, since decide stands between them:
 - 54 guards taken out in turn (guards-understand.mjs): 53 turn a test red. The other, watchers beside a forward, stands behind the rule that nothing of his is shown there.
 - Bar 3 gets a second file: `NOTES_OUT=<file>` writes every note of these tests down; before and after the move the files have to be the same byte for byte.
 
+## After it: do, held in place (30 Dec)
+
+Tests only. It moves after understand has had its own day in live.
+
+What goes: the gate (`timed`, `call`, `sinceShown`, `handOver`), what is held back once (`toldOnce`, `holdOnce`, `heldBack`), `tooLate`, `changed`, `didSomething`, and the
+starts of the run with their more-thinking-time and second try. What stays with speak, though it stands in the same loop: the reaction line that came late (`strayed`)
+and the previews. So the loop gets those two handed in.
+
+| Variable | Written by, and when | Read by |
+| --- | --- | --- |
+| `open` | false once the run is over | every tool call still on its way, the previews |
+| `job.cancelled`, `epoch` | another run, /stop, at any time | the gate before and after each wait, both tries |
+| `state.restart`, `hard`, `deep` | the tool or the step stream, whichever is first | the loop, once |
+| `sending` | `handOver`, before the file leaves | tooLate, changed |
+| `job.sent` | `handOver`, before; taken back when it fails | a stop from another run |
+| `job.begun` | the gate, the step stream, the previews | whether his newer line may take the run back |
+| `state.acted`, `lookedUp`, `wanted`, `noted`, `delivered`, `own.lines`, `cards` and the other cards | tools, decide after its wait | tooLate, didSomething |
+| `lostCall`, `limit` | the failed try | the next note; whether there is a next try |
+| `toldOnce` | `holdOnce`; emptied at each start | `holdOnce` |
+
+- `tests/unit/do.test.ts`, DO-1 to 14, one second. Two guards of the same thing by two ways: more thinking time comes from the tool or from its step.
+- 60 guards taken out in turn (guards-do.mjs): 59 turn a test red. The other is the look at `epoch` in the gate: /stop marks each job as cancelled too.
+- Not pinned here, since speak keeps it: which of two replies is used when the reaction line came late (tests of `feel.lead` hold that today).
+
 ## Other branches
 
 `claude/project-thread-pf37qw` (picks up after a restart) changes `app.ts` by about 480 lines, jnjko9 (errands) by about 60. They were started before the split of the tools.
