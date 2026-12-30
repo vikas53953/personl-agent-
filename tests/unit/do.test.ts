@@ -1,5 +1,7 @@
 // M12, step 5 (docs/feel/M12-modules.md): what "do" does today, written before its code moves: the gate of every tool call, "done" once it is on disk,
 // starting again, what other work did meanwhile. Scripted stand-ins: a pre-check, never the proof.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { App } from '../../src/app.js';
@@ -531,7 +533,7 @@ test('DO-23: a call that comes just as the run ends: refused from the same momen
     await s.turn(own, async (o, use) => {
       await use('probe', async () => 'ok');
       out = (async () => {
-        for (let i = 0; i < ticks; i++) await undefined;
+        for (let i = 0; i < ticks; i++) await Promise.resolve();
         return said(o.call('probe', {}));
       })();
       return 'theek hai';
@@ -544,4 +546,10 @@ test('DO-23: a call that comes just as the run ends: refused from the same momen
   const over = all.indexOf(STOPPED);
   assert.equal(over, 4);
   assert.ok(all.slice(over).every((x) => x === STOPPED), all.join(' | '));
+});
+
+test('DO-24: the module takes nothing from app.ts but types, and sends no words', () => {
+  const code = readFileSync(join('src', 'turn', 'do.ts'), 'utf8');
+  for (const line of code.split('\n').filter((l) => /\bfrom '\.\.\/app\.js'/.test(l))) assert.match(line, /^import type /);
+  assert.doesNotMatch(code, /\bchannel\.\w+\??\.?\(|\.send(?:Photo|File)?\(|\.say\w*\(|\.react\(|\.edit\(/);
 });

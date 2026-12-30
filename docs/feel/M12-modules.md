@@ -122,9 +122,22 @@ Two parts, since decide stands between them:
 - 54 guards taken out in turn (guards-understand.mjs): 53 turn a test red. The other, watchers beside a forward, stands behind the rule that nothing of his is shown there.
 - Bar 3 gets a second file: `NOTES_OUT=<file>` writes every note of these tests down; before and after the move the files have to be the same byte for byte.
 
-## Next: do, held in place (30 Dec)
+## Done in code: do (30 Dec, on 1ea9030)
 
-Tests only. It moves after understand has had its own day in live.
+`src/turn/do.ts`, 284 lines; `app.ts` 4,426 to 4,242. Released only after understand has had its day in live. Two commits:
+
+1. 565cfe0, not word for word, still inside `app.ts`: the loop that starts the run becomes one function, `starts`. What belongs to showing him the words
+   (previews, a late reaction line, which of two replies counts) is handed in as `Says`. `runAt` and `firstAt` are one object. The run is marked as over
+   inside `starts`, so a tool call finds it over at the same moment as before: DO-23 counts it, 4 turns of the promise queue before and after.
+2. The move, by script (harness-split/modules/5-do.mjs). By token (tokens-do.txt): the moved runs stand in their old order; new are the two interfaces,
+   the head, what it returns and the call. Seven names that `handsRun` no longer reads are gone from its list, and one comment stands at its own constant again.
+
+- Speak keeps the status line, the typing sign and the reaction, and hands them in. A picture or file goes out by the tool that made it, through `handOver`.
+- `stopped` stays in `app.ts`: decide, do and speak all ask it.
+- Notes and turns are the same bytes. Guards: do 75 of 76 red, understand 53 of 54, decide 54 of 61, speak 172 of 174, as before.
+- DO-24: only types from `app.ts`, and no words sent.
+
+## How do was held in place before it moved (30 Dec)
 
 What goes: the gate (`timed`, `call`, `sinceShown`, `handOver`), what is held back once (`toldOnce`, `holdOnce`, `heldBack`), `tooLate`, `changed`, `didSomething`, and the
 starts of the run with their more-thinking-time and second try. What stays with speak, though it stands in the same loop: the reaction line that came late (`strayed`)
@@ -149,7 +162,7 @@ and the previews. So the loop gets those two handed in.
   ask for more thinking time is now refused and left to the second start; a reaction still goes through.
 - Not pinned here, since speak keeps it: which of two replies is used when the reaction line came late (SPK-4).
 
-## Last: speak, held in place (30 Dec)
+## Next and last: speak, held in place (30 Dec)
 
 Tests only. It moves last, after do has had its own day in live.
 
