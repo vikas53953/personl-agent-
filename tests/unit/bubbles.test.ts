@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { App } from '../../src/app.js';
+import { App, draftText } from '../../src/app.js';
 import { Store } from '../../src/store.js';
-import { MAX_BUBBLES, bubbles, unblock } from '../../src/bubbles.js';
+import { MAX_BUBBLES, bubbles, closeBlocks, unblock } from '../../src/bubbles.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
 
 // Several short bubbles per reply (the owner's "Sharp Friend" prompt, 13 Dec 2026).
@@ -155,4 +155,40 @@ test('bubbles in the app: a question with buttons sends its lead line first, and
   // His two answers and the app's own "Something else" (Sprint 4, S4-T3).
   assert.equal(on.channel.buttonsOf(on.channel.sent.at(-1)).length, 3);
   assert.deepEqual(on.store.recentMessages(2).map((m) => m.text), ['not a time, that', 'aaj raat ya kal subah?']);
+});
+
+test('bubbles: a block closed with </blockquote> ends there, and the lines after it are their own messages', () => {
+  const reply = 'day 2, a bit more outdoors:\n<block>Day 2: gardens and the lake\n\n8:30: breakfast, no rush.\nDay 2 spend for 3: about 5,000.</blockquote>\nrunning total is about 24k, inside 40k\nstill need that answer: flight or train?';
+  const plan = 'Day 2: gardens and the lake\n\n8:30: breakfast, no rush.\nDay 2 spend for 3: about 5,000.';
+  assert.deepEqual(bubbles(reply), ['day 2, a bit more outdoors:', plan, 'running total is about 24k, inside 40k', 'still need that answer: flight or train?']);
+  for (const seen of [unblock(reply), draftText(reply)]) {
+    assert.ok(!/<\/?block/i.test(seen), 'no tag is shown');
+    assert.ok(seen.includes('running total is about 24k'), 'nothing is lost');
+  }
+});
+
+test('bubbles: a block closed with the end tag of a tool call ends there too', () => {
+  const end = `</${'parameter'}>`;
+  const reply = `day 3:\n<block>morning: the fort\nnight: a club, book it${end}\nrent a scooter for the day`;
+  assert.deepEqual(bubbles(reply), ['day 3:', 'morning: the fort\nnight: a club, book it', 'rent a scooter for the day']);
+  assert.equal(closeBlocks(`<block>one${end}\n<block>two</block>`), '<block>one</block>\n<block>two</block>');
+  // No block is open: the leftover tag goes, the words stay.
+  assert.equal(bubbles(`chalo done${end}`).join('|'), 'chalo done');
+  assert.equal(bubbles(`chalo done\n${end}`).join('|'), 'chalo done');
+});
+
+test('bubbles: tags and code he asked for stay whole', () => {
+  for (const same of [
+    'write <blockquote>hello</blockquote> around it',
+    '<block><blockquote>hello</blockquote></block>',
+    '<block><ul>\n  <li>one</li>\n  <li>two</li>\n</ul></block>',
+    '<block><ul>\n  <li>one</li>\n</ul>', // the block is never closed, its HTML is right
+    '<block>the tag </blockquote> ends a quote</block>', // the block has its own end
+    '<block>end it like this:\n```\n<p>one\n</p>\n</div>\n```', // code in a block that is never closed
+    'you forgot the end tag, add </div>',
+    'the missing line is\n</div>',
+    'the tag is `</parameter>`',
+    'if a < b and b > c then stop',
+    '<block>a < b\nb < c</block>',
+  ]) assert.equal(closeBlocks(same), same);
 });
