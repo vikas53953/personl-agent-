@@ -119,7 +119,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   status  TEXT NOT NULL CHECK (status IN ('open','closed')),
   outside INTEGER NOT NULL DEFAULT 0,
   created TEXT NOT NULL,
-  updated TEXT NOT NULL
+  updated TEXT NOT NULL,
+  away_fact INTEGER
 );
 `;
 
@@ -795,6 +796,7 @@ export class Store {
 
   /** "Erase it for good": its lines are deleted. */
   eraseLinesOf(factId: number): number {
+    this.db.prepare('DELETE FROM tasks WHERE away_fact = ?').run(factId);
     return Number(this.db.prepare('DELETE FROM messages WHERE away_fact = ?').run(factId).changes);
   }
 
@@ -947,6 +949,7 @@ export class Store {
   /** "Bring that back": in use again. */
   restoreFact(id: number): void {
     this.db.prepare('UPDATE memory SET away_at = NULL WHERE id = ?').run(id);
+    this.db.prepare('UPDATE tasks SET away_fact = NULL WHERE away_fact = ?').run(id);
   }
 
   /** Gone for good, in use or put away. */
@@ -1091,8 +1094,13 @@ export class Store {
 
   /** Open work, oldest first. The position in this list is the number the brain is shown. */
   openTasks(): Task[] {
-    const rows = this.db.prepare("SELECT * FROM tasks WHERE status = 'open' ORDER BY id").all() as unknown as TaskRow[];
+    const rows = this.db.prepare("SELECT * FROM tasks WHERE status = 'open' AND away_fact IS NULL ORDER BY id").all() as unknown as TaskRow[];
     return rows.map(toTask);
+  }
+
+  /** A note on work about something he had forgotten is put away with it, and is no longer shown. */
+  hideTask(factId: number, id: number): void {
+    this.db.prepare('UPDATE tasks SET away_fact = ? WHERE id = ?').run(factId, id);
   }
 
   /** A mark of outside text, once set, stays. */

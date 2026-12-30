@@ -958,7 +958,7 @@ export class App implements JigriParts {
       try {
         const to = c.m && this.gate.isPaired(c.channel) && this.gate.isOwner(c.channel, c.m.senderId) ? c.m.senderId : undefined;
         // Counted before anything leaves: a start that dies or fails here still counts, so it is tried at no more than RESUME_TRIES starts.
-        if (to && !c.spent && (c.rest.length > 0 || c.cards)) this.work.triedOut(c.id);
+        if (to && !c.spent && (c.rest.length > 0 || c.cards || c.question)) this.work.triedOut(c.id);
         if (c.rest.length > 0 && to && !c.spent) {
           // Each part is counted as it is confirmed, so a start that dies in the middle sends none of them twice.
           for (const part of c.rest) {
@@ -970,6 +970,13 @@ export class App implements JigriParts {
         } else if (c.rest.length > 0 || !c.known) {
           this.store.addMessage(c.channel, { role: 'assistant', text: c.known ? CUT_ANSWER_NOTE : CUT_PLAIN_NOTE }, this.now());
           this.store.audit('job', 'restart: something was cut off that is not taken up again; the chat says so');
+        }
+        // The question that was to follow, in words: the buttons of a run that is gone would not work.
+        if (c.question && c.known) {
+          if (epoch !== this.epoch) return;
+          if (to && !c.spent) await this.channel.send({ channel: c.channel, to, text: c.question.text });
+          this.work.asked(c.id);
+          this.store.addMessage(c.channel, { role: 'assistant', text: to && !c.spent ? c.question.text : CUT_ANSWER_NOTE, ...(c.question.outside ? { tainted: true } : {}) }, this.now());
         }
         // An errand card is never shown late (decided 25 Dec): one that had not reached him is withdrawn, and he gets one plain line.
         let errandCut = false;
@@ -2164,6 +2171,8 @@ export class App implements JigriParts {
       for (const id of answersHolding(this.store.visibleRows().reverse(), f.fact, this.store.facts().filter((o) => o.id !== f.id).map((o) => o.fact), this.store.linesOf(f.id)[0]?.id)) this.store.hideRow(f.id, id);
       // A follow-up planned about it and an open loop that quotes it are shown to the model each turn: they go as well.
       this.friend?.forgetMatter(f.fact);
+      // So does a note on open work (src/work.ts): put away with the fact, and back with it.
+      for (const t of this.store.openTasks()) if (carries([t.title, t.done, t.next].join('\n'), f.fact) || carries(f.fact, t.title)) this.store.hideTask(f.id, t.id);
     };
     for (const f of mem.forget) {
       // Its line leaves the diary too, so a look-up cannot bring back what he withdrew or corrected. A fact with no line
@@ -3546,6 +3555,8 @@ export class App implements JigriParts {
     // Buttons only under a question that saw his own words only; otherwise it goes out as plain words.
     const question = state.asked;
     const buttons = question !== undefined && !state.outside && !state.fromUntrusted;
+    // It goes out after the answer: on record before that, so a restart in between still asks it.
+    if (question) this.work.question(m, { text: buttons ? `${question.question} (${question.options.join(' / ')})` : question.question, outside: !buttons });
 
     // feel.lead: the emoji line the answer opens with is its reaction, not words. Tapped here when the stream did not show it.
     const opened: ReturnType<typeof leadReaction> = lead ? (leadReaction(reply.text, true) ?? strayLead(reply.text)) : undefined;
@@ -3635,8 +3646,12 @@ export class App implements JigriParts {
         t.speech?.said.push(question.question);
         this.between(m);
         await this.choices!.ask(m, question.question, question.options, this.quoteThing(m));
+        this.work.question(m, undefined);
         t.answered = true;
-      } else await this.say(m, question.question, true);
+      } else {
+        this.work.question(m, undefined); // say() puts its words on record itself
+        await this.say(m, question.question, true);
+      }
     }
     // M5 law 4: no open loop from a forwarded message, or while the chat holds outside text.
     if (this.friend && !fwd && !this.historyTainted()) this.friend.afterReply(ownerText, opened?.dropped ? (opened.emoji ? `${opened.emoji}\n${opened.rest}` : opened.rest) : reply.text, own.set.length);

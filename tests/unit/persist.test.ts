@@ -18,6 +18,7 @@ import { extractReminders } from '../../src/reminders.js';
 import { COMMAND_CUT_TEXT, CUT_CARD_NOTE, CUT_PLAIN_NOTE, ERRAND_CARD_CUT_TEXT, CUT_ANSWER_NOTE, CUT_OFF_NOTE, GAVE_UP_TEXT, RESUME_TRIES, TASKS_MAX, WorkLog, resumeNote } from '../../src/work.js';
 import { telegramPosition } from '../../src/telegram-position.js';
 import { handTools } from '../../src/agent/hands-tools.js';
+import { Friend } from '../../src/followups.js';
 import { Traps } from '../../src/traps.js';
 import { shownSymbol } from '../../src/price-feed.js';
 import { JOINED, toolName, type Joined } from '../../src/agent/joined-tools.js';
@@ -1878,6 +1879,99 @@ for (const done of [false, true])
     assert.equal(b.hands.runs.length, 1);
     assert.deepEqual(b.store.awayFacts().map((f) => f.fact), ['Cousin Jaspreet owes 40,000.']);
   });
+
+const withFriend = (store: Store): object => ({ friend: new Friend(store, TZ, now) });
+
+test('P-24 (D2): a follow-up planned before the kill is not planned again in other words; another one still can be', async () => {
+  clock = new Date('2026-12-14T18:30:00Z').getTime();
+  const path = dbFile();
+  const a = await boot(path, LIVE, withFriend);
+  a.hands.steps.push(async (call) => (await call('follow_up', { at: '2026-12-16T18:00', text: 'How did the interview go?' }), NEVER));
+  void a.app.enqueue(say('interview at 4 tomorrow, and the plumber comes on thursday'));
+  await until(() => a.store.pendingFollowups().length === 1, 'planned');
+  const b = await boot(path, LIVE, withFriend);
+  let again = '';
+  b.hands.steps.push(async (call) => {
+    again = await call('follow_up', { at: '2026-12-16T18:30', text: 'So, how was the interview?' }).catch(refused);
+    // About something else: asked for once more it goes through.
+    await call('follow_up', { at: '2026-12-17T18:30', text: 'Did the plumber come?' }).catch(refused);
+    await call('follow_up', { at: '2026-12-17T18:30', text: 'Did the plumber come?' }).catch(refused);
+    return 'all the best';
+  });
+  await b.app.idle();
+  assert.match(again, /^REFUSED: Nothing was changed\. Before the restart one follow-up was already planned/);
+  assert.match(b.hands.runs[0]!.note, /already planned one follow-up/);
+  assert.deepEqual(b.store.pendingFollowups().map((f) => f.text), ['How did the interview go?', 'Did the plumber come?']);
+});
+
+test('P-24b (D2): a follow-up cancelled before the kill: the carried-on run does not cancel the next one', async () => {
+  clock = new Date('2026-12-14T18:30:00Z').getTime();
+  const path = dbFile();
+  const a = await boot(path, LIVE, withFriend);
+  for (const t of ['How did the interview go?', 'How was the drive?']) a.store.addFollowup(new Date('2026-12-16T12:00:00Z'), t, now());
+  a.hands.steps.push(async (call) => (await call('follow_up', { cancel: 1 }), NEVER));
+  void a.app.enqueue(say('no need to ask me about the interview'));
+  await until(() => a.store.pendingFollowups().length === 1, 'cancelled');
+  const b = await boot(path, LIVE, withFriend);
+  let again = '';
+  b.hands.steps.push(async (call) => ((again = await call('follow_up', { cancel: 1 }).catch(refused)), 'ok'));
+  await b.app.idle();
+  assert.match(again, /already cancelled for this same message/);
+  assert.match(b.hands.runs[0]!.note, /already ended one follow-up/);
+  assert.deepEqual(b.store.pendingFollowups().map((f) => f.text), ['How was the drive?']);
+});
+
+test('P-25: "forget" puts the note on open work about it away, "bring that back" brings it back, an erase takes it for good', async () => {
+  const path = dbFile();
+  const a = await boot(path);
+  a.store.addFact('Planning a trip to Goa in January', now(), 'i am planning a trip to goa in january');
+  a.hands.steps.push(async (call) => {
+    await call('work_note', { title: 'Goa trip in January', done: 'day 1', next: 'day 2' });
+    await call('work_note', { title: 'CCNA study plan', done: 'week 1', next: 'week 2' });
+    return 'day 1';
+  });
+  await a.app.enqueue(say('plan my goa trip day by day'));
+  const all = async (text: string, directive: string, args: Record<string, unknown>, tool = 'memory'): Promise<string> => {
+    a.brain.script.push(directive);
+    a.hands.steps.push(async (call) => (await call(tool, args).catch(refused), 'ok'));
+    await a.app.enqueue(say(text));
+    a.brain.script.length = 0;
+    await a.app.enqueue(say('hi'));
+    return a.hands.runs.at(-1)!.note;
+  };
+  let note = await all('forget the trip to goa in january', '[[FORGET {"n":1}]]', { action: 'forget', n: 1 });
+  assert.doesNotMatch(note, /Goa trip in January/);
+  assert.match(note, /CCNA study plan/);
+  note = await all('bring that back', '[[FORGET {"away":1,"back":true}]]', { action: 'bring_back' });
+  assert.equal(a.store.facts().length, 1);
+  assert.match(note, /Goa trip in January \| done so far: day 1 \| next: day 2/);
+  await all('forget the trip to goa in january', '[[FORGET {"n":1}]]', { action: 'forget', n: 1 });
+  await all('now erase it for good', '[[FORGET {"away":1,"erase":true}]]', {}, 'erase');
+  assert.equal(a.store.awayFacts().length, 0);
+  const db = (a.store as unknown as { db: { prepare(q: string): { all(): { title: string }[] } } }).db;
+  assert.deepEqual(db.prepare('SELECT title FROM tasks').all().map((r) => r.title), ['CCNA study plan']);
+});
+
+test('P-26 (D4): the question with buttons that was to follow an answer is asked after the restart, in words and once', async () => {
+  const path = dbFile();
+  const quiz = { ...LIVE, choices: true };
+  const a = await boot(path, quiz);
+  a.hands.steps.push(async (call) => (await call('ask_choice', { question: 'tea or coffee?', options: ['tea', 'coffee'] }), 'nice morning for a drink'));
+  a.app.choices!.ask = async () => NEVER; // killed between the answer and the question
+  void a.app.enqueue(say('suggest me a drink'));
+  await until(() => a.texts().length === 1, 'the answer');
+  await tick();
+  const b = await boot(path, quiz);
+  await b.app.idle();
+  await tick();
+  assert.equal(b.hands.runs.length, 0);
+  assert.equal(b.all().length, 1);
+  assert.match(b.all()[0]!, /tea or coffee\? \(tea \/ coffee/);
+  assert.match(b.store.recentMessages(5).at(-1)!.text, /tea or coffee/);
+  const c = await boot(path, quiz);
+  await tick();
+  assert.deepEqual(c.all(), []);
+});
 
 // The switch (AGENT_CARRY_ON): off by default, and then nothing is different from the release line.
 

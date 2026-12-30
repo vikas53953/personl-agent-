@@ -97,6 +97,8 @@ const bare = (m: InboundMessage): boolean => /^\s*\/\S+\s*$/.test(m.text);
 /** The name of a command, or undefined. A forwarded message is never a command (law 4), as in App.handle. */
 const commandOf = (m: InboundMessage): string | undefined => (m.forwarded ? undefined : /^\s*\/([a-z]+)(@\w+)?(\s|$)/i.exec(m.text)?.[1]?.toLowerCase());
 
+export type Dropped = 'price alert' | 'watcher' | 'follow-up';
+
 /** What a run has done for one message that must not be done a second time. Kept on its row while the row is open. */
 export interface Steps {
   /** What his own words ask for (reminders, facts to keep or drop) has been carried out, all of it, in one step. */
@@ -111,8 +113,12 @@ export interface Steps {
   outside?: boolean;
   /** How many reminders the run cancelled on his ask. */
   cancelled?: number;
-  /** How many price alerts and watchers of his the run ended on his ask. */
-  dropped?: { 'price alert'?: number; watcher?: number };
+  /** How many price alerts, watchers and planned follow-ups the run ended. */
+  dropped?: Partial<Record<Dropped, number>>;
+  /** How many follow-ups the run planned. */
+  planned?: number;
+  /** A question that is to follow the answer, until it has reached him. `outside`: written with text he did not write in view. */
+  question?: { text: string; outside: boolean };
   /** The run changed his morning or evening brief on his ask. */
   brief?: boolean;
   /** How many alert watchers the run started on his ask. */
@@ -167,6 +173,8 @@ export interface CutAnswer {
   known: boolean;
   /** Cards that were to follow it (Steps.cards). */
   cards?: string;
+  /** The question that was to follow it (Steps.question). */
+  question?: Steps['question'];
   /** When his message came in: a card made since then for the same thing was already shown. */
   since: Date;
   /** Sending the rest was tried at earlier starts as often as is allowed: it is not tried again, the chat says so. */
@@ -311,9 +319,22 @@ export class WorkLog {
     this.setSteps(m, (s) => (s.cancelled = (s.cancelled ?? 0) + 1));
   }
 
-  /** The run ended one price alert or watcher on his ask. */
-  dropped(m: InboundMessage, what: 'price alert' | 'watcher'): void {
+  /** The run ended one price alert, watcher or planned follow-up. */
+  dropped(m: InboundMessage, what: Dropped): void {
     this.setSteps(m, (s) => (s.dropped = { ...s.dropped, [what]: (s.dropped?.[what] ?? 0) + 1 }));
+  }
+
+  /** The run planned one follow-up. */
+  planned(m: InboundMessage): void {
+    this.setSteps(m, (s) => (s.planned = (s.planned ?? 0) + 1));
+  }
+
+  /** A question is to follow the answer (undefined: it has reached him). */
+  question(m: InboundMessage, q: Steps['question']): void {
+    this.setSteps(m, (s) => {
+      if (q) s.question = q;
+      else delete s.question;
+    });
   }
 
   /** The run changed the time or city of his morning or evening brief on his ask. */
@@ -402,6 +423,16 @@ export class WorkLog {
     try {
       const s = JSON.parse(this.store.getWork(id)?.steps ?? '{}') as Steps;
       this.store.setWorkSteps(id, JSON.stringify({ ...s, cards: json }));
+    } catch {
+      // as in arrive()
+    }
+  }
+
+  /** After a restart: the question that was to follow the answer has reached him. */
+  asked(id: number): void {
+    try {
+      const { question: _asked, ...s } = JSON.parse(this.store.getWork(id)?.steps ?? '{}') as Steps;
+      this.store.setWorkSteps(id, JSON.stringify(s));
     } catch {
       // as in arrive()
     }
@@ -505,12 +536,13 @@ export class WorkLog {
           // nothing known to be missing
         }
         let cards: string | undefined;
+        let question: Steps['question'];
         try {
-          cards = (JSON.parse(row.steps ?? '{}') as Steps).cards;
+          ({ cards, question } = JSON.parse(row.steps ?? '{}') as Steps);
         } catch {
           // no cards on record
         }
-        out.cutAnswers.push({ id: row.id, m, channel: row.channel, rest, known, since: row.takenAt, spent, ...(cards ? { cards } : {}) });
+        out.cutAnswers.push({ id: row.id, m, channel: row.channel, rest, known, since: row.takenAt, spent, ...(cards ? { cards } : {}), ...(question ? { question } : {}) });
         continue;
       }
       // A sign-in code is never used late, and a row that cannot be read is nothing to carry on.
@@ -587,7 +619,8 @@ export function resumeNote(m: InboundMessage, what: string, now: Date, tz: strin
     sent.length > 0 ? `That run sent him: ${sent.join(', ')}.` : '',
     unsure.length > 0 ? `Going out at the very moment the app stopped, so it may or may not have reached him: ${unsure.join(', ')}. Do not send it again unseen: ask him in one short line whether it arrived.` : '',
     steps.cancelled ? `That run already cancelled ${steps.cancelled === 1 ? 'one reminder' : `${steps.cancelled} reminders`} on his ask: gone from his list above. Cancel no further one for the same words of his.` : '',
-    ...(['price alert', 'watcher'] as const).map((k) => ((n) => (n ? `That run already ended ${n === 1 ? `one ${k}` : `${n} ${k}s`} on his ask: gone from the list above. End no further one for the same words of his.` : ''))(steps.dropped?.[k])),
+    ...(['price alert', 'watcher', 'follow-up'] as const).map((k) => ((n) => (n ? `That run already ended ${n === 1 ? `one ${k}` : `${n} ${k}s`} for this message: gone from the list above. End no further one for the same words of his.` : ''))(steps.dropped?.[k])),
+    steps.planned ? `That run already planned ${steps.planned === 1 ? 'one follow-up' : `${steps.planned} follow-ups`} for this message: in the list above. Plan none again for the same thing.` : '',
     steps.brief ? 'That run already changed when his brief comes, or its city, on his ask: what stands above is the changed setting. Do not change it again for the same words of his.' : '',
     steps.watched ? `That run already started ${steps.watched === 1 ? 'one alert watcher' : `${steps.watched} alert watchers`} on his ask: in the list above. Start none again for the same words of his.` : '',
     approved.length > 0 ? `During that run he approved with a tap: ${approved.join(', ')}. That may have gone through. Do not do it again by yourself: tell him so and to check in the app before asking again. A different step his message asks for can still be done.` : '',
