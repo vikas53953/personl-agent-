@@ -135,7 +135,30 @@ and the previews. So the loop gets those two handed in.
 - Found on the way and repaired in commits of its own (a66471e and afddfa9, AGAIN-1 to 6): the run was started again while the connect button was on its way, so two
   came. Every other tool notes that it is about to change something before its first wait, or ends with the run's own signal. A call made beside the
   ask for more thinking time is now refused and left to the second start; a reaction still goes through.
-- Not pinned here, since speak keeps it: which of two replies is used when the reaction line came late (tests of `feel.lead` hold that today).
+- Not pinned here, since speak keeps it: which of two replies is used when the reaction line came late (SPK-4).
+
+## Last: speak, held in place (30 Dec)
+
+Tests only. It moves last, after do has had its own day in live.
+
+What goes: everything from "the run is over" to the end of `handsRun` (what stands for no words, the reaction line, words no longer true, the app's own lines,
+links, buttons, cards), `pokeTail`, `say`, `inBubbles`, `sayLast`, `sendBubbles`, and from the loop the previews and the reply asked for once more (`strayed`).
+What stays in `app.ts`: `send`, `between`, `quoteFor`, `onceKept` and `propose`, which commands and cards use too.
+
+| Variable | Written by, and when | Read by |
+| --- | --- | --- |
+| `epoch` | /stop, at any time | before the answer, between two bubbles, before the question, the unseen lines and the card |
+| `state.reacted`, `reactSent` | the tool, the stream, or the reply's first line; whichever is first | the tuck of an emoji, the answer that is a reaction only |
+| `text` | the reply, then in this order: length, emoji, erase, other work, reminders in one message, links | `say`, the open loop, what waited for a brief |
+| `own.lines`, `own.set`, `state.movedTo` | tools, decide | `pokeTail`; in full on record and after a /stop |
+| `state.webText`, `webTexts`, `state.pricePages` | the look-ups | which links are shown |
+| `t.answered` | `say`, `sayLast`, the silent answers | /stop: was he answered |
+| `strayed` | the loop, at the first try | the second try's note, and what is used when that fails |
+
+- `tests/unit/speak.test.ts`, SPK-1 to 27, four seconds.
+- 159 guards taken out in turn (guards-speak.mjs, `TESTS=speak`): 157 turn a test red. The other two stand behind another guard: an emoji that cannot be tapped is never
+  read as a reaction line, and a second late reaction line gives the same answer with or without the count.
+- The order on record is pinned: cards, the chat, the parts, each part off as it goes, the question off, the card shown, the cards off. A restart reads it.
 
 ## Other branches
 
