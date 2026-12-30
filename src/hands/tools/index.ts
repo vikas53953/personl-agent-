@@ -16,12 +16,15 @@ import { askChoiceTool } from './ask-choice.js';
 import { sayTool } from './say.js';
 import { thinkMoreTool } from './think-more.js';
 import { stopJobTool } from './stop-job.js';
+import { reminderTool } from './reminder.js';
 import { setReminderTool } from './set-reminder.js';
+import { memoryTool } from './memory.js';
 import { rememberTool } from './remember.js';
 import { forgetTool } from './forget.js';
 import { bringBackEraseTool } from './bring-back-erase.js';
 import { cancelReminderTool } from './cancel-reminder.js';
 import { setBriefTool } from './set-brief.js';
+import { priceAlertTool } from './price-alert.js';
 import { setTrapTool } from './set-trap.js';
 import { cancelTrapTool } from './cancel-trap.js';
 import { setNewsTool } from './set-news.js';
@@ -55,13 +58,16 @@ export const TOOLS: ReadonlyMap<string, Tool> = new Map<string, Tool>([
   ['think_deeper', thinkMoreTool],
   ['think_hard', thinkMoreTool],
   ['stop_job', stopJobTool],
+  ['reminder', reminderTool],
   ['set_reminder', setReminderTool],
+  ['memory', memoryTool],
   ['remember', rememberTool],
   ['forget', forgetTool],
   ['bring_back', bringBackEraseTool],
   ['erase', bringBackEraseTool],
   ['cancel_reminder', cancelReminderTool],
   ['set_brief', setBriefTool],
+  ['price_alert', priceAlertTool],
   ['set_trap', setTrapTool],
   ['cancel_trap', cancelTrapTool],
   ['set_news', setNewsTool],

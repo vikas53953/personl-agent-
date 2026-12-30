@@ -72,19 +72,12 @@ export interface Feel {
    * message the moment that line is written, about as fast as the first word, and it costs no tool call and no second model turn.
    */
   lead?: boolean;
-  /**
-   * M12 (26 Dec 2026): who tells him about a reminder that was set, moved or cancelled, with `poke`. 'app': one ready line of the
-   * app's (src/reminder-says.ts), sent when the change is stored. 'brain': the brain's words alone, never read or added to.
-   * Absent: as before, the brain's words and a line of the app's where they seem to leave the time out.
-   */
-  reminderVoice?: ReminderVoice;
   /** M12: a bare "show my reminders" gets the list from the app, with no model call, also with the brain that has tools. */
   plainList?: boolean;
 }
 
-export type ReminderVoice = 'app' | 'brain';
-/** AGENT_REMINDER_VOICE. Anything else: as before M12. */
-export const reminderVoice = (raw: string | undefined): ReminderVoice | undefined => (raw?.trim() === 'app' || raw?.trim() === 'brain' ? (raw.trim() as ReminderVoice) : undefined);
+/** AGENT_PLAIN_LIST: on by itself since 29 Dec 2026 (right in every real ask, about 2 s); 0 gives the list back to the brain. */
+export const plainList = (raw: string | undefined): boolean => raw?.trim() !== '0';
 
 /** What the live bot runs with. */
 export const FEEL_ON: Feel = { burstMs: 2000, searching: true, stopSays: true, replyTo: true, sources: true, reminderButtons: true, choices: true, friend: true, bubbles: true, bubbleMs: 700, oneReaction: true, quietWait: true, webBubbles: true };
@@ -240,7 +233,8 @@ const NO_TAP = /^[.·\-–—]$/u;
 function loneEmoji(t: string, whole: boolean): { emoji: string; rest: string } | undefined {
   const nl = t.indexOf('\n');
   if (nl < 0 && !whole) return undefined;
-  const first = (nl < 0 ? t : t.slice(0, nl)).trim();
+  // 29 Dec 2026, golden chat 52: the dot came with a zero-width space before it and went out as a bubble of its own.
+  const first = (nl < 0 ? t : t.slice(0, nl)).replace(/[\u200B\u2060\uFEFF]/g, '').trim();
   if (!first || first.length > 16) return undefined;
   // 25 Dec 2026: a dot alone on the line is "no tap fits" (asked for with AGENT_LEAD_DOT=1). It is the reaction line all the same:
   // never sent, and the answer starts after it. Seen on Opus without it: the thought about whether to tap went out as a bubble.

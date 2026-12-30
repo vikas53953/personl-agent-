@@ -20,9 +20,43 @@ const LISTY = /^\s*(\d{1,2}[.)]\s|[-*•]\s|```|\||\$ |> )/;
 /** A short "label: value" line ("din 1: beach"). Three or more in a row are one list. */
 const LABEL = /^[^:\n]{1,20}:\s+\S/;
 
+/** Code he asked for (a fence, closed or not, or `words` in a line), or a tag: group 1 its slash, group 2 its name. */
+const CODE_OR_TAG = /```[\s\S]*?(?:```|$)|`[^`\n]+`|<(\/?)([a-z][\w:-]*)\b[^<>]*>/gi;
+/** End tags of the brain's own tool calls. On a line of their own they are never meant for him; an HTML end tag there may be. */
+const CALL_TAG = /(?:^|:)(?:parameter|invoke|function_calls)$/i;
+
+/**
+ * Closing tags the brain got wrong (a block ended with the end tag of a quote or of a tool call, both seen 30 Dec 2026).
+ * A block without an end of its own ends at the first closing tag that nothing in that block opened. Any other closing tag
+ * stuck to the end of a line, with no opening tag in the message, is taken out. Pairs of tags and code stay as they are.
+ */
+export function closeBlocks(text: string): string {
+  const tags = [...text.matchAll(CODE_OR_TAG)]
+    .filter((m) => m[2] !== undefined)
+    .map((m) => ({ at: m.index, end: m.index + m[0].length, close: m[1] === '/', name: m[2]!.toLowerCase() }));
+  if (!tags.some((t) => t.close && t.name !== 'block')) return text;
+  const cuts: { at: number; end: number; put: string }[] = [];
+  tags.forEach((t, i) => {
+    if (t.close || t.name !== 'block') return;
+    const until = tags.findIndex((n, j) => j > i && !n.close && n.name === 'block');
+    const inside = tags.slice(i + 1, until < 0 ? undefined : until);
+    if (inside.some((n) => n.close && n.name === 'block')) return;
+    const end = inside.find((n, j) => n.close && !inside.slice(0, j).some((o) => !o.close && o.name === n.name));
+    if (end) cuts.push({ at: end.at, end: end.end, put: '</block>' });
+  });
+  for (const t of tags) {
+    if (!t.close || t.name === 'block' || cuts.some((c) => c.at === t.at)) continue;
+    if (tags.some((o) => !o.close && o.name === t.name) || !/^[ \t]*(?:\n|$)/.test(text.slice(t.end))) continue;
+    const before = text.slice(0, t.at).split('\n').pop() ?? '';
+    if (before.trim() === '' ? CALL_TAG.test(t.name) : /\S$/.test(before)) cuts.push({ at: t.at, end: t.end, put: '' });
+  }
+  for (const c of cuts.sort((x, y) => y.at - x.at)) text = text.slice(0, c.at) + c.put + text.slice(c.end);
+  return text;
+}
+
 /** The reply with the block tags taken out. What the chat history and a single message hold. */
 export function unblock(text: string): string {
-  return text
+  return closeBlocks(text)
     .replace(/\s*<\/?block>\s*/gi, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -84,6 +118,7 @@ function lines(part: string): Piece[] {
 export function bubbles(text: string, app: string[] = [], max: number = MAX_BUBBLES, poke = false): string[] {
   const tail = app.filter(Boolean).join('\n');
   if (tail && text.endsWith(tail)) text = text.slice(0, text.length - tail.length);
+  text = closeBlocks(text);
   // A block he never closed runs to the end.
   if ((text.match(/<block>/gi)?.length ?? 0) > (text.match(/<\/block>/gi)?.length ?? 0)) text += '</block>';
 
@@ -124,4 +159,17 @@ export function bubbles(text: string, app: string[] = [], max: number = MAX_BUBB
   const out = pieces.map((p) => p.text);
   if (tail) out.push(tail);
   return out.filter(Boolean);
+}
+
+/** Two or three short chat lines as one ("done." + "slow one, that" is one message). Longer text, a block, a list or a link stays as it is. */
+export function oneLine(reply: string): string {
+  const rows = reply.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (rows.length < 2 || rows.length > 3 || reply.length > 200 || /<\/?block>|https?:\/\/|```/i.test(reply) || rows.some((l) => /^([-*•]|\d{1,2}[.)])\s/.test(l))) return reply;
+  return rows.map((l, i) => (i < rows.length - 1 && /[\p{L}\p{M}\p{N})]$/u.test(l) ? `${l}.` : l)).join(' ');
+}
+
+/** Short lines about `changes` reminders as one message: two lines for two changes, else one line (docs/feel/M12-one-speaker.md, B4). */
+export function oneMessage(reply: string, changes: number): string {
+  const one = oneLine(reply);
+  return one !== reply && changes > 1 && reply.trim().split(/\n+/).length === 2 ? `<block>${reply.trim()}</block>` : one;
 }

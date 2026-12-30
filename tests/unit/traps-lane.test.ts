@@ -415,3 +415,14 @@ test('29 Dec: the brief reads how a card ended, though the errand keeps its line
   assert.doesNotMatch(brain.notes[0]!, /pay the seller|Submit order|Card result: pressed/);
   assert.match(brain.notes[0]!, /How a card ended is told only from its "Card result" line/);
 });
+
+test('30 Dec: the brief is told never to say that something is empty, not in the caption either, and stays under 120 words', async () => {
+  const store = new Store(':memory:');
+  const brain = new ScriptBrain('<caption>c</caption><text>t</text>');
+  const board = new Dashboard(store, brain, TZ, () => T0);
+  store.addMessage('telegram', { role: 'user', text: 'we go with bgp for the branches' }, new Date(T0.getTime() - 600 * 60_000));
+  await board.compose();
+  assert.match(brain.notes[0]!, /Never write, in the caption, the text or the page, that something is empty or absent: not that nothing is due, set, armed, new or waiting/);
+  assert.match(brain.notes[0]!, /<caption>[^<]*With nothing to come, that is what was made, decided or finished; one line is enough then/);
+  assert.match(brain.notes[0]!, /under 100 words, so that it stays under 120 with the caption/);
+});

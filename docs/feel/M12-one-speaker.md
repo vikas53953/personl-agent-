@@ -15,7 +15,7 @@ Whatever Jigri tells about a reminder (set, moved, cancelled, listed) is right, 
 - `app`: the app writes one ready line the moment the change is stored, before a slow answer. The brain is told so, and answers only the rest of his message.
 - `brain`: the brain alone tells him. The tool's answer holds the stored day and time. The app never reads its sentence; it writes a line only when the brain sent no words at all.
 
-`AGENT_PLAIN_LIST=1`: a bare "show my reminders" is answered with the list, with no model call. Works with either way.
+A bare "show my reminders" is answered with the list, with no model call. Works with either way, and on by itself since 29 Dec (right in every real ask of 28 and 29 Dec); `AGENT_PLAIN_LIST=0` gives it back to the brain.
 
 One run per chat per way first. What decides (the checker, 26 Dec):
 - a. A way is out for: a wrong time or day, a time told twice, a change not told (in `brain`: a time left out), the wrong language or script, or a lost answer.
@@ -55,6 +55,15 @@ Read on 26 Dec 2026.
 Three open source agents, read in code:
 - OpenClaw, Hermes Agent, OpenPoke: the tool returns the saved time and the model tells the user. That is way `brain`.
 - OpenClaw does read the reply for one thing (`agent-runner-reminder-guard.ts`): when the model says a reminder is set and none was, it adds a note. It never judges how a time was worded.
+
+## Picked, 29 Dec
+Ten chats per way on 135a476. The checker, without knowing which was which: `app` is out (Punjabi answered in English and Hindi, and its cancel line reads like a task still to do), `brain` wins. `brain` missed B4 in four chats, so before its extra rounds (point c.):
+- the brain says with each reminder call what else the message asks (`rest`), and is told that a reminder alone is one line;
+- when it says "nothing else" and the run did nothing else, the app sends its words as one message, on two lines for two changes. No word is dropped or read. A long answer, a list or a link stays as it is.
+
+The way `app` left the code after that (its tests with it). What stands above about it is the record of what was compared.
+
+The old rule left too (built 29 Dec; goes live only when the extra rounds of point c. are right): `tellsReminder` and everything in `src/time.ts` that read clock times and days out of the brain's sentence. `AGENT_REMINDER_VOICE` is gone. What that costs: when the brain tells a wrong time, the app no longer notices. In the ten real chats of 29 Dec in this way it never did. The joined tool `reminder` is on by itself; `AGENT_JOINED_TOOLS=0` offers the two old ones.
 
 ## Choices taken (all can be undone)
 - A time on the hour is written "9 am", not "9:00 am".

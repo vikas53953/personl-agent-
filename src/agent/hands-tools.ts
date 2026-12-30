@@ -6,8 +6,8 @@
  * the descriptions only tell the model what each one is for.
  */
 
-import type { ReminderVoice } from '../feel.js';
 import type { Extra } from '../extras.js';
+import { joinTools, type Joined } from './joined-tools.js';
 
 export interface HandTool {
   name: string;
@@ -19,6 +19,7 @@ export const HANDS_SERVER = 'hands';
 
 /** A tool's words without an extra (src/extras.ts): as they were before it. Extra, tool, the words with it, the words without. */
 const PLAIN_WORDS: [Extra, string, string, string][] = [
+  ['watch', 'set_news', ' It never texts him when something comes out: for that he asks to be told, and that is watch.', ''],
   ['else', 'ask_choice', ' short answers he can tap, the likeliest first. Use it', ' short answers he can tap. Use it'],
   ['else', 'ask_choice', ' The app adds a last button "Something else" itself, so do not give one; when he picks it, ask him in plain words.', ''],
   ['thread', 'stop_job', 'when he asks to cancel it, corrects what he asked for, or wants something else instead of it', 'when he asks to cancel it or wants something else instead of it'],
@@ -78,7 +79,7 @@ export function skillTools(): HandTool[] {
  * `apps`: his connected apps ('only': without the tools of the old Google link). `skills`: what he taught it once.
  * The second value is `poke` itself, or the settings as one object.
  */
-export function handTools(reactions: readonly string[], how: boolean | { poke?: boolean; lead?: boolean; reminderVoice?: ReminderVoice | undefined; jigri?: boolean; without?: readonly Extra[]; apps?: boolean | 'only'; skills?: boolean } = false, leadToo = false): HandTool[] {
+export function handTools(reactions: readonly string[], how: boolean | { poke?: boolean; lead?: boolean; joined?: readonly Joined[]; jigri?: boolean; without?: readonly Extra[]; apps?: boolean | 'only'; skills?: boolean } = false, leadToo = false): HandTool[] {
   const o = typeof how === 'object' ? how : { poke: how, lead: leadToo };
   const poke = o.poke === true;
   const lead = o.lead === true;
@@ -86,16 +87,9 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
   const off = new Set<Extra>('without' in o ? (o.without ?? []) : []);
   const apps: boolean | 'only' = typeof how === 'object' ? (how.apps ?? false) : false;
   const skills = typeof how === 'object' && how.skills === true;
-  const voice = poke && typeof how === 'object' ? how.reminderVoice : undefined;
-  /** M12, way "app": what the app needs from the brain to tell him itself. */
-  const forTheApp: Record<string, unknown> =
-    voice === 'app'
-      ? {
-          lang: { type: 'string', enum: ['english', 'hinglish', 'punjabi'], description: 'The language of his message ("hinglish" for Hindi too). The app tells him in it.' },
-          rest: str('What else his message asks or says that needs words from you, beside its reminders, in a few words. Empty when there is nothing else.'),
-        }
-      : {};
-  const alsoNeeds = voice === 'app' ? ['lang', 'rest'] : [];
+  /** M12: with it the app sends what the brain says of his reminders as one message when nothing else was asked. */
+  const rest: Record<string, unknown> =
+    poke ? { rest: str('What else his message asks or says that needs words from you, beside its reminders, in a few words. Empty when there is nothing else.') } : {};
   const all: HandTool[] = [
     {
       name: 'react',
@@ -178,12 +172,8 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     },
     {
       name: 'set_reminder',
-      description: voice === 'app'
-        ? 'Set a reminder he asked for. The app itself tells him it is set, with its day and time, in one line in his language. So never say it yourself.'
-        : voice === 'brain'
+      description: poke
         ? 'Set a reminder he asked for. The answer gives the day and time it is stored for. Nothing but your own words tells him, so say that day and time once, in a few words, the way a friend texts back "done, 10am".'
-        : poke
-        ? 'Set a reminder he asked for. The answer gives you the time it is stored for. Tell him in a few words of your own that carry that time, the way a friend texts back "done, 10am".'
         : 'Set a reminder he asked for. The app confirms it to him with its own "Reminder set" line under your reply. That line is the confirmation, so your words need not say it is set or repeat the details.',
       inputSchema: {
         type: 'object',
@@ -193,9 +183,9 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
           text: str('What to remind him of, in his words.'),
           repeat: { type: 'string', enum: ['none', 'daily', 'weekdays', 'weekly'], description: 'Default none.' },
           urgent: { type: 'boolean', description: 'True only when he said it must not be missed.' },
-          ...forTheApp,
+          ...rest,
         },
-        required: ['at', 'text', ...alsoNeeds],
+        required: ['at', 'text', ...Object.keys(rest)],
       },
     },
     {
@@ -227,13 +217,11 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     {
       name: 'cancel_reminder',
       description: `Cancel one of his pending reminders when he asks, by its number in the list in <context>. ${
-        voice === 'app'
-          ? 'To move one, cancel it and set the new one. The app itself tells him, in one line in his language. So never say it yourself.'
-          : voice === 'brain'
+        poke
             ? 'To move one, cancel it and set the new one. Nothing but your own words tells him, in a few words.'
             : 'The app shows its own "Cancelled" line under your reply.'
       }`,
-      inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'Number of the reminder in the list in <context>.' }, ...forTheApp }, required: ['n', ...alsoNeeds] },
+      inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'Number of the reminder in the list in <context>.' }, ...rest }, required: ['n', ...Object.keys(rest)] },
     },
     {
       name: 'set_brief',
@@ -243,7 +231,7 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     {
       name: 'watch',
       description:
-        'Keep checking something for him and text him only when it happens: a reply he is waiting for in his mail ("tell me when Sharma ji replies"), or something on the web ("tell me if the price drops below 50k"). The app runs your search words again as often as you set in every_hours, read only, tells him once when it happened and then stops; it also stops when the days run out. It is not live and not every minute, so never say so. The app confirms with its own "Watching" line under your reply: that line is the confirmation, so write a word or two and nothing about its details.',
+        'Keep checking something for him and text him only when it happens: a reply he is waiting for in his mail ("tell me when Sharma ji replies"), or something on the web: a new story on a subject, a booking that opens, a price on a page ("tell me if the price drops below 50k"). He gets one message and not one for every story, so a subject with much news is fine too. The app runs your search words again as often as you set in every_hours, read only, tells him once when it happened and then stops; it also stops when the days run out. It is not live and not every minute, so never say so. The app confirms with its own "Watching" line under your reply: that line is the confirmation, so write a word or two and nothing about its details.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -293,7 +281,7 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
     },
     {
       name: 'set_news',
-      description: 'He names what news he follows, or changes it ("follow bitcoin and Nifty", "drop the AI news"). The app works the new list out from his own words and the list in <context>; the answer tells you what it is now. His briefs carry news on these.',
+      description: 'He names what news he follows, or changes it ("follow bitcoin and Nifty", "drop the AI news"). The app works the new list out from his own words and the list in <context>; the answer tells you what it is now. His briefs carry news on these. It never texts him when something comes out: for that he asks to be told, and that is watch.',
       inputSchema: { type: 'object', properties: {} },
     },
     {
@@ -349,7 +337,8 @@ export function handTools(reactions: readonly string[], how: boolean | { poke?: 
       const schema = JSON.parse(JSON.stringify(t.inputSchema).replace('The answers, the likeliest first, each', 'The answers, each')) as HandTool['inputSchema'];
       return { ...t, description, inputSchema: schema };
     });
-  return [...kept, ...(apps ? appTools() : []), ...(skills ? skillTools() : [])];
+  const offered = [...kept, ...(apps ? appTools() : []), ...(skills ? skillTools() : [])];
+  return typeof how === 'object' && how.joined?.length ? joinTools(offered, how.joined, poke) : offered;
 }
 
 /** The names as Claude Code shows them to the model. */

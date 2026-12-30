@@ -1,5 +1,6 @@
 import { ToolRefused } from '../../agent/hands-host.js';
 import { asksToEraseIt, asksToPutAway, asksToBringBack } from '../../memory.js';
+import { toolName } from '../../agent/joined-tools.js';
 import type { Tool } from '../tool-run.js';
 
 /** The tools bring_back and erase. */
@@ -14,6 +15,6 @@ export const bringBackEraseTool: Tool = async ({ jigri, meant, ownerText, shownF
   }
   if (name === 'bring_back' && !asksToBringBack(meant)) throw new ToolRefused('Nothing was brought back: this message of his does not ask to have anything back. Answer what he asked and say nothing about this, about forgetting or about bringing back.');
   // The run is not shown what is put away: which one he means is worked out from his own words, by the own-words check.
-  if (jigri.store.awayFacts().length === 0) throw new ToolRefused('Nothing is put away: he has nothing to bring back or erase here. If he means something he said that is in no note, call forget with `about` and a few of his words: when he asks for an erase it is erased. If he had something erased for good before, it is gone; say so without guessing what it was.');
+  if (jigri.store.awayFacts().length === 0) throw new ToolRefused('Nothing is put away: he has nothing to bring back or erase here. If he means something he said that is in no note, call ' + toolName('forget', jigri.joined) + ' with `about` and a few of his words: when he asks for an erase it is erased. If he had something erased for good before, it is gone; say so without guessing what it was.');
   return act('FORGET', name === 'erase' ? { erase: true } : { back: true });
 };

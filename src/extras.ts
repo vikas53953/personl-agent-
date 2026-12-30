@@ -30,20 +30,24 @@ export function leftOut(on: Extras): Extra[] {
   return EXTRAS.filter((e) => !on[e]);
 }
 
+/** One name for each day of watchers he has allowed. The first ran 28 to 29 Dec 2026. */
 const TRIAL_KV = 'watch_trial_from';
+/** The second starts only when his yes is in the settings (AGENT_WATCH_TRIAL=2). Once started it runs its 24 hours, with or without the setting. */
+const SECOND_KV = 'watch_trial_2_from';
 const TRIAL_MS = 24 * 3_600_000;
 
 /**
  * 27 Dec 2026, his choice: watchers, with the headlines of the news feed, are on in the live bot for one day and then off again.
  * The day counts from the first start of a build that has this, kept in the database, so a restart does not begin it anew.
- * Gives the moment it ends, or undefined when it is over or switched off (AGENT_WATCH_TRIAL=0).
+ * Gives the moment it ends, or undefined when it is over or switched off (AGENT_WATCH_TRIAL=0). AGENT_WATCH_TRIAL=2 starts the second day, once.
  */
 export function watchTrial(store: { getKv(k: string): string | undefined; setKv(k: string, v: string): void }, now: Date, raw: string | undefined): Date | undefined {
   if (raw?.trim() === '0') return undefined;
-  let from = Date.parse(store.getKv(TRIAL_KV) ?? '');
+  const key = raw?.trim() === '2' || store.getKv(SECOND_KV) !== undefined ? SECOND_KV : TRIAL_KV;
+  let from = Date.parse(store.getKv(key) ?? '');
   if (Number.isNaN(from)) {
     from = now.getTime();
-    store.setKv(TRIAL_KV, now.toISOString());
+    store.setKv(key, now.toISOString());
   }
   const end = from + TRIAL_MS;
   return now.getTime() < end ? new Date(end) : undefined;

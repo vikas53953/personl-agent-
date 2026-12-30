@@ -1,4 +1,5 @@
 import { ToolRefused } from '../../agent/hands-host.js';
+import { toolName } from '../../agent/joined-tools.js';
 import { resolveSymbol } from '../../price-feed.js';
 import { showPrice, type Quote, type TrapSide, TRAP_LIMITS } from '../../traps.js';
 import { readTraps, TRAP_CHECK, s } from '../shared.js';
@@ -32,7 +33,7 @@ export const setTrapTool: Tool = async ({ jigri, checkable, state, earlyLines, s
   const pick = left.find((x) => x.sym?.symbol === wantSym && x.f.level === wantLevel) ?? (left.length === 1 && named.length === 1 ? left[0] : undefined);
   if (!pick) {
     if (left.length === 0) return 'Already handled in this message: nothing more to arm.';
-    throw new ToolRefused(`Nothing was armed by this call: his own words ask for ${left.map((x) => `${x.sym?.shown ?? x.f.what} at ${showPrice(x.f.level)}`).join(' and ')}. Call set_trap once for each of those, with that name and level.`);
+    throw new ToolRefused(`Nothing was armed by this call: his own words ask for ${left.map((x) => `${x.sym?.shown ?? x.f.what} at ${showPrice(x.f.level)}`).join(' and ')}. Call ${toolName('set_trap', jigri.joined)} once for each of those, with that name and level.`);
   }
   trapsDone.add(pick.f);
   const found = pick.f;
