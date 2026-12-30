@@ -1,4 +1,4 @@
-import type { Joined } from './joined-tools.js';
+import { toolName, type Joined } from './joined-tools.js';
 import type { Extra } from '../extras.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 import { TELEGRAM_REACTIONS } from '../channels/telegram.js';
@@ -202,6 +202,10 @@ export function agentPrompt(poke = false, lead = false, style?: string, without:
   if (joined.includes('price_alert')) {
     if (!base.includes(': set_trap, and')) throw new Error('the hands prompt no longer names set_trap');
     base = base.replace(': set_trap, and', ': price_alert, and');
+  }
+  if (joined.includes('brief')) {
+    if (!base.includes(': set_news.')) throw new Error('the hands prompt no longer names set_news');
+    base = base.replace(': set_news.', `: ${toolName('set_news', joined)}.`);
   }
   if (dot && lead) {
     if (!base.includes(DOT_FROM)) throw new Error('the hands prompt no longer has the reaction line the dot is added to');

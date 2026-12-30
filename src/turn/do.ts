@@ -15,7 +15,7 @@ import { TOOLS } from '../hands/tools/index.js';
 import type { JigriParts, ToolRun } from '../hands/tool-run.js';
 
 /** The tools whose "done" is about something kept: a reminder, a note, an alert, the brief, a skill. */
-export const KEEPS = /^(reminder$|price_alert$|set_|cancel_|save_|stop_watch$|watch$|memory$|remember$|forget|bring_back$|erase$|follow_up$|work_note$)/;
+export const KEEPS = /^(reminder$|price_alert$|set_|cancel_|save_|stop_watch$|watch$|memory$|brief$|remember$|forget|bring_back$|erase$|follow_up$|work_note$)/;
 
 /** How long such an answer waits for the disk, counted from when the file began to be held. */
 export const KEPT_MS = 20_000;
