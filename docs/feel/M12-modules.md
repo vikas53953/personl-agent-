@@ -156,7 +156,7 @@ What stays in `app.ts`: `send`, `between`, `quoteFor`, `onceKept` and `propose`,
 | `strayed` | the loop, at the first try | the second try's note, and what is used when that fails |
 
 - `tests/unit/speak.test.ts`, SPK-1 to 27, four seconds.
-- 159 guards taken out in turn (guards-speak.mjs, `TESTS=speak`): 157 turn a test red. The other two stand behind another guard: an emoji that cannot be tapped is never
+- 160 guards taken out in turn (guards-speak.mjs, `TESTS=speak`): 158 turn a test red. The other two stand behind another guard: an emoji that cannot be tapped is never
   read as a reaction line, and a second late reaction line gives the same answer with or without the count.
 - The order on record is pinned: cards, the chat, the parts, each part off as it goes, the question off, the card shown, the cards off. A restart reads it.
 
