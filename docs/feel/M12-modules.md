@@ -96,16 +96,18 @@ Two parts, since decide stands between them:
 | --- | --- | --- |
 | `state.outside`, `fromUntrusted`, `untrustedElsewhere` | part 1, and again when a cut-off run had read outside text; later the tools | the note (kept question, follow-ups, "still in view"), decide, speak |
 | `shownFacts`, `shownAway`, `shownJobs`, `shownTasks`, `shownWatchers`, `shownTraps`, `others`, `shownErrand` | part 1, once, before the first wait | the note, and the tools: a number means the list as shown |
-| facts, reminders put in the note's words | read from the store again when the note is written | the note only |
+| facts put in the note's words | read from the store again when the note is begun, before the wait | the note only |
 | `ownAddress` | the only wait in the note (at most 3 seconds, his own words only) | the note |
 | what `friend.note()` lists | written while the note is made, on the shared Friend | cancel_followup's number; the open question that counts as offered |
 | `held` | the note, never with outside text in view | after the answer: it waits no more once asked |
 | `meant`, `saidYes`, `yesTo`, `history` | part 1 | the note, decide, the run |
 
 - The wait for the address comes after the lists are taken and before the follow-ups, the kept question and the running work are read. That order stays.
-- `tests/unit/understand.test.ts`, UND-1 to 16: the note for each kind of message (typed, forward, photo with and without words, the line after a photo, "yes",
+- `tests/unit/understand.test.ts`, UND-1 to 23: the note for each kind of message (typed, forward, photo with and without words, the line after a photo, "yes",
   voice, carried on, another chat app) in each setup (web, mail, apps, alerts, watchers, errands, briefs off, no browser). It runs in one second.
-- 46 guards taken out in turn (guards-understand.mjs): 45 turn a test red. The other, watchers beside a forward, stands behind the rule that nothing of his is shown there.
+- UND-17 to 23 are the checker's additions: what changes during the one wait, an address that fails or never comes, a cut-off run that had read outside text,
+  the tools apart, the plain feel, a button press, a document, and numbers that mean the list as shown.
+- 54 guards taken out in turn (guards-understand.mjs): 53 turn a test red. The other, watchers beside a forward, stands behind the rule that nothing of his is shown there.
 - Bar 3 gets a second file: `NOTES_OUT=<file>` writes every note of these tests down; before and after the move the files have to be the same byte for byte.
 
 ## Other branches
