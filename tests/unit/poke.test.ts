@@ -1,7 +1,8 @@
 import { shortWhen } from '../../src/time.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { App, DRAFT_MIN_CHARS, draftText } from '../../src/app.js';
+import { App } from '../../src/app.js';
+import { DRAFT_MIN_CHARS, draftText } from '../../src/turn/speak.js';
 import { Store } from '../../src/store.js';
 import { FEEL_ON, POKE_ON, type Feel } from '../../src/feel.js';
 import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../src/types.js';

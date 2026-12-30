@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { App, priceLine, saysBriefTime } from '../../src/app.js';
+import { App, priceLine } from '../../src/app.js';
+import { saysBriefTime } from '../../src/turn/speak.js';
 import { Store } from '../../src/store.js';
 import { Scheduler } from '../../src/scheduler.js';
 import { Friend } from '../../src/followups.js';

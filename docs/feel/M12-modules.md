@@ -162,9 +162,23 @@ and the previews. So the loop gets those two handed in.
   ask for more thinking time is now refused and left to the second start; a reaction still goes through.
 - Not pinned here, since speak keeps it: which of two replies is used when the reaction line came late (SPK-4).
 
-## Next and last: speak, held in place (30 Dec)
+## Done in code: speak (30 Dec, on 6a4a08a)
 
-Tests only. It moves last, after do has had its own day in live.
+`src/turn/speak.ts`, 691 lines; `app.ts` 4,242 to 3,672. Released last, after do has had its day in live. Two commits, as with do:
+
+1. 1eb910b, not word for word, still inside `app.ts`: what `handsRun` held as one long body stands in two functions, `says` (what the starts of the run
+   ask for: previews, a late reaction line) and `answer` (what he gets once the run is over). `open` is a field, `going.open`; `drafts.on` is the look at
+   `onText`.
+2. The move, by script (harness-split/modules/6-speak.mjs). By token (tokens-speak.txt): the body moved as one unbroken run of 4,085 tokens, the six
+   methods (`say`, `inBubbles`, `sayLast`, `sendBubbles`, `pokeTail`, `cutShort`) whole. They are functions now, so `this.say(` reads `say(jigri,`.
+   In `fromGoogle` a const of its own had the name `say`; it is `tell` now. The rest is heads, types, the call and `private` words.
+
+- `handsRun` is what the plan asked for: understand, the lists of the run, decide, speak, do, the note, the early check, the starts, the answer.
+- `send`, `between`, `quoteFor`, `onceKept`, `propose` and `sayLimit` stay in `app.ts`: commands and cards use them too.
+- Notes and turns are the same bytes. Guards: speak 172 of 174 red, do 75 of 76, understand 53 of 54, decide 54 of 61, as before.
+- SPK-35: only types from `app.ts`, and `handsRun` itself has no way of its own to him.
+
+## How speak was held in place before it moved (30 Dec)
 
 What goes: everything from "the run is over" to the end of `handsRun` (what stands for no words, the reaction line, words no longer true, the app's own lines,
 links, buttons, cards), `pokeTail`, `say`, `inBubbles`, `sayLast`, `sendBubbles`, and from the loop the previews and the reply asked for once more (`strayed`).
