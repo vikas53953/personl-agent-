@@ -2770,7 +2770,7 @@ export class App implements JigriParts {
     const { askOwn, cancelledOne, act, keepRepeat, noLeak, lookupGate, wordless, ownYes, afterOutside, hisWords, askAlone, earlyLines, ownAsks, ownSays, ownSkill } = decide;
 
     /** More thinking time is only for a run that has done nothing yet: one that sent, set or looked up something is not started again. */
-    const tooLate = (): boolean => sending || state.delivered > 0 || state.acted || state.lookedUp || state.wanted || cards.length > 0 || watchCards.length > 0 || errandCards.length > 0 || state.write !== undefined || state.asked !== undefined;
+    const tooLate = (): boolean => sending || state.delivered > 0 || state.acted || state.lookedUp || state.wanted || state.noted || cards.length > 0 || watchCards.length > 0 || errandCards.length > 0 || state.write !== undefined || state.asked !== undefined;
     /** "typing" again after something of this run went out while it still works: the chat app takes the sign away with every message that arrives. */
     const stillTyping = (): void => void this.channel.typing?.(m.senderId, m.channel).catch(() => undefined);
 
@@ -2874,6 +2874,8 @@ export class App implements JigriParts {
     const tools: ToolRun = { jigri: this, state, m, epoch, t, job, fwd, media, ownerText, appsRead, webTexts, searched, own, watchCards, watchStarted, watchesUsed, watchAsked, errandCards, shownFacts, diaryBefore, shownJobs, shownTasks, before, sentAt, carriedOn, spansFrom, approvedBefore, appsApproved, holdOnce, heldBack, shownWatchers, shownTraps, trapsDone, stopped, history, meant, hisLines, others, shownErrand, checkable, cancelledOne, act, keepRepeat, noLeak, lookupGate, wordless, ownYes, afterOutside, hisWords, askAlone, earlyLines, ownAsks, ownSays, ownSkill, tooLate, stillTyping, lineFor, tap, handOver };
     const call = async (name: string, a: Record<string, unknown>): Promise<string> => {
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
+      // This run is about to be ended and started again: a call made beside the ask for more thinking time would be made a second time.
+      if (state.restart) throw new ToolRefused('Starting again with more thinking time.');
       const tool = TOOLS.get(name);
       if (!tool) throw new ToolRefused('There is no such tool.');
       if (name !== 'react') job.begun = true;
