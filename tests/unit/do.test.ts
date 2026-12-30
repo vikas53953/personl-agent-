@@ -211,10 +211,16 @@ test('DO-6: no more thinking time once something was done, looked up, asked abou
     'looked up': (r) => { r.state.lookedUp = true; },
     'a change asked about': (r) => { r.state.wanted = true; },
     delivered: (r) => { r.state.delivered = 1; },
+    'work noted': (r) => { r.state.noted = true; },
+    'a watcher card': (r) => void r.watchCards.push({ tellIf: 'x' } as never),
+    'an errand card': (r) => void r.errandCards.push({ task: 'x' }),
+    'a written step': (r) => { r.state.write = { kind: 'made up' } as never; },
+    'a question': (r) => { r.state.asked = { question: 'red or blue?', options: ['red', 'blue'] }; },
   };
   for (const [name, f] of Object.entries(done))
     for (const by of ['tool', 'step']) {
       const s = await setup();
+      Object.assign(s.app, { propose: async () => undefined });
       let out = '';
       await s.turn(own, async (o, use) => {
         await use('probe', async (r) => f(r));
@@ -367,4 +373,152 @@ test('DO-14: the log holds each call by the name of the app\'s own tool and its 
   assert.match(lines.join('\n'), /hands tool probe: asked \d+ ms into the run, answered after \d+ ms/);
   assert.match(lines.join('\n'), /hands tool unknown: asked/);
   assert.doesNotMatch(lines.join('\n'), /DROP/);
+});
+
+test('DO-15: a run that fails after a card was made is not started again, and the card still reaches him', async () => {
+  // With outside text in view a reminder that his own words do not ask for becomes a card.
+  const reminder = { at: '2026-12-29T18:00', text: 'call the bank' };
+  const put: Record<string, (r: ToolRun) => void> = {
+    reminder: (r) => { r.state.outside = true; },
+    'a web form or mail': (r) => { r.state.write = { kind: 'made up' } as never; },
+    watcher: (r) => void r.watchCards.push({ tellIf: 'x' } as never),
+    errand: (r) => void r.errandCards.push({ task: 'x' }),
+  };
+  for (const [name, f] of Object.entries(put)) {
+    const s = await setup();
+    const shown: unknown[][] = [];
+    Object.assign(s.app, { propose: async (_m: unknown, cards: unknown[], write: unknown, _u: unknown, _l: unknown, watches: unknown[], errands: unknown[]) => void shown.push([cards.length, write !== undefined, watches.length, errands.length]) });
+    const texts = await s.turn(own, async (o, use) => {
+      await use('probe', async (r) => f(r));
+      if (name === 'reminder') await said(o.call('set_reminder', reminder));
+      throw new Error('lost the line');
+    });
+    assert.equal(s.starts.length, 1, name);
+    assert.deepEqual(texts, [TEXT.brainDown], name);
+    assert.deepEqual(shown, [[name === 'reminder' ? 1 : 0, name === 'a web form or mail', name === 'watcher' ? 1 : 0, name === 'errand' ? 1 : 0]], name);
+  }
+  // The real card, once.
+  const s = await setup();
+  const texts = await s.turn(own, async (o, use) => {
+    await use('probe', async (r) => { r.state.outside = true; });
+    await said(o.call('set_reminder', reminder));
+    throw new Error('lost the line');
+  });
+  assert.equal(texts.length, 2);
+  assert.equal(texts[0], TEXT.brainDown);
+  assert.match(texts[1]!, /call the bank/);
+});
+
+test('DO-16: a step he approved in an app is named when the run then fails, in place of "try again in a minute"', async () => {
+  const s = await setup();
+  const texts = await s.turn(own, async (_o, use) => {
+    await use('probe', async (r) => { r.appsApproved.push('save a page in Notion'); });
+    throw new Error('lost the line');
+  });
+  assert.equal(s.starts.length, 1);
+  assert.deepEqual(texts, ['I lost my brain halfway through that. You had approved: save a page in Notion. That may have gone through, so check the app before asking again.']);
+});
+
+test('DO-17: the plan\'s limit after something was done: what was done, then the limit, each once', async () => {
+  const s = await setup();
+  const end = async (f: (r: ToolRun) => void): Promise<string[]> => s.turn(own, async (_o, use) => {
+    await use('probe', async (r) => f(r));
+    throw new PlanLimit('limit', { kind: 'five_hour' } as never);
+  });
+  const line = await end((r) => { r.own.lines.push('Cancelled: call the bank'); });
+  assert.equal(s.starts.length, 1);
+  assert.equal(line.length, 2);
+  assert.equal(line[0], 'Cancelled: call the bank');
+  assert.match(line[1]!, /limit/i);
+  const app = await end((r) => { r.appsApproved.push('save a page in Notion'); });
+  assert.equal(app.length, 2);
+  assert.match(app[0]!, /limit/i);
+  assert.match(app[1]!, /^You had approved: save a page in Notion\./);
+});
+
+test('DO-18: a question or spoken words of a try that failed do not appear beside the next one\'s answer', async () => {
+  const s = await setup();
+  let left: unknown;
+  const texts = await s.turn(own,
+    async (_o, use) => {
+      await use('probe', async (r) => {
+        r.state.asked = { question: 'red or blue?', options: ['red', 'blue'] };
+        r.state.spoken = { text: 'red or blue', lang: 'en' } as never;
+      });
+      throw new Error('lost the line');
+    },
+    async (_o, use) => (await use('probe', async (r) => { left = [r.state.asked, r.state.spoken]; }), 'blue it is'));
+  assert.equal(s.starts.length, 2);
+  assert.deepEqual(left, [undefined, undefined]);
+  assert.deepEqual(texts, ['blue it is']);
+});
+
+test('DO-19: news of other work beside a tool that throws, and beside a slow disk', async () => {
+  const s = await setup();
+  Object.assign(s.store, { savedSoon: async () => false });
+  const other = work('"a picture"');
+  s.app.jobs.add(other as never);
+  const out: string[] = [];
+  await s.turn(own, async (_o, use) => {
+    other.cancelled = true;
+    s.app.jobs.delete(other as never);
+    out.push(await said(use('probe', async () => { throw new Error('no such page'); })));
+    out.push(await use('save_probe', async () => 'Saved.'));
+    return 'theek hai';
+  });
+  assert.equal(out[0], 'REFUSED no such page');
+  assert.match(out[1]!, /^Saved\. \(His PC is slow to save this: [^\n]*\)\n\(Stopped on his word since this run began, nothing comes from it: "a picture"\./);
+});
+
+test('DO-20: with the record for a restart on: going out is noted before the send, delivered after it, taken off when it fails', async () => {
+  const s = await setup({ carryOn: true });
+  const record = (r: ToolRun): string => JSON.stringify(s.app.work.steps(r.m).sent ?? []);
+  const seen: string[] = [];
+  await s.turn(own, async (_o, use) => {
+    await use('probe', async (r) => {
+      await r.handOver(undefined, 'a.csv', ['file', 'a.csv'], async () => void seen.push(record(r)));
+      seen.push(record(r));
+      await said(r.handOver(undefined, 'b.csv', ['file', 'b.csv'], async () => { seen.push(record(r)); throw new Error('too big'); }));
+      seen.push(record(r));
+    });
+    return 'theek hai';
+  });
+  const row = (label: string, sent: boolean): object => ({ kind: 'file', label, sent });
+  assert.deepEqual(seen.map((x) => JSON.parse(x) as unknown), [[row('a.csv', false)], [row('a.csv', true)], [row('a.csv', true), row('b.csv', false)], [row('a.csv', true)]]);
+});
+
+test('DO-21: carried on: a file asked for again is held back once, with what he has and what may not have arrived', async () => {
+  const s = await setup({ carryOn: true });
+  const steps = (outside: boolean): void => void Object.assign(s.app.work, { steps: () => ({ outside, sent: [{ kind: 'file', label: 'a.csv', sent: true }, { kind: 'picture', label: 'OSPF', sent: false }] }) });
+  const again = { ...own, resumed: { rowIn: true, tries: 1 } };
+  const ask = async (): Promise<string[]> => {
+    const out: string[] = [];
+    await s.turn(again, async (_o, use) => {
+      for (let i = 0; i < 2; i++) out.push(await said(use('probe', async (r) => { r.heldBack('file', 'a.csv'); return 'goes out'; })));
+      return 'theek hai';
+    });
+    return out;
+  };
+  steps(false);
+  const [first, second] = await ask();
+  assert.match(first!, /^REFUSED Not sent\. Before the restart this same message of his already got: a file \("a\.csv"\); a picture \("OSPF"\), which was going out when the app stopped and may not have reached him\. /);
+  assert.equal(second, 'goes out');
+  // Words written while outside text was in view are not repeated as the app's own.
+  steps(true);
+  assert.match((await ask())[0]!, /already got: a file; a picture, which was going out/);
+});
+
+test('DO-22: his /stop while the disk is awaited: the change stands and is told to the run; its next call is refused and no answer goes out', async () => {
+  const s = await setup();
+  Object.assign(s.store, { savedSoon: async () => (await s.send({ text: '/stop' }), true) });
+  const out: string[] = [];
+  const texts = await s.turn(own, async (_o, use) => {
+    out.push(await said(use('save_probe', async () => { s.store.addFact('Locker word is PLUM.', NOW); return 'Saved.'; })));
+    out.push(await said(use('probe', async () => 'ok')));
+    return 'never sent';
+  });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(out, ['Saved.', STOPPED]);
+  assert.deepEqual(s.store.facts().map((f) => f.fact), ['Locker word is PLUM.']);
+  assert.ok(!texts.includes('never sent'));
 });

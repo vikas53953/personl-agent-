@@ -130,8 +130,11 @@ and the previews. So the loop gets those two handed in.
 | `lostCall`, `limit` | the failed try | the next note; whether there is a next try |
 | `toldOnce` | `holdOnce`; emptied at each start | `holdOnce` |
 
-- `tests/unit/do.test.ts`, DO-1 to 14, one second. Two guards of the same thing by two ways: more thinking time comes from the tool or from its step.
-- 60 guards taken out in turn (guards-do.mjs): 59 turn a test red. The other is the look at `epoch` in the gate: /stop marks each job as cancelled too.
+- `tests/unit/do.test.ts`, DO-1 to 22 (15 to 22 are the checker's additions), one second. More thinking time is pinned both ways, by the tool and by its step.
+- 76 guards taken out in turn (guards-do.mjs, `TESTS="do start-again"`): 75 turn a test red. The other is the look at `epoch` in the gate: /stop marks each job as cancelled too.
+- Found on the way and repaired in a commit of its own (a66471e, AGAIN-1 to 4): the run was started again while the connect button was on its way, so two
+  came. Every other tool notes that it is about to change something before its first wait, or ends with the run's own signal. A call made beside the
+  ask for more thinking time is now refused and left to the second start.
 - Not pinned here, since speak keeps it: which of two replies is used when the reaction line came late (tests of `feel.lead` hold that today).
 
 ## Other branches
