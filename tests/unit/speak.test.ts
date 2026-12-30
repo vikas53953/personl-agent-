@@ -1,5 +1,7 @@
 // M12, step 5 (docs/feel/M12-modules.md): what "speak" does today, written before its code moves: what of a finished reply reaches him, once, in
 // which order, and what the chat keeps of it. Scripted stand-ins: a pre-check, never the proof.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { App, STOPPED_CARD_NOTE, STOPPED_MID_NOTE, STOPPED_NOTE, UNSENT_NOTE } from '../../src/app.js';
@@ -989,4 +991,13 @@ test('SPK-34: the same when that reply is cut short by /stop, does not go out, o
   assert.ok(o.sent.some((x) => /zebra/.test(x)));
   assert.ok(o.kept.length > 0);
   assert.doesNotMatch(JSON.stringify(c.store.recentMessages(50)), /zebra|4821/);
+});
+
+test('SPK-35: the module takes nothing from app.ts but types, and only it sends his answer', () => {
+  const code = (f: string): string => readFileSync(join('src', ...f.split('/')), 'utf8');
+  for (const line of code('turn/speak.ts').split('\n').filter((l) => /\bfrom '\.\.\/app\.js'/.test(l))) assert.match(line, /^import type /);
+  // The run itself has no way of its own to him: the parts of it that send stand in the module.
+  const app = code('app.ts');
+  const run = app.slice(app.indexOf('  private async handsRun('));
+  assert.doesNotMatch(run.slice(0, run.indexOf('\n  }\n')), /\bsay\(|this\.(?:send|propose|sayLimit)\(|channel\.\w+\??\.?\(/);
 });

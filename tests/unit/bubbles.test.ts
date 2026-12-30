@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { App, draftText } from '../../src/app.js';
+import { App } from '../../src/app.js';
+import { draftText } from '../../src/turn/speak.js';
 import { Store } from '../../src/store.js';
 import { MAX_BUBBLES, bubbles, closeBlocks, unblock } from '../../src/bubbles.js';
 import { FakeBrain, FakeChannel, msg } from './helpers.js';
