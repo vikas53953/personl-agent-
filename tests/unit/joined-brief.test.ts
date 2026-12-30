@@ -170,3 +170,25 @@ test('BR-6: "done" waits for the disk with brief as with the two', async () => {
     assert.match(answers[1]!, /^Done[\s\S]*slow to save this/, `news, ${on}`);
   }
 });
+
+test('BR-7: the log names the action of each call and how it ended, and holds none of his words or of the run', async () => {
+  const s = await setup(ON, true);
+  s.brain.confirm = 'YES';
+  s.brain.news = 'NEWS ["bitcoin"]';
+  await s.ask('morning brief at 8:15 with bitcoin news', [
+    ['brief', { action: 'bitcoin' }],
+    ['brief', { action: 'news', time: '08:15' }],
+    ['brief', { action: 'set' }],
+    ['brief', { action: 'set', time: '05:00' }],
+    ['brief', { action: 'set', time: '08:15' }],
+    ['brief', { action: 'news' }],
+  ]);
+  assert.deepEqual(s.store.auditRows().map((r) => r.detail).filter((d) => d.startsWith('hands: brief, ')), [
+    'hands: brief, action none: refused, no such action',
+    'hands: brief, action news: refused, news with a time or a city',
+    'hands: brief, action set: refused, neither a time nor a city',
+    'hands: brief, action set: refused by the checks of the old tool',
+    'hands: brief, action set: done',
+    'hands: brief, action news: done',
+  ]);
+});

@@ -116,3 +116,5 @@ that does worse on any chat goes back.
   change nothing; a forward and words that do not ask change nothing; the prompt names the tool that is offered, with watchers on and off; a brief moved before a restart is not moved again.
 - Golden chats, off and on, each once: 115 (both off), 118 (time after a news answer), 187 and 189 (an evening brief, then the morning one), 190 (one changed, the other stays),
   257 (news he follows, with watchers on), 259 (new: time and news in one message, one topic dropped, a city, a forward). The long picture chat 54 once, with it on.
+- From the checker, 30 Dec: the record names the action of each call, and for each refusal which of the three new texts it was. In 259 a first call refused for
+  mixing the two is fine when the second is right, but it is noted. A bar that fails with it off as well is the old fault, not this group's.
