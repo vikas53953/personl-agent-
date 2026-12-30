@@ -242,6 +242,20 @@ interface Speech {
   say?: { lang: 'hi' | 'en'; text: string };
 }
 
+/** What the starts of a run ask of the part that shows him its words: the previews, and a reaction line that came late. */
+export interface Says {
+  /** A start begins: nothing of it has been shown yet. */
+  begins: () => void;
+  /** What a second start is told of the first reply. */
+  again: () => string;
+  /** A reply has come. Undefined: it is asked for once more. */
+  read: (reply: BrainReply, attempt: number) => BrainReply | undefined;
+  /** No further start: which reply counts. The run is over from here on. Undefined: he had it stopped. */
+  over: (last: BrainReply | undefined) => { reply: BrainReply | undefined } | undefined;
+  /** What it has written so far, while it writes. */
+  onText?: (soFar: string) => void;
+}
+
 /**
  * What one message being worked on holds. Several can be open at the same time (a job, and
  * the lines he sends while it runs), so nothing about one turn is kept on the app itself.
@@ -2657,6 +2671,8 @@ export class App implements JigriParts {
     /** A picture or file has started going out. Such a run is never started again. */
     let sending = false;
     let reactSent: Promise<boolean> | undefined;
+    /** For the log: when this run was started, and when its first step or word came back. Seconds are what page v10 counts. */
+    const times = { run: 0, first: 0 };
     /** Those steps, and the ones approved in this run: named to him if the brain fails before it could say how they went. */
     const appsApproved = [...approvedBefore];
     /**
@@ -2760,7 +2776,7 @@ export class App implements JigriParts {
         // An erase that is not on disk has said so already.
         return (!KEEPS.test(name) || said.includes(TEXT.eraseUnsaved) || (await this.store.savedSoon(KEPT_MS)) ? said : `${said} ${NOT_SAVED_NOTE}`) + news;
       } finally {
-        this.store.audit('job', `hands tool ${safe}: asked ${runAt ? at - runAt : -1} ms into the run, answered after ${Date.now() - at} ms`);
+        this.store.audit('job', `hands tool ${safe}: asked ${times.run ? at - times.run : -1} ms into the run, answered after ${Date.now() - at} ms`);
       }
     };
     /** Just before a finished picture or file goes out: a "stop that" he wrote meanwhile comes first. From here on a stop is too late for it. */
@@ -2802,11 +2818,8 @@ export class App implements JigriParts {
     // S6-A2: its own mail address, one line, so it can tell him. Read from Google the first time (waited for briefly).
     const ownAddress = this.errandMail && !fwd && !media ? await this.errandMail.inUseSoon(3000) : undefined;
     const { note, held } = tell(ownAddress);
-    /** For the log: when this run was started, and when its first step or word came back. Seconds are what page v10 counts. */
-    let runAt = 0;
-    let firstAt = 0;
     const onStep = (step: Step): void => {
-      if (firstAt === 0) firstAt = Date.now();
+      if (times.first === 0) times.first = Date.now();
       if (stopped()) return;
       if (step.kind === 'tool' && !/(^|_)react$/.test(step.name)) job.begun = true;
       // The run has started to write a reminder or memory call: its own-words check is asked for now, not only when the whole call has arrived.
@@ -2820,10 +2833,71 @@ export class App implements JigriParts {
         job.flight?.abort();
       }
     };
-    // During one long step the words can still change (how long it has been going): they are looked at again now and then.
-    const beat = setInterval(() => (job.step ? onStep(job.step) : undefined), STATUS_BEAT_MS);
-    beat.unref();
-    job.beat = beat;
+    /** A run that already sent, set or looked up something is not started again: it would do it twice. */
+    const changed = (): boolean => sending || state.delivered > 0 || state.acted || own.lines.length > 0 || cards.length > 0 || watchCards.length > 0 || errandCards.length > 0 || !!state.write || appsApproved.length > approvedBefore.length;
+    const didSomething = (): boolean => changed() || state.lookedUp || !!state.wanted || state.noted;
+    /** The run, started at most twice, and once more when it asks for more thinking time. Undefined: stopped, nothing more is said. */
+    const starts = async (note: string, says: Says): Promise<{ reply: BrainReply | undefined; limit: Limit | undefined } | undefined> => {
+      // During one long step the words can still change (how long it has been going): they are looked at again now and then.
+      const beat = setInterval(() => (job.step ? onStep(job.step) : undefined), STATUS_BEAT_MS);
+      beat.unref();
+      job.beat = beat;
+      let reply: BrainReply | undefined;
+      /** M13: his Claude plan's limit ended the run. */
+      let limit: Limit | undefined;
+      /** The first try called a tool by a name that does not exist: the second is told the full one. */
+      let lostCall = false;
+      for (let attempt = 1; attempt <= 2 && !reply; attempt++) {
+        if (stopped()) return void clearInterval(beat);
+        const ctl = new AbortController();
+        job.flight = ctl;
+        // An ask for more thinking time that came too late to end the last try (its reply was already there) is not held against this one.
+        state.restart = false;
+        state.asked = undefined;
+        state.spoken = undefined;
+        state.tries++;
+        says.begins();
+        // Carried on after a restart: a try that is started again has not read what the one before it was told, so it is held back once too.
+        toldOnce.clear();
+        // A run started again for more thinking time is told so: it does not ask for it, or react, a second time.
+        const noteNow = [note, state.deep ? `${DEEP_NOTE}${state.reacted ? ` ${DEEP_REACTED_NOTE}` : ''}` : '', says.again(), lostCall ? LOST_CALL_NOTE : ''].filter(Boolean).join('\n\n');
+        times.run = Date.now();
+        times.first = 0;
+        try {
+          const running = hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(state.deep ? { deep: true } : {}), ...(state.deep && state.hard ? { hard: true } : {}), ...(attempt === 1 && !media ? { stall: true } : {}), call: timed, onStep, ...(says.onText ? { onText: says.onText } : {}) });
+          const over = running.then(() => undefined, () => undefined);
+          this.running.add(over);
+          void over.then(() => this.running.delete(over));
+          reply = await running;
+          reply = says.read(reply, attempt);
+        } catch (e) {
+          if (stopped()) return; // halted by /stop
+          if (state.restart) {
+            // Jigri picked more thinking time for this message (his choice, 15 Dec): the same message once more, thinking harder.
+            state.restart = false;
+            state.deep = true;
+            attempt--;
+            this.store.audit('model', `hands: more thinking time asked for (${state.hard ? 'think_hard' : 'think_deeper'}), run started again`);
+            continue;
+          }
+          this.store.audit('error', `hands attempt ${attempt}: ${errText(e)}`);
+          lostCall = e instanceof Error && e.message === LOST_CALL;
+          ctl.abort(); // whatever that run still had going (a picture being drawn) is ended
+          if (e instanceof PlanLimit) limit = e.limit;
+          // At the plan's limit a second try is refused like the first.
+          if (limit || didSomething()) break;
+        } finally {
+          if (job.flight === ctl) job.flight = undefined;
+          // Any way out of the loop but a further try ends the look at the step.
+          if (reply || stopped()) clearInterval(beat);
+        }
+      }
+      clearInterval(beat);
+      job.begun = true;
+      // Before anything else can run: a tool call of it that is still on its way finds the run over.
+      const end = says.over(reply);
+      return end && { reply: end.reply, limit };
+    };
 
     // Problem 8: his own words may ask for a reminder or a memory change, so the check of them is asked for now, beside the run.
     // First, so it gets the process that waits ready: for such a message this is the check a tool will wait for.
@@ -2903,7 +2977,7 @@ export class App implements JigriParts {
     const onText =
       lead || onDraft
         ? (soFar: string): void => {
-            if (firstAt === 0 && soFar !== '') firstAt = Date.now();
+            if (times.first === 0 && soFar !== '') times.first = Date.now();
             if (soFar === '') block.at = 0;
             else {
               block.last = Date.now();
@@ -2919,40 +2993,15 @@ export class App implements JigriParts {
           }
         : undefined;
 
-    let reply: BrainReply | undefined;
-    /** M13: his Claude plan's limit ended the run. */
-    let limit: Limit | undefined;
     /** He asks for an emoji itself: one alone on its line is then the answer. */
     const emojiAsked = /\b(?:emojis?|emoticons?|smileys?)\b/i.test(ownerText);
     /** A complete reply whose reaction line stood after other words: asked for once more, and used as it is when that fails. */
     let strayed: BrainReply | undefined;
-    /** A run that already sent, set or looked up something is not started again: it would do it twice. */
-    const changed = (): boolean => sending || state.delivered > 0 || state.acted || own.lines.length > 0 || cards.length > 0 || watchCards.length > 0 || errandCards.length > 0 || !!state.write || appsApproved.length > approvedBefore.length;
-    const didSomething = (): boolean => changed() || state.lookedUp || !!state.wanted || state.noted;
-    /** The first try called a tool by a name that does not exist: the second is told the full one. */
-    let lostCall = false;
-    for (let attempt = 1; attempt <= 2 && !reply; attempt++) {
-      if (stopped()) return void clearInterval(beat);
-      const ctl = new AbortController();
-      job.flight = ctl;
-      // An ask for more thinking time that came too late to end the last try (its reply was already there) is not held against this one.
-      state.restart = false;
-      state.asked = undefined;
-      state.spoken = undefined;
-      state.tries++;
-      drafted = 0;
-      // Carried on after a restart: a try that is started again has not read what the one before it was told, so it is held back once too.
-      toldOnce.clear();
-      // A run started again for more thinking time is told so: it does not ask for it, or react, a second time.
-      const noteNow = [note, state.deep ? `${DEEP_NOTE}${state.reacted ? ` ${DEEP_REACTED_NOTE}` : ''}` : '', strayed ? STRAY_NOTE + (state.outside ? '' : strayWords(wordsOf(strayed.text))) : '', lostCall ? LOST_CALL_NOTE : ''].filter(Boolean).join('\n\n');
-      runAt = Date.now();
-      firstAt = 0;
-      try {
-        const running = hands.run(history, { note: noteNow, signal: ctl.signal, ...(media ? { attachments: media } : {}), ...(state.deep ? { deep: true } : {}), ...(state.deep && state.hard ? { hard: true } : {}), ...(attempt === 1 && !media ? { stall: true } : {}), call: timed, onStep, ...(onText ? { onText } : {}) });
-        const over = running.then(() => undefined, () => undefined);
-        this.running.add(over);
-        void over.then(() => this.running.delete(over));
-        reply = await running;
+    const ended = await starts(note, {
+      begins: () => void (drafted = 0),
+      again: () => (strayed ? STRAY_NOTE + (state.outside ? '' : strayWords(wordsOf(strayed.text))) : ''),
+      read: (got, attempt) => {
+        let reply: BrainReply | undefined = got;
         if (lead && attempt === 1 && !state.reacted && !state.asked && !state.spoken && !didSomething() && !stopped() && (emojiAsked ? strayLead(reply.text) : askAgain(reply.text))) {
           this.store.audit('job', strayLead(reply.text) ? 'lead: the reaction line came after other words, the reply is asked for once more' : 'lead: an emoji that cannot be tapped stood alone, the reply is asked for once more');
           // Its emoji is known already, so his message gets it now: the second try can take many seconds (14.7 and 18.9 on 25 Dec).
@@ -2964,46 +3013,32 @@ export class App implements JigriParts {
         }
         // A second try with nothing in it at all is a failed one: the first reply is used.
         else if (strayed && !reply.text.trim() && !state.asked && !state.spoken && !didSomething() && !stopped()) reply = undefined;
-      } catch (e) {
-        if (stopped()) return; // halted by /stop
-        if (state.restart) {
-          // Jigri picked more thinking time for this message (his choice, 15 Dec): the same message once more, thinking harder.
-          state.restart = false;
-          state.deep = true;
-          attempt--;
-          this.store.audit('model', `hands: more thinking time asked for (${state.hard ? 'think_hard' : 'think_deeper'}), run started again`);
-          continue;
+        return reply;
+      },
+      over: (last) => {
+        let reply = last;
+        // The second try failed: the first reply was complete, so he gets that one. Not when the second did something it could not tell of.
+        if (!reply && strayed && !changed()) {
+          reply = strayed;
+          state.asked = undefined; // the failed try's question and spoken words do not belong to this reply
+          state.spoken = undefined;
         }
-        this.store.audit('error', `hands attempt ${attempt}: ${errText(e)}`);
-        lostCall = e instanceof Error && e.message === LOST_CALL;
-        ctl.abort(); // whatever that run still had going (a picture being drawn) is ended
-        if (e instanceof PlanLimit) limit = e.limit;
-        // At the plan's limit a second try is refused like the first.
-        if (limit || didSomething()) break;
-      } finally {
-        if (job.flight === ctl) job.flight = undefined;
-        // Any way out of the loop but a further try ends the look at the step.
-        if (reply || stopped()) clearInterval(beat);
-      }
-    }
-    clearInterval(beat);
-    job.begun = true;
-    // The second try failed: the first reply was complete, so he gets that one. Not when the second did something it could not tell of.
-    if (!reply && strayed && !changed()) {
-      reply = strayed;
-      state.asked = undefined; // the failed try's question and spoken words do not belong to this reply
-      state.spoken = undefined;
-    }
-    // The second try holds an emoji or a dot and no words. What the first one said is an answer when his message asks for one.
-    else if (reply && strayed && !state.asked && !state.spoken && !didSomething() && !wordsOf(reply.text) && wordsOf(strayed.text)) {
-      const kept = asksForWords(ownerText);
-      this.store.audit('job', `lead: the second try has no words, the ${wordsOf(strayed.text).length} chars of the first were ${kept ? 'sent' : 'not sent'}`);
-      if (kept) reply = strayed;
-    }
-    // He had this work stopped from another run while it was between two tries.
-    if (job.cancelled) return;
-    // The run is over. From here a tool call of it that is still on its way is refused, and no further step is shown.
-    open = false;
+        // The second try holds an emoji or a dot and no words. What the first one said is an answer when his message asks for one.
+        else if (reply && strayed && !state.asked && !state.spoken && !didSomething() && !wordsOf(reply.text) && wordsOf(strayed.text)) {
+          const kept = asksForWords(ownerText);
+          this.store.audit('job', `lead: the second try has no words, the ${wordsOf(strayed.text).length} chars of the first were ${kept ? 'sent' : 'not sent'}`);
+          if (kept) reply = strayed;
+        }
+        // He had this work stopped from another run while it was between two tries.
+        if (job.cancelled) return undefined;
+        // The run is over. From here a tool call of it that is still on its way is refused, and no further step is shown.
+        open = false;
+        return { reply };
+      },
+      ...(onText ? { onText } : {}),
+    });
+    if (!ended) return;
+    const { reply, limit } = ended;
     // M11: a preview still on its way lands before the answer, never after it. Not waited for long.
     if (onText) await Promise.race([drafting, new Promise<void>((r) => setTimeout(r, 1500).unref())]);
     if (drafts.sent + drafts.not > 0) this.store.audit('job', `live writing: ${drafts.sent} preview(s) shown, ${drafts.not} not taken${drafts.first ? `, the first ${Date.now() - drafts.first} ms before the answer was complete` : ''}; ${block.chars} characters written in ${block.last - (block.at || block.last)} ms`);
@@ -3024,7 +3059,7 @@ export class App implements JigriParts {
     this.store.audit('model', `${reply.model} in=${reply.inputTokens} out=${reply.outputTokens}`);
     // Cards that follow the answer are on record before it goes out, so a restart in between still shows them.
     if (cards.length > 0 || state.write || watchCards.length > 0 || errandCards.length > 0) this.work.cards(m, JSON.stringify({ requests: cards, ...(state.write ? { write: state.write } : {}), ...(watchCards.length > 0 ? { watches: watchCards } : {}), ...(errandCards.length > 0 ? { errands: errandCards.length } : {}) }));
-    this.store.audit('job', `hands timing: waited ${runAt - started} ms for its turn and earlier tries, first step after ${firstAt ? firstAt - runAt : -1} ms, done after ${Date.now() - runAt} ms, ${state.tries} start(s)${state.deep ? (state.hard ? ', thinking hardest' : ', thinking harder') : ''}`);
+    this.store.audit('job', `hands timing: waited ${times.run - started} ms for its turn and earlier tries, first step after ${times.first ? times.first - times.run : -1} ms, done after ${Date.now() - times.run} ms, ${state.tries} start(s)${state.deep ? (state.hard ? ', thinking hardest' : ', thinking harder') : ''}`);
     // Its own spoken words (his choice, 15 Dec), never from an answer written out of other people's text.
     if (t.speech) t.speech.say = state.fromUntrusted ? undefined : state.spoken;
     // Buttons only under a question that saw his own words only; otherwise it goes out as plain words.
