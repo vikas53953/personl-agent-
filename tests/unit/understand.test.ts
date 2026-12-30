@@ -11,6 +11,8 @@ import { Friend } from '../../src/followups.js';
 import { OWN_VOICE_NOTE, VOICE_PREFIX } from '../../src/voice/voice.js';
 import { shownSymbol } from '../../src/price-feed.js';
 import { Traps, type Quote } from '../../src/traps.js';
+import { ErrandMail } from '../../src/errand-mail.js';
+import { Watchers } from '../../src/watchers.js';
 import { JOINED } from '../../src/agent/joined-tools.js';
 import type { BrainOptions, BrainReply, ChatTurn, InboundMessage } from '../../src/types.js';
 import type { ToolCall } from '../../src/agent/hands-host.js';
@@ -30,6 +32,15 @@ interface Setup {
   store?: (s: Store) => void;
   /** The app itself, just before his message. */
   app?: (a: App) => void;
+  /** The tools joined, as AGENT_JOINED_TOOLS sets them. All when left out. */
+  joined?: readonly string[];
+  /** What the run does with its tools, once it has its note; and what the checks beside it say (NO when left out). */
+  step?: (call: ToolCall, s: Store) => Promise<unknown>;
+  checks?: string;
+  /** Switches of the chat feel on top of the usual ones. */
+  feel?: Record<string, unknown>;
+  /** Looks at what he was sent. */
+  sent?: (texts: string[]) => void;
   /** The answer it gets, and a look at the store after it. */
   says?: string;
   after?: (s: Store) => void;
@@ -48,16 +59,18 @@ async function noteFor(m: Partial<InboundMessage>, o: Setup = {}): Promise<strin
   if (o.sends !== false) Object.assign(channel, { sendPhoto: async () => '1', sendFile: async () => '1' });
   const notes: string[] = [];
   let reply = 'theek hai';
+  let asked = false;
   const hands = {
-    joined: [...JOINED],
+    joined: [...(o.joined ?? JOINED)],
     async run(_h: ChatTurn[], b: BrainOptions & { call: ToolCall }): Promise<BrainReply> {
       notes.push(b.note ?? '');
+      if (asked) await o.step?.(b.call, store);
       return { text: reply, model: 'x', inputTokens: 1, outputTokens: 1 };
     },
   };
   const page = async (): Promise<Uint8Array> => PNG;
   const app = new App(store, brain, channel, () => NOW, {
-    timeZone: 'Asia/Kolkata', feel: { ...ALIVE_ON, burstMs: 0, bubbleMs: 0 }, hands, earlyCheck: false, picture: page, pdf: page, friend: new Friend(store, 'Asia/Kolkata', () => NOW), ...o.opts,
+    timeZone: 'Asia/Kolkata', feel: { ...ALIVE_ON, burstMs: 0, bubbleMs: 0, ...o.feel }, hands, earlyCheck: false, picture: page, pdf: page, friend: new Friend(store, 'Asia/Kolkata', () => NOW), ...o.opts,
   } as unknown as ConstructorParameters<typeof App>[4]);
   await app.start();
   const code = app.gate.newPairingCode();
@@ -76,9 +89,13 @@ async function noteFor(m: Partial<InboundMessage>, o: Setup = {}): Promise<strin
   o.store?.(store);
   o.app?.(app);
   notes.length = 0;
+  asked = true;
+  if (o.checks) brain.script.splice(0, brain.script.length, ...Array<string>(20).fill(o.checks));
+  channel.sent.length = 0;
   reply = o.says ?? 'theek hai';
   await send(m);
   o.after?.(store);
+  o.sent?.(channel.sent.map((x) => (x as { text: string }).text));
   assert.equal(notes.length, 1, 'one run, one note');
   // Before and after the move, every note of this file has to be the same byte for byte: NOTES_OUT writes them down.
   if (process.env.NOTES_OUT) appendFileSync(process.env.NOTES_OUT, `${JSON.stringify([m.text, notes[0]])}\n`);
@@ -229,9 +246,9 @@ test('UND-12: put away and erased', async () => {
   assert.match(gone, /Tea at four/);
   assert.match(shown, /"ok"/);
   assert.doesNotMatch(gone, /"ok"/);
-  const plain = await noteFor(own);
-  const erased = await noteFor(own, { store: (s) => s.setKv('erased_for_good', '1') });
-  assert.notEqual(erased, plain);
+  const mark = (s: Store): void => s.setKv('erased_for_good', '1');
+  await told('never erased', own, {}, [], [/erased for good/]);
+  await told('erased once', own, { store: mark }, [/He has had something erased for good\. The chat may still show that he asked for that, but not what it was, and you do not know\./, /say that it is erased and cannot come back/], [/put away/]);
 });
 
 test('UND-13: skills, a voice answer, and what the turn itself says', async () => {
@@ -267,4 +284,118 @@ test('UND-16: watchers stand beside his own words, and say so when he switched t
   await told('off', own, w(false), [/WATCH-OFF 0/]);
   await told('forward', { ...own, forwarded: true }, w(true), [], [/WATCH-/]);
   await told('photo', { ...PHOTO, text: 'x' }, w(true), [], [/WATCH-/]);
+});
+
+const at = (h: number): Date => new Date(NOW.getTime() + h * 3_600_000);
+
+test('UND-17: what changes while the mail address is on its way: lists as they were, notes and running work as they are', async () => {
+  const running = (what: string) => ({ what, startedAt: NOW, cancelled: false, peers: new Set(), sent: [], set: [], done: [] });
+  await told('changed in the wait', own, {
+    opts: { poll: true },
+    store: (s) => {
+      s.addFact('Laptop tag is LT-204.', NOW);
+      s.addJob(at(3), 'none', 'call the bank', false);
+      s.addFollowup(at(4), 'how did the EARLY visit go', NOW);
+      s.setKv('brief_time', 'off');
+      s.setKv('evening_time', 'off');
+    },
+    app: (a) => {
+      const job = running('"an infographic"');
+      a.jobs.add(job as never);
+      Object.assign(a, {
+        errandMail: {
+          inUseSoon: async () => {
+            await new Promise((r) => setTimeout(r, 5));
+            a.store.deleteFact(a.store.facts()[0]!.id);
+            a.store.addFact('Locker word is PLUM.', NOW);
+            a.store.addJob(at(5), 'none', 'water the plants', false);
+            a.store.addFollowup(at(6), 'how did the LATE visit go', NOW);
+            a.store.setKv('poll_waited', JSON.stringify([{ text: 'which hotel for Goa?', at: NOW.getTime() - 60_000 }]));
+            a.jobs.delete(job as never);
+            a.jobs.add(running('"a csv"') as never);
+            return undefined;
+          },
+        },
+      });
+    },
+  },
+  // Before the wait: his notes, his reminders, which work is running. After it: follow-ups and the question kept for him.
+  [/LT-204/, /call the bank/, /"an infographic"/, /EARLY visit/, /LATE visit/, /which hotel for Goa/], [/PLUM/, /water the plants/, /"a csv"/]);
+});
+
+test('UND-18: an address that cannot be read, or never comes, costs him the line and nothing else', async () => {
+  const real = (resolve: () => Promise<never>, seen: number[]): Setup => ({
+    app: (a) => {
+      const mail = Object.assign(new ErrandMail(a.store, undefined, undefined, 'Asia/Kolkata', () => NOW), { switchedOn: () => true, way: () => 'plus', resolve }) as unknown as { resolveSoon: (ms: number) => Promise<unknown>; inUseSoon: (ms: number) => Promise<unknown> };
+      const soon = mail.resolveSoon.bind(mail);
+      // Told to wait 3 seconds at most; the test waits 20 ms.
+      mail.resolveSoon = (ms) => (seen.push(ms), soon(20));
+      Object.assign(a, { errandMail: mail });
+    },
+    sent: (texts) => assert.deepEqual(texts, ['theek hai']),
+  });
+  for (const resolve of [() => Promise.reject(new Error('google is down')), () => new Promise<never>(() => undefined)]) {
+    const seen: number[] = [];
+    await told('no address', own, { ...real(resolve, seen), store: things }, HIS, [/Your own mail address/, /google is down/]);
+    assert.deepEqual(seen, [3000]);
+  }
+});
+
+test('UND-19: carried on, and the run that was cut off had read text he did not write', async () => {
+  const cut = (steps: object): Setup => ({
+    opts: { carryOn: true, poll: true },
+    store: (s) => {
+      things(s);
+      s.addFollowup(at(4), 'how did the FLAT visit go', NOW);
+      s.setKv('poll_waited', JSON.stringify([{ text: 'which hotel for Goa?', at: NOW.getTime() - 60_000 }]));
+      s.setKv('brief_time', 'off');
+      s.setKv('evening_time', 'off');
+    },
+    app: (a) => void Object.assign(a.work, { steps: () => steps }),
+  });
+  const again = { ...own, resumed: { rowIn: true, tries: 1 } };
+  await told('outside text read', again, cut({ outside: true }), [...HIS, /is still in view in this chat/, /the app stopped/i], [/FLAT visit/, /which hotel for Goa/]);
+  await told('nothing from outside', again, cut({}), [...HIS, /FLAT visit/, /which hotel for Goa/, /the app stopped/i], [/is still in view in this chat/]);
+  await told('a photo', { ...again, ...PHOTO, text: 'what is this?' }, cut({ outside: true }), [/With this message he sent: /, /the app stopped/i], [...HIS, /PLUM/, /FLAT visit/, /which hotel for Goa/]);
+});
+
+test('UND-20: the note names the tools as they are offered, joined or apart', async () => {
+  const set: Setup = { store: things, app: (a) => void Object.assign(a, { traps: { armed: () => [{ symbol: '^NSEI', side: 'above', level: 24000 }] } }) };
+  await told('joined', own, set, [/call memory with action bring_back/, /price_alert with action cancel takes the number/], [/call bring_back/, /cancel_trap/]);
+  await told('apart', own, { ...set, joined: [] }, [/call bring_back or erase/, /cancel_trap takes the number/], [/memory with action/, /price_alert/]);
+});
+
+test('UND-21: without the Poke feel nothing is said of work that is not there; running work is named either way', async () => {
+  await told('off', own, { feel: { poke: false } }, [], [/No work of yours for him/]);
+  await told('off, with work', own, { feel: { poke: false }, app: (a) => void a.jobs.add({ what: '"an infographic"', startedAt: NOW, cancelled: false, peers: new Set(), sent: [], set: [], done: [] } as never) }, [/1\. "an infographic"/]);
+});
+
+test('UND-22: a press on a button of Jigri\'s stands beside his own things; a document hides them like a photo', async () => {
+  await told('press', { text: 'the second one', viaTap: true }, { store: things }, HIS, [/is still in view/, /With this message he sent/]);
+  const pdf: Partial<InboundMessage> = { files: [{ kind: 'pdf', name: 'bill.pdf', size: 9, mediaType: 'application/pdf', download: async () => new TextEncoder().encode('%PDF-1.4\n') }] };
+  for (const text of ['what is this?', '']) await told('document', { ...pdf, text }, { store: things }, [/With this message he sent: /, /What is inside a photo or file was not typed by him/], [...HIS, /PLUM/, /put away/]);
+});
+
+test('UND-23: a number means the list the note showed, whatever has gone since', async () => {
+  const words = (s: Store): string[] => s.pendingJobs().map((j) => j.text);
+  await told('reminders', { text: 'cancel the second one' }, {
+    store: (s) => ['call the bank', 'water the plants', 'book the cab'].forEach((x, i) => s.addJob(at(i + 1), 'none', x, false)),
+    checks: 'YES',
+    step: async (call, s) => {
+      s.deleteJob(s.pendingJobs()[0]!.id);
+      await call('reminder', { action: 'cancel', n: 2 });
+    },
+    after: (s) => assert.deepEqual(words(s), ['book the cab']),
+  }, [/call the bank[^]*water the plants[^]*book the cab/]);
+  const watch = (s: Store): string[] => s.watchers().filter((w) => w.status === 'active').map((w) => w.tellIf);
+  await told('watchers', { text: 'stop the second watcher' }, {
+    store: (s) => ['phone x is out', 'phone y is out', 'phone z is out'].forEach((tellIf) => s.addWatcher({ kind: 'web', look: ['phone'], tellIf, everyHours: 4, until: at(24), created: NOW, outside: false })),
+    app: (a) => void Object.assign(a, { watchers: new Watchers(a.store, 'Asia/Kolkata', () => NOW, {} as never, { reader: { search: async () => ({ text: '' }) } } as never) }),
+    checks: 'YES',
+    step: async (call, s) => {
+      s.deleteWatcher(s.watchers()[0]!.id);
+      await call('stop_watch', { n: 2 });
+    },
+    after: (s) => assert.deepEqual(watch(s), ['phone z is out']),
+  }, [/phone x[^]*phone y[^]*phone z/]);
 });
