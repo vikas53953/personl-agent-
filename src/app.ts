@@ -6,7 +6,7 @@ import type { Fact, Store, Watcher } from './store.js';
 import { Gate } from './gate.js';
 import { SEEN, TYPING_EVERY_MS, leadReaction, leadSettled, strayLead, askAgain, wordsOf, asksForWords, tuckEmoji, reactAsk, reactEcho, reactPick, reactedLine, withoutReact, type Feel } from './feel.js';
 import { REACTOR_TIMEOUT_MS, type Reactor } from './agent/reactor.js';
-import { plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, oneLine, oneMessage, unblock } from './bubbles.js';
+import { closeBlocks, plain, MAX_BUBBLES, MAX_BUBBLES_POKE, bubbles, oneLine, oneMessage, unblock } from './bubbles.js';
 import { BURST_MAX, Burst, plainTyped } from './burst.js';
 import { STEP_DONE, StatusLine, type StepOptions } from './status-line.js';
 import { looksLikeStop, saysStopped, saysWatchOff, stopSays, withoutStillGoing } from './stop-says.js';
@@ -394,7 +394,7 @@ const DRAFTS_IN_5S = 12;
 const draftsIn30s = (jobs: number): number => 38 - Math.max(1, jobs) * Math.ceil(30_000 / TYPING_EVERY_MS); // "typing" of each job counts too
 /** M11, live writing: the words so far as he may see them: no control lines of the app, no links, no block tags, no bold marks, no half-written tag at the end. */
 export function draftText(soFar: string): string {
-  const words = soFar
+  const words = closeBlocks(soFar)
     .replace(/\[\[[^\n]*/g, '') // a control line runs to the end of its line
     .replace(/\[$/, '')
     .replace(/<\/?block>/gi, '\n')
