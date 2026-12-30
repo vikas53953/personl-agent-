@@ -79,7 +79,7 @@ async function noteFor(m: Partial<InboundMessage>, o: Setup = {}): Promise<strin
   await app.idle();
   let id = 100;
   const send = async (x: Partial<InboundMessage>): Promise<void> => {
-    await app.enqueue({ ...msg(OWNER, x.text ?? ''), ...x, messageId: String(++id) });
+    await app.enqueue({ ...msg(OWNER, x.text ?? ''), at: NOW, ...x, messageId: String(++id) });
     await app.idle();
   };
   for (const [x, says] of o.before ?? []) {
