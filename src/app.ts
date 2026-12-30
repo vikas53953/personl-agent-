@@ -2875,7 +2875,8 @@ export class App implements JigriParts {
     const call = async (name: string, a: Record<string, unknown>): Promise<string> => {
       if (stopped()) throw new ToolRefused('He stopped this. Do nothing more.');
       // This run is about to be ended and started again: a call made beside the ask for more thinking time would be made a second time.
-      if (state.restart) throw new ToolRefused('Starting again with more thinking time.');
+      // Not so a reaction: it is his first sign of life in a long answer, and the second start is told that it is on his message.
+      if (state.restart && name !== 'react') throw new ToolRefused('Starting again with more thinking time.');
       const tool = TOOLS.get(name);
       if (!tool) throw new ToolRefused('There is no such tool.');
       if (name !== 'react') job.begun = true;
@@ -3085,6 +3086,8 @@ export class App implements JigriParts {
       if (stopped()) return void clearInterval(beat);
       const ctl = new AbortController();
       job.flight = ctl;
+      // An ask for more thinking time that came too late to end the last try (its reply was already there) is not held against this one.
+      state.restart = false;
       state.asked = undefined;
       state.spoken = undefined;
       state.tries++;
