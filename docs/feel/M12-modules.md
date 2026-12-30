@@ -84,6 +84,30 @@ Only decide's own: `checked`, `asking`, `checkFacts`, `checkAway`. (`keepRepeat`
 a script (harness-split/modules/3-decide.mjs); a plain "this." to "jigri." would have changed "He stopped this. Do nothing more." too, and the comparison
 by token found it before any test did. The guards, the eleven turns and the tests give what they gave before.
 
+## Next: understand, held in place before it moves (30 Dec)
+
+Nothing moves before decide has had its own day in live. Written so far: tests only.
+
+Two parts, since decide stands between them:
+1. The message: whose words they are (`fwd`, `media`, `fresh`, `typed`, `ownerText`), what is in view from the start (`state`), the lists as shown, what a "yes" is about.
+2. The note: everything from "What the model is told this turn" to `note`. After it only `note`, `shownErrand` and `held` are read.
+
+| Variable | Written by, and when | Read by |
+| --- | --- | --- |
+| `state.outside`, `fromUntrusted`, `untrustedElsewhere` | part 1, and again when a cut-off run had read outside text; later the tools | the note (kept question, follow-ups, "still in view"), decide, speak |
+| `shownFacts`, `shownAway`, `shownJobs`, `shownTasks`, `shownWatchers`, `shownTraps`, `others`, `shownErrand` | part 1, once, before the first wait | the note, and the tools: a number means the list as shown |
+| facts, reminders put in the note's words | read from the store again when the note is written | the note only |
+| `ownAddress` | the only wait in the note (at most 3 seconds, his own words only) | the note |
+| what `friend.note()` lists | written while the note is made, on the shared Friend | cancel_followup's number; the open question that counts as offered |
+| `held` | the note, never with outside text in view | after the answer: it waits no more once asked |
+| `meant`, `saidYes`, `yesTo`, `history` | part 1 | the note, decide, the run |
+
+- The wait for the address comes after the lists are taken and before the follow-ups, the kept question and the running work are read. That order stays.
+- `tests/unit/understand.test.ts`, UND-1 to 16: the note for each kind of message (typed, forward, photo with and without words, the line after a photo, "yes",
+  voice, carried on, another chat app) in each setup (web, mail, apps, alerts, watchers, errands, briefs off, no browser). It runs in one second.
+- 46 guards taken out in turn (guards-understand.mjs): 45 turn a test red. The other, watchers beside a forward, stands behind the rule that nothing of his is shown there.
+- Bar 3 gets a second file: `NOTES_OUT=<file>` writes every note of these tests down; before and after the move the files have to be the same byte for byte.
+
 ## Other branches
 
 `claude/project-thread-pf37qw` (picks up after a restart) changes `app.ts` by about 480 lines, jnjko9 (errands) by about 60. They were started before the split of the tools.
